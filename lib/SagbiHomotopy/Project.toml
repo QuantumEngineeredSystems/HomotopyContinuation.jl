@@ -4,6 +4,7 @@ version = "0.1.0-DEV"
 authors = ["Orjan Ameye"]
 
 [deps]
+DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
 EnumX = "4e289a0a-7415-4d19-859d-a7e5c4648b56"
 HomotopyContinuation = "f213a82b-91d6-5c5d-acf7-10f1c761b327"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -13,10 +14,12 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 
 [sources]
+DoubleDoubles = {path = "../DoubleDoubles"}
 StraightLinePrograms = {path = "../StraightLinePrograms"}
 HomotopyContinuation = {path = "../.."}
 
 [compat]
+DoubleDoubles = "0.1"
 EnumX = "1"
 LinearAlgebra = "1"
 MultivariatePolynomials = "0.5, 0.6"

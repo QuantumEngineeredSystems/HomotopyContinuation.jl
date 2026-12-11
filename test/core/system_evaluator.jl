@@ -2,7 +2,7 @@ using Test
 using HomotopyContinuation
 using HomotopyContinuation: system_evaluator, evaluate!, evaluate_and_jacobian!, taylor!,
     taylor_prefix!, TaylorVector, EMPTY_PARAMS, FSVec, FSMat
-using StraightLinePrograms: ComplexDF64, DoubleF64
+using DoubleDoubles: ComplexDF64, DoubleF64
 
 @testset "System evaluator" begin
     @var x y a

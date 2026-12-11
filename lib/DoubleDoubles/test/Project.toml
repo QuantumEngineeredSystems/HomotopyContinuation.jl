@@ -1,0 +1,10 @@
+[deps]
+Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
+ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
+ParallelTestRunner = "d3525ed8-44d0-4b2c-a655-542cee43accc"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+DoubleDoubles = {path = ".."}

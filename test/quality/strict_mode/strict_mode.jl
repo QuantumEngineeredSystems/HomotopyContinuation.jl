@@ -1,6 +1,7 @@
 using Test
 using JET: JET
 using HomotopyContinuation
+using DoubleDoubles: DoubleDoubles
 using StraightLinePrograms: StraightLinePrograms
 using StrictMode: StrictMode
 using StrictModeTest
@@ -11,7 +12,7 @@ include(joinpath(@__DIR__, "..", "..", "helpers", "strict_mode_analysis.jl"))
 include(joinpath(@__DIR__, "..", "exemptions.jl"))
 
 const HC = HomotopyContinuation
-const PACKAGE = (HC, StraightLinePrograms)
+const PACKAGE = (HC, StraightLinePrograms, DoubleDoubles)
 
 for workload in Workloads.workloads()
     @info "StrictMode workload" workload

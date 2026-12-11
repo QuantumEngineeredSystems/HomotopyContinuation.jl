@@ -115,12 +115,13 @@ public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
 
 const MP = MultivariatePolynomials
 
+using DoubleDoubles: DoubleF64, ComplexDF64
 using StraightLinePrograms: @var, Expression, subs, to_number,
     expand, is_polynomial,
     exponents_coefficients,
     dense_poly, rand_poly, coeffs_as_dense_poly,
     TaylorVector, InstructionSequence, CompileMode,
-    DoubleF64, ComplexDF64, FSVec, FSMat,
+    FSVec, FSMat,
     stable_sort!, stable_sortperm, isgreater_than, insertion_sort!,
     is_variable, variable_array,
     unique_variable, map_subscripts, as_variables, as_expressions,

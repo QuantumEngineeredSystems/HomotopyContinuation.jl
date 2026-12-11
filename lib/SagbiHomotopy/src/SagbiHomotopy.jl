@@ -23,10 +23,11 @@ using HomotopyContinuation: HomotopyContinuation,
     AbstractHomotopy, UniquePoints, add_point!, results, solution,
     random_gamma, executor, show_progress, seed,
     expressions, jacobian
+using DoubleDoubles: ComplexDF64
 using StraightLinePrograms: StraightLinePrograms,
     @var, @unique_var, Expression, evaluate, expand,
     exponents_coefficients, as_variables,
-    FSVec, FSMat, TaylorVector, ComplexDF64, CompileMode,
+    FSVec, FSMat, TaylorVector, CompileMode,
     SystemSpec, EvaluatorKernels, Evaluator, lower
 import MultivariatePolynomials: coefficients
 import StraightLinePrograms: variables, evaluate!, evaluate_and_jacobian!, taylor!

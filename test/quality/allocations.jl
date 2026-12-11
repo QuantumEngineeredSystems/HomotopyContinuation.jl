@@ -2,6 +2,7 @@ using Test
 using AllocCheck: check_allocs
 import HomotopyContinuation
 import HomotopyContinuation as HC
+using DoubleDoubles: DoubleDoubles
 using StraightLinePrograms: StraightLinePrograms
 using HomotopyContinuation: System, StraightLineHomotopy, HomotopyEvaluator,
     Tracker, TrackerCode, TrackerOptions,
@@ -20,7 +21,7 @@ using FixedSizeArrays: FixedSizeVectorDefault, FixedSizeMatrixDefault
 include(joinpath(@__DIR__, "exemptions.jl"))
 
 const REPOSITORY = dirname(dirname(@__DIR__))
-const PACKAGE = (HC, StraightLinePrograms)
+const PACKAGE = (HC, StraightLinePrograms, DoubleDoubles)
 const FUNCTION_WRAPPERS_DIR = dirname(pathof(parentmodule(HC.FunctionWrapper)))
 
 # ---------------------------------------------------------------------------

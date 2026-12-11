@@ -384,6 +384,9 @@ Base.:^(a::DoubleF64, p::Integer) = power_by_squaring(a, p)
     if iszero(a)
         return zero(a)
     end
+    if isinf(a.hi)
+        return DoubleF64(Inf, 0.0)
+    end
     x = inv(sqrt(a.hi))
     ax = a.hi * x
     return wide_add(ax, (a - square(ax)).hi * (x * 0.5))
@@ -443,7 +446,7 @@ function Base.hash(a::DoubleF64, h::UInt)
     return hash(big(hi) + big(lo), h)
 end
 
-Base.iszero(a::DoubleF64) = a.hi == 0.0
+Base.iszero(a::DoubleF64) = a.hi == 0.0 && a.lo == 0.0
 Base.isone(a::DoubleF64) = a.hi == 1.0 && a.lo == 0.0
 Base.abs(a::DoubleF64) = signbit(a.hi) ? -a : a
 
@@ -839,9 +842,10 @@ end
 function Base.tan(z::ComplexDF64)::ComplexDF64
     x = real(z)
     y = imag(z)
-    # cosh 2y dominates every other term, leaving ±i.
-    abs(y.hi) > TANH_SATURATE &&
+    # cosh 2y dominates every other term, leaving ±i (unless x is NaN).
+    if abs(y.hi) > TANH_SATURATE && !isnan(x)
         return ComplexDF64(zero(DoubleF64), DoubleF64(sign(y.hi)))
+    end
     y2 = mul_pwr2(y, 2.0)
     s, c = sincos(mul_pwr2(x, 2.0))
     d = c + cosh(y2)
@@ -852,8 +856,9 @@ end
 function Base.tanh(z::ComplexDF64)::ComplexDF64
     x = real(z)
     y = imag(z)
-    abs(x.hi) > TANH_SATURATE &&
+    if abs(x.hi) > TANH_SATURATE && !isnan(y)
         return ComplexDF64(DoubleF64(sign(x.hi)), zero(DoubleF64))
+    end
     x2 = mul_pwr2(x, 2.0)
     s, c = sincos(mul_pwr2(y, 2.0))
     d = cosh(x2) + c

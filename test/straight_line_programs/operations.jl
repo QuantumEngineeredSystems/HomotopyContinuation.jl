@@ -1,7 +1,8 @@
 using Test
 using Random: Random
 using HomotopyContinuation
-using StraightLinePrograms: DoubleF64, ComplexDF64, Interpreter, execute!
+using DoubleDoubles: DoubleF64, ComplexDF64
+using StraightLinePrograms: Interpreter, execute!
 using HomotopyContinuation: instruction_sequences
 
 relerr(a, b) = Float64(abs(a - b) / abs(b))
