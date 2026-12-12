@@ -3,7 +3,7 @@
 const GEOMETRY = (
     :slice_solve,
     :slice_solve_projective,
-    :result_iterator_lazy,
+    :lazy_init,
     :subspace_geometry,
 )
 
@@ -15,21 +15,20 @@ end
 function run(::Val{:slice_solve_projective})
     @polyvar x y z
     F = System([x^2 + y^2 - z^2]; variables = [x, y, z])
-    Random.seed!(6)
-    L = rand_subspace(3; codim = 1, linear = true)
+    L = rand_subspace(3; codim = 1, linear = true, seed = 6)
     return solve(slice(F, L), TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
 end
 
-function run(::Val{:result_iterator_lazy})
+function run(::Val{:lazy_init})
     F, L = conic_and_line()
-    ri = result_iterator(slice(F, L), TotalDegree(); seed = SEED)
-    return first(ri), Result(restrict(ri, select_paths(is_real, ri)))
+    ri = init(slice(F, L), TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
+    return first(ri), solve!(restrict(ri, select_paths(is_real, ri)))
 end
 
 function run(::Val{:subspace_geometry})
     Random.seed!(15)
-    A = rand_subspace(4; dim = 2)
-    B = rand_subspace(4; dim = 2)
+    A = rand_subspace(4; dim = 2, seed = 15)
+    B = rand_subspace(4; dim = 2, seed = 16)
     u = randn(ComplexF64, dim(A))
     x = coord_change(A, SubspaceCoords.INTRINSIC, SubspaceCoords.EXTRINSIC, u)
     path = geodesic(A, B)

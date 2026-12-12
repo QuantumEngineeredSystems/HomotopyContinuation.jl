@@ -1,19 +1,19 @@
 # u-regeneration of Duff, Leykin and Rodriguez (https://arxiv.org/abs/2206.02869).
 
 mutable struct WitnessPoints
-    L::LinearSubspace{ComplexF64}
-    Lᵤ::LinearSubspace{ComplexF64}
+    L::AffineSubspace{ComplexF64}
+    Lᵤ::AffineSubspace{ComplexF64}
     R::Vector{Vector{ComplexF64}}
-    undecided_queries::Int
+    inconclusive_queries::Int
     lost_paths::Int
     monodromy_stopped::Bool
 end
 
-WitnessPoints(L::LinearSubspace{ComplexF64}, Lᵤ::LinearSubspace{ComplexF64}, R::Vector{Vector{ComplexF64}}) =
+WitnessPoints(L::AffineSubspace{ComplexF64}, Lᵤ::AffineSubspace{ComplexF64}, R::Vector{Vector{ComplexF64}}) =
     WitnessPoints(L, Lᵤ, R, 0, 0, false)
 
-linear_subspace(W::WitnessPoints) = W.L
-linear_subspace_u(W::WitnessPoints) = W.Lᵤ
+subspace(W::WitnessPoints) = W.L
+subspace_u(W::WitnessPoints) = W.Lᵤ
 solutions(W::WitnessPoints) = W.R
 codim(W::WitnessPoints)::Int = dim(W.L)
 dim(W::WitnessPoints)::Int = codim(W.L)
@@ -22,25 +22,25 @@ Base.push!(W::WitnessPoints, p::Vector{ComplexF64}) = push!(W.R, p)
 
 # Kept while it reports a possible loss, so the report survives losing every point.
 has_points(W::WitnessPoints)::Bool =
-    degree(W) > 0 || W.undecided_queries > 0 || W.lost_paths > 0 || W.monodromy_stopped
+    degree(W) > 0 || W.inconclusive_queries > 0 || W.lost_paths > 0 || W.monodromy_stopped
 has_points(W::WitnessSet)::Bool =
-    degree(W) > 0 || !isempty(W.undecided) || return_code(W) != WitnessSetCode.SUCCESS
+    degree(W) > 0 || !isempty(W.inconclusive) || return_code(W) != WitnessSetCode.SUCCESS
 
 function u_transform(W::WitnessPoints, F::System, geometry::Geometry.T)::WitnessSet
     E = extrinsic(W.Lᵤ)
     E2 = ExtrinsicDescription(E.A[:, 1:(end - 1)], E.b; orthonormal = false)
     strip(P) = Vector{ComplexF64}[p[1:(end - 1)] for p in P]
     return WitnessSet(
-        F, LinearSubspace(E2), strip(W.R); geometry, undecided_queries = W.undecided_queries,
+        F, AffineSubspace(E2), strip(W.R); geometry, inconclusive_queries = W.inconclusive_queries,
         lost_paths = W.lost_paths, monodromy_stopped = W.monodromy_stopped,
     )
 end
 
-const FlagPair = Tuple{LinearSubspace{ComplexF64}, LinearSubspace{ComplexF64}}
+const FlagPair = Tuple{AffineSubspace{ComplexF64}, AffineSubspace{ComplexF64}}
 
 # `map` cannot infer the `ComplexF64` element type through the constructor.
 function get_flag(
-        iter, L₀::LinearSubspace, rng::Random.MersenneTwister,
+        iter, L₀::AffineSubspace, rng::Random.MersenneTwister,
     )::Vector{FlagPair}
     A₀ = extrinsic(L₀).A          # orthonormal rows
     b₀ = extrinsic(L₀).b
@@ -57,10 +57,10 @@ function get_flag(
     return map(iter) do i
         idx = i <= n - 1 ? (i:(n - 1)) : (n:(n - 1))
         Eᵤ = ExtrinsicDescription(Aᵤ[idx, :], bᵤ[idx]; orthonormal = true)
-        Lᵤ = LinearSubspace(Eᵤ)
+        Lᵤ = AffineSubspace(Eᵤ)
         rows = [1; idx .+ 1]
         E = ExtrinsicDescription(A[rows, :], b[rows]; orthonormal = true)
-        L = LinearSubspace(E)
+        L = AffineSubspace(E)
         return (L, Lᵤ)
     end
 end
@@ -70,7 +70,7 @@ function initialize_witness_sets(
     )::Vector{WitnessPoints}
     affine = geometry == Geometry.AFFINE
     d = affine ? 1 : 2
-    L₀ = d == n ? LinearSubspace(zeros(ComplexF64, 0, n)) :
+    L₀ = d == n ? AffineSubspace(zeros(ComplexF64, 0, n)) :
         rand_subspace(rng, n; dim = d, linear = !affine)
     flag = get_flag(1:codim, L₀, rng)
     out = Vector{WitnessPoints}(undef, length(flag))
@@ -81,12 +81,12 @@ function initialize_witness_sets(
 end
 
 function initialize_hypersurfaces(
-        F::System, vars::Vector{Expression}, L::LinearSubspace,
+        F::System, vars::Vector{Expression}, L::AffineSubspace,
         rng::Random.MersenneTwister, run::RunSettings,
         tracker_options::TrackerOptions, endgame_options::EndgameOptions,
     )::Vector{WitnessSet{System}}
     fs = expressions(F)
-    hyper_alg = Witness(TotalDegree(; tracker_options, endgame_options))
+    hyper_alg = Witness(; solver = TotalDegree(; tracker_options, endgame_options))
     hyper_run = without_progress(run)
     out = Vector{WitnessSet{System}}(undef, length(fs))
     for i in eachindex(fs)
@@ -118,13 +118,15 @@ end
 
 # A monodromy run of a stage: the values every stage fixes, the user's tracker and
 # monodromy options, and the stage's own `options`. Its points are compared by
-# `atol` and `rtol` and never modulo a symmetry.
+# `atol` and `rtol` and never modulo a symmetry. A stage keeps witness points it
+# cannot certify, so its duplicate check is heuristic.
 stage_monodromy(
-    starts, L::LinearSubspace, tracker_options::TrackerOptions,
+    starts, L::AffineSubspace, tracker_options::TrackerOptions,
     monodromy_options::MonodromyOptions, atol::Float64, rtol::Float64; options...,
 ) = Monodromy(
     starts, L; tracker_options, monodromy_options, parameter_sampler = weighted_normal,
-    warning = false, unique_points_atol = atol, unique_points_rtol = rtol, options...,
+    warning = false, unique_points_atol = atol, unique_points_rtol = rtol,
+    duplicate_check = HeuristicDuplicates(), options...,
 )
 
 """
@@ -141,10 +143,10 @@ degree before replacing the equations by a random upper-triangular combination.
     RANDOMIZED
 end
 
-function regeneration_sortperm(H, sorted::EquationSorting.T)::Vector{Int}
-    if sorted === EquationSorting.BY_DEGREE
+function regeneration_sortperm(H, equation_sorting::EquationSorting.T)::Vector{Int}
+    if equation_sorting === EquationSorting.BY_DEGREE
         return stable_sortperm(Int[degree(h) for h in H], isless)
-    elseif sorted === EquationSorting.RANDOMIZED
+    elseif equation_sorting === EquationSorting.RANDOMIZED
         return stable_sortperm(Int[degree(h) for h in H], isgreater_than)
     else
         return collect(eachindex(H))
@@ -152,7 +154,7 @@ function regeneration_sortperm(H, sorted::EquationSorting.T)::Vector{Int}
 end
 
 """
-    Regeneration(; sorted, max_codim, trace_tol, atol, rtol, options...)
+    Regeneration(; equation_sorting, max_codim, trace_tol, atol, rtol, options...)
 
 Solve a system equation by equation and return a [`WitnessSet`](@ref) for every
 dimension, without decomposing into irreducible components (a witness *superset*).
@@ -163,13 +165,13 @@ the equation are dropped.
 
 ## Options
 
-* `sorted = EquationSorting.BY_DEGREE`: the [`EquationSorting`](@ref) choosing how
+* `equation_sorting = EquationSorting.BY_DEGREE`: the [`EquationSorting`](@ref) choosing how
   the equations are ordered; `EquationSorting.RANDOMIZED` is not available for
   homogeneous input.
 * `max_codim = typemax(Int)`: the largest codimension computed; the default sets
   no bound. Non-negative.
 * `trace_tol = 1e-6`: a monodromy fill-up of a witness superset stops once its
-  trace test passes at this relative tolerance. Positive.
+  trace test passes at this relative tolerance. Positive and finite.
 * `monodromy_options = MonodromyOptions()`: the [`MonodromyOptions`](@ref) of
   every fill-up. A fill-up is a [`Monodromy`](@ref) run on the witness slice that
   tracks with `tracker_options`, samples with [`weighted_normal`](@ref), aims at
@@ -188,14 +190,14 @@ struct Regeneration <: AbstractAlgorithm
     endgame_options::EndgameOptions
     monodromy_options::MonodromyOptions
     trace_tol::Float64
-    sorted::EquationSorting.T
+    equation_sorting::EquationSorting.T
     max_codim::Int
     atol::Float64
     rtol::Float64
 end
 
 function Regeneration(;
-        sorted::EquationSorting.T = EquationSorting.BY_DEGREE,
+        equation_sorting::EquationSorting.T = EquationSorting.BY_DEGREE,
         max_codim::Int = typemax(Int),
         atol::Real = 1.0e-14,
         rtol::Real = sqrt(eps()),
@@ -205,10 +207,10 @@ function Regeneration(;
         monodromy_options::MonodromyOptions = MonodromyOptions(),
     )
     check_option(max_codim >= 0, :max_codim, max_codim, "non-negative")
-    check_option(trace_tol > 0, :trace_tol, trace_tol, "positive")
+    check_option(0 < trace_tol < Inf, :trace_tol, trace_tol, "positive and finite")
     check_point_tolerances(atol, rtol)
     return Regeneration(
-        tracker_options, endgame_options, monodromy_options, Float64(trace_tol), sorted,
+        tracker_options, endgame_options, monodromy_options, Float64(trace_tol), equation_sorting,
         max_codim, atol, rtol,
     )
 end
@@ -236,7 +238,7 @@ run's `seed`, so the same `seed` gives the same witness supersets regardless of 
 state of the global random number generator.
 
 A witness superset that may miss points says so in its [`return_code`](@ref), and
-[`nlost_paths`](@ref) counts its failed paths. Such a set is returned even when it
+the `lost_paths` of its [`statistics`](@ref) counts its failed paths. Such a set is returned even when it
 has no points left.
 """
 function solve(
@@ -244,7 +246,7 @@ function solve(
         alg::Regeneration,
         run::RunSettings,
     )::Vector{WitnessSet{S}} where {S <: System}
-    sorted = alg.sorted
+    equation_sorting = alg.equation_sorting
     max_codim = alg.max_codim
     tracker_options = algorithm_tracker_options(alg)
     endgame_options = algorithm_endgame_options(alg)
@@ -265,7 +267,7 @@ function solve(
     n = nvariables(F)
     neqs = size(F)[1]
     geometry = is_homogeneous(F) ? Geometry.PROJECTIVE : Geometry.AFFINE
-    check_regeneration_sorted(sorted, geometry)
+    check_regeneration_sorted(equation_sorting, geometry)
     expected_max_codim = min(neqs, n - (geometry == Geometry.PROJECTIVE))
     bounded = max_codim < expected_max_codim
     codim = if bounded
@@ -281,23 +283,23 @@ function solve(
     out = initialize_witness_sets(codim, n, rng, geometry)
 
     H = initialize_hypersurfaces(
-        F, vars, linear_subspace(out[1]), rng, run,
+        F, vars, subspace(out[1]), rng, run,
         tracker_options, endgame_options,
     )
 
     eqs = regeneration_equations(F)
-    if sorted !== EquationSorting.UNSORTED
-        σ = regeneration_sortperm(H, sorted)
+    if equation_sorting !== EquationSorting.UNSORTED
+        σ = regeneration_sortperm(H, equation_sorting)
         eqs = eqs[σ]
         H = H[σ]
     end
-    if sorted === EquationSorting.RANDOMIZED
+    if equation_sorting === EquationSorting.RANDOMIZED
         eqs = randomize_equations(eqs, rng)
         # The upper triangular combination keeps `V(eqs[i:end])` and the sorted
         # degrees, but not the hypersurface witness sets.
         H = initialize_hypersurfaces(
             System(eqs; parameters = empty(vars), variables = vars),
-            vars, linear_subspace(out[1]), rng, run,
+            vars, subspace(out[1]), rng, run,
             tracker_options, endgame_options,
         )
     end
@@ -345,7 +347,7 @@ function solve(
     # higher-dimensional component; they lie on that component's witness set.
     remove_contained_points!(result, rng, run, atol, rtol)
     filter!(has_points, result)
-    return result
+    return WitnessSet{S}[as_run_output(W, seed(run)) for W in result]
 end
 
 function randomize_equations(
@@ -364,9 +366,9 @@ function randomize_equations(
 end
 
 function check_regeneration_sorted(
-        sorted::EquationSorting.T, geometry::Geometry.T,
+        equation_sorting::EquationSorting.T, geometry::Geometry.T,
     )::Nothing
-    (sorted === EquationSorting.RANDOMIZED && geometry == Geometry.PROJECTIVE) && throw(
+    (equation_sorting === EquationSorting.RANDOMIZED && geometry == Geometry.PROJECTIVE) && throw(
         ArgumentError(
             "`EquationSorting.RANDOMIZED` is not available for a homogeneous " *
                 "system: a random combination of the equations is not homogeneous " *
@@ -383,22 +385,21 @@ solve(
 
 # A trace-tested monodromy run fills up each witness superset; the target count
 # leaves slack in case a singular solution slips through.
-function fill_up!(
-        out, alg::A, state::RegenerationState, run::RunSettings,
-    ) where {A <: AbstractAlgorithm}
+# `opts` is a `Regeneration` or the options of `intersect`, read by their shared names.
+function fill_up!(out, opts, state::RegenerationState, run::RunSettings)
     Fᵢ = state.Fᵢ
     for W in out
         if dim(W) > 0 && degree(W) > 0
             monodromy = stage_monodromy(
-                W.R, linear_subspace(W), algorithm_tracker_options(alg),
-                alg.monodromy_options, alg.atol, alg.rtol;
-                trace_test_tol = alg.trace_tol,
+                W.R, subspace(W), opts.tracker_options,
+                opts.monodromy_options, opts.atol, opts.rtol;
+                trace_tol = opts.trace_tol,
                 target_solutions_count = Int(floor(1.5 * degree(W))),
             )
             res = solve(Fᵢ, monodromy, nested_run(run, rand(state.rng, UInt32)))
             W.monodromy_stopped = return_code(res) != MonodromyCode.SUCCESS
             W.R = nsolutions(res) == 0 ? Vector{Vector{ComplexF64}}() :
-                unique_points(solutions(res); atol = alg.atol, rtol = alg.rtol)
+                unique_points(solutions(res); atol = opts.atol, rtol = opts.rtol)
         end
     end
     return nothing

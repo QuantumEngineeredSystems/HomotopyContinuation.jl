@@ -103,7 +103,7 @@ end
     @testset "matches the equivalent ParameterHomotopy" begin
         @var a
         S = System(a .* G .+ (1 - a) .* F; variables = [x, y], parameters = [a])
-        ref = solve(ParameterHomotopy(S, [1.0], [0.0]), Continuation(starts))
+        ref = solve(ParameterHomotopy(S, [1.0] => [0.0]), Continuation(starts))
         @test sort(round.(abs.(reduce(vcat, solutions(r))); digits = 8)) ==
             sort(round.(abs.(reduce(vcat, solutions(ref))); digits = 8))
     end

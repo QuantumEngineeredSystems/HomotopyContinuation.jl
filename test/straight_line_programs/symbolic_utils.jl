@@ -2,8 +2,8 @@ using Test
 using HomotopyContinuation: Expression, System, @var, subs, variables, degree,
     expand, to_dict, horner, monomials, dense_poly, rand_poly, coefficients,
     coeffs_as_dense_poly, exponents_coefficients, poly_from_exponents_coefficients,
-    to_number, evaluate, jacobian, is_real, compose
-using Random: MersenneTwister
+    to_number, evaluate, jacobian, is_real, compose, fix_parameters
+using Random: Random, MersenneTwister
 
 @testset "expand" begin
     @var x y
@@ -50,15 +50,22 @@ end
     @var x y
     f, c = dense_poly([x, y], 3)
     @test length(c) == 10
-    g = rand_poly(MersenneTwister(7), Float64, [x, y], 3)
+    g = rand_poly(Float64, [x, y], 3; seed = 7)
     @test subs(f, c => coefficients(g, [x, y])) == g
     _, coeffs = exponents_coefficients(g, [x, y])
     @test subs(f, c => coeffs) == g
 
-    h = rand_poly(MersenneTwister(7), [x, y], 2)
+    h = rand_poly([x, y], 2; seed = 7)
     @test length(coefficients(h, [x, y])) == 6
-    @test rand_poly(MersenneTwister(7), Float64, [x, y], 3; homogeneous = true) ==
-        rand_poly(MersenneTwister(7), Float64, [x, y], 3; homogeneous = true)
+    @test rand_poly(Float64, [x, y], 3; homogeneous = true, seed = 7) ==
+        rand_poly(Float64, [x, y], 3; homogeneous = true, seed = 7)
+    @test rand_poly([x, y], 2; seed = 7) != rand_poly([x, y], 2; seed = 8)
+    Random.seed!(0x5eed)
+    before = copy(Random.default_rng())
+    rand_poly([x, y], 2)
+    rand_poly(Float64, [x, y], 2)
+    @test Random.default_rng() == before
+    @test_throws ArgumentError rand_poly([x, y], 2; seed = -1)
 
     @var z[1:3]
     fz, cz = dense_poly(z, 3; coeff_name = :c)
@@ -198,4 +205,11 @@ end
     P = System([x^2 + a * y]; variables = [x, y], parameters = [a])
     @test is_real(P)
     @test !is_real(System([im * a * x]; variables = [x], parameters = [a]))
+
+    Random.seed!(0x5eed)
+    before = copy(Random.default_rng())
+    @test is_real(fix_parameters(P, [2.0]))
+    @test !is_real(fix_parameters(P, [2.0im]))
+    @test is_real(compose(System([x^2 - 1]), System([x + 3])))
+    @test Random.default_rng() == before
 end

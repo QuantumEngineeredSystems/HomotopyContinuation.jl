@@ -2,26 +2,26 @@ using Test
 using HomotopyContinuation:
     @polyvar, System, Monodromy, with_monodromy_solver, add_endpoint!, SerialExecutor, ThreadedExecutor,
     solve, solutions, nsolutions, nresults, results, is_singular,
-    winding_number, slice, base_point, LinearSubspace, PathResult, PathResultCode,
-    DuplicateCheck, SubspaceCoords, statistics,
+    winding_number, slice, base_point, AffineSubspace, PathResult, PathCode,
+    SubspaceCoords, statistics,
     return_code, MonodromyCode,
     accuracy, residual, condition_jacobian, path_results, TrackerOptions
 using Random: Random
 using HomotopyContinuationCertification:
-    Certification, certify
+    Certification, CertifiedDuplicates, certify
 using DynamicPolynomials: differentiate
 
 # The toric ED fixture and its group action are shared with the core suite.
 include(joinpath(@__DIR__, "..", "..", "..", "test", "helpers", "test_systems.jl"))
 
 # ─────────────────────────────────────────────────────────────────────────────
-# `duplicate_check = DuplicateCheck.CERTIFIED`: a monodromy endpoint is kept only if it
+# `duplicate_check = CertifiedDuplicates()`: a monodromy endpoint is kept only if it
 # certifies as a solution distinct from every solution found so far, and what is
 # stored is the midpoint of its certified interval.
 # ─────────────────────────────────────────────────────────────────────────────
 
 certified(base...; kwargs...) = Monodromy(
-    base...; duplicate_check = DuplicateCheck.CERTIFIED, max_loops_no_progress = 20, kwargs...,
+    base...; duplicate_check = CertifiedDuplicates(), max_loops_no_progress = 20, kwargs...,
 )
 
 @testset "certified duplicate checks" begin
@@ -35,7 +35,7 @@ certified(base...; kwargs...) = Monodromy(
         )
         r = solve(
             F, certified(starts, p; target_solutions_count = 2);
-            executor = exec, show_progress = false,
+            executor = exec, seed = 0x0dc1, show_progress = false,
         )
         cert = certify(F, r, Certification(); executor = SerialExecutor(), show_progress = false)
         @test return_code(r) == MonodromyCode.SUCCESS
@@ -55,7 +55,7 @@ certified(base...; kwargs...) = Monodromy(
 
     @testset "heuristic route is unchanged" begin
         r = solve(
-            F, Monodromy([[1.0 + 0im]], p; target_solutions_count = 2); executor = SerialExecutor(), show_progress = false,
+            F, Monodromy([[1.0 + 0im]], p; target_solutions_count = 2); executor = SerialExecutor(), seed = 0x0dc2, show_progress = false,
         )
         @test !statistics(r).certified_check
         @test nsolutions(r) == 2
@@ -69,12 +69,12 @@ certified(base...; kwargs...) = Monodromy(
         # certification decides the point is a simple solution, so it is accepted
         # and stored as non-singular.
         singular_endpoint = PathResult(
-            PathResultCode.PATH_SUCCESS, ComplexF64[1.0 + 1.0e-7], 0.0, 1.0e-6, 1.0,
+            PathCode.SUCCESS, ComplexF64[1.0 + 1.0e-7], 0.0, 1.0e-6, 1.0,
             1.0e-6, 3.2e-7, 1.0e10, 2, true, 0, 0, 0, false, ComplexF64[1.0], 0.0, 1,
             ComplexF64[1.0], Float64[], 1,
         )
         with_monodromy_solver(
-            F, p, Monodromy(; duplicate_check = DuplicateCheck.CERTIFIED).options,
+            F, p, Monodromy(; duplicate_check = CertifiedDuplicates()).options,
             TrackerOptions(), Random.default_rng(), Vector{ComplexF64}[],
         ) do MS
             id, added, accepted = add_endpoint!(MS, singular_endpoint, 1)
@@ -97,16 +97,13 @@ certified(base...; kwargs...) = Monodromy(
         # A point that is no solution certifies as neither, and is discarded.
         # Refinement is off: Newton would pull it onto a solution first.
         far_off = PathResult(
-            PathResultCode.PATH_SUCCESS, ComplexF64[100.0], 0.0, 0.0, 0.0, 0.0, 0.0,
+            PathCode.SUCCESS, ComplexF64[100.0], 0.0, 0.0, 0.0, 0.0, 0.0,
             1.0, 1, false, 0, 0, 0, false, ComplexF64[100.0], 0.0, 2,
             ComplexF64[100.0], Float64[], 1,
         )
         with_monodromy_solver(
             F, p,
-            Monodromy(;
-                duplicate_check = DuplicateCheck.CERTIFIED,
-                certification_refine_solution = false,
-            ).options,
+            Monodromy(; duplicate_check = CertifiedDuplicates(; refine = false)).options,
             TrackerOptions(), Random.default_rng(), Vector{ComplexF64}[],
         ) do MS_raw
             id_far, added_far, _ = add_endpoint!(MS_raw, far_off, 1)
@@ -138,7 +135,7 @@ certified(base...; kwargs...) = Monodromy(
     @testset "linear subspace (intrinsic = $intrinsic)" for intrinsic in (false, true)
         @polyvar z[1:2]
         G = System([z[1]^2 + z[2]^2 - 1]; variables = z)
-        L = LinearSubspace([1.0 + 0im 0.0 + 0im], [0.0 + 0im])
+        L = AffineSubspace([1.0 + 0im 0.0 + 0im], [0.0 + 0im])
         r = solve(
             G,
             certified(
@@ -146,7 +143,7 @@ certified(base...; kwargs...) = Monodromy(
                 target_solutions_count = 2,
                 coords = intrinsic ? SubspaceCoords.INTRINSIC :
                     SubspaceCoords.EXTRINSIC,
-            ); executor = SerialExecutor(), show_progress = false,
+            ); executor = SerialExecutor(), seed = 0x0dc3, show_progress = false,
         )
         sliced = certify(
             System(slice(G, base_point(r))), solutions(r),

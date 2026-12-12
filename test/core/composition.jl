@@ -105,8 +105,8 @@ include("../helpers/solution_sets.jl")
 
         composed = solve(C, TotalDegree(); executor = SerialExecutor(), show_progress = false)
         materialized = solve(S, TotalDegree(); executor = SerialExecutor(), show_progress = false)
-        @test nfailed(composed) == 0
-        @test nfailed(materialized) == 0
+        @test statistics(composed).failed == 0
+        @test statistics(materialized).failed == 0
         @test same_solution_set(solutions(composed), solutions(materialized))
         @test all(s -> maximum(abs.(evaluate(C, s))) < 1.0e-8, solutions(composed))
         @test all(s -> maximum(abs.(evaluate(S, s))) < 1.0e-8, solutions(materialized))
@@ -122,8 +122,8 @@ include("../helpers/solution_sets.jl")
 
         reference_result = solve(reference, TotalDegree(); executor = SerialExecutor(), show_progress = false)
         scaled_result = solve(scaled, TotalDegree(); executor = SerialExecutor(), show_progress = false)
-        @test nfailed(reference_result) == 0
-        @test nfailed(scaled_result) == 0
+        @test statistics(reference_result).failed == 0
+        @test statistics(scaled_result).failed == 0
         @test nsolutions(reference_result) == 2
         @test nsolutions(scaled_result) == 2
         @test same_solution_set(solutions(scaled_result), solutions(reference_result); atol = 1.0e-8)
@@ -140,8 +140,8 @@ include("../helpers/solution_sets.jl")
 
         total_degree = solve(C, TotalDegree(); executor = SerialExecutor(), show_progress = false)
         polyhedral = solve(C, Polyhedral(); executor = SerialExecutor(), show_progress = false)
-        @test nfailed(total_degree) == 0
-        @test nfailed(polyhedral) == 0
+        @test statistics(total_degree).failed == 0
+        @test statistics(polyhedral).failed == 0
         @test nsolutions(total_degree) == 2
         @test nsolutions(polyhedral) == 2
         @test same_solution_set(solutions(total_degree), solutions(polyhedral))
@@ -178,7 +178,7 @@ include("../helpers/solution_sets.jl")
 
         q = ComplexF64[5, 2]
         result = solve(C, Continuation(starts, p0 => q); executor = SerialExecutor(), show_progress = false)
-        @test nfailed(result) == 0
+        @test statistics(result).failed == 0
         @test nsolutions(result) == 2
         for s in solutions(result)
             z = A * s + c

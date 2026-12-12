@@ -32,7 +32,7 @@ without_progress(run::RunSettings)::RunSettings =
 nested_run(run::RunSettings, s::UInt32)::RunSettings = RunSettings(executor(run), s, false)
 
 # The rows `A x - b` of the extrinsic description of `L`.
-function slice_equations(L::LinearSubspace, vars::AbstractVector)
+function slice_equations(L::AffineSubspace, vars::AbstractVector)
     E = extrinsic(L)
     return [
         sum(E.A[i, j] * vars[j] for j in eachindex(vars)) - E.b[i] for i in axes(E.A, 1)

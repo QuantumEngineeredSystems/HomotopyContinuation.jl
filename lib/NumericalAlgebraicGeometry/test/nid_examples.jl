@@ -78,13 +78,13 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         )
 
         seed = UInt32(0x1234)
-        N_Bricard6R = solve(Bricard6R, Decomposition(); seed = seed)
+        N_Bricard6R = solve(Bricard6R, IrreducibleDecomposition(); seed = seed)
         @test degrees(N_Bricard6R) == Dict(1 => [8])
         @test ncomponents(N_Bricard6R) == 1
 
         N_Bricard6R_c4 = solve(
             solve(Bricard6R, Regeneration(; max_codim = 4); seed = seed),
-            Decomposition(); seed = seed,
+            IrreducibleDecomposition(); seed = seed,
         )
         @test ncomponents(N_Bricard6R_c4) == 0
     end
@@ -122,7 +122,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # assertion on an unseeded run is flaky. Seed for a deterministic
         # check; reproducibility relies on regeneration/decompose drawing
         # their randomness from the (seeded) global RNG.
-        N_ACR = solve(System(F_ACR), Decomposition(); seed = UInt32(0x1234))
+        N_ACR = solve(System(F_ACR), IrreducibleDecomposition(); seed = UInt32(0x1234))
         @test degrees(N_ACR) == Dict(4 => [7])
     end
 
@@ -135,7 +135,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
         F = System([s * l * p for s in S for l in L for p in P])
 
-        NID = solve(F, Decomposition(); seed = 0x7a4845b9)
+        NID = solve(F, IrreducibleDecomposition(); seed = 0x7a4845b9)
 
         @test ncomponents(NID; dims = [0]) == 1
         @test degrees(NID)[0] == [1]
@@ -170,13 +170,13 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         @test degree.(R1) == degree.(R2)
         @test !advances_ambient(reg)
 
-        dec = () -> solve(F, Decomposition(); executor = SerialExecutor(), seed = s)
+        dec = () -> solve(F, IrreducibleDecomposition(); executor = SerialExecutor(), seed = s)
         N1, N2 = from_two_states(dec)
         @test degrees(N1) == degrees(N2)
         @test !advances_ambient(dec)
 
         W = solve(System([x^2 + y^2 - 5]), Witness(); seed = s, show_progress = false)
-        cut = () -> only(intersect(W, x - y, Intersection(); seed = s))
+        cut = () -> only(intersect(W, System([x - y]; variables = [x, y]); seed = s))
         I1, I2 = from_two_states(cut)
         @test degree(I1) == degree(I2)
         @test !advances_ambient(cut)

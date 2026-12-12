@@ -1,10 +1,9 @@
 using Test
 using HomotopyContinuation
 using HomotopyContinuation: SerialExecutor, Result, PathResult, TotalDegree, Polyhedral,
-    solution, is_success, is_real, seed, path_results, nsolutions, solutions,
-    nexcess_solutions, path_number, start_solution, total_degree_start_solutions,
-    System, Continuation, trace
-using CommonSolve: CommonSolve
+    solution, is_success, is_real, statistics, path_results, nsolutions, solutions,
+    path_number, start_solution, total_degree_start_solutions,
+    System, Continuation, trace, init, solve!
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: norm
 
@@ -15,7 +14,7 @@ using LinearAlgebra: norm
     @testset "total degree" begin
         F = System([x^2 + y - 1, x * y - 2]; variables = [x, y])
         alg = TotalDegree()
-        ri = result_iterator(F, alg; seed = UInt32(5))
+        ri = init(F, alg; seed = UInt32(5), show_progress = false)
         @test eltype(ri) === PathResult
         @test length(ri) == 4                     # Bezout bound
         @test Base.IteratorSize(typeof(ri)) === Base.HasLength()
@@ -25,24 +24,41 @@ using LinearAlgebra: norm
         # tracking is lazy: one path at a time
         @test first(ri) isa PathResult
         eager = solve(F, alg; executor = SerialExecutor(), seed = UInt32(5))
-        @test seed(ri) == seed(eager) == UInt32(5)
-        @test nsolutions(Result(ri)) == nsolutions(eager)
+        @test statistics(ri).seed == statistics(eager).seed == UInt32(5)
+        @test nsolutions(solve!(ri)) == nsolutions(eager)
+    end
+
+    @testset "solve! of an unrestricted iterator is solve" begin
+        F = System([x^3 + y^2 - 2, x * y^2 - 3x + 2y - 1]; variables = [x, y])
+        G = System([x^3 - 1, y^3 - 1]; variables = [x, y])
+        shown(r) = [sprint(show, MIME("text/plain"), pr) for pr in path_results(r)]
+        for exec in (SerialExecutor(), ThreadedExecutor()),
+                alg in (TotalDegree(), Polyhedral(), Continuation(total_degree_start_solutions([3, 3]), G))
+            run = (; executor = exec, seed = UInt32(7), show_progress = false)
+            eager = solve(F, alg; run...)
+            lazy = solve!(init(F, alg; run...))
+            @test shown(lazy) == shown(eager)
+            @test statistics(lazy) == statistics(eager)
+        end
+        @test_throws ArgumentError init(F, Monodromy())
+        @test_throws ArgumentError npaths(F, Monodromy())
+        @test npaths(F, Continuation(total_degree_start_solutions([3, 3]), G)) == 9
     end
 
     @testset "polyhedral" begin
         F = System([x^2 + y - 1, x * y - 2]; variables = [x, y])
-        ri = result_iterator(F, Polyhedral())
+        ri = init(F, Polyhedral(); show_progress = false)
         prs = collect(ri)
         @test !isempty(prs)
         @test all(pr -> pr isa PathResult, prs)
-        @test nsolutions(Result(ri)) ==
+        @test nsolutions(solve!(ri)) ==
             nsolutions(solve(F, Polyhedral(); executor = SerialExecutor(), show_progress = false))
     end
 
     @testset "sliced" begin
         F = System([x^2 + y^2 - 5]; variables = [x, y])
         L = rand_subspace(2; codim = 1)
-        ri = result_iterator(slice(F, L))
+        ri = init(slice(F, L); show_progress = false)
         w = collect(ri)
         @test length(w) == 2
         @test w isa Vector{PathResult}
@@ -54,9 +70,9 @@ using LinearAlgebra: norm
         F = System([x^2 + y^2 - 5]; variables = [x, y])
         l₁ = rand_subspace(2; codim = 1)
         l₂ = rand_subspace(2; codim = 1)
-        r₁ = result_iterator(slice(F, l₁))
+        r₁ = init(slice(F, l₁); show_progress = false)
         S₁ = [solution(p) for p in r₁ if is_success(p) && !is_singular(p)]
-        r₂ = result_iterator(F, Continuation(S₁, l₁ => l₂))
+        r₂ = init(F, Continuation(S₁, l₁ => l₂); show_progress = false)
         w₂ = collect(r₂)
         @test length(w₂) == 2
         E = extrinsic(l₂)
@@ -72,16 +88,16 @@ using LinearAlgebra: norm
         F = System([x^2 + y^2 - p, x - y]; variables = [x, y], parameters = [p])
         G = System([x^2 + y^2 - 2.0, x - y]; variables = [x, y])
         S = solutions(solve(G, TotalDegree(); executor = SerialExecutor(), show_progress = false))
-        ri = result_iterator(F, Continuation(S, [2.0] => [8.0]))
+        ri = init(F, Continuation(S, [2.0] => [8.0]); show_progress = false)
         @test length(collect(ri)) == length(S)
-        for s in solutions(Result(ri))
+        for s in solutions(solve!(ri))
             @test abs(s[1]^2 + s[2]^2 - 8) < 1.0e-10
         end
     end
 
     @testset "selection and restrict" begin
         F = System([x^2 - 1, y^2 - 4]; variables = [x, y])
-        ri = result_iterator(F)
+        ri = init(F; show_progress = false)
         @test length(ri) == 4
         @test selection(ri) == trues(4)
         bm = select_paths(is_real, ri)
@@ -100,7 +116,7 @@ using LinearAlgebra: norm
 
     @testset "foreach_path agrees with iteration on every executor" begin
         F = System([x^3 + y^2 - 2, x * y^2 - 3x + 2y - 1]; variables = [x, y])
-        ri = result_iterator(F, TotalDegree(); seed = UInt32(11))
+        ri = init(F, TotalDegree(); seed = UInt32(11), show_progress = false)
         shown(pr) = sprint(show, MIME("text/plain"), pr)
         for it in (ri, restrict(ri, select_paths(pr -> real(solution(pr)[1]) > 0, ri)))
             expected = [shown(pr) for pr in it]
@@ -119,7 +135,7 @@ using LinearAlgebra: norm
 
     @testset "filter keeps the results, getindex tracks one path" begin
         F = System([x^2 - 1, y^2 - 4]; variables = [x, y])
-        ri = result_iterator(F)
+        ri = init(F; show_progress = false)
         real_paths = filter(is_real, ri)
         @test real_paths isa Vector{PathResult}
         @test length(real_paths) == 4
@@ -138,11 +154,11 @@ using LinearAlgebra: norm
 
     @testset "explicit mask selects a subset of the paths up front" begin
         F = System([x^2 - 1, y^2 - 4]; variables = [x, y])
-        cache = CommonSolve.init(
-            F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false,
-        )
         mask = BitVector([true, false, false, true])
-        ri = ResultIterator(cache, mask)
+        ri = restrict(
+            init(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false),
+            mask,
+        )
         @test length(ri) == 2
         @test selection(ri) == mask
         prs = collect(ri)
@@ -150,28 +166,27 @@ using LinearAlgebra: norm
         # Only the selected start solutions were tracked.
         @test [path_number(pr) for pr in prs] == [1, 4]
         @test [start_solution(pr) for pr in prs] == start_solutions(ri)[[1, 4]]
-
-        @test_throws ArgumentError ResultIterator(cache, BitVector([true, false]))
+        @test sort(path_number.(path_results(solve!(ri)))) == [1, 4]
     end
 
     @testset "excess solutions are reclassified by Result" begin
         F = System([x^2 + y^2 - 5, x * y - 1, x - y + 1]; variables = [x, y])
-        ri = result_iterator(F)
-        res = Result(ri)
-        @test nexcess_solutions(res) ==
-            nexcess_solutions(solve(F, TotalDegree(); executor = SerialExecutor(), show_progress = false))
+        ri = init(F; show_progress = false)
+        res = solve!(ri)
+        @test statistics(res).excess_solution ==
+            statistics(solve(F, TotalDegree(); executor = SerialExecutor(), show_progress = false)).excess_solution
     end
 
     @testset "show" begin
         F = System([x^2 + y - 1, x * y - 2]; variables = [x, y])
         io = IOBuffer()
-        show(io, result_iterator(F))
+        show(io, init(F; show_progress = false))
         @test occursin("ResultIterator over 4 of 4", String(take!(io)))
     end
 
     @testset "restrict with a precomputed mask" begin
         F = System([x^2 + y - 1, x * y - 2]; variables = [x, y])
-        ri = result_iterator(F)
+        ri = init(F; show_progress = false)
         kept = restrict(ri, BitVector([true, false, true, false]))
         @test length(kept) == 2
         @test selection(kept) == BitVector([true, false, true, false])
@@ -192,7 +207,7 @@ using LinearAlgebra: norm
         # tracks 6 paths, 3 of which stay finite, and their coordinate sums are
         # 0 + 0 + 1 in each coordinate.
         G = System([y - x^2, y - x^3]; variables = [x, y])
-        td = result_iterator(G, TotalDegree(); seed = UInt32(2))
+        td = init(G, TotalDegree(); seed = UInt32(2), show_progress = false)
         @test length(td) == 6
         finite = select_paths(is_success, td)
         @test count(finite) == 3
@@ -202,7 +217,7 @@ using LinearAlgebra: norm
         # foot of the perpendicular, so the trace is twice that point.
         C = System([x^2 + y^2 - 5]; variables = [x, y])
         L = rand_subspace(2; codim = 1)
-        ri = result_iterator(slice(C, L))
+        ri = init(slice(C, L); show_progress = false)
         @test trace(ri) ≈ sum(solution, collect(ri))
 
         # Diverging paths contribute nothing, and an empty selection sums to
@@ -213,10 +228,10 @@ using LinearAlgebra: norm
     @testset "start to target route" begin
         G = System([x^2 - 1, y^2 - 1]; variables = [x, y])
         F = System([x^2 + 2 * y^2 - 3, x * y - 1]; variables = [x, y])
-        ri = result_iterator(F, Continuation(total_degree_start_solutions([2, 2]), G))
+        ri = init(F, Continuation(total_degree_start_solutions([2, 2]), G); show_progress = false)
         @test length(ri) == 4
         @test all(is_success, collect(ri))
-        @test nsolutions(Result(ri)) == 4
+        @test nsolutions(solve!(ri)) == 4
     end
 
     # Re-encode a solved system as its start system plus the mask of the start solutions
@@ -231,7 +246,7 @@ using LinearAlgebra: norm
         @test length(S) == 120
 
         G = System([vi^di - 1 for (vi, di) in zip(vars, d)]; variables = vars)
-        full = result_iterator(F, Continuation(S, G); seed = UInt32(1))
+        full = init(F, Continuation(S, G); seed = UInt32(1), show_progress = false)
         @test length(full) == 120
 
         B = select_paths(is_success, full)
@@ -242,17 +257,17 @@ using LinearAlgebra: norm
 
         replayed = collect(compressed)
         @test all(is_success, replayed)
-        @test nsolutions(Result(compressed)) == 70
+        @test nsolutions(solve!(compressed)) == 70
         # Replaying the same seed retracks the same paths to the same endpoints.
         @test [start_solution(pr) for pr in replayed] == S[findall(B)]
-        @test sort(round.(abs.(reduce(vcat, solutions(Result(compressed)))); digits = 8)) ==
-            sort(round.(abs.(reduce(vcat, solutions(Result(full)))); digits = 8))
+        @test sort(round.(abs.(reduce(vcat, solutions(solve!(compressed)))); digits = 8)) ==
+            sort(round.(abs.(reduce(vcat, solutions(solve!(full)))); digits = 8))
     end
 
     @testset "concurrent replays of one cache do not share a worker state" begin
         @var x y z
         F = System([x^3 + y^2 - z - 1, x * y * z - 2 + x^2, x + y + z^3 - 3])
-        ri = result_iterator(F, TotalDegree(); seed = UInt32(1))
+        ri = init(F, TotalDegree(); seed = UInt32(1), show_progress = false)
         reference = [solution(pr) for pr in ri]
         function replay()
             out = Vector{Vector{ComplexF64}}(undef, length(reference))
@@ -276,7 +291,7 @@ using LinearAlgebra: norm
         run = (; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
         r = solve(F, Continuation([s, s], [1.0] => [4.0]); run...)
         @test nsolutions(r) == 2
-        ri = result_iterator(F, Continuation([s, s], [1.0] => [4.0]); seed = UInt32(1))
+        ri = init(F, Continuation([s, s], [1.0] => [4.0]); seed = UInt32(1), show_progress = false)
         from_result = solve(F, Continuation(solutions(r), [4.0] => [9.0]); run...)
         nonsingular = [solution(p) for p in ri if is_success(p) && !is_singular(p)]
         from_iterator = solve(F, Continuation(nonsingular, [4.0] => [9.0]); run...)

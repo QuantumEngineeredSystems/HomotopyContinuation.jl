@@ -23,26 +23,71 @@ witness_rand_poly(vars, d; homogeneous = false) =
         @test solutions(W) isa Vector{Vector{ComplexF64}}
         @test trace_residual(trace_test(W)) < 1.0e-8
         @test_throws ArgumentError trace_test(
-            WitnessSet(F, linear_subspace(W), Vector{Vector{ComplexF64}}()),
+            WitnessSet(F, subspace(W), Vector{Vector{ComplexF64}}()),
         )
-        @test_throws ArgumentError Membership(; atol = -1.0)
+        @test_throws ArgumentError membership(W, randn(2); atol = -1.0)
 
-        L = LinearSubspace([1 1], [-1])
-        W_L = solve(W, L, Witness())
+        L = AffineSubspace([1 1], [-1])
+        W_L = move_slice(W, L)
         @test degree(W_L) == 2
         @test sort(real.(solutions(W_L))) ≈ [[-2, 1], [1, -2]]
-        @test linear_subspace(W_L) == convert(typeof(linear_subspace(W_L)), L)
+        @test subspace(W_L) == convert(typeof(subspace(W_L)), L)
         @test all(pt -> norm(L(pt)) < 1.0e-10, solutions(W_L))
 
         seeded1 = solve(F, Witness(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
         seeded2 = solve(F, Witness(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
-        @test linear_subspace(seeded1) == linear_subspace(seeded2)
+        @test subspace(seeded1) == subspace(seeded2)
         @test solutions(seeded1) == solutions(seeded2)
+    end
+
+    @testset "the trace residual does not depend on the scale of the coordinates" begin
+        @polyvar x y
+        for r in (1.0, 1.0e5)
+            F = System([x^2 + y^2 - r^2]; variables = [x, y])
+            opts = (; seed = UInt32(2), show_progress = false)
+            W = solve(F, Witness(; dim = 1); opts...)
+            half = WitnessSet(F, subspace(W), solutions(W)[1:1])
+            @test trace_residual(trace_test(W; opts...)) < 1.0e-12
+            @test trace_residual(trace_test(half; opts...)) > 1.0e-2
+        end
+        # The component `y = 0` of `V(y (x + 1))`, whose only witness point is the origin.
+        line = WitnessSet(
+            System([y * (x + 1)]; variables = [x, y]), AffineSubspace([1 0], [0]),
+            [ComplexF64[0, 0]],
+        )
+        @test trace_residual(trace_test(line; seed = UInt32(2), show_progress = false)) < 1.0e-12
+    end
+
+    @testset "the witness-set trace test gives a verdict" begin
+        @polyvar x y
+        F = System([x^2 + y^2 - 1]; variables = [x, y])
+        opts = (; seed = UInt32(2), show_progress = false)
+        W = solve(F, Witness(; dim = 1); opts...)
+        half = WitnessSet(F, subspace(W), solutions(W)[1:1])
+        t = trace_test(W; opts...)
+        @test return_code(t) == TraceTestCode.COMPLETE
+        @test (trace_tol(t), incomplete_tol(t)) == (1.0e-14, 1.0e-6)
+        @test statistics(t).seed == UInt32(2)
+        r = trace_residual(trace_test(half; opts...))
+        @test return_code(trace_test(half; opts...)) == TraceTestCode.INCOMPLETE
+        @test return_code(trace_test(half; incomplete_tol = 2r, opts...)) ==
+            TraceTestCode.INCONCLUSIVE
+        @test_throws ArgumentError trace_test(W; trace_tol = 1.0e-6, incomplete_tol = 1.0e-8)
+
+        # All points, each 1e-4 off the curve: a residual of their error, not of a
+        # missing point.
+        shifted = trace_test(WitnessSet(F, subspace(W), [s .+ 1.0e-4 for s in solutions(W)]); opts...)
+        @test trace_residual(shifted) > 1.0e-6
+        @test return_code(shifted) == TraceTestCode.INCONCLUSIVE
+        @test incomplete_tol(shifted) > trace_residual(shifted)
+        # A missing point still shows through a small error in the others.
+        noisy_half = WitnessSet(F, subspace(W), [solutions(W)[1] .+ 1.0e-10])
+        @test return_code(trace_test(noisy_half; opts...)) == TraceTestCode.INCOMPLETE
     end
 
     @testset "a parametric system has no witness set" begin
         @polyvar x y p
-        L = LinearSubspace([1 1], [-1])
+        L = AffineSubspace([1 1], [-1])
         Fpar = System([x^2 + y^2 - p]; variables = [x, y], parameters = [p])
         @test_throws ArgumentError WitnessSet(Fpar, L, Vector{Vector{ComplexF64}}())
     end
@@ -58,20 +103,18 @@ witness_rand_poly(vars, d; homogeneous = false) =
         @test trace_residual(trace_test(W)) < 1.0e-8
 
         for L in (
-                LinearSubspace([1 1 1]),
+                AffineSubspace([1 1 1]),
                 rand_subspace(3; codim = 1, linear = true),
                 rand_subspace([x, y, z]; codim = 1, linear = true),
             )
-            moved = solve(W, L, Witness())
+            moved = move_slice(W, L)
             @test degree(moved) == 2
             @test all(pt -> norm(L(pt)) < 1.0e-8 * max(1, norm(pt)), solutions(moved))
         end
 
-        @test_throws ErrorException solve(
-            W,
-            rand_subspace(3; codim = 1),
-            Witness(),
-        )
+        @test_throws ArgumentError move_slice(W, rand_subspace(3; codim = 1))
+        @test_throws ArgumentError solve(F, Witness(; subspace = rand_subspace(3; codim = 1)))
+        @test_throws ArgumentError Witness(; dim = 1, subspace = rand_subspace(3; codim = 1, linear = true))
     end
 
     @testset "projective membership is scale invariant" begin
@@ -85,15 +128,14 @@ witness_rand_poly(vars, d; homogeneous = false) =
         scaled = pt .* (2.0 + 1.0im)
         off = randn(ComplexF64, 3)
         witness = solutions(W)[1]
-        alg = Membership()
 
         MEMBER, NOT_MEMBER = MembershipCode.MEMBER, MembershipCode.NOT_MEMBER
-        @test membership(pt, W, alg; executor = SerialExecutor(), show_progress = false) == MEMBER
-        @test membership(scaled, W, alg; executor = SerialExecutor(), show_progress = false) == MEMBER
-        @test membership(off, W, alg; executor = SerialExecutor(), show_progress = false) == NOT_MEMBER
-        @test membership([scaled, off, witness], W, alg; executor = SerialExecutor(), show_progress = false) ==
+        @test return_code(membership(W, pt; executor = SerialExecutor(), show_progress = false)) == MEMBER
+        @test return_code(membership(W, scaled; executor = SerialExecutor(), show_progress = false)) == MEMBER
+        @test return_code(membership(W, off; executor = SerialExecutor(), show_progress = false)) == NOT_MEMBER
+        @test return_code.(membership(W, [scaled, off, witness]; executor = SerialExecutor(), show_progress = false)) ==
             [MEMBER, NOT_MEMBER, MEMBER]
-        @test membership([scaled, off, witness], W, alg; executor = ThreadedExecutor(), show_progress = false) ==
+        @test return_code.(membership(W, [scaled, off, witness]; executor = ThreadedExecutor(), show_progress = false)) ==
             [MEMBER, NOT_MEMBER, MEMBER]
     end
 
@@ -112,10 +154,11 @@ witness_rand_poly(vars, d; homogeneous = false) =
         affine = solve(F, Witness(); show_progress = false)
         @test degree(affine) == 4
         @test dim(affine) == 0
-        @test membership(
-            [ComplexF64[1, 2], ComplexF64[1, 3]],
-            affine,
-            Membership(); executor = SerialExecutor(), show_progress = false,
+        @test return_code.(
+            membership(
+                affine, [ComplexF64[1, 2], ComplexF64[1, 3]];
+                executor = SerialExecutor(), show_progress = false,
+            ),
         ) == [MembershipCode.MEMBER, MembershipCode.NOT_MEMBER]
         @test degree(solve(F, Witness(; dim = 0); show_progress = false)) == 4
     end
@@ -130,12 +173,11 @@ witness_rand_poly(vars, d; homogeneous = false) =
         @test dim(W) == 1
         @test nparameters(system(W)) == 0
         @test trace_residual(trace_test(W)) < 1.0e-8
-        @test degree(solve(W, LinearSubspace([1 1], [-1]), Witness())) == 2
+        @test degree(move_slice(W, AffineSubspace([1 1], [-1]))) == 2
         @test degree(
             solve(
-                fixed,
-                rand_subspace(2; codim = 1),
-                Witness(); show_progress = false,
+                fixed, Witness(; subspace = rand_subspace(2; codim = 1));
+                show_progress = false,
             ),
         ) == 2
 
@@ -158,9 +200,9 @@ witness_rand_poly(vars, d; homogeneous = false) =
                 witness_rand_poly(x, 2; homogeneous = true),
             ]
         )
-        @test degree(solve(homogeneous, Witness(; dim = 1); show_progress = false)) == 16
-        @test degree(solve(homogeneous, Witness(; codim = 4); show_progress = false)) == 16
-        @test degree(solve(homogeneous, Witness(); show_progress = false)) == 16
+        @test degree(solve(homogeneous, Witness(; dim = 1); seed = 0x77, show_progress = false)) == 16
+        @test degree(solve(homogeneous, Witness(; codim = 4); seed = 0x77, show_progress = false)) == 16
+        @test degree(solve(homogeneous, Witness(); seed = 0x77, show_progress = false)) == 16
 
         affine = System(
             [
@@ -170,9 +212,9 @@ witness_rand_poly(vars, d; homogeneous = false) =
                 witness_rand_poly(x, 2),
             ]
         )
-        @test degree(solve(affine, Witness(; dim = 2); show_progress = false)) == 16
-        @test degree(solve(affine, Witness(; codim = 4); show_progress = false)) == 16
-        @test degree(solve(affine, Witness(); show_progress = false)) == 16
+        @test degree(solve(affine, Witness(; dim = 2); seed = 0x77, show_progress = false)) == 16
+        @test degree(solve(affine, Witness(; codim = 4); seed = 0x77, show_progress = false)) == 16
+        @test degree(solve(affine, Witness(); seed = 0x77, show_progress = false)) == 16
 
         @test_throws ArgumentError Witness(; dim = 1, codim = 1)
         @test_throws ArgumentError Witness(; dim = -1)
@@ -185,8 +227,8 @@ witness_rand_poly(vars, d; homogeneous = false) =
         F = System([x^2 + y^2 - 5]; variables = [x, y])
         one_step = TrackerOptions(; max_steps = 1)
         for S in (TotalDegree, Polyhedral)
-            @test degree(solve(F, Witness(S()); show_progress = false)) == 2
-            W = solve(F, Witness(S(; tracker_options = one_step)); show_progress = false)
+            @test degree(solve(F, Witness(; solver = S()); show_progress = false)) == 2
+            W = solve(F, Witness(; solver = S(; tracker_options = one_step)); show_progress = false)
             @test degree(W) == 0
         end
     end
@@ -215,41 +257,39 @@ witness_rand_poly(vars, d; homogeneous = false) =
         )
         off = randn(3)
         on = solutions(W)[1]
-        alg = Membership()
 
         MEMBER, NOT_MEMBER = MembershipCode.MEMBER, MembershipCode.NOT_MEMBER
-        @test membership(off, W, alg; seed = seed, show_progress = false) == NOT_MEMBER
-        @test membership(on, W, alg; seed = seed, show_progress = false) == MEMBER
-        @test membership([off, on], W, alg; seed = seed, show_progress = false) == [NOT_MEMBER, MEMBER]
-        @test membership(
-            [off, on],
-            W,
-            Membership(); seed = seed, show_progress = true,
-        ) == [NOT_MEMBER, MEMBER]
+        @test return_code(membership(W, off; seed = seed, show_progress = false)) == NOT_MEMBER
+        @test return_code(membership(W, on; seed = seed, show_progress = false)) == MEMBER
+        @test return_code.(membership(W, [off, on]; seed = seed, show_progress = false)) == [NOT_MEMBER, MEMBER]
+        @test return_code.(membership(W, [off, on]; seed = seed, show_progress = true)) ==
+            [NOT_MEMBER, MEMBER]
+        @test statistics(membership(W, on; seed = seed, show_progress = false)).seed == seed
     end
 
     # A query whose moves fail cannot rule the point out: a point on the variety
     # must not come back as a non-member.
-    @testset "a failed membership query is undecided" begin
+    @testset "a failed membership query is inconclusive" begin
         seed = UInt32(0x5eed)
         W = solve(
             System(reducible),
             Witness(; codim = 2); seed = seed, show_progress = false,
         )
-        on = solutions(solve(W, rand_subspace(3; codim = 1), Witness(); seed = seed))[1]
-        starved = Membership(; tracker_options = TrackerOptions(; max_steps = 1))
-        @test membership(on, W, starved; seed = seed, show_progress = false) == MembershipCode.UNDECIDED
-        @test membership(randn(3), W, starved; seed = seed, show_progress = false) == MembershipCode.NOT_MEMBER
-        @test membership(on, W, Membership(); seed = seed, show_progress = false) ==
-            MembershipCode.MEMBER
+        on = solutions(move_slice(W, rand_subspace(3; codim = 1); seed = seed))[1]
+        starved = TrackerOptions(; max_steps = 1)
+        @test return_code(membership(W, on; tracker_options = starved, seed = seed, show_progress = false)) ==
+            MembershipCode.INCONCLUSIVE
+        @test return_code(membership(W, randn(3); tracker_options = starved, seed = seed, show_progress = false)) ==
+            MembershipCode.NOT_MEMBER
+        @test return_code(membership(W, on; seed = seed, show_progress = false)) == MembershipCode.MEMBER
     end
 
     # A hypersurface query that cannot be decided must not take a start path away
     # from the next codimension, nor leave a point off V(F) on a witness set. The
     # hypersurface witness set below has no valid witness points, so every point
-    # that passes the residual reject gets an undecided query; one of them lies
+    # that passes the residual reject gets an inconclusive query; one of them lies
     # 1e-6 off the twisted cubic, which is found only if that point is regenerated.
-    @testset "an undecided hypersurface query still regenerates its point" begin
+    @testset "an inconclusive hypersurface query still regenerates its point" begin
         @polyvar x y z
         sphere = x^2 + y^2 + z^2 - 1
         f1 = sphere * (x * z - y^2)
@@ -258,18 +298,18 @@ witness_rand_poly(vars, d; homogeneous = false) =
         near_cubic = ComplexF64[0.7^3, 0.7^2, 0.7] .+ 1.0e-6 .* randn(rng, ComplexF64, 3)
         L = rand_subspace(rng, 3; dim = 1, through = near_cubic)
         W = solve(
-            System([f1]; variables = [x, y, z]), L,
-            Witness(); seed = UInt32(3), show_progress = false,
+            System([f1]; variables = [x, y, z]),
+            Witness(; subspace = L); seed = UInt32(3), show_progress = false,
         )
         H = WitnessSet(
             System([f2]; variables = [x, y, z]), rand_subspace(rng, 3; dim = 1),
             [randn(rng, ComplexF64, 3) for _ in 1:4],
         )
-        out = intersect(W, H, Intersection(); seed = UInt32(3))
+        out = intersect(W, H; seed = UInt32(3))
         curves = filter(V -> dim(V) == 1, out)
         @test sum(degree, curves; init = 0) == 4
-        @test sum(undecided_queries, out) == 3
-        @test all(V -> isempty(undecided_points(V)), out)
+        @test sum(W -> statistics(W).inconclusive_queries, out) == 3
+        @test all(V -> isempty(inconclusive_points(V)), out)
     end
 
     @testset "a regeneration path that fails is counted, not dropped" begin
@@ -278,14 +318,15 @@ witness_rand_poly(vars, d; homogeneous = false) =
             System([x^2 + y^2 + z^2 - 1]; variables = [x, y, z]),
             Witness(); seed = UInt32(1), show_progress = false,
         )
-        starved = Intersection(; tracker_options = TrackerOptions(; max_steps = 2))
-        out = intersect(W, x + y + z - 1, starved; seed = UInt32(1))
+        plane = System([x + y + z - 1]; variables = [x, y, z])
+        starved = TrackerOptions(; max_steps = 2)
+        out = intersect(W, plane; tracker_options = starved, seed = UInt32(1))
         @test length(out) == 1
         @test degree(only(out)) == 0
-        @test nlost_paths(only(out)) == 2
+        @test statistics(only(out)).lost_paths == 2
         @test return_code(only(out)) == WitnessSetCode.PATHS_LOST
         @test occursin("2 lost path(s)", sprint(show, only(out)))
-        full = intersect(W, x + y + z - 1, Intersection(); seed = UInt32(1))
+        full = intersect(W, plane; seed = UInt32(1))
         @test degree(only(full)) == 2
         @test return_code(only(full)) == WitnessSetCode.SUCCESS
     end
@@ -298,22 +339,19 @@ witness_rand_poly(vars, d; homogeneous = false) =
             System(reducible),
             Witness(; codim = 2); seed = seed, show_progress = false,
         )
-        starved = Witness(
-            TotalDegree(; tracker_options = TrackerOptions(; max_steps = 1))
-        )
-        t = trace_test(W, starved; seed = seed, show_progress = false)
-        @test return_code(t) == TraceTestCode.POINT_LOST
-        @test !has_trace_test(t)
-        @test_throws ArgumentError trace_residual(t)
-        moved = @test_logs (:warn, r"did not arrive") solve(
-            W, rand_subspace(3; codim = 1), starved; seed = seed, show_progress = false,
+        tracker_options = TrackerOptions(; max_steps = 1)
+        t = trace_test(W; tracker_options, seed = seed, show_progress = false)
+        @test return_code(t) == TraceTestCode.INCONCLUSIVE
+        @test isnan(trace_residual(t))
+        moved = @test_logs (:warn, r"did not arrive") move_slice(
+            W, rand_subspace(3; codim = 1); tracker_options, seed = seed, show_progress = false,
         )
         @test degree(moved) < degree(W)
-        @test nlost_paths(moved) == degree(W) - degree(moved)
+        @test statistics(moved).lost_paths == degree(W) - degree(moved)
         @test return_code(moved) == WitnessSetCode.PATHS_LOST
         @test return_code(W) == WitnessSetCode.SUCCESS
-        @test return_code(trace_test(W, Witness(); seed = seed)) == TraceTestCode.CONCLUSIVE
-        @test_throws ArgumentError solve(W, rand_subspace(3; codim = 2), Witness(); seed = seed)
+        @test return_code(trace_test(W; seed = seed)) == TraceTestCode.COMPLETE
+        @test_throws ArgumentError move_slice(W, rand_subspace(3; codim = 2); seed = seed)
     end
 
     @testset "two paths ending on one point lose a witness point" begin
@@ -323,16 +361,15 @@ witness_rand_poly(vars, d; homogeneous = false) =
             Witness(; codim = 2); seed = seed, show_progress = false,
         )
         S = solutions(W)
-        doubled = WitnessSet(system(W), linear_subspace(W), [S; [S[1]]])
-        alg = Witness()
-        moved = @test_logs (:warn, r"1 of \d+ witness point") solve(
-            doubled, rand_subspace(3; codim = 1), alg; seed = seed, show_progress = false,
+        doubled = WitnessSet(system(W), subspace(W), [S; [S[1]]])
+        moved = @test_logs (:warn, r"1 of \d+ witness point") move_slice(
+            doubled, rand_subspace(3; codim = 1); seed = seed, show_progress = false,
         )
         @test degree(moved) == degree(W)
-        @test return_code(trace_test(doubled, alg; seed = seed, show_progress = false)) == TraceTestCode.POINT_LOST
+        @test return_code(trace_test(doubled; seed = seed, show_progress = false)) == TraceTestCode.INCONCLUSIVE
     end
 
-    @testset "an undecided point that does not arrive is reported" begin
+    @testset "an inconclusive point that does not arrive is reported" begin
         seed = UInt32(0x5eed)
         W = solve(
             System(reducible),
@@ -340,25 +377,25 @@ witness_rand_poly(vars, d; homogeneous = false) =
         )
         off = randn(MersenneTwister(7), ComplexF64, 3)
         V = WitnessSet(
-            system(W), linear_subspace(W), solutions(W); undecided = [off],
+            system(W), subspace(W), solutions(W); inconclusive = [off],
         )
-        moved = @test_logs (:warn, r"1 of 1 undecided point") solve(
-            V, rand_subspace(3; codim = 1), Witness(); seed = seed, show_progress = false,
+        moved = @test_logs (:warn, r"1 of 1 inconclusive point") move_slice(
+            V, rand_subspace(3; codim = 1); seed = seed, show_progress = false,
         )
         @test degree(moved) == degree(W)
-        @test isempty(undecided_points(moved))
+        @test isempty(inconclusive_points(moved))
     end
 
     @testset "a regular point next to a singular one arrives" begin
         @var u v
         F = System([(v - 1 - u^2) * (u - 1.0e-9)]; variables = [u, v])
-        alg = Witness(
-            TotalDegree(; endgame_options = EndgameOptions(; singular_cond = 1.0e40))
-        )
-        W = solve(F, alg; seed = UInt32(2), show_progress = false)
+        endgame_options = EndgameOptions(; singular_cond = 1.0e40)
+        W = solve(F, Witness(; solver = TotalDegree(; endgame_options)); seed = UInt32(2), show_progress = false)
         @test degree(W) == 3
-        tangent = LinearSubspace(ComplexF64[0 1], ComplexF64[1])
-        moved = @test_logs (:warn, r"2 of 3") solve(W, tangent, alg; seed = UInt32(2), show_progress = false)
+        tangent = AffineSubspace(ComplexF64[0 1], ComplexF64[1])
+        moved = @test_logs (:warn, r"2 of 3") move_slice(
+            W, tangent; endgame_options, seed = UInt32(2), show_progress = false,
+        )
         @test degree(moved) == 1
         @test solutions(moved)[1] ≈ [1.0e-9, 1] atol = 1.0e-12
     end
@@ -374,17 +411,16 @@ witness_rand_poly(vars, d; homogeneous = false) =
             ),
         )
         P = [solutions(W); [randn(3) for _ in 1:3]]
-        alg = Membership()
-        expected = membership(P, W, alg; executor = SerialExecutor(), seed = seed, show_progress = false)
-        @test count(==(MembershipCode.MEMBER), expected) == degree(W)
+        expected = membership(W, P; executor = SerialExecutor(), seed = seed, show_progress = false)
+        @test count(m -> return_code(m) == MembershipCode.MEMBER, expected) == degree(W)
         L = rand_subspace(3; codim = 1)
-        moved = solutions(solve(W, L, Witness(); executor = SerialExecutor(), seed = seed, show_progress = false))
-        trace = trace_test(W, Witness(); executor = SerialExecutor(), seed = seed)
+        moved = solutions(move_slice(W, L; executor = SerialExecutor(), seed = seed, show_progress = false))
+        trace = trace_test(W; executor = SerialExecutor(), seed = seed)
         for exec in (ThreadedExecutor(), ThreadedExecutor(; ntasks = min(2, Threads.nthreads())))
-            @test membership(P, W, alg; executor = exec, seed = seed, show_progress = false) == expected
-            @test solutions(solve(W, L, Witness(); executor = exec, seed = seed, show_progress = false)) ==
+            @test membership(W, P; executor = exec, seed = seed, show_progress = false) == expected
+            @test solutions(move_slice(W, L; executor = exec, seed = seed, show_progress = false)) ==
                 moved
-            @test isequal(trace_test(W, Witness(); executor = exec, seed = seed), trace)
+            @test isequal(trace_test(W; executor = exec, seed = seed), trace)
         end
     end
 
@@ -395,7 +431,7 @@ witness_rand_poly(vars, d; homogeneous = false) =
         pairwise = intersect(hypersurfaces[1], hypersurfaces[2])
         components = vcat(
             [
-                intersect(W, hypersurfaces[3], Intersection(); show_progress = false)
+                intersect(W, hypersurfaces[3]; show_progress = false)
                     for W in pairwise
             ]...
         )
@@ -403,12 +439,11 @@ witness_rand_poly(vars, d; homogeneous = false) =
 
         threaded_pairwise = intersect(
             hypersurfaces[1],
-            hypersurfaces[2],
-            Intersection(); executor = ThreadedExecutor(),
+            hypersurfaces[2]; executor = ThreadedExecutor(),
         )
         threaded_components = vcat(
             [
-                intersect(W, hypersurfaces[3], Intersection(); executor = ThreadedExecutor(), show_progress = false)
+                intersect(W, hypersurfaces[3]; executor = ThreadedExecutor(), show_progress = false)
                     for W in threaded_pairwise
             ]...
         )
@@ -425,12 +460,12 @@ witness_rand_poly(vars, d; homogeneous = false) =
             solve(System([g]; variables = w), Witness(); show_progress = false)
                 for g in (a * c, b * c)
         ]
-        components = intersect(H[1], H[2], Intersection(); show_progress = false)
+        components = intersect(H[1], H[2]; show_progress = false)
         @test sort(degree.(components)) == [4, 6]
         @test sort(dim.(components)) == [1, 2]
-        @test all(W -> is_linear(linear_subspace(W)), components)
+        @test all(W -> is_linear(subspace(W)), components)
 
-        direct = intersect(H[1], b * c, Intersection(); show_progress = false)
+        direct = intersect(H[1], System([b * c]; variables = w); show_progress = false)
         @test sort(degree.(direct)) == [4, 6]
 
         affine = solve(
@@ -439,29 +474,29 @@ witness_rand_poly(vars, d; homogeneous = false) =
         )
         @test_throws ArgumentError intersect(
             H[1],
-            affine,
-            Intersection(); show_progress = false,
+            affine; show_progress = false,
         )
     end
 
     @testset "public sliced solves and witness-set moves" begin
-        Random.seed!(0x5eed)
         @polyvar a1 a2
         circle = System([a1^2 + a2^2 - 5]; variables = [a1, a2])
-        L1 = rand_subspace(2; codim = 1)
-        L2 = rand_subspace(2; codim = 1)
+        L1 = rand_subspace(2; codim = 1, seed = 0x5eed)
+        L2 = rand_subspace(2; codim = 1, seed = 0x5eee)
 
-        W1 = solve(circle, L1, Witness(); show_progress = false)
+        W1 = solve(circle, Witness(; subspace = L1); seed = 0x5eed, show_progress = false)
         @test degree(W1) == 2
-        W2 = solve(W1, L2, Witness())
+        W2 = move_slice(W1, L2; seed = 0x5eed, show_progress = false)
         @test degree(W2) == 2
         @test all(pt -> norm(L2(pt)) < 1.0e-10, solutions(W2))
 
         @polyvar a3
         sphere = a1^2 + a2^2 + a3^2 - 1
         parabola = a2 - a1^2
-        L = rand_subspace(3; codim = 1)
-        four_points = solve(System([sphere, parabola]), L, Witness(); show_progress = false)
+        L = rand_subspace(3; codim = 1, seed = 0x5eef)
+        four_points = solve(
+            System([sphere, parabola]), Witness(; subspace = L); seed = 0x5eed, show_progress = false,
+        )
         @test degree(four_points) == 4
         for pt in solutions(four_points)
             @test abs(sphere([a1, a2, a3] => pt)) < 1.0e-8
@@ -497,9 +532,9 @@ witness_rand_poly(vars, d; homogeneous = false) =
         seed = UInt32(0xBEEF)
         routes = (
             () -> solve(Faff, Witness(); seed = seed, show_progress = false),
-            () -> solve(Faff, Laff, Witness(); seed = seed, show_progress = false),
+            () -> solve(Faff, Witness(; subspace = Laff); seed = seed, show_progress = false),
             () -> solve(Fhom, Witness(); seed = seed, show_progress = false),
-            () -> solve(Fhom, Lhom, Witness(); seed = seed, show_progress = false),
+            () -> solve(Fhom, Witness(; subspace = Lhom); seed = seed, show_progress = false),
         )
         for route in routes
             a, b = from_two_states(route)
@@ -509,24 +544,21 @@ witness_rand_poly(vars, d; homogeneous = false) =
 
         W = solve(Faff, Witness(); seed = UInt32(0x55), show_progress = false)
         L2 = rand_subspace(2; codim = 1)
-        move = () -> solve(W, L2, Witness(); seed = seed)
+        move = () -> move_slice(W, L2; seed = seed)
         a, b = from_two_states(move)
         @test points_agree(solutions(a), solutions(b))
         @test !advances_ambient(move)
 
-        trace_route = () -> trace_test(W, Witness(); seed = seed)
+        trace_route = () -> trace_test(W; seed = seed)
         t1, t2 = from_two_states(trace_route)
         @test trace_residual(t1) ≈ trace_residual(t2)
         @test !advances_ambient(trace_route)
 
         on = solutions(W)[1]
-        membership_route = () -> membership(
-            on,
-            W,
-            Membership(); seed = seed, show_progress = false,
-        )
+        membership_route = () -> membership(W, on; seed = seed, show_progress = false)
         m1, m2 = from_two_states(membership_route)
-        @test m1 == m2 == MembershipCode.MEMBER
+        @test m1 == m2
+        @test return_code(m1) == MembershipCode.MEMBER
         @test !advances_ambient(membership_route)
     end
 end
@@ -536,7 +568,7 @@ end
     F = System([x]; variables = [x, y])
     H = System([z]; variables = [x, z])
     R = System([x]; variables = [y, x])
-    L = LinearSubspace(zeros(ComplexF64, 0, 2), ComplexF64[])
+    L = AffineSubspace(zeros(ComplexF64, 0, 2), ComplexF64[])
     empty_points = Vector{Vector{ComplexF64}}()
 
     W = WitnessSet(F, L, copy(empty_points))
@@ -545,13 +577,11 @@ end
 
     @test_throws ArgumentError intersect(
         W,
-        WH,
-        Intersection(); executor = SerialExecutor(), show_progress = false,
+        WH; executor = SerialExecutor(), show_progress = false,
     )
     @test_throws ArgumentError intersect(
         W,
-        WR,
-        Intersection(); executor = SerialExecutor(), show_progress = false,
+        WR; executor = SerialExecutor(), show_progress = false,
     )
 end
 

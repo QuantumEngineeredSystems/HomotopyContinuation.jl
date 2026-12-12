@@ -54,7 +54,7 @@ endpoints(p, dp, t) = (p .+ (1 - t) .* dp, p .- t .* dp)
 
 const TEST_SYSTEMS = [(name, build()...) for (name, build) in TEST_SYSTEM_COLLECTION]
 
-# The mutating evaluation of a `System` is `ParameterHomotopy(F, p₁, p₀)` at a
+# The mutating evaluation of a `System` is `ParameterHomotopy(F, p₁ => p₀)` at a
 # path parameter `t`. Its order-1 Taylor coefficient holds x fixed, and orders 2
 # and 3 expand λ ↦ F(x(λ); p(t + λ)), so a system with parameters exercises
 # Taylor-valued parameters in every order.
@@ -82,7 +82,7 @@ const TEST_SYSTEMS = [(name, build()...) for (name, build) in TEST_SYSTEM_COLLEC
         scales = equation_scales(F)
         @test _public_evaluate(F, x0, pvals) .* scales ≈ ref(x0, pvals) rtol = 1.0e-10
 
-        H = ParameterHomotopy(F, p1, p0)
+        H = ParameterHomotopy(F, p1 => p0)
         u = buffer(zeros(ComplexF64, m))
         evaluate!(u, H, buffer(x0), t)
         @test u .* scales ≈ ref(x0, pvals) rtol = 1.0e-10

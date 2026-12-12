@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation
 using HomotopyContinuation: CONSERVATIVE_TRACKER_OPTIONS
-using HomotopyContinuationCertification: certify, ncertified
+using HomotopyContinuationCertification: certify, statistics
 using Random: MersenneTwister
 
 isdefined(@__MODULE__, :steiner_system) || include("../helpers/test_systems.jl")
@@ -66,7 +66,7 @@ const REAL_CONICS = [
         @test nsingular(real_res) == 0
 
         cert = certify(F, endpoints, REAL_CONICS)
-        @test ncertified(cert) == 3264
+        @test statistics(cert).certified == 3264
         @test nsolutions(cert) == 3264
         @test nreal(cert) == 3264
     end

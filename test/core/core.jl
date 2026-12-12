@@ -120,7 +120,7 @@ const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPIL
 
     @testset "$mode" for mode in MODES
         F = System(polys; variables = vars, parameters = params, compile = mode)
-        H = ParameterHomotopy(F, p1, p0)
+        H = ParameterHomotopy(F, p1 => p0)
         @test size(H) == (2, 2)
         rng = MersenneTwister(0x0000c07e)
         for _ in 1:5
@@ -154,7 +154,7 @@ const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPIL
 
     @testset "the homotopy interpolates the parameters linearly" begin
         F = System(polys; variables = vars, parameters = params)
-        H = ParameterHomotopy(F, p1, p0)
+        H = ParameterHomotopy(F, p1 => p0)
         xvals = ComplexF64[0.4 - 0.2im, -1.1 + 0.3im]
         u = buffer(zeros(ComplexF64, 2))
         evaluate!(u, H, buffer(xvals), complex(1.0))
@@ -165,8 +165,8 @@ const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPIL
 
     @testset "set_parameters! retargets both ends, the one-sided forms one" begin
         F = System(polys; variables = vars, parameters = params)
-        H = ParameterHomotopy(F, p0, p0)
-        set_parameters!(H, p1, p0)
+        H = ParameterHomotopy(F, p0 => p0)
+        set_parameters!(H, p1 => p0)
         xvals = ComplexF64[0.4 - 0.2im, -1.1 + 0.3im]
         u = buffer(zeros(ComplexF64, 2))
         evaluate!(u, H, buffer(xvals), t)
@@ -177,13 +177,13 @@ const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPIL
         HomotopyContinuation.start_parameters!(H, p0)
         evaluate!(u, H, buffer(xvals), complex(1.0))
         @test u ≈ evaluate(F, xvals, p0) rtol = 1.0e-14
-        @test_throws ArgumentError set_parameters!(H, p1[1:1], p0)
+        @test_throws ArgumentError set_parameters!(H, p1[1:1] => p0)
         @test_throws ArgumentError HomotopyContinuation.target_parameters!(H, ComplexF64[])
     end
 
     @testset "a parameter-free system has Taylor coefficients in x alone" begin
         F = System([x^2 + y - 1, x * y - 2])
-        H = ParameterHomotopy(F, ComplexF64[], ComplexF64[])
+        H = ParameterHomotopy(F, ComplexF64[] => ComplexF64[])
         x0 = ComplexF64[1.5, 2.5]
         u = buffer(zeros(ComplexF64, 2))
         taylor!(u, Val(1), H, buffer(x0), complex(0.5))
@@ -202,7 +202,7 @@ end
     # evaluation reaches below the Float64 floor of about 1e-16.
     @polyvar x a
     F = System([x^2 - a]; parameters = [a])
-    H = ParameterHomotopy(F, [1.0], [2.0])
+    H = ParameterHomotopy(F, [1.0] => [2.0])
     u = buffer(zeros(ComplexF64, 1))
     setprecision(BigFloat, 256) do
         root = sqrt(big"1.5")
@@ -217,7 +217,7 @@ end
     @testset "$mode agrees with the double-precision value" for mode in MODES
         @polyvar y
         G = System([x^3 - y^2 + 1, x * y^2 - x^2]; compile = mode)
-        HG = ParameterHomotopy(G, ComplexF64[], ComplexF64[])
+        HG = ParameterHomotopy(G, ComplexF64[] => ComplexF64[])
         rng = MersenneTwister(0x0000df64)
         v = buffer(zeros(ComplexF64, 2))
         for _ in 1:5

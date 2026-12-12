@@ -176,8 +176,27 @@ end
 degrees(F::System)::Vector{Int} = F.degrees
 compile_mode(F::System)::CompileMode.T = compile_mode(F.kernels)
 
-# The tapes of the returned evaluator belong to the caller.
-clone_system_evaluator(F::System)::SystemEvaluator = SystemEvaluator(F.kernels)
+"""
+    system_evaluator(F::System) -> E
+
+A new evaluator of `F` with its own mutable tapes, for one worker; build one per
+worker or task. `E` supports
+
+- `evaluate!(u, E, x, p)`: the values of `F` at `x` into `u`;
+- `evaluate_and_jacobian!(u, U, E, x, p)`: the values into `u` and the Jacobian in `x`
+  into `U`;
+- `taylor!(u, Val(K), E, tx, p)` for `K = 1, 2, 3`: the coefficient of `s^K` of
+  `F(x(s), p)` into `u`, where `tx` is a [`TaylorVector`](@ref) of the `K + 1`
+  coefficients `x₀ … x_K` of `x(s)`. `p` may be a `TaylorVector` of `K + 1`
+  coefficients for a parameter that moves with `s`.
+
+Arguments are [`FSVec`](@ref) and [`FSMat`](@ref) of `ComplexF64`; `x` may hold
+`ComplexDF64` in `evaluate!`, and then `u` may too. `p` is the parameter vector, and
+[`EMPTY_PARAMS`](@ref) for a parameter-free `F`. Use [`taylor_prefix!`](@ref) to pass a
+longer `TaylorVector` to a lower order. `system_evaluator(E)` returns an independent
+copy of `E`, for `clone_homotopy` of a custom homotopy built from systems.
+"""
+system_evaluator(F::System)::SystemEvaluator = SystemEvaluator(F.kernels)
 
 """
     equation_scales(F) -> Vector{Float64}

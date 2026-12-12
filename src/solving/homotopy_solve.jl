@@ -34,7 +34,7 @@ function check_start_length(points::Vector{Vector{ComplexF64}}, n::Int)::Nothing
     return nothing
 end
 
-function CommonSolve.init(
+function solve_cache(
         F::CloneableSystem, alg::Continuation{<:StartSystemEnd}, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
     G = alg.ends.system
@@ -67,7 +67,7 @@ function place_on_chart!(
     return nothing
 end
 
-function CommonSolve.init(
+function solve_cache(
         H::AbstractHomotopy, alg::Continuation{HomotopyEnds}, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
     m, n = size(H)
@@ -85,11 +85,11 @@ function CommonSolve.init(
     return SolveCache(run, TrackingPlan(route, points, alg.common, run), alg)
 end
 
-CommonSolve.init(
+solve_cache(
     H::Homotopy, alg::Continuation{HomotopyEnds}, run::RunSettings{E},
-) where {E <: AbstractExecutor} = CommonSolve.init(as_homotopy(H), alg, run)
+) where {E <: AbstractExecutor} = solve_cache(as_homotopy(H), alg, run)
 
-function CommonSolve.init(::HomotopyLike, ::Continuation, ::RunSettings)
+function solve_cache(::HomotopyLike, ::Continuation, ::RunSettings)
     throw(
         ArgumentError(
             "A homotopy carries both ends of its path, so it is tracked with " *

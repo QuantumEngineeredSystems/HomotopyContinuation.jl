@@ -132,8 +132,8 @@ const HomotopyEvaluator = typeof(
     HomotopyBackend.StraightLine(
         StraightLineHomotopy(
             SystemEvaluator(TotalDegreeStartSystem(Int[])),
-            SystemEvaluator(TotalDegreeStartSystem(Int[]));
-            γ = one(ComplexF64),
+            SystemEvaluator(TotalDegreeStartSystem(Int[])),
+            one(ComplexF64),
         ),
     ),
 )

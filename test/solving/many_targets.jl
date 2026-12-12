@@ -77,6 +77,21 @@ using Random: seed!
         )
     end
 
+    @testset "start solutions of the wrong length are rejected ($exec)" for exec in
+        (SerialExecutor(), ThreadedExecutor())
+        long = [[s; 1.0] for s in S₀]
+        @test_throws ArgumentError solve(
+            F, ParameterSweep(long, p₀ => params[1:2]); executor = exec, show_progress = false,
+        )
+        @polyvar u v
+        f = System([u^2 + v^2 - 1]; variables = [u, v])
+        L = rand_subspace(2; dim = 1)
+        @test_throws ArgumentError solve(
+            f, ParameterSweep(long, L => [rand_subspace(2; dim = 1)]);
+            executor = exec, show_progress = false,
+        )
+    end
+
     @testset "empty targets" begin
         @test_throws ArgumentError solve(
             F, ParameterSweep(S₀, p₀ => Vector{Float64}[]); executor = SerialExecutor(), show_progress = false,
@@ -87,9 +102,9 @@ using Random: seed!
 
     @polyvar u v
     f = System([u^2 + v^2 - 1]; variables = [u, v])
-    L₀ = rand_subspace(2; dim = 1)
+    L₀ = rand_subspace(2; dim = 1, seed = 0x2718)
     S = solutions(solve(slice(f, L₀), TotalDegree(); show_progress = false))
-    subspaces = [rand_subspace(2; dim = 1) for _ in 1:30]
+    subspaces = [rand_subspace(2; dim = 1, seed = 0x2718 + k) for k in 1:30]
 
     @testset "target subspaces, $label" for (label, kw) in
         (
@@ -99,7 +114,7 @@ using Random: seed!
         )
         for exec in (SerialExecutor(), ThreadedExecutor())
             res = solve(f, ParameterSweep(S, L₀ => subspaces; kw...); executor = exec, show_progress = false)
-            @test res isa Vector{Tuple{Result, LinearSubspace{ComplexF64}}}
+            @test res isa Vector{Tuple{Result, AffineSubspace{ComplexF64}}}
             @test all(t -> nsolutions(first(t)) == 2, res)
             for (r, L) in res
                 E = extrinsic(L)

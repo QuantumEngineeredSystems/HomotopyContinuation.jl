@@ -30,7 +30,7 @@ function StartPairSystem(F::S)::StartPairSystem{S} where {S}
 end
 
 clone_system(S::StartPairSystem)::StartPairSystem =
-    StartPairSystem(clone_system_evaluator(S.F))
+    StartPairSystem(system_evaluator(S.F))
 
 Base.size(S::StartPairSystem)::Tuple{Int, Int} =
     (size(S.F)[1], S.nvars + S.nparams)

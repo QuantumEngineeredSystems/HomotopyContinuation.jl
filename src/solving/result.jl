@@ -38,14 +38,14 @@ function cluster_solutions(
         return nothing
     end
 
-    # The key is 1-Lipschitz in Re(x₁) and Im(x₁), so inf_distance ≤ tol implies
+    # The key is 1-Lipschitz in Re(x₁) and Im(x₁), so InfNorm()(x, y) ≤ tol implies
     # |Δkey| ≤ 2 tol.
     norms = Vector{Float64}(undef, k)
     keys = Vector{Float64}(undef, k)
     max_norm = 0.0
     for j in 1:k
         sol = path_results[success_idx[j]].solution
-        norms[j] = inf_norm(sol)
+        norms[j] = InfNorm()(sol)
         keys[j] = isempty(sol) ? 0.0 : real(sol[1]) + imag(sol[1])
         max_norm = max(max_norm, norms[j])
     end
@@ -62,7 +62,7 @@ function cluster_solutions(
             l = order[b]
             keys[l] - key_j > window && break
             (mergeable[j] || mergeable[l]) || continue
-            d = inf_distance(sol_j, path_results[success_idx[l]].solution)
+            d = InfNorm()(sol_j, path_results[success_idx[l]].solution)
             tol = max(atol, rtol * max(norm_j, norms[l]))
             if d <= tol
                 union_roots!(j, l)
@@ -264,13 +264,6 @@ end
 end
 
 """
-    seed(r::Result)
-
-The random seed used to generate the start system, for reproducing the solve.
-"""
-seed(r::Result)::UInt32 = r.seed
-
-"""
     npaths(r::Result) -> Int
 
 The number of paths the solve tracked, failed and diverging ones included.
@@ -292,51 +285,25 @@ The path results that diverged to infinity or zero (see [`is_at_infinity`](@ref)
 at_infinity(r::Result)::Vector{PathResult} = filter(is_at_infinity, r.path_results)
 
 """
-    nfailed(r::Result) -> Int
+    statistics(r::Result) -> NamedTuple
 
-Number of paths whose tracking failed.
-"""
-nfailed(r::Result)::Int = count(is_failed, r.path_results)
+The paths of the run counted by outcome, and its seed:
+* `success`, `at_infinity`, `excess_solution`, `failed`: the paths for which
+  [`is_success`](@ref), [`is_at_infinity`](@ref), [`is_excess_solution`](@ref)
+  and [`is_failed`](@ref) hold; every path has exactly one of these outcomes, so
+  they sum to [`npaths`](@ref);
+* `seed`: the seed of the run, which reproduces it.
 
+Solution counts are [`nsolutions`](@ref) with its filters.
 """
-    ResultStatistics
-
-Summary counts for a [`Result`](@ref), produced by [`statistics`](@ref).
-Every field is an `Int`.
-"""
-struct ResultStatistics
-    total::Int
-    nonsingular::Int
-    singular::Int
-    real::Int
-    real_nonsingular::Int
-    real_singular::Int
-    at_infinity::Int
-    excess_solution::Int
-    failed::Int
-end
-
-"""
-    statistics(r::Result; real_tol = DEFAULT_REAL_TOL) -> ResultStatistics
-
-Aggregate solution counts for `r` (deduplicated unique solutions, plus raw
-per-path failure / at-infinity / excess counts).
-"""
-function statistics(r::Result; real_tol::Float64 = DEFAULT_REAL_TOL)::ResultStatistics
-    n_nonsingular = nnonsingular(r)
-    n_singular = nsingular(r)
-    n_real_nonsingular = nreal(r; real_tol = real_tol)
-    n_real_singular = nresults(r; only_real = true, singularity = Singularity.SINGULAR, real_tol = real_tol)
-    return ResultStatistics(
-        n_nonsingular + n_singular,
-        n_nonsingular,
-        n_singular,
-        n_real_nonsingular + n_real_singular,
-        n_real_nonsingular,
-        n_real_singular,
-        nat_infinity(r),
-        nexcess_solutions(r),
-        nfailed(r),
+function statistics(
+        r::Result,
+    )::@NamedTuple{success::Int, at_infinity::Int, excess_solution::Int, failed::Int, seed::UInt32}
+    prs = r.path_results
+    return (;
+        success = count(is_success, prs), at_infinity = count(is_at_infinity, prs),
+        excess_solution = count(is_excess_solution, prs), failed = count(is_failed, prs),
+        seed = r.seed,
     )
 end
 
@@ -357,17 +324,15 @@ function Base.show(io::IO, r::Result)
     if n_sing > 0
         print(io, " • ", n_sing, " singular solutions\n")
     end
-    n_excess = nexcess_solutions(r)
-    if n_excess > 0
-        print(io, " • ", n_excess, " excess solutions\n")
+    s = statistics(r)
+    if s.excess_solution > 0
+        print(io, " • ", s.excess_solution, " excess solutions\n")
     end
-    n_at_inf = nat_infinity(r)
-    n_failed = nfailed(r)
-    if n_failed > 0
-        print(io, " • ", n_failed, " paths failed\n")
+    if s.failed > 0
+        print(io, " • ", s.failed, " paths failed\n")
     end
-    if n_at_inf > 0
-        print(io, " • ", n_at_inf, " paths at infinity\n")
+    if s.at_infinity > 0
+        print(io, " • ", s.at_infinity, " paths at infinity\n")
     end
     return nothing
 end
@@ -543,21 +508,6 @@ The number of distinct nonsingular solutions of `r`; equal to
 """
 nnonsingular(r::AbstractSolutionResult)::Int = nresults(r; singularity = Singularity.NONSINGULAR)
 
-"""
-    nat_infinity(r::Result) -> Int
-
-The number of paths that diverged, to infinity or to a coordinate zero (see
-[`is_at_infinity`](@ref)). Counts paths, not distinct points.
-"""
-nat_infinity(r::Result)::Int = count(is_at_infinity, r.path_results)
-
-"""
-    nexcess_solutions(r) -> Int
-
-Number of paths whose endpoint solves the squared-up randomized system but not
-the original overdetermined system. Always 0 for square systems.
-"""
-nexcess_solutions(r::Result)::Int = count(is_excess_solution, r.path_results)
 
 """
     nreal(r; real_tol = 1e-6) -> Int
@@ -573,4 +523,3 @@ start_points(
     starts::AbstractVector{<:AbstractVector{<:Number}},
 )::Vector{Vector{ComplexF64}} = [Vector{ComplexF64}(ComplexF64.(s)) for s in starts]
 start_points(r::Result)::Vector{Vector{ComplexF64}} = [copy(s) for s in solutions(r)]
-start_points(x) = bad_starts(x)

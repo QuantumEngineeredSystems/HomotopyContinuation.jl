@@ -10,15 +10,14 @@ using Test
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
 using HomotopyContinuation
-using HomotopyContinuation: start_parameters!, target_parameters!
+using HomotopyContinuation: start_parameters!, target_parameters!, init
 
 alloc_start_parameters(H, p) = @allocated start_parameters!(H, p)
 alloc_target_parameters(H, q) = @allocated target_parameters!(H, q)
-alloc_set_parameters(H, p, q) = @allocated set_parameters!(H, p, q)
-alloc_set_subspaces(H, V, W) = @allocated set_subspaces!(H, V, W)
+alloc_set_parameters(H, p, q) = @allocated set_parameters!(H, p => q)
 
 function retarget_and_track!(tracker, H, p, q, x)
-    set_parameters!(H, p, q)
+    set_parameters!(H, p => q)
     return track!(tracker, x)
 end
 
@@ -45,7 +44,7 @@ alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
     x0 = starts[1]
 
     @testset "Parameter homotopy retargeting (zero allocations)" begin
-        H = ParameterHomotopy(F, p0, p1)
+        H = ParameterHomotopy(F, p0 => p1)
         H_chart = on_affine_chart(H, randn(rng, ComplexF64, 2))
 
         alloc_start_parameters(H, p2)
@@ -64,7 +63,7 @@ alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
     end
 
     @testset "Retarget + track! single sweep step" begin
-        H = ParameterHomotopy(F, p0, p1)
+        H = ParameterHomotopy(F, p0 => p1)
         tr = Tracker(H)
         eg = EndgameTracker(H)
 
@@ -101,27 +100,27 @@ alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
         L2 = rand_subspace(rng, 3; codim = 2)
 
         for make_H in (
-                (g) -> IntrinsicSubspaceHomotopy(Fsurf, L0, L1; gamma = g),
-                (g) -> ExtrinsicSubspaceHomotopy(Fsurf, L0, L1; gamma = g),
+                (g) -> IntrinsicSubspaceHomotopy(Fsurf, L0 => L1; gamma = g),
+                (g) -> ExtrinsicSubspaceHomotopy(Fsurf, L0 => L1; gamma = g),
             )
             H_unit = make_H(1)
-            alloc_set_subspaces(H_unit, L0, L1)
-            alloc_set_subspaces(H_unit, L0, L2)
+            alloc_set_parameters(H_unit, L0, L1)
+            alloc_set_parameters(H_unit, L0, L2)
             alloc_target_parameters(H_unit, L1)
             alloc_target_parameters(H_unit, L2)
-            @test alloc_set_subspaces(H_unit, L0, L1) == 0
+            @test alloc_set_parameters(H_unit, L0, L1) == 0
             @test alloc_target_parameters(H_unit, L2) == 0
 
             H_gamma = make_H(ComplexF64(0.6, 0.8))
-            alloc_set_subspaces(H_gamma, L0, L1)
-            alloc_set_subspaces(H_gamma, L0, L2)
+            alloc_set_parameters(H_gamma, L0, L1)
+            alloc_set_parameters(H_gamma, L0, L2)
             alloc_target_parameters(H_gamma, L1)
             alloc_target_parameters(H_gamma, L2)
             # `target_parameters!` keeps the already-rotated start subspace and hits the cache.
             @test alloc_target_parameters(H_gamma, L2) == 0
-            # `set_subspaces!` with non-unit gamma reuses the rotated start subspace and
+            # `set_parameters!` with non-unit gamma reuses the rotated start subspace and
             # the cached geodesic.
-            @test alloc_set_subspaces(H_gamma, L0, L1) == 0
+            @test alloc_set_parameters(H_gamma, L0, L1) == 0
             # An uncached retarget costs the same however many retargets came before, so
             # the geodesic cache stays bounded. Both measurements find the cache full.
             L_fresh = rand_subspace(rng, 3; codim = 2)
@@ -141,12 +140,12 @@ alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
         starts256 = [copy(x0) for _ in 1:256]
 
         # Warmup compilation before measuring fresh iterators.
-        ri_warm = result_iterator(F, Continuation(starts4, p0 => p1))
+        ri_warm = init(F, Continuation(starts4, p0 => p1); show_progress = false)
         _, st_warm = iterate(ri_warm)
         iterate(ri_warm, st_warm)
 
-        ri4 = result_iterator(F, Continuation(starts4, p0 => p1))
-        ri256 = result_iterator(F, Continuation(starts256, p0 => p1))
+        ri4 = init(F, Continuation(starts4, p0 => p1); show_progress = false)
+        ri256 = init(F, Continuation(starts256, p0 => p1); show_progress = false)
 
         # The cost of a result does not depend on the number of start paths.
         @test alloc_iterate_first(ri256) == alloc_iterate_first(ri4)
@@ -170,7 +169,7 @@ alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
             variables = z,
         )
         function td_costs(G)
-            ri = result_iterator(G, TotalDegree(); seed = UInt32(1))
+            ri = init(G, TotalDegree(); seed = UInt32(1), show_progress = false)
             first = alloc_iterate_first(ri)
             _, st = iterate(ri)
             next1 = alloc_iterate_next(ri, st)

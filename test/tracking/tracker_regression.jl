@@ -79,7 +79,7 @@ include("../helpers/test_systems.jl")
         F, Continuation([s], p => q); executor = SerialExecutor(), show_progress = false,
     )
     @test npaths(result) == 1
-    @test nfailed(result) == 0
+    @test statistics(result).failed == 0
 
     path = only(path_results(result))
     @test is_success(path)
@@ -195,7 +195,7 @@ end
         F, Continuation([s_p], p => q); executor = SerialExecutor(), show_progress = false,
     )
     @test npaths(forward) == 1
-    @test nfailed(forward) == 0
+    @test statistics(forward).failed == 0
 
     forward_path = only(path_results(forward))
     @test is_success(forward_path)
@@ -207,7 +207,7 @@ end
         F, Continuation([x_q], q => p); executor = SerialExecutor(), show_progress = false,
     )
     @test npaths(reverse) == 1
-    @test nfailed(reverse) == 0
+    @test statistics(reverse).failed == 0
 
     reverse_path = only(path_results(reverse))
     @test is_success(reverse_path)

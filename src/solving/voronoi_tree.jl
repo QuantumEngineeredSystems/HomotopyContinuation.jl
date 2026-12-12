@@ -1,7 +1,3 @@
-@inline vt_distance(::InfNorm, x, y) = inf_distance(x, y)
-@inline vt_distance(::EuclideanNorm, x, y) = euclidean_distance(x, y)
-@inline vt_distance(d, x, y) = d(x, y)
-
 mutable struct VTNode{T}
     nentries::Int
     const values::Matrix{T}
@@ -89,7 +85,7 @@ function compute_distances!(
         distances::Vector{Tuple{Float64, Int}}, tree::VoronoiTree, node::VTNode, x,
     )::Nothing
     for j in 1:length(node)
-        distances[j] = (vt_distance(tree.distance, x, view(node.values, :, j)), j)
+        distances[j] = (tree.distance(x, view(node.values, :, j)), j)
     end
     return nothing
 end

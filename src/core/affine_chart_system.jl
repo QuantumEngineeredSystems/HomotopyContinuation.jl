@@ -5,7 +5,7 @@ end
 
 Base.size(F::AffineChartSystem)::Tuple{Int, Int} = (size(F.system)[1] + 1, size(F.system)[2])
 clone_system(F::AffineChartSystem)::AffineChartSystem =
-    AffineChartSystem(clone_system_evaluator(F.system), copy(F.chart))
+    AffineChartSystem(system_evaluator(F.system), copy(F.chart))
 nparameters(F::AffineChartSystem)::Int = nparameters(F.system)
 
 """

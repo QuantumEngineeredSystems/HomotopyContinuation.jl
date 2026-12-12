@@ -10,9 +10,9 @@ function same_path_semantics(a, b)
     length(pa) == length(pb) || return false
     npaths(a) == npaths(b) || return false
     nsolutions(a) == nsolutions(b) || return false
-    nfailed(a) == nfailed(b) || return false
-    nat_infinity(a) == nat_infinity(b) || return false
-    seed(a) == seed(b) || return false
+    statistics(a).failed == statistics(b).failed || return false
+    statistics(a).at_infinity == statistics(b).at_infinity || return false
+    statistics(a).seed == statistics(b).seed || return false
 
     for (u, v) in zip(pa, pb)
         sprint(show, MIME("text/plain"), u) == sprint(show, MIME("text/plain"), v) ||

@@ -4,6 +4,7 @@ const EVALUATION = (
     :expression_algebra,
     :polynomial_coefficients,
     :system_evaluate,
+    :system_evaluator,
     :homotopy_evaluate,
     :symbolic_homotopy_solve,
 )
@@ -22,7 +23,7 @@ function run(::Val{:polynomial_coefficients})
     g = poly_from_exponents_coefficients(M, coeffs, [x, y])
     return (
         to_dict(g, [x, y]), monomials([x, y], 2), coefficients(g, [x, y]),
-        coeffs_as_dense_poly(g, [x, y], 3), rand_poly(MersenneTwister(1), [x, y], 2),
+        coeffs_as_dense_poly(g, [x, y], 3), rand_poly([x, y], 2; seed = 1),
     )
 end
 
@@ -30,6 +31,22 @@ function run(::Val{:system_evaluate})
     F = square_system(CompileMode.INTERPRETED)
     x = ComplexF64[0.3, 0.7]
     return evaluate(F, x), jacobian(F, x)
+end
+
+function run(::Val{:system_evaluator})
+    E = HomotopyContinuation.system_evaluator(square_system(CompileMode.INTERPRETED))
+    FSVec, FSMat = HomotopyContinuation.FSVec, HomotopyContinuation.FSMat
+    p = HomotopyContinuation.EMPTY_PARAMS
+    u, U = FSVec{ComplexF64}(zeros(ComplexF64, 2)), FSMat{ComplexF64}(zeros(ComplexF64, 2, 2))
+    x = FSVec{ComplexF64}(ComplexF64[0.3, 0.7])
+    tx = HomotopyContinuation.TaylorVector{4, ComplexF64}(2)
+    tx2 = HomotopyContinuation.TaylorVector{3, ComplexF64}(2)
+    HomotopyContinuation.evaluate!(u, E, x, p)
+    HomotopyContinuation.evaluate_and_jacobian!(u, U, E, x, p)
+    HomotopyContinuation.taylor!(u, Val(3), E, tx, p)
+    HomotopyContinuation.taylor_prefix!(tx2, tx)
+    HomotopyContinuation.taylor!(u, Val(2), E, tx2, p)
+    return u, U
 end
 
 function run(::Val{:homotopy_evaluate})

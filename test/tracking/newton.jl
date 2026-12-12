@@ -29,14 +29,14 @@ using HomotopyContinuation
     @testset "iteration and first-step guards report their public outcomes" begin
         limited = newton(F, [root + 0.05, root - 0.05]; max_iters = 1)
         @test !is_success(limited)
-        @test return_code(limited) == NewtonReturnCode.NEWTON_MAX_ITERS
+        @test return_code(limited) == NewtonCode.MAX_ITERS
         @test limited.iters == 1
 
         rejected = newton(
             F, [root + 0.05, root - 0.05]; max_abs_norm_first_update = 1.0e-6,
         )
         @test !is_success(rejected)
-        @test return_code(rejected) == NewtonReturnCode.NEWTON_REJECTED
+        @test return_code(rejected) == NewtonCode.REJECTED
     end
 
     @testset "consistent overdetermined problem converges by least squares" begin
@@ -66,7 +66,7 @@ using HomotopyContinuation
         for min_contraction_iters in (1, typemax(Int))
             result = newton(G, [0.0]; min_contraction_iters)
             @test !is_success(result)
-            @test result.return_code == NewtonReturnCode.NEWTON_REJECTED
+            @test result.return_code == NewtonCode.REJECTED
             @test solution(result) == ComplexF64[0]
         end
     end

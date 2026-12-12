@@ -30,7 +30,7 @@ function reset_state!(state::EndgameState)::Nothing
 end
 
 function tracker_code_to_endgame_code(code::TrackerCode.T)::EndgameCode.T
-    if code == TrackerCode.TRACKER_SUCCESS
+    if code == TrackerCode.SUCCESS
         return EndgameCode.SUCCESS
     elseif code == TrackerCode.TERMINATED_MAX_STEPS
         return EndgameCode.TERMINATED_MAX_STEPS
@@ -96,7 +96,7 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
     ts = eg.tracker.state
     opts = eg.options
 
-    if ts.code != TrackerCode.TRACKER_SUCCESS
+    if ts.code != TrackerCode.SUCCESS
         give_up!(eg, tracker_code_to_endgame_code(ts.code))
         return nothing
     end

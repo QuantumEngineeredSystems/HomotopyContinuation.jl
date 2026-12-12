@@ -1,18 +1,27 @@
 """
     InfNorm()
 
-The infinity norm ``\\max_i |x_i|``, as a value that can be passed wherever a
-`distance` is taken (`UniquePoints`, `multiplicities`, `unique_points`,
-`monodromy`). This is the default everywhere.
+The infinity norm, as a value that can be passed wherever a `distance` is taken
+(`UniquePoints`, `multiplicities`, `unique_points`, `monodromy`). This is the
+default everywhere.
+
+`N = InfNorm()` is callable: `N(x)` is the norm ``\\max_i |x_i|`` and `N(x, y)`
+the distance ``\\max_i |x_i - y_i|``. It uses `abs2` for speed and falls back
+to `abs` when the largest squared modulus overflows or underflows. A NaN entry
+gives NaN, and vectors of different lengths throw a `DimensionMismatch`.
 """
 struct InfNorm end
 
 """
     EuclideanNorm()
 
-The Euclidean norm ``\\sqrt{\\sum_i |x_i|^2}``, as a value that can be passed
-wherever a `distance` is taken (`UniquePoints`, `multiplicities`,
-`unique_points`, `monodromy`).
+The Euclidean norm, as a value that can be passed wherever a `distance` is
+taken (`UniquePoints`, `multiplicities`, `unique_points`, `monodromy`).
+
+`N = EuclideanNorm()` is callable: `N(x)` is the norm
+``\\sqrt{\\sum_i |x_i|^2}`` and `N(x, y)` the distance
+``\\sqrt{\\sum_i |x_i - y_i|^2}``, both without overflow or underflow in the
+squared moduli. A NaN entry gives NaN.
 """
 struct EuclideanNorm end
 
@@ -42,22 +51,10 @@ end
     return m * sqrt(s)
 end
 
-"""
-    euclidean_norm(x::AbstractVector)
-
-Compute the Euclidean norm ``\\sqrt{\\sum_i |x_i|^2}`` without overflow or
-underflow in the squared moduli.
-"""
-@inline euclidean_norm(x::AbstractVector) =
+@inline (::EuclideanNorm)(x::AbstractVector) =
     euclidean_reduction(i -> @inbounds(x[i]), eachindex(x), float(real(eltype(x))))
 
-"""
-    euclidean_distance(x::AbstractVector, y::AbstractVector)
-
-Compute the Euclidean distance ``\\sqrt{\\sum_i |x_i - y_i|^2}`` without
-overflow or underflow in the squared moduli.
-"""
-@inline euclidean_distance(x::AbstractVector, y::AbstractVector) = euclidean_reduction(
+@inline (::EuclideanNorm)(x::AbstractVector, y::AbstractVector) = euclidean_reduction(
     i -> @inbounds(x[i] - y[i]), eachindex(x, y),
     float(real(promote_type(eltype(x), eltype(y)))),
 )
@@ -74,6 +71,11 @@ end
 A weighted infinity norm ``||D⁻¹x||_∞`` where ``D`` is the diagonal matrix with
 diagonal `weights`. Weights are updated dynamically via `init!` and `update!`
 so that ``||D⁻¹x||_∞ ≈ 1``.
+
+`N::WeightedNorm` is callable: `N(x)` is the norm
+``\\max_i |x_i / w_i|`` and `N(x, y)` the distance
+``\\max_i |(x_i - y_i) / w_i|``. Vectors whose length differs from the number
+of weights throw a `DimensionMismatch`.
 """
 struct WeightedNorm
     weights::FSVec{Float64}
@@ -105,24 +107,12 @@ end
 @noinline throw_length_mismatch(n::Int, m::Int) =
     throw(DimensionMismatch(lazy"expected length $n, got length $m"))
 
-"""
-    inf_norm(x::AbstractVector)
-
-Compute the infinity norm ``\\max_i |x_i|``.
-Uses `abs2` for speed; falls back to `abs` when the largest squared modulus
-overflows or underflows.
-"""
-@inline function inf_norm(x::AbstractVector)
+@inline function (::InfNorm)(x::AbstractVector)
     Base.require_one_based_indexing(x)
     return inf_reduction(i -> @inbounds(x[i]), length(x), float(real(eltype(x))))
 end
 
-"""
-    inf_distance(x::AbstractVector, y::AbstractVector)
-
-Compute the infinity-norm distance ``\\max_i |x_i - y_i|``.
-"""
-@inline function inf_distance(x::AbstractVector, y::AbstractVector)
+@inline function (::InfNorm)(x::AbstractVector, y::AbstractVector)
     Base.require_one_based_indexing(x, y)
     n = length(x)
     length(y) == n || throw_length_mismatch(n, length(y))
@@ -131,12 +121,7 @@ Compute the infinity-norm distance ``\\max_i |x_i - y_i|``.
     )
 end
 
-"""
-    weighted_norm(x::AbstractVector, w::WeightedNorm)
-
-Compute ``||D^{-1}x||_\\infty = \\max_i |x_i / w_i|``.
-"""
-@inline function weighted_norm(x::AbstractVector, w::WeightedNorm)
+@inline function (w::WeightedNorm)(x::AbstractVector)
     Base.require_one_based_indexing(x)
     n = length(x)
     weights = w.weights
@@ -146,16 +131,7 @@ Compute ``||D^{-1}x||_\\infty = \\max_i |x_i / w_i|``.
     )
 end
 
-"""
-    weighted_distance(x::AbstractVector, y::AbstractVector, w::WeightedNorm)
-
-Compute ``||D^{-1}(x-y)||_\\infty = \\max_i |(x_i - y_i) / w_i|``.
-"""
-@inline function weighted_distance(
-        x::AbstractVector,
-        y::AbstractVector,
-        w::WeightedNorm,
-    )
+@inline function (w::WeightedNorm)(x::AbstractVector, y::AbstractVector)
     Base.require_one_based_indexing(x, y)
     n = length(x)
     weights = w.weights
@@ -169,7 +145,7 @@ end
 
 function init!(w::WeightedNorm, x::AbstractVector)
     opts = w.options
-    point_norm = inf_norm(x)
+    point_norm = InfNorm()(x)
     weights = w.weights
     for i in eachindex(x)
         @inbounds wᵢ = fast_abs(x[i])
@@ -185,7 +161,7 @@ end
 
 function update!(w::WeightedNorm, x::AbstractVector)
     opts = w.options
-    norm_x = weighted_norm(x, w)
+    norm_x = w(x)
     weights = w.weights
     for i in eachindex(x)
         @inbounds wᵢ = (fast_abs(x[i]) + weights[i]) / 2

@@ -6,7 +6,7 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
-    System, clone_system_evaluator, evaluate!, evaluate_and_jacobian!, taylor!,
+    System, system_evaluator, evaluate!, evaluate_and_jacobian!, taylor!,
     StraightLineHomotopy, HomotopyEvaluator,
     TaylorVector, Interpreter, execute!, instruction_sequences
 using StraightLinePrograms: TruncatedTaylorSeries
@@ -28,7 +28,7 @@ function benchmark_core!(SUITE::BenchmarkGroup)
 
     # FW-wrapped vs raw: quantify FunctionWrapper overhead
     sys_k3 = System(F_k3)
-    seval_k3 = clone_system_evaluator(sys_k3)
+    seval_k3 = system_evaluator(sys_k3)
     xv_k3 = FSVec{ComplexF64}(randn(ComplexF64, 4))
     p_k3 = FSVec{ComplexF64}(ComplexF64[])
     u_k3 = FSVec{ComplexF64}(zeros(ComplexF64, 4))
@@ -58,7 +58,7 @@ function benchmark_core!(SUITE::BenchmarkGroup)
     ]
 
     sys_c7 = System(F_c7)
-    seval_c7 = clone_system_evaluator(sys_c7)
+    seval_c7 = system_evaluator(sys_c7)
     xv_c7 = FSVec{ComplexF64}(randn(ComplexF64, 7))
     p_c7 = FSVec{ComplexF64}(ComplexF64[])
     u_c7 = FSVec{ComplexF64}(zeros(ComplexF64, 7))
@@ -85,10 +85,7 @@ function benchmark_core!(SUITE::BenchmarkGroup)
     sys_G_k3 = System(G_k3)
     sys_F_k3 = System(F_k3)
 
-    H = StraightLineHomotopy(
-        clone_system_evaluator(sys_G_k3), clone_system_evaluator(sys_F_k3);
-        γ = cis(1.0),
-    )
+    H = StraightLineHomotopy(sys_G_k3 => sys_F_k3; gamma = cis(1.0))
     heval = HomotopyEvaluator(H)
     u_hom = FSVec{ComplexF64}(zeros(ComplexF64, 4))
     U_hom = FSMat{ComplexF64}(zeros(ComplexF64, 4, 4))

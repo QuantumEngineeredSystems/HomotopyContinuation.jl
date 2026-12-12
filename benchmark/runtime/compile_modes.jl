@@ -6,7 +6,7 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
-    System, evaluate!, evaluate_and_jacobian!, CompileMode, clone_system_evaluator
+    System, evaluate!, evaluate_and_jacobian!, CompileMode, system_evaluator
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}
 const FSMat{T} = FixedSizeArray{T, 2, Memory{T}}
@@ -33,13 +33,13 @@ function benchmark_compile_modes!(SUITE::BenchmarkGroup)
     U_c = FSMat{ComplexF64}(zeros(ComplexF64, 4, 4))
 
     SUITE["compile_modes"]["eval_interpreted_katsura3"] =
-        @benchmarkable evaluate!($u_i, $(clone_system_evaluator(sys_i)), $xv, $pv)
+        @benchmarkable evaluate!($u_i, $(system_evaluator(sys_i)), $xv, $pv)
     SUITE["compile_modes"]["eval_compiled_katsura3"] =
-        @benchmarkable evaluate!($u_c, $(clone_system_evaluator(sys_c)), $xv, $pv)
+        @benchmarkable evaluate!($u_c, $(system_evaluator(sys_c)), $xv, $pv)
     SUITE["compile_modes"]["jac_interpreted_katsura3"] =
-        @benchmarkable evaluate_and_jacobian!($u_i, $U_i, $(clone_system_evaluator(sys_i)), $xv, $pv)
+        @benchmarkable evaluate_and_jacobian!($u_i, $U_i, $(system_evaluator(sys_i)), $xv, $pv)
     SUITE["compile_modes"]["jac_compiled_katsura3"] =
-        @benchmarkable evaluate_and_jacobian!($u_c, $U_c, $(clone_system_evaluator(sys_c)), $xv, $pv)
+        @benchmarkable evaluate_and_jacobian!($u_c, $U_c, $(system_evaluator(sys_c)), $xv, $pv)
     SUITE["compile_modes"]["build_interpreted_katsura3"] =
         @benchmarkable System($F_k3; compile = CompileMode.INTERPRETED)
     SUITE["compile_modes"]["build_compiled_katsura3"] =
@@ -82,12 +82,12 @@ if abspath(PROGRAM_FILE) == @__FILE__
         u_i = FSVec{ComplexF64}(zeros(ComplexF64, n + 1))
         u_c = FSVec{ComplexF64}(zeros(ComplexF64, n + 1))
 
-        evaluate!(u_i, clone_system_evaluator(sys_i), xv, pv)
-        evaluate!(u_c, clone_system_evaluator(sys_c), xv, pv)
+        evaluate!(u_i, system_evaluator(sys_i), xv, pv)
+        evaluate!(u_c, system_evaluator(sys_c), xv, pv)
         @assert u_i ≈ u_c "Correctness check failed for katsura-$n"
 
-        t_i = @belapsed evaluate!($u_i, $(clone_system_evaluator(sys_i)), $xv, $pv)
-        t_c = @belapsed evaluate!($u_c, $(clone_system_evaluator(sys_c)), $xv, $pv)
+        t_i = @belapsed evaluate!($u_i, $(system_evaluator(sys_i)), $xv, $pv)
+        t_c = @belapsed evaluate!($u_c, $(system_evaluator(sys_c)), $xv, $pv)
         println("  katsura-$n: interp=$(round(t_i * 1.0e9; digits = 1))ns  compiled=$(round(t_c * 1.0e9; digits = 1))ns  speedup=$(round(t_i / t_c; digits = 2))x")
     end
 
@@ -106,12 +106,12 @@ if abspath(PROGRAM_FILE) == @__FILE__
         U_i = FSMat{ComplexF64}(zeros(ComplexF64, m, m))
         U_c = FSMat{ComplexF64}(zeros(ComplexF64, m, m))
 
-        evaluate_and_jacobian!(u_i, U_i, clone_system_evaluator(sys_i), xv, pv)
-        evaluate_and_jacobian!(u_c, U_c, clone_system_evaluator(sys_c), xv, pv)
+        evaluate_and_jacobian!(u_i, U_i, system_evaluator(sys_i), xv, pv)
+        evaluate_and_jacobian!(u_c, U_c, system_evaluator(sys_c), xv, pv)
         @assert u_i ≈ u_c "Correctness check failed for katsura-$n jac"
 
-        t_i = @belapsed evaluate_and_jacobian!($u_i, $U_i, $(clone_system_evaluator(sys_i)), $xv, $pv)
-        t_c = @belapsed evaluate_and_jacobian!($u_c, $U_c, $(clone_system_evaluator(sys_c)), $xv, $pv)
+        t_i = @belapsed evaluate_and_jacobian!($u_i, $U_i, $(system_evaluator(sys_i)), $xv, $pv)
+        t_c = @belapsed evaluate_and_jacobian!($u_c, $U_c, $(system_evaluator(sys_c)), $xv, $pv)
         println("  katsura-$n: interp=$(round(t_i * 1.0e9; digits = 1))ns  compiled=$(round(t_c * 1.0e9; digits = 1))ns  speedup=$(round(t_i / t_c; digits = 2))x")
     end
 
@@ -154,13 +154,13 @@ if abspath(PROGRAM_FILE) == @__FILE__
             tx = TaylorVector{N, ComplexF64}(data)
             u = FSVec{ComplexF64}(zeros(ComplexF64, m))
 
-            taylor!(u, Val(K), clone_system_evaluator(sys_i), tx, pv)
-            taylor!(u, Val(K), clone_system_evaluator(sys_c), tx, pv)
-            taylor!(u, Val(K), clone_system_evaluator(sys_a), tx, pv)
+            taylor!(u, Val(K), system_evaluator(sys_i), tx, pv)
+            taylor!(u, Val(K), system_evaluator(sys_c), tx, pv)
+            taylor!(u, Val(K), system_evaluator(sys_a), tx, pv)
 
-            t_i = @belapsed taylor!($u, Val($K), $(clone_system_evaluator(sys_i)), $tx, $pv)
-            t_c = @belapsed taylor!($u, Val($K), $(clone_system_evaluator(sys_c)), $tx, $pv)
-            t_a = @belapsed taylor!($u, Val($K), $(clone_system_evaluator(sys_a)), $tx, $pv)
+            t_i = @belapsed taylor!($u, Val($K), $(system_evaluator(sys_i)), $tx, $pv)
+            t_c = @belapsed taylor!($u, Val($K), $(system_evaluator(sys_c)), $tx, $pv)
+            t_a = @belapsed taylor!($u, Val($K), $(system_evaluator(sys_a)), $tx, $pv)
             println("  katsura-$n taylor_$K: interp=$(round(t_i * 1.0e9; digits = 1))ns  compiled=$(round(t_c * 1.0e9; digits = 1))ns  all=$(round(t_a * 1.0e9; digits = 1))ns  speedup=$(round(t_i / t_a; digits = 2))x")
         end
     end
@@ -185,13 +185,13 @@ if abspath(PROGRAM_FILE) == @__FILE__
             tp = TaylorVector{N, ComplexF64}(data_p)
             u = FSVec{ComplexF64}(zeros(ComplexF64, m))
 
-            taylor!(u, Val(K), clone_system_evaluator(sys_i), tx, tp)
-            taylor!(u, Val(K), clone_system_evaluator(sys_c), tx, tp)
-            taylor!(u, Val(K), clone_system_evaluator(sys_a), tx, tp)
+            taylor!(u, Val(K), system_evaluator(sys_i), tx, tp)
+            taylor!(u, Val(K), system_evaluator(sys_c), tx, tp)
+            taylor!(u, Val(K), system_evaluator(sys_a), tx, tp)
 
-            t_i = @belapsed taylor!($u, Val($K), $(clone_system_evaluator(sys_i)), $tx, $tp)
-            t_c = @belapsed taylor!($u, Val($K), $(clone_system_evaluator(sys_c)), $tx, $tp)
-            t_a = @belapsed taylor!($u, Val($K), $(clone_system_evaluator(sys_a)), $tx, $tp)
+            t_i = @belapsed taylor!($u, Val($K), $(system_evaluator(sys_i)), $tx, $tp)
+            t_c = @belapsed taylor!($u, Val($K), $(system_evaluator(sys_c)), $tx, $tp)
+            t_a = @belapsed taylor!($u, Val($K), $(system_evaluator(sys_a)), $tx, $tp)
             println("  katsura-$n taylor_$K(param): interp=$(round(t_i * 1.0e9; digits = 1))ns  compiled=$(round(t_c * 1.0e9; digits = 1))ns  all=$(round(t_a * 1.0e9; digits = 1))ns  speedup=$(round(t_i / t_a; digits = 2))x")
         end
     end

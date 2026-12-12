@@ -7,17 +7,17 @@ through `F`'s own evaluator with the linear equations of `L` appended, so no cod
 is generated for it. A homogeneous `F` sliced by a linear `L` carries the affine
 chart `c ⋅ x = 1` as one more equation.
 
-Read it with [`system`](@ref), [`linear_subspace`](@ref) and [`chart`](@ref)
+Read it with [`system`](@ref), [`subspace`](@ref) and [`chart`](@ref)
 (empty when there is none); `System(S)` gives the equations of `F`, `L` and the
 chart as one symbolic system.
 """
 struct SlicedSystem{S <: Union{SystemLike, FixedParameterSystem}}
     system::S
-    subspace::LinearSubspace{ComplexF64}
+    subspace::AffineSubspace{ComplexF64}
     chart::Vector{ComplexF64}
 
     function SlicedSystem(
-            F::S, L::LinearSubspace, chart::Vector{ComplexF64},
+            F::S, L::AffineSubspace, chart::Vector{ComplexF64},
         )::SlicedSystem{S} where {S <: Union{SystemLike, FixedParameterSystem}}
         n = nvariables(F)
         ambient_dim(L) == n || throw(
@@ -26,14 +26,14 @@ struct SlicedSystem{S <: Union{SystemLike, FixedParameterSystem}}
                     "has $n variables.",
             ),
         )
-        return new{S}(F, convert(LinearSubspace{ComplexF64}, L), chart)
+        return new{S}(F, convert(AffineSubspace{ComplexF64}, L), chart)
     end
 end
 
 const CloneableSystem = Union{System, CompositionSystem, FixedParameterSystem, SlicedSystem}
 
-clone_system_evaluator(S::SlicedSystem)::SystemEvaluator =
-    sliced_evaluator(clone_system_evaluator(S.system), S.subspace, S.chart)
+system_evaluator(S::SlicedSystem)::SystemEvaluator =
+    sliced_evaluator(system_evaluator(S.system), S.subspace, S.chart)
 
 nlinear_rows(S::SlicedSystem)::Int = codim(S.subspace) + (isempty(S.chart) ? 0 : 1)
 

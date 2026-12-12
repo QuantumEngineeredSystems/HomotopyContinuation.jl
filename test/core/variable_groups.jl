@@ -122,7 +122,7 @@ end
         result = run_td(overdetermined, 5)
         @test npaths(result) == 5
         @test nsolutions(result) == 2
-        @test nexcess_solutions(result) == 2
+        @test statistics(result).excess_solution == 2
         @test same_points(solutions(result), solutions(grouped))
     end
 
@@ -155,7 +155,7 @@ end
         result = run_td(overdetermined, 5)
         @test npaths(result) == 5
         @test nsolutions(result) == 2
-        @test nexcess_solutions(result) == 2
+        @test statistics(result).excess_solution == 2
         for s in solutions(result)
             @test abs(s[1] * s[3] - s[2] * s[4]) < 1.0e-8
             @test abs(s[1]^2 - s[2]^2) < 1.0e-8
@@ -194,7 +194,7 @@ end
         @test_throws "one affine chart per variable group" run_td(underdetermined, 1)
 
         F = System([x * y - 2v * w, x^2 - 4v^2]; variable_groups = [[x, v], [y, w]])
-        L = LinearSubspace(
+        L = AffineSubspace(
             randn(MersenneTwister(0x07), ComplexF64, 2, 4), zeros(ComplexF64, 2),
         )
         @test_throws ArgumentError solve(

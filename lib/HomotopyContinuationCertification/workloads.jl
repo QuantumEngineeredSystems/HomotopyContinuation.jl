@@ -4,10 +4,11 @@ module CertificationWorkloads
 # API only. Each workload builds and solves its own problem first.
 
 using HomotopyContinuation: @polyvar, @var, System, TotalDegree, Monodromy,
-    DuplicateCheck, SerialExecutor, ThreadedExecutor, solve, solutions, result_iterator
-using HomotopyContinuationCertification: Certification, IteratorCertification, certify,
-    certificates, interval, DistinctCertifiedSolutions, add_solution!, add_solutions!,
-    write_certificates, ncertified, nreal, statistics, real_solutions, is_real
+    SerialExecutor, ThreadedExecutor, solve, solutions, init
+using HomotopyContinuationCertification: Certification, CertifiedDuplicates,
+    IteratorCertification, certify,
+    certificates, enclosure, DistinctCertifiedSolutions, add_solution!, add_solutions!,
+    write_certificates, nsolutions, nreal, statistics, real_solutions, is_real
 
 const SEED = UInt32(0x1234)
 
@@ -64,7 +65,7 @@ function run(::Val{:certificate_queries})
         write_certificates(path, cert)
         return read(path, String)
     end
-    return ncertified(cert), nreal(cert), statistics(cert), is_real(c), interval(c),
+    return nsolutions(cert), nreal(cert), statistics(cert), is_real(c), enclosure(c),
         text
 end
 
@@ -72,7 +73,7 @@ function run(::Val{:iterator_certification})
     @var x y
     F = System([x^2 - 1, y - 1]; variables = [x, y])
     alg = IteratorCertification(Certification(); boundaries = -3:3)
-    return certify(F, result_iterator(F), alg)
+    return certify(F, init(F; show_progress = false), alg)
 end
 
 function run(::Val{:monodromy_certified_duplicates})
@@ -80,7 +81,7 @@ function run(::Val{:monodromy_certified_duplicates})
     F = System([x^2 - a]; variables = [x], parameters = [a])
     alg = Monodromy(
         [[1.0 + 0im]], [1.0 + 0im];
-        duplicate_check = DuplicateCheck.CERTIFIED, target_solutions_count = 2,
+        duplicate_check = CertifiedDuplicates(), target_solutions_count = 2,
     )
     return solve(F, alg; executor = SerialExecutor(), show_progress = false, seed = SEED)
 end

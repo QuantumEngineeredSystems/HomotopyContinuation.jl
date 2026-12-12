@@ -484,36 +484,29 @@ function coeffs_as_dense_poly(
 end
 
 """
-    rand_poly([rng], [T = ComplexF64], vars, d::Integer; homogeneous = false)
+    rand_poly([T = ComplexF64], vars, d::Integer; homogeneous = false, seed)
 
 Dense polynomial of degree `d` in `vars` with coefficients drawn from
-`randn(rng, T)`.
+`randn(T)`. Every draw descends from `seed`, an integer in `0:typemax(UInt32)`
+drawn from the system's entropy when not given, so the same `seed` gives the same
+polynomial. The global random number generator is never used.
 """
 function rand_poly(
-        rng::Random.AbstractRNG, ::Type{T}, vars::AbstractVector{Expression}, d::Integer;
-        homogeneous::Bool = false,
+        ::Type{T}, vars::AbstractVector{Expression}, d::Integer;
+        homogeneous::Bool = false, seed::Integer = rand(Random.RandomDevice(), UInt32),
     )::Expression where {T <: Number}
+    0 <= seed <= typemax(UInt32) ||
+        throw(ArgumentError("`seed` must be in 0:typemax(UInt32), got $seed."))
     M = monomials(vars, d; homogeneous = homogeneous)
+    rng = Random.MersenneTwister(UInt32(seed))
     c = Expression[Expression(z) for z in randn(rng, T, length(M))]
     return linear_combination(c, M)
 end
 
-function rand_poly(
-        ::Type{T}, vars::AbstractVector{Expression}, d::Integer;
-        homogeneous::Bool = false,
-    )::Expression where {T <: Number}
-    return rand_poly(Random.default_rng(), T, vars, d; homogeneous = homogeneous)
-end
-
 rand_poly(
-    rng::Random.AbstractRNG, vars::AbstractVector{Expression}, d::Integer;
-    homogeneous::Bool = false,
-)::Expression = rand_poly(rng, ComplexF64, vars, d; homogeneous = homogeneous)
-
-rand_poly(
-    vars::AbstractVector{Expression}, d::Integer; homogeneous::Bool = false,
-)::Expression =
-    rand_poly(Random.default_rng(), ComplexF64, vars, d; homogeneous = homogeneous)
+    vars::AbstractVector{Expression}, d::Integer;
+    homogeneous::Bool = false, seed::Integer = rand(Random.RandomDevice(), UInt32),
+)::Expression = rand_poly(ComplexF64, vars, d; homogeneous, seed)
 
 function univariate_horner(c::Vector{Expression}, var::Expression)::Expression
     h = c[end]

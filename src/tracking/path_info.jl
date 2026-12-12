@@ -6,7 +6,7 @@ Base.IteratorSize(::Type{<:PathIterator}) = Base.SizeUnknown()
 Base.eltype(::Type{PathIterator{T}}) where {T} = Tuple{Vector{ComplexF64}, T}
 
 """
-    path_iterator(tracker::Tracker, x₀, t₁ = 1.0, t₀ = 0.0) -> PathIterator
+    path_iterator(tracker::Tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> PathIterator
 
 Prepare `tracker` to track `x₀` from `t₁` to `t₀` one accepted step at a time,
 yielding the tuple `(x, t)` in each iteration. `t` is a `Float64` when `t₁` and
@@ -19,24 +19,24 @@ The iterator is stateful and shares `tracker`'s state, so the tracker can be
 inspected between iterations.
 
 ```julia
-for (x, t) in path_iterator(tracker, x₀, 1.0, 0.25)
+for (x, t) in path_iterator(tracker, x₀, 1.0 => 0.25)
     println("x at t = ", t, ": ", x)
 end
 ```
 """
 function path_iterator(
         tracker::Tracker, x₀::AbstractVector{<:Number},
-        t₁::Real = 1.0, t₀::Real = 0.0,
+        interval::Pair{<:Real, <:Real} = 1.0 => 0.0,
     )::PathIterator{Float64}
-    init!(tracker, x₀, ComplexF64(t₁), ComplexF64(t₀))
+    init!(tracker, x₀, ComplexF64(first(interval)), ComplexF64(last(interval)))
     return PathIterator{Float64}(tracker)
 end
 
 function path_iterator(
         tracker::Tracker, x₀::AbstractVector{<:Number},
-        t₁::Number, t₀::Number = 0.0,
+        interval::Pair{<:Number, <:Number},
     )::PathIterator{ComplexF64}
-    init!(tracker, x₀, ComplexF64(t₁), ComplexF64(t₀))
+    init!(tracker, x₀, ComplexF64(first(interval)), ComplexF64(last(interval)))
     return PathIterator{ComplexF64}(tracker)
 end
 
@@ -138,7 +138,7 @@ Number of attempted steps in `info` (accepted + rejected), the same as
 steps(info::PathInfo)::Int = length(info.steps)
 
 """
-    path_info(tracker::Tracker, x₀, t₁ = 1.0, t₀ = 0.0) -> PathInfo
+    path_info(tracker::Tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> PathInfo
 
 Track `x₀` from `t₁` to `t₀` and record every attempted step as a
 [`PathStep`](@ref). Displaying the result prints the step table, which
@@ -146,14 +146,14 @@ Track `x₀` from `t₁` to `t₀` and record every attempted step as a
 """
 function path_info(
         tracker::Tracker, x₀::AbstractVector{<:Number},
-        t₁::Number = 1.0, t₀::Number = 0.0,
+        interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
     )::PathInfo
     state = tracker.state
     pred = tracker.predictor
     β_τ = tracker.options.β_τ
     steps = PathStep[]
 
-    init!(tracker, x₀, ComplexF64(t₁), ComplexF64(t₀))
+    init!(tracker, x₀, ComplexF64(first(interval)), ComplexF64(last(interval)))
     while state.code == TrackerCode.TRACKING
         s = real(state.segment.t)
         Δs = real(state.segment.Δt)
@@ -172,7 +172,7 @@ function path_info(
             steps,
             PathStep(
                 s, Δs, ω, μ, acc, τ, cond, state.norm_Δx₀, Δx_t,
-                weighted_distance(state.x, state.x̂, state.norm),
+                state.norm(state.x, state.x̂),
                 maximum(fast_abs, state.x), accepted, extended_prec,
             ),
         )

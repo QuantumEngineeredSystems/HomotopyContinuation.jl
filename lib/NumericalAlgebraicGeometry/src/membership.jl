@@ -4,55 +4,42 @@
 The answer of one membership query, see [`membership`](@ref):
 `MembershipCode.MEMBER` when a moved witness point reaches the query point,
 `MembershipCode.NOT_MEMBER` when the point is off the system or every move ends
-elsewhere, and `MembershipCode.UNDECIDED` when no move reaches it and at least one
+elsewhere, and `MembershipCode.INCONCLUSIVE` when no move reaches it and at least one
 failed (`is_failed`), so the query cannot rule it out.
 """
 @enumx MembershipCode::Int8 begin
     MEMBER
     NOT_MEMBER
-    UNDECIDED
+    INCONCLUSIVE
 end
 
 """
-    Membership(; atol, rtol, options...)
+    MembershipResult
 
-Decide whether a point lies on the variety a [`WitnessSet`](@ref) describes, by
-moving the witness points to a subspace through the query point.
-
-## Options
-
-* `atol = 1e-14`, `rtol = sqrt(eps())`: a moved witness point `y` equals the query
-  point `x` when their infinity-norm distance is below
-  `max(atol, rtol * norm(x, Inf))`. For a projective witness set `x` and `y` are
-  representatives on one fixed affine chart, so the test does not depend on the
-  scaling of the query. Non-negative.
-* `options...`: the keywords `tracker_options` and `endgame_options`. The default
-  `endgame_options` differ from `EndgameOptions()`: `max_endgame_steps = 100` and
-  `max_endgame_extended_steps = 100`, so a witness move
-  that degenerates (the query point is not on the component) fails fast instead
-  of grinding through the full endgame.
+The answer of a [`membership`](@ref) query: its [`return_code`](@ref), a
+[`MembershipCode`](@ref), and in its [`statistics`](@ref) the seed of the run, so
+an `INCONCLUSIVE` answer can be reproduced.
 """
-struct Membership <: AbstractAlgorithm
-    tracker_options::TrackerOptions
-    endgame_options::EndgameOptions
-    atol::Float64
-    rtol::Float64
+struct MembershipResult
+    code::MembershipCode.T
+    seed::UInt32
 end
 
-function Membership(;
-        atol::Real = 1.0e-14,
-        rtol::Real = sqrt(eps()),
-        tracker_options::TrackerOptions = TrackerOptions(),
-        endgame_options::EndgameOptions = WITNESS_ENDGAME,
-    )
-    check_point_tolerances(atol, rtol)
-    return Membership(
-        tracker_options, endgame_options, Float64(atol), Float64(rtol),
-    )
-end
+return_code(m::MembershipResult)::MembershipCode.T = m.code
 
-algorithm_tracker_options(alg::Membership)::TrackerOptions = alg.tracker_options
-algorithm_endgame_options(alg::Membership)::EndgameOptions = alg.endgame_options
+"""
+    statistics(m::MembershipResult) -> NamedTuple
+
+The seed of the run that answered the query, under the key `seed`.
+"""
+statistics(m::MembershipResult)::@NamedTuple{seed::UInt32} = (; seed = m.seed)
+
+Base.show(io::IO, m::MembershipResult) = print(io, "MembershipResult: ", m.code)
+
+const MembershipOptions = @NamedTuple{
+    atol::Float64, rtol::Float64, tracker_options::TrackerOptions,
+    endgame_options::EndgameOptions,
+}
 
 function check_point_tolerances(atol::Real, rtol::Real)::Nothing
     check_option(atol >= 0, :atol, atol, "non-negative")
@@ -61,31 +48,55 @@ function check_point_tolerances(atol::Real, rtol::Real)::Nothing
 end
 
 """
-    membership(p, W::WitnessSet, alg = Membership(); run...)
-    membership(P::AbstractVector{<:AbstractVector}, W::WitnessSet, alg = Membership();
-               run...)
+    membership(W::WitnessSet, x; atol, rtol, tracker_options, endgame_options, run...)
+    membership(W::WitnessSet, xs::AbstractVector{<:AbstractVector}; options..., run...)
 
-Test whether the point `p` (resp. each point in `P`) lies on the algebraic set
-encoded by the witness set `W`. Returns a [`MembershipCode`](@ref) (resp. one
-per point): `MEMBER`, `NOT_MEMBER`, or `UNDECIDED` when a witness-point move
-failed and none reached the point, so the query neither confirms nor rules it
-out. Asking again with another `seed` usually decides it.
-For a projective witness set the query points are projective representatives
-(any scaling). `alg` carries every setting, the point tolerances included; see
-[`Membership`](@ref).
+Test whether the point `x` (resp. each point of `xs`) lies on the algebraic set
+the witness set `W` encodes, by moving the witness points to a subspace through
+the point. Returns a [`MembershipResult`](@ref) (resp. one per point, from one
+run with one seed) whose [`return_code`](@ref) is `MEMBER`, `NOT_MEMBER`, or
+`INCONCLUSIVE` when a witness-point move failed and none reached the point, so the
+query neither confirms nor rules it out. Asking again with another `seed` usually
+decides it. For a projective witness set the query points are projective
+representatives (any scaling).
+
+## Options
+
+* `atol = 1e-14`, `rtol = sqrt(eps())`: a moved witness point `y` equals the query
+  point `x` when their infinity-norm distance is below
+  `max(atol, rtol * norm(x, Inf))`. For a projective witness set `x` and `y` are
+  representatives on one fixed affine chart, so the test does not depend on the
+  scaling of the query. Non-negative.
+* `tracker_options = TrackerOptions()`, `endgame_options`: the
+  [`TrackerOptions`](@ref) and [`EndgameOptions`](@ref) of the moves. The default
+  `endgame_options` differ from `EndgameOptions()`: `max_endgame_steps = 100` and
+  `max_endgame_extended_steps = 100`, so a move that degenerates (the query point
+  is not on the component) fails fast instead of grinding through the full
+  endgame.
+
+The run keywords are those of [`solve`](@ref).
 """
-function membership(point, W::WitnessSet, args...; run...)
-    any(a -> a isa RunSettings, args) && throw(MethodError(membership, (point, W, args...)))
-    return membership(point, W, args..., RunSettings(; run...))
+function membership(
+        W::WitnessSet, x::AbstractVector;
+        atol::Real = 1.0e-14, rtol::Real = sqrt(eps()),
+        tracker_options::TrackerOptions = TrackerOptions(),
+        endgame_options::EndgameOptions = WITNESS_ENDGAME, run...,
+    )
+    check_point_tolerances(atol, rtol)
+    opts = (; atol = Float64(atol), rtol = Float64(rtol), tracker_options, endgame_options)
+    return membership(W, x, opts, RunSettings(; run...))
 end
 
-membership(point, W::WitnessSet, run::RunSettings) = membership(point, W, Membership(), run)
+membership(
+    W::WitnessSet, x::AbstractVector{<:Number}, opts::MembershipOptions, run::RunSettings,
+)::MembershipResult = only(membership(W, [Vector{ComplexF64}(x)], opts, run))
 
 function membership(
-        p::AbstractVector{<:Number}, W::WitnessSet,
-        alg::Membership, run::RunSettings,
-    )::MembershipCode.T
-    return first(membership([Vector{ComplexF64}(p)], W, alg, run))
+        W::WitnessSet, xs::AbstractVector{<:AbstractVector}, opts::MembershipOptions,
+        run::RunSettings,
+    )::Vector{MembershipResult}
+    codes = membership_codes(xs, W, opts, run)
+    return [MembershipResult(code, seed(run)) for code in codes]
 end
 
 # Intrinsic coordinates, because the extrinsic system `[F; A x − b]` is singular at
@@ -96,7 +107,7 @@ struct MembershipState
     q_chart::Vector{ComplexF64}
 end
 
-# `A` and `b` are fresh per query: `LinearSubspace` keeps them by reference and the
+# `A` and `b` are fresh per query: `AffineSubspace` keeps them by reference and the
 # homotopy reads them during tracking.
 function membership_query!(
         st::MembershipState, W::WitnessSet, chart::Vector{ComplexF64},
@@ -122,7 +133,7 @@ function membership_query!(
     else
         kernel_subspace(R, R * st.xc)
     end
-    set_subspaces!(st.mover, W.L, L_x)
+    set_parameters!(st.mover, W.L => L_x)
 
     rad = max(atol, LA.norm(st.xc, Inf) * rtol)
     failed = false
@@ -137,18 +148,18 @@ function membership_query!(
         pr = track(st.mover, q)
         if is_failed(pr)
             failed = true
-        elseif is_success(pr) && inf_distance(solution(pr), st.xc) < rad
+        elseif is_success(pr) && InfNorm()(solution(pr), st.xc) < rad
             return MembershipCode.MEMBER
         end
     end
-    return failed ? MembershipCode.UNDECIDED : MembershipCode.NOT_MEMBER
+    return failed ? MembershipCode.INCONCLUSIVE : MembershipCode.NOT_MEMBER
 end
 
 
-function membership(
+function membership_codes(
         P::AbstractVector{<:AbstractVector},
         W::WitnessSet{S},
-        alg::Membership,
+        opts::MembershipOptions,
         run::RunSettings,
     )::Vector{MembershipCode.T} where {S <: System}
     rng = Random.MersenneTwister(seed(run))
@@ -162,8 +173,8 @@ function membership(
     Rs = [randn(rng, ComplexF64, k, n) for _ in eachindex(P)]
     W.geometry == Geometry.PROJECTIVE || map!(orthonormal_rows, Rs, Rs)
     work = MembershipWork(
-        W, collect(P), chart, gamma, x0, Rs, algorithm_tracker_options(alg),
-        algorithm_endgame_options(alg), alg.atol, alg.rtol,
+        W, collect(P), chart, gamma, x0, Rs, opts.tracker_options, opts.endgame_options,
+        opts.atol, opts.rtol,
     )
     return run_membership(work, run, show_progress(run))
 end
@@ -200,7 +211,7 @@ function MembershipState(w::MembershipWork)::MembershipState
     n = size(w.W.F)[2]
     return MembershipState(
         SubspaceTracker(
-            w.W.F, w.W.L, w.W.L;
+            w.W.F, w.W.L => w.W.L;
             chart = w.chart, gamma = w.gamma, tracker_options = w.tracker_options,
             endgame_options = w.endgame_options,
         ),
@@ -216,14 +227,14 @@ path_worker(w::MembershipWork)::MembershipState = MembershipState(w)
 )
 
 # The kernel basis of `M` itself, because the moves are tracked in these intrinsic
-# coordinates and `LinearSubspace(M, c)` would take them from an orthonormalised `M`.
+# coordinates and `AffineSubspace(M, c)` would take them from an orthonormalised `M`.
 function kernel_subspace(
         M::Matrix{ComplexF64}, c::Vector{ComplexF64},
-    )::LinearSubspace{ComplexF64}
+    )::AffineSubspace{ComplexF64}
     svd = LA.svd(M; full = true)
     A = Matrix((@view svd.Vt[(size(M, 1) + 1):end, :])')
     b = all(iszero, c) ? zeros(ComplexF64, size(A, 1)) : svd \ c
-    return LinearSubspace(IntrinsicDescription(A, b))
+    return AffineSubspace(IntrinsicDescription(A, b))
 end
 
 function orthonormal_rows(R::Matrix{ComplexF64})::Matrix{ComplexF64}
@@ -252,7 +263,7 @@ const MEMBERSHIP_RETRIES = 2
 # a failed path are unchanged.
 function decide_membership!(query::Q, codes::Vector{MembershipCode.T})::Vector{MembershipCode.T} where {Q}
     for _ in 1:MEMBERSHIP_RETRIES
-        idx = findall(==(MembershipCode.UNDECIDED), codes)
+        idx = findall(==(MembershipCode.INCONCLUSIVE), codes)
         isempty(idx) && break
         codes[idx] = query(idx)
     end
@@ -266,24 +277,24 @@ function is_contained(
     P = solutions(X)
     (isempty(solutions(Y)) || isempty(P)) &&
         return fill(MembershipCode.NOT_MEMBER, length(P))
-    codes = contained_codes(P, linear_subspace(X), Y, state, run, atol, rtol)
+    codes = contained_codes(P, subspace(X), Y, state, run, atol, rtol)
     return decide_membership!(codes) do idx
-        contained_codes(P[idx], linear_subspace(X), Y, state, run, atol, rtol)
+        contained_codes(P[idx], subspace(X), Y, state, run, atol, rtol)
     end
 end
 
 function contained_codes(
-        P::Vector{Vector{ComplexF64}}, LX::LinearSubspace, Y::WitnessSet,
+        P::Vector{Vector{ComplexF64}}, LX::AffineSubspace, Y::WitnessSet,
         state::RegenerationState, run::RunSettings, atol::Float64, rtol::Float64,
     )::Vector{MembershipCode.T}
     rng = state.rng
-    n = ambient_dim(linear_subspace(Y))
-    cY = codim(linear_subspace(Y))
+    n = ambient_dim(subspace(Y))
+    cY = codim(subspace(Y))
     projective = Y.geometry == Geometry.PROJECTIVE
     Rs = if projective
         [randn(rng, ComplexF64, cY, n) for _ in P]
     else
-        A = membership_matrix(LX, linear_subspace(Y), rng)
+        A = membership_matrix(LX, subspace(Y), rng)
         fill(A, length(P))
     end
     chart = projective ? randn(rng, ComplexF64, n) : ComplexF64[]
@@ -298,7 +309,7 @@ end
 
 # Row 1 fixes `u`, the last variable; the rows after the `k` random ones reuse X's.
 function membership_matrix(
-        LX::LinearSubspace, LY::LinearSubspace, rng::Random.MersenneTwister,
+        LX::AffineSubspace, LY::AffineSubspace, rng::Random.MersenneTwister,
     )::Matrix{ComplexF64}
     n = ambient_dim(LY)
     cX = codim(LX)
@@ -319,6 +330,10 @@ function membership_matrix(
     return A
 end
 
+membership_options(atol::Float64, rtol::Float64)::MembershipOptions = (;
+    atol, rtol, tracker_options = TrackerOptions(), endgame_options = WITNESS_ENDGAME,
+)
+
 function remove_contained_points!(
         out::Vector{<:WitnessSet}, rng::Random.MersenneTwister,
         run::RunSettings, atol::Float64, rtol::Float64,
@@ -326,29 +341,29 @@ function remove_contained_points!(
     stable_sort!(out, dim_greater)
     for i in eachindex(out)
         Wi = out[i]
-        P = [Wi.R; Wi.undecided]
+        P = [Wi.R; Wi.inconclusive]
         isempty(P) && continue
         keep = trues(length(P))
-        undecided = [falses(length(Wi.R)); trues(length(Wi.undecided))]
+        inconclusive = [falses(length(Wi.R)); trues(length(Wi.inconclusive))]
         for j in 1:(i - 1)
             dim(out[j]) > dim(Wi) || continue
             idx = findall(keep)
             isempty(idx) && break
-            query(sub) = membership(
-                P[sub], out[j],
-                Membership(; atol, rtol), nested_run(run, rand(rng, UInt32)),
+            query(sub) = membership_codes(
+                P[sub], out[j], membership_options(atol, rtol),
+                nested_run(run, rand(rng, UInt32)),
             )
             codes = decide_membership!(query(idx)) do k
                 query(idx[k])
             end
             for (k, code) in zip(idx, codes)
                 code == MembershipCode.MEMBER && (keep[k] = false)
-                code == MembershipCode.UNDECIDED && (undecided[k] = true)
+                code == MembershipCode.INCONCLUSIVE && (inconclusive[k] = true)
             end
         end
         out[i] = WitnessSet(
-            Wi.F, Wi.L, P[keep .& .!undecided]; geometry = Wi.geometry,
-            undecided = P[keep .& undecided], undecided_queries = Wi.undecided_queries,
+            Wi.F, Wi.L, P[keep .& .!inconclusive]; geometry = Wi.geometry,
+            inconclusive = P[keep .& inconclusive], inconclusive_queries = Wi.inconclusive_queries,
             lost_paths = Wi.lost_paths, monodromy_stopped = Wi.monodromy_stopped,
         )
     end

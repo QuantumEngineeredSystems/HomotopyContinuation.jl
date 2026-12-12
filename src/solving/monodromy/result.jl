@@ -1,14 +1,16 @@
 """
-    MonodromyResult
+    MonodromyResult{S, B}
 
-Contains the result of a [`Monodromy`](@ref) computation.
+Contains the result of a [`Monodromy`](@ref) computation on a system of type `S`
+from a base point of type `B`, a parameter vector or an [`AffineSubspace`](@ref).
 """
-struct MonodromyResult{P, LP} <: AbstractSolutionResult
+struct MonodromyResult{S, B} <: AbstractSolutionResult
     returncode::MonodromyCode.T
     results::Vector{PathResult}
-    parameters::P
+    system::S
+    parameters::B
     chart::Vector{ComplexF64}
-    loops::Vector{MonodromyLoop{LP}}
+    loops::Vector{MonodromyLoop{B}}
     statistics::@NamedTuple{
         tracked_loops::Int, generated_loops::Int, tracking_failures::Int,
         certified_duplicates::Int, certification_attempts::Int,
@@ -18,13 +20,8 @@ struct MonodromyResult{P, LP} <: AbstractSolutionResult
     permutations::Vector{Vector{Int}}
     equivalence_classes::Bool
     trace_residual::Float64
+    trace_tol::Float64
 end
-
-const ParameterMonodromyResult =
-    MonodromyResult{Vector{ComplexF64}, Vector{ComplexF64}}
-
-const SubspaceMonodromyResult =
-    MonodromyResult{LinearSubspace{ComplexF64}, LinearSubspace{ComplexF64}}
 
 function Base.show(io::IO, result::MonodromyResult)
     println(io, "MonodromyResult")
@@ -65,7 +62,7 @@ The counts of the run, its seed and two flags, taken when the run ended:
   those dropped because certification could not decide them; all `0` unless
   `certified_check`;
 * `certified_check`: whether duplicates were certified
-  (`duplicate_check = DuplicateCheck.CERTIFIED`), so a zero count is not mistaken
+  (`duplicate_check = CertifiedDuplicates()`), so a zero count is not mistaken
   for none found;
 * `trace_collected`: whether a subspace run's trace test summed every point
   around its last loop, so that [`trace_residual`](@ref) exists;
@@ -74,6 +71,22 @@ The counts of the run, its seed and two flags, taken when the run ended:
 * `seed`: the seed of the run.
 """
 statistics(r::MonodromyResult) = r.statistics
+
+"""
+    system(result::MonodromyResult)
+
+The system the monodromy run of `result` solved, as it was passed to
+[`solve`](@ref).
+"""
+system(r::MonodromyResult) = r.system
+
+"""
+    trace_tol(result::MonodromyResult) -> Float64
+
+The `trace_tol` of the [`Monodromy`](@ref) run of `result`: the threshold below
+which its in-run trace test passed.
+"""
+trace_tol(r::MonodromyResult)::Float64 = r.trace_tol
 
 """
     chart(result::MonodromyResult) -> Vector{ComplexF64}
@@ -98,7 +111,7 @@ solution_indices(r::MonodromyResult) = eachindex(r.results)
     base_point(result::MonodromyResult)
 
 The point of the loops' base: the parameter vector of a parameter monodromy, or
-the [`LinearSubspace`](@ref) of a subspace monodromy. The solutions of `result`
+the [`AffineSubspace`](@ref) of a subspace monodromy. The solutions of `result`
 lie over it.
 """
 base_point(r::MonodromyResult) = r.parameters
@@ -106,9 +119,9 @@ base_point(r::MonodromyResult) = r.parameters
 """
     trace_residual(result::MonodromyResult) -> Float64
 
-The relative deviation from collinearity of the traces in the last trace test of
-a subspace monodromy: the smallest over the largest singular value of the trace
-matrix, which vanishes for a complete witness set. Throws an `ArgumentError`
+The residual of the last trace test of a subspace monodromy, as for a
+[`TraceTestResult`](@ref): the second difference of the three traces relative to
+the norms of the points, which vanishes for a complete witness set. Throws an `ArgumentError`
 unless `statistics(result).trace_collected`.
 """
 function trace_residual(r::MonodromyResult)::Float64
@@ -122,14 +135,14 @@ function trace_residual(r::MonodromyResult)::Float64
 end
 
 """
-    permutations(r::MonodromyResult; reduced = true)
+    monodromy_permutations(r::MonodromyResult; reduced = true)
 
 Return the permutations of the solutions that are induced by tracking over the
 loops, as a matrix whose columns are permutations. If `reduced = false`, all
 recorded permutations are returned; otherwise repetitions are removed.
 If a solution was not tracked in a loop, the corresponding entry is 0.
 """
-function permutations(r::MonodromyResult; reduced::Bool = true)::Matrix{Int}
+function monodromy_permutations(r::MonodromyResult; reduced::Bool = true)::Matrix{Int}
     π = reduced ? unique(r.permutations) : r.permutations
     N = nresults(r)
     for πⱼ in π

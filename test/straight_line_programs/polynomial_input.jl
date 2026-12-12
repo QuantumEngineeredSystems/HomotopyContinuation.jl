@@ -172,7 +172,7 @@ end
         rng = MersenneTwister(0x07a1)
         for polys in cases, mode in MODES
             F = System(polys; variables = [x, y], compile = mode)
-            H = ParameterHomotopy(F, ComplexF64[], ComplexF64[])
+            H = ParameterHomotopy(F, ComplexF64[] => ComplexF64[])
             scales = equation_scales(F)
             X = 0.5 .* randn(rng, ComplexF64, 4, 2)
             u = buffer(zeros(ComplexF64, 2))
@@ -196,7 +196,7 @@ end
                 [(1.0 + 2.0im) * x^2 + (3.0 - 1.0im) * y, x * y - (2.0im)],
             )
             F = System(polys; variables = [x, y])
-            H = ParameterHomotopy(F, ComplexF64[], ComplexF64[])
+            H = ParameterHomotopy(F, ComplexF64[] => ComplexF64[])
             u = buffer(zeros(ComplexF64, 2))
             for _ in 1:3
                 xv = randn(rng, ComplexF64, 2)

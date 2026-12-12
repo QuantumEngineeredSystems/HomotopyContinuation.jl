@@ -31,7 +31,7 @@ using DynamicPolynomials: @polyvar
         polynomial = System([x^2 + y^2 - z, x + y + z - 1]; variables = [x, y, z])
         regeneration = solve(polynomial, Regeneration(); show_progress = false)
         @test degree.(regeneration) == [2]
-        @test ncomponents(solve(polynomial, Decomposition())) == 1
+        @test ncomponents(solve(polynomial, IrreducibleDecomposition())) == 1
         witness = solve(polynomial, Witness(); show_progress = false)
         @test degree(witness) == 2
 
@@ -49,14 +49,13 @@ using DynamicPolynomials: @polyvar
             )
             F = System([equation, x * y - z]; variables = [x, y, z])
             @test_throws ArgumentError solve(F, Regeneration(); show_progress = false)
-            @test_throws ArgumentError solve(F, Decomposition())
+            @test_throws ArgumentError solve(F, IrreducibleDecomposition())
         end
 
         W = first(regeneration)
-        @test_throws ArgumentError intersect(W, 1 / sqrt(x), Intersection(); show_progress = false)
-        @test_throws ArgumentError intersect(W, x / (1 + sqrt(y)), Intersection(); show_progress = false)
-        @var w
-        foreign = @test_throws ArgumentError intersect(W, x^2 + w, Intersection(); show_progress = false)
-        @test occursin("also uses w", sprint(showerror, foreign.value))
+        for equation in (1 / sqrt(x), x / (1 + sqrt(y)))
+            V = System([equation]; variables = [x, y, z])
+            @test_throws ArgumentError intersect(W, V; show_progress = false)
+        end
     end
 end

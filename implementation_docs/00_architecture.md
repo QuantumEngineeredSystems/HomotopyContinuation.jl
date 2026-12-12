@@ -73,7 +73,7 @@ The linear-algebra layer owns LU/QR workspaces, condition estimation, scaling, a
 
 ## Solver orchestration and execution
 
-Public `solve`/`CommonSolve.init` methods normalize a problem into route-specific setup state. Builders construct fresh worker state containing an evaluator and tracker. A worker owns all mutable numerical scratch storage.
+Public `solve` and `HC.init` normalize a problem, through `solve_cache`, into route-specific setup state. Builders construct fresh worker state containing an evaluator and tracker. A worker owns all mutable numerical scratch storage.
 
 `Serial`, `Threaded`, and `DistributedExecutor` determine where path work runs. Threaded execution creates worker-local state per task. The Distributed extension transports serialization-safe problem data and reconstructs process-local numerical machinery rather than treating raw function-pointer-bearing evaluator wrappers as wire data.
 

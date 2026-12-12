@@ -18,19 +18,25 @@ clone_homotopy(H::AffineChartHomotopy)::AffineChartHomotopy =
     AffineChartHomotopy(clone_homotopy(H.homotopy), copy(H.chart))
 
 """
-    on_affine_chart(F::System)
-    on_affine_chart(H::AbstractHomotopy[, chart])
+    on_affine_chart(F::System; seed)
+    on_affine_chart(H::AbstractHomotopy; seed)
+    on_affine_chart(H::AbstractHomotopy, chart)
 
 Construct an `AffineChartSystem` (resp. `AffineChartHomotopy`) on a randomly
-generated chart `v`. Each entry is drawn independently from a normal
-distribution.
+generated chart `v`, or on the given `chart`. Each entry of `v` is drawn
+independently from a normal distribution, from `seed`, an integer in
+`0:typemax(UInt32)` drawn from the system's entropy when not given.
 """
-on_affine_chart(F::System) =
-    AffineChartSystem(clone_system_evaluator(F), randn(ComplexF64, nvariables(F)))
-on_affine_chart(
-    H::AbstractHomotopy,
-    chart::Vector{ComplexF64} = randn(ComplexF64, size(H)[2]),
-) = AffineChartHomotopy(H, chart)
+on_affine_chart(F::System; seed::Integer = random_seed()) = AffineChartSystem(
+    system_evaluator(F), random_chart(checked_seed(seed), nvariables(F)),
+)
+on_affine_chart(H::AbstractHomotopy; seed::Integer = random_seed()) =
+    AffineChartHomotopy(H, random_chart(checked_seed(seed), size(H)[2]))
+on_affine_chart(H::AbstractHomotopy, chart::Vector{ComplexF64}) =
+    AffineChartHomotopy(H, chart)
+
+random_chart(seed::UInt32, n::Int)::Vector{ComplexF64} =
+    randn(Random.MersenneTwister(seed), ComplexF64, n)
 
 function on_chart!(x::AbstractVector{ComplexF64}, H::AffineChartHomotopy)::Nothing
     on_chart!(x, H.chart)
@@ -96,21 +102,21 @@ end
 
 # Without these passthroughs retargeting falls through to the `AbstractHomotopy` no-op
 # and leaves the inner homotopy on stale subspaces.
-set_subspaces!(
+set_parameters!(
     H::AffineChartHomotopy{<:SubspaceHomotopy},
-    start::LinearSubspace, target::LinearSubspace,
-)::Nothing = set_subspaces!(H.homotopy, start, target)
+    ends::Pair{<:AffineSubspace, <:AffineSubspace},
+)::Nothing = set_parameters!(H.homotopy, ends)
 start_parameters!(
-    H::AffineChartHomotopy{<:SubspaceHomotopy}, p::LinearSubspace,
+    H::AffineChartHomotopy{<:SubspaceHomotopy}, p::AffineSubspace,
 )::Nothing = start_parameters!(H.homotopy, p)
 target_parameters!(
-    H::AffineChartHomotopy{<:SubspaceHomotopy}, q::LinearSubspace,
+    H::AffineChartHomotopy{<:SubspaceHomotopy}, q::AffineSubspace,
 )::Nothing = target_parameters!(H.homotopy, q)
 
 set_parameters!(
     H::AffineChartHomotopy{ParameterHomotopy},
-    p::AbstractVector{<:Number}, q::AbstractVector{<:Number},
-)::Nothing = set_parameters!(H.homotopy, p, q)
+    ends::Pair{<:AbstractVector{<:Number}, <:AbstractVector{<:Number}},
+)::Nothing = set_parameters!(H.homotopy, ends)
 start_parameters!(
     H::AffineChartHomotopy{ParameterHomotopy}, p::AbstractVector{<:Number},
 )::Nothing = start_parameters!(H.homotopy, p)

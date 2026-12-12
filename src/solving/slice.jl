@@ -1,7 +1,7 @@
-full_subspace(n::Int)::LinearSubspace{ComplexF64} =
-    LinearSubspace(zeros(ComplexF64, 0, n), ComplexF64[])
+full_subspace(n::Int)::AffineSubspace{ComplexF64} =
+    AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[])
 
-function linear_equations(L::LinearSubspace, vars)
+function linear_equations(L::AffineSubspace, vars)
     E = extrinsic(L)
     A, b = E.A, E.b
     n = length(vars)
@@ -16,7 +16,7 @@ function chart_equation(chart::AbstractVector, vars::AbstractVector)
 end
 
 function sliced_system(
-        polys::AbstractVector, vars::AbstractVector, L::LinearSubspace,
+        polys::AbstractVector, vars::AbstractVector, L::AffineSubspace,
         chart::AbstractVector, params::AbstractVector, compile::CompileMode.T,
     )::System
     lin = linear_equations(L, vars)
@@ -26,7 +26,7 @@ function sliced_system(
 end
 
 rebuild_sliced(
-    G::System, L::LinearSubspace, chart::Vector{ComplexF64};
+    G::System, L::AffineSubspace, chart::Vector{ComplexF64};
     compile::CompileMode.T = compile_mode(G),
 )::System = sliced_system(
     expressions(G), collect(variables(G)), L, chart, collect(parameters(G)), compile,
@@ -40,12 +40,12 @@ function random_affine_chart(
     return randn(rng, ComplexF64, nvariables(F))
 end
 
-seeded_chart(F::CloneableSystem, L::LinearSubspace, seed::UInt32)::Vector{ComplexF64} =
+seeded_chart(F::CloneableSystem, L::AffineSubspace, seed::UInt32)::Vector{ComplexF64} =
     is_linear(L) && is_homogeneous(F) ?
     random_affine_chart(Random.MersenneTwister(seed), F) : ComplexF64[]
 
 """
-    slice(F, L::LinearSubspace; seed = 0) -> SlicedSystem
+    slice(F, L::AffineSubspace; seed = 0) -> SlicedSystem
 
 The problem `V(F) ∩ L`, solved in the ambient coordinates of `F`: its solutions
 are points of `F`'s variables that lie on `L`. `F` is a [`System`](@ref), a
@@ -67,16 +67,16 @@ solve(slice(F, L), TotalDegree())
 ```
 """
 function slice(
-        F::Union{SystemLike, FixedParameterSystem}, L::LinearSubspace;
+        F::Union{SystemLike, FixedParameterSystem}, L::AffineSubspace;
         seed::Integer = 0,
     )::SlicedSystem
-    return SlicedSystem(F, L, seeded_chart(F, L, RunSettings(; seed).seed))
+    return SlicedSystem(F, L, seeded_chart(F, L, checked_seed(seed)))
 end
 
-slice(::SlicedSystem, ::LinearSubspace; seed::Integer = 0) = throw(
+slice(::SlicedSystem, ::AffineSubspace; seed::Integer = 0) = throw(
     ArgumentError(
         "A `SlicedSystem` is sliced once: slice `system(S)` by a subspace of " *
-            "`linear_subspace(S)` instead.",
+            "`subspace(S)` instead.",
     ),
 )
 
@@ -88,11 +88,11 @@ The system `F` of `slice(F, L)`.
 system(S::SlicedSystem) = S.system
 
 """
-    linear_subspace(S::SlicedSystem) -> LinearSubspace{ComplexF64}
+    subspace(S::SlicedSystem) -> AffineSubspace{ComplexF64}
 
 The subspace `L` of `slice(F, L)`.
 """
-linear_subspace(S::SlicedSystem)::LinearSubspace{ComplexF64} = S.subspace
+subspace(S::SlicedSystem)::AffineSubspace{ComplexF64} = S.subspace
 
 """
     chart(S::SlicedSystem) -> Vector{ComplexF64}
@@ -130,7 +130,7 @@ function check_parameter_free(S::SlicedSystem, route::String)::Nothing
     return nothing
 end
 
-function CommonSolve.init(
+function solve_cache(
         ::SlicedSystem, ::Continuation{SubspaceEnds}, ::RunSettings,
     )
     throw(

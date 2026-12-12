@@ -2,7 +2,7 @@ using Test
 using HomotopyContinuation: @var, System, instruction_sequences
 using HomotopyContinuationCertification:
     AcbInterpreter, acb_execute!, acb_execute_jacobian!, acb_op_log!,
-    Certification, certify, ncertified, is_certified, certificates
+    Certification, certify, statistics, is_certified, certificates
 import Arblib
 
 @testset "Principal logarithm certification" begin
@@ -50,7 +50,7 @@ import Arblib
             F, [ComplexF64[1.0]],
             Certification(); show_progress = false,
         )
-        @test ncertified(result) == 1
+        @test statistics(result).certified == 1
         @test is_certified(only(certificates(result)))
     end
 end

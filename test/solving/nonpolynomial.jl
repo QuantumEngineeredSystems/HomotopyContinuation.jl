@@ -50,7 +50,7 @@ include("../helpers/solution_sets.jl")
         result = solve(
             F, Continuation(starts, ComplexF64[4] => ComplexF64[9]); executor = SerialExecutor(), show_progress = false,
         )
-        @test nfailed(result) == 0
+        @test statistics(result).failed == 0
         @test nsolutions(result) == 2
         @test sort(real.(first.(solutions(result)))) ≈ sort(roots(3.0)) atol = 1.0e-8
     end
@@ -64,7 +64,7 @@ include("../helpers/solution_sets.jl")
             )
             result = solve(
                 F,
-                Monodromy(; target_solutions_count = 4, max_loops_no_progress = 100); executor = SerialExecutor(), show_progress = false,
+                Monodromy(; target_solutions_count = 4, max_loops_no_progress = 100); executor = SerialExecutor(), seed = UInt32(0x6e70), show_progress = false,
             )
             @test nsolutions(result) == 4
         end
@@ -83,7 +83,7 @@ include("../helpers/solution_sets.jl")
         )
         result = solve(
             F,
-            Monodromy(; max_loops_no_progress = 100, target_solutions_count = 6); executor = SerialExecutor(), show_progress = false,
+            Monodromy(; max_loops_no_progress = 100, target_solutions_count = 6); executor = SerialExecutor(), seed = UInt32(0x6e71), show_progress = false,
         )
         @test nsolutions(result) == 6
     end
@@ -96,9 +96,8 @@ include("../helpers/solution_sets.jl")
             ComplexF64[-0.6 - 0.8im, -1.2 + 0.4im],
             ComplexF64[-0.6 + 0.8im, -1.2 - 0.4im],
         ]
-        algorithm = TraceTest()
-        @test verify_solution_completeness(F, roots, p, algorithm; show_progress = false) == Completeness.COMPLETE
-        @test verify_solution_completeness(F, roots[1:1], p, algorithm; show_progress = false) != Completeness.COMPLETE
+        @test return_code(trace_test(F, roots, p; show_progress = false)) == TraceTestCode.COMPLETE
+        @test return_code(trace_test(F, roots[1:1], p; show_progress = false)) != TraceTestCode.COMPLETE
     end
 
     @testset "polynomial-only start methods reject non-polynomial equations" begin
@@ -107,7 +106,7 @@ include("../helpers/solution_sets.jl")
         @test_throws ArgumentError solve(F, TotalDegree(); executor = SerialExecutor(), show_progress = false)
         @test_throws ArgumentError solve(F, Polyhedral(); executor = SerialExecutor(), show_progress = false)
 
-        L = LinearSubspace(ComplexF64[1 1], ComplexF64[1])
+        L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
         @test_throws ArgumentError solve(slice(F, L), TotalDegree(); executor = SerialExecutor(), show_progress = false)
     end
 
@@ -143,7 +142,7 @@ include("../helpers/solution_sets.jl")
     @testset "sliced solve substitutes parameters through the Expression frontend" begin
         @var x y a
         @polyvar u v b
-        L = LinearSubspace(ComplexF64[1 1], ComplexF64[1])
+        L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
         F = System([a * x^2 + y^2 - 1]; variables = [x, y], parameters = [a])
         G = System([b * u^2 + v^2 - 1]; variables = [u, v], parameters = [b])
         expr_result = solve(

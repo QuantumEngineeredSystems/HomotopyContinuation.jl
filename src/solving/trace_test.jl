@@ -1,73 +1,428 @@
 """
-    trace_test
+    trace_test(R::MonodromyResult; trace_opts..., run...) -> TraceTestResult
+    trace_test(F::System, xs, p; trace_opts..., run...) -> TraceTestResult
 
-The trace test of a set of points on a variety: whether their barycenter moves
-linearly as the slice through them translates, which holds exactly when the
-points are all the points of the slice[^LRS18]. Returns a [`TraceTestResult`](@ref).
-HomotopyContinuation defines no method; NumericalAlgebraicGeometry adds
-`trace_test(W)` for a witness set.
+The trace test of a set of points[^LRS18]: move the slice through them to two parallel
+translates and check that the sums of the points move affinely, which holds exactly when
+the points are all the points of the slice on the components through them. The verdict is
+the [`return_code`](@ref) of the returned [`TraceTestResult`](@ref): `COMPLETE` when the
+[`trace_residual`](@ref) is below `trace_tol`, `INCOMPLETE` above `incomplete_tol`, and
+`INCONCLUSIVE` in between, at either threshold, or when a point is lost on the way or the
+residual is not finite. NumericalAlgebraicGeometry adds `trace_test(W)` for a witness set.
+
+* `trace_test(R)` of a subspace monodromy whose in-run trace test collected a trace reads
+  that residual at the run's `trace_tol`: `COMPLETE` or `INCONCLUSIVE`, never `INCOMPLETE`,
+  since the in-run translates are not refined. It ignores every keyword and reports `R`'s
+  seed. Any other subspace `R` runs the witness-set test on its system, slice, solutions
+  and chart.
+* `trace_test(F, xs, p)`, and `trace_test(R)` of a parameter monodromy, test the points `xs`
+  of the fiber of the parametric system `F` over `p` (del Campo and Rodriguez): an
+  auxiliary monodromy run adds witnesses on a second component of an augmented system,
+  and two parameter homotopies give the three sums. These forms return `COMPLETE` or
+  `INCONCLUSIVE` only, and `COMPLETE` means complete on the components of the incidence
+  variety through the points: for `F = [x^2 - p^2]` the single point `p` passes. They
+  ignore `incomplete_tol`.
+
+## Options
+
+* `trace_tol = 1e-14`: the residual below which the points are complete. Positive and
+  finite.
+* `incomplete_tol = max(1e-6, trace_tol)`: the residual above which a point is
+  missing. At least `trace_tol`. A test on a slice, `trace_test(W)` and `trace_test(R)`
+  of a subspace run without a collected trace, raises it to a hundred times the
+  residual that the errors of its points can cause, measured by one Newton step at
+  each point, so the points' own error never reads as `INCOMPLETE`;
+  `incomplete_tol(t)` reports the value used.
+* `tracker_options = TrackerOptions()`: for every path the test tracks.
+* `endgame_options = EndgameOptions()`: for the homotopies between slices or fibers; the
+  auxiliary run of the parameter forms is a monodromy and has no endgame.
+* `monodromy_options = MonodromyOptions()`: for the auxiliary run of the parameter forms.
+
+The run keywords `executor`, `seed` and `show_progress` apply as in [`solve`](@ref). The
+parameter forms track their two homotopies serially, so `executor` reaches only their
+auxiliary run.
+
+A [`MonodromyResult`](@ref) over a `CompositionSystem` or a `FixedParameterSystem` is an
+`ArgumentError`: solve `System(F)` to test it.
 
 [^LRS18]: Leykin, Rodriguez, Sottile. "Trace test." Arnold Math. J. 4.1 (2018).
 """
 function trace_test end
 
 """
-    TraceTestCode.CONCLUSIVE
-    TraceTestCode.POINT_LOST
+    TraceTestCode.COMPLETE
+    TraceTestCode.INCONCLUSIVE
+    TraceTestCode.INCOMPLETE
 
-How a [`trace_test`](@ref) ended: `CONCLUSIVE` when every witness point reached
-both translates and the residual was computed, `POINT_LOST` when a witness point
-did not arrive at a translate as a distinct nonsingular solution, so no residual
-exists.
+The verdict of a [`trace_test`](@ref): `COMPLETE` when the residual is below `trace_tol`,
+`INCOMPLETE` when it is above `incomplete_tol`, which proves a point missing, and
+`INCONCLUSIVE` otherwise, which includes a point lost on the way, a failed auxiliary run
+and a residual that is not finite.
 """
 @enumx TraceTestCode::Int8 begin
-    CONCLUSIVE
-    POINT_LOST
+    COMPLETE
+    INCONCLUSIVE
+    INCOMPLETE
 end
 
 """
-    TraceTestResult(code::TraceTestCode.T, residual::Float64)
+    TraceTestResult
 
-The outcome of a [`trace_test`](@ref): its [`return_code`](@ref) `code`, and, when
-[`has_trace_test`](@ref) holds, the [`trace_residual`](@ref) `residual`, which is
-ignored otherwise.
+The outcome of a [`trace_test`](@ref): its [`return_code`](@ref), [`trace_residual`](@ref),
+the thresholds [`trace_tol`](@ref) and [`incomplete_tol`](@ref) the verdict was reached
+at, and [`statistics`](@ref) with the key `seed`.
 """
 struct TraceTestResult
     code::TraceTestCode.T
     residual::Float64
+    trace_tol::Float64
+    incomplete_tol::Float64
+    seed::UInt32
 end
 
 return_code(t::TraceTestResult)::TraceTestCode.T = t.code
 
 """
-    has_trace_test(t::TraceTestResult) -> Bool
+    statistics(t::TraceTestResult) -> NamedTuple
 
-Whether the trace test is conclusive, so that [`trace_residual`](@ref) exists.
+The seed of the run that reached the verdict, under the key `seed`.
 """
-has_trace_test(t::TraceTestResult)::Bool = t.code == TraceTestCode.CONCLUSIVE
+statistics(t::TraceTestResult)::@NamedTuple{seed::UInt32} = (; seed = t.seed)
 
 """
     trace_residual(t::TraceTestResult) -> Float64
 
-The relative deviation of the three barycenters from a line: the smallest over
-the largest singular value of the trace matrix, which vanishes for a complete
-witness set. Throws an `ArgumentError` unless [`has_trace_test`](@ref) holds.
+The second difference of the sums of the points on three equally spaced parallel
+slices, over the sum of the norms of all these points. It vanishes for a complete
+witness set, up to the points' relative accuracy, and does not depend on the scale of
+the coordinates. `NaN` when the verdict is `INCONCLUSIVE` because a point was lost, the
+auxiliary run failed or the residual was not finite.
 """
-function trace_residual(t::TraceTestResult)::Float64
-    has_trace_test(t) || throw(
-        ArgumentError(
-            "a witness point did not arrive at a translate, so the trace test has " *
-                "no residual; check `has_trace_test(t)` first.",
-        ),
-    )
-    return t.residual
-end
+trace_residual(t::TraceTestResult)::Float64 = t.residual
+
+"""
+    trace_tol(t::TraceTestResult) -> Float64
+
+The residual below which `t` says `COMPLETE`.
+"""
+trace_tol(t::TraceTestResult)::Float64 = t.trace_tol
+
+"""
+    incomplete_tol(t)
+
+The residual above which a trace test says `INCOMPLETE`: for a [`TraceTestResult`](@ref),
+the threshold its verdict was reached at, `Inf` for the parameter forms and a stored
+verdict, which never say `INCOMPLETE`.
+"""
+function incomplete_tol end
+
+incomplete_tol(t::TraceTestResult)::Float64 = t.incomplete_tol
 
 function Base.show(io::IO, t::TraceTestResult)
-    if has_trace_test(t)
-        print(io, "TraceTestResult: residual ", t.residual)
-    else
-        print(io, "TraceTestResult: ", t.code)
+    print(io, "TraceTestResult: ", t.code)
+    isnan(t.residual) || print(io, ", residual ", t.residual)
+    return nothing
+end
+
+const TraceTestOptions = @NamedTuple{
+    trace_tol::Float64, incomplete_tol::Float64, tracker_options::TrackerOptions,
+    endgame_options::EndgameOptions, monodromy_options::MonodromyOptions,
+}
+
+"""
+    trace_test_settings(; trace_opts..., run...) -> Tuple{NamedTuple, RunSettings}
+
+The options of a [`trace_test`](@ref), checked, and its run settings. Every form of
+`trace_test`, in either package, reads its keywords here.
+"""
+function trace_test_settings(;
+        trace_tol::Real = 1.0e-14, incomplete_tol::Real = max(1.0e-6, trace_tol),
+        tracker_options::TrackerOptions = TrackerOptions(),
+        endgame_options::EndgameOptions = EndgameOptions(),
+        monodromy_options::MonodromyOptions = MonodromyOptions(), run...,
+    )
+    check_option(0 < trace_tol < Inf, :trace_tol, trace_tol, "positive and finite")
+    incomplete_tol >= trace_tol || throw(
+        ArgumentError(
+            "`incomplete_tol` ($incomplete_tol) must be at least `trace_tol` ($trace_tol).",
+        ),
+    )
+    opts = (;
+        trace_tol = Float64(trace_tol), incomplete_tol = Float64(incomplete_tol),
+        tracker_options, endgame_options, monodromy_options,
+    )
+    return opts, RunSettings(; run...)
+end
+
+# The boundaries belong to `INCONCLUSIVE`, and a residual that is not finite decides
+# nothing.
+function trace_test_result(
+        residual::Float64, trace_tol::Float64, incomplete_tol::Float64, seed::UInt32,
+    )::TraceTestResult
+    isfinite(residual) ||
+        return TraceTestResult(TraceTestCode.INCONCLUSIVE, NaN, trace_tol, incomplete_tol, seed)
+    code = residual < trace_tol ? TraceTestCode.COMPLETE :
+        residual > incomplete_tol ? TraceTestCode.INCOMPLETE : TraceTestCode.INCONCLUSIVE
+    return TraceTestResult(code, residual, trace_tol, incomplete_tol, seed)
+end
+
+# A regular endpoint near a singular one is still a witness point, so each path is
+# judged on its own endgame: at zero tolerance only an identical singular endpoint
+# merges with it. Two regular paths on one point mean a path jumped: one copy is
+# kept and the caller counts the other.
+"""
+    arrived_points(r::Result) -> Vector{Vector{ComplexF64}}
+
+The distinct nonsingular endpoints of `r`, each once: the points a move of witness points
+delivers. A caller compares their number with the number of paths to count the lost ones.
+"""
+function arrived_points(res::Result)::Vector{Vector{ComplexF64}}
+    paths = path_results(recluster(res; atol = 0.0, rtol = 0.0))
+    R = Vector{ComplexF64}[solution(pr) for pr in paths if is_nonsingular(pr)]
+    isempty(R) && return R
+    return unique_points(R)
+end
+
+"""
+    trace_test_on_slice(F, L, points, chart, rng, opts, run) -> TraceTestResult
+
+The witness-set trace test of `points` on the slice `L` of `F`, with the sums taken on
+`chart` (empty for affine points) and the translates drawn from `rng`. The one
+implementation behind `trace_test(R)` of a subspace monodromy and NumericalAlgebraicGeometry's
+`trace_test(W)`.
+"""
+function trace_test_on_slice(
+        F::System, L₀::AffineSubspace{ComplexF64},
+        points::Vector{Vector{ComplexF64}}, chart::Vector{ComplexF64},
+        rng::Random.MersenneTwister, opts::TraceTestOptions, run::RunSettings,
+    )::TraceTestResult
+    isempty(points) && throw(ArgumentError("the trace test needs at least one point."))
+    s = seed(run)
+    # A slice of codimension zero has no translate, and isolated points are complete
+    # on the components through them.
+    codim(L₀) == 0 && return trace_test_result(0.0, opts.trace_tol, opts.incomplete_tol, s)
+
+    on_one_chart(X) = isempty(chart) ? X : map(X) do x
+            y = ComplexF64.(x)
+            on_chart!(y, chart)
+            return y
     end
-    return
+    # On the chart `c·x = 1` a translate `A x = b` is the linear `(A - b cᵀ) x = 0`,
+    # which a projective move tracks between linear subspaces.
+    on_chart_subspace(L) = isempty(chart) ? L :
+        AffineSubspace(extrinsic(L).A - extrinsic(L).b * transpose(chart), zeros(ComplexF64, codim(L)))
+
+    C₀ = on_one_chart(points)
+    v = LA.rmul!(LA.normalize!(randn(rng, ComplexF64, codim(L₀))), trace_step(C₀))
+    L₁ = on_chart_subspace(translate(L₀, v))
+    L₋₁ = on_chart_subspace(translate(L₀, -v))
+    move(L) = arrived_points(
+        solve(
+            F,
+            Continuation(
+                points, L₀ => L; coords = SubspaceCoords.AUTO,
+                opts.tracker_options, opts.endgame_options,
+            ),
+            with_seed(run, rand(rng, UInt32)),
+        ),
+    )
+    lost = trace_test_result(NaN, opts.trace_tol, opts.incomplete_tol, s)
+    R₁ = move(L₁)
+    length(R₁) == length(points) || return lost
+    R₋₁ = move(L₋₁)
+    length(R₋₁) == length(points) || return lost
+
+    C₁ = on_one_chart(R₁)
+    C₋₁ = on_one_chart(R₋₁)
+    scale = sum(LA.norm, C₋₁) + sum(LA.norm, C₀) + sum(LA.norm, C₁)
+    residual = trace_residual([sum(C₋₁) sum(C₀) sum(C₁)], scale)
+    # First order, the second difference is off by at most E₋ + 2E₀ + E₊, with E the
+    # summed errors of a slice's points; below a hundred times that over `scale` a
+    # residual may come from those errors and proves no point missing.
+    E(L, C) = slice_error(F, on_chart_subspace(L), chart, C)
+    bound = 100 * (E(L₋₁, C₋₁) + 2 * E(L₀, C₀) + E(L₁, C₁)) / scale
+    threshold = isfinite(bound) ? max(opts.incomplete_tol, bound) : Inf
+    return trace_test_result(residual, opts.trace_tol, threshold, s)
+end
+
+# The summed 2-norms of one Newton step at each point of `C` on `V(F) ∩ L`, the error
+# of the points to first order; `Inf` when a step is not finite.
+function slice_error(
+        F::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
+        C::Vector{Vector{ComplexF64}},
+    )::Float64
+    cache = NewtonCache(SlicedSystem(F, L, chart))
+    total = 0.0
+    for x in C
+        r = newton(cache, x; max_iters = 1)
+        isfinite(accuracy(r)) || return Inf
+        total += LA.norm(x - solution(r))
+    end
+    return total
+end
+
+function trace_test(R::MonodromyResult; kwargs...)::TraceTestResult
+    opts, run = trace_test_settings(; kwargs...)
+    return trace_test(R, opts, run)
+end
+
+function trace_test(
+        R::MonodromyResult{<:System, AffineSubspace{ComplexF64}}, opts::TraceTestOptions,
+        run::RunSettings,
+    )::TraceTestResult
+    stats = statistics(R)
+    if stats.trace_collected
+        residual = R.trace_residual
+        code = residual < R.trace_tol ? TraceTestCode.COMPLETE : TraceTestCode.INCONCLUSIVE
+        return TraceTestResult(code, isfinite(residual) ? residual : NaN, R.trace_tol, Inf, stats.seed)
+    end
+    return trace_test_on_slice(
+        system(R), base_point(R), solutions(R), chart(R),
+        Random.MersenneTwister(seed(run)), opts, run,
+    )
+end
+
+trace_test(
+    R::MonodromyResult{<:System, Vector{ComplexF64}}, opts::TraceTestOptions,
+    run::RunSettings,
+)::TraceTestResult = trace_test(system(R), solutions(R), base_point(R), opts, run)
+
+trace_test(R::MonodromyResult, ::TraceTestOptions, ::RunSettings) = throw(
+    ArgumentError(
+        "the trace test of a monodromy result needs it over a `System`, but it is over a " *
+            "`$(nameof(typeof(system(R))))`; solve `System(F)` to test it.",
+    ),
+)
+
+function trace_test(
+        F::System, xs::AbstractVector{<:AbstractVector{<:Number}}, p::AbstractVector{<:Number};
+        kwargs...,
+    )::TraceTestResult
+    opts, run = trace_test_settings(; kwargs...)
+    isempty(xs) && throw(ArgumentError("the trace test needs at least one point."))
+    return trace_test(
+        F, Vector{ComplexF64}[Vector{ComplexF64}(x) for x in xs], Vector{ComplexF64}(p),
+        opts, run,
+    )
+end
+
+# The augmented system `[F(x, p + λv); (Σᵢ aᵢxᵢ - 1)λ + t]` in `[x; λ]` with parameters
+# `[t; p; v; a]` (del Campo and Rodriguez 2017).
+function build_verification_system(
+        polys::AbstractVector{Expression},
+        x::AbstractVector{Expression}, p::AbstractVector{Expression}, n::Int, m::Int,
+    )::System
+    taken = Expression[x; p]
+    fresh(name)::Expression = (w = unique_variable(name, taken, Expression[]); push!(taken, w); w)
+
+    t = fresh(:t)
+    λ = fresh(:λ)
+    v = Expression[fresh(Symbol("v", map_subscripts(i))) for i in 1:m]
+    a = Expression[fresh(Symbol("a", map_subscripts(i))) for i in 1:n]
+
+    exprs = Expression[subs(f, p => p .+ λ .* v) for f in polys]
+    push!(exprs, (sum(a .* x) - 1) * λ + t)
+    return System(
+        exprs; variables = Expression[x; λ], parameters = Expression[t; p; v; a],
+    )
+end
+
+function zero_first_parameter_sampler(
+        rng::Random.AbstractRNG, pp::AbstractVector,
+    )::Vector{ComplexF64}
+    return [0.0 + 0.0im; randn(rng, ComplexF64, length(pp) - 1)]
+end
+
+# Unreachable: the auxiliary system always has vector parameters.
+function zero_first_parameter_sampler(::Random.AbstractRNG, ::AffineSubspace)
+    throw(ArgumentError("the completeness verification sampler only supports vector parameters"))
+end
+
+# Sums at `t = 0, γ/2, γ`. A residual above `trace_tol` is `INCONCLUSIVE`, never
+# `INCOMPLETE`: on a reducible incidence variety a complete fiber can have a nonlinear
+# trace.
+function trace_test(
+        F::System, sols::Vector{Vector{ComplexF64}}, q0::Vector{ComplexF64},
+        opts::TraceTestOptions, run::RunSettings,
+    )::TraceTestResult
+    s = seed(run)
+    inconclusive = trace_test_result(NaN, opts.trace_tol, Inf, s)
+    show_progress = run.show_progress
+    tracker_options = opts.tracker_options
+    endgame_options = opts.endgame_options
+    n = nvariables(F)
+    m = nparameters(F)
+
+    verify_system = build_verification_system(
+        F.polys, collect(F.variables), collect(F.parameters), n, m,
+    )
+
+    # t = 0 and λ ≠ 0 keep the monodromy run on a different irreducible component.
+    show_progress && @info "Compute additional witnesses for completeness check..."
+
+    rng = Random.MersenneTwister(s)
+    qq = randn(rng, ComplexF64, m)
+    k = min(n, length(sols))
+    qq_res = solve(
+        F, Continuation(sols[1:k], q0 => qq; tracker_options, endgame_options),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
+    )
+    if nsolutions(qq_res) != k
+        show_progress && @warn "Lost solution during parameter homotopy. Abort."
+        return inconclusive
+    end
+    a0 = reduce(vcat, transpose.(solutions(qq_res))) \ ones(nsolutions(qq_res))
+    Y = map(x -> [x; 1], solutions(qq_res))
+    base_params = [q0; qq .- q0; a0]
+
+    additional_mres = solve(
+        verify_system,
+        Monodromy(
+            Y, [0.0; base_params];
+            parameter_sampler = zero_first_parameter_sampler, tracker_options,
+            max_loops_no_progress = 5, monodromy_options = opts.monodromy_options,
+        ),
+        with_seed(run, rand(rng, UInt32)),
+    )
+    # The run ends on its no-progress bound; any other stop leaves the witnesses
+    # on the second component unknown.
+    return_code(additional_mres) in (MonodromyCode.SUCCESS, MonodromyCode.HEURISTIC_STOP) || begin
+        show_progress && @warn "The auxiliary monodromy run failed. Abort."
+        return inconclusive
+    end
+    additional_sols = solutions(additional_mres)
+    if show_progress
+        @info additional_mres
+        @info "Computed $(length(additional_sols)) additional witnesses"
+        @info "Compute trace using two parameter homotopies..."
+    end
+
+    S = [map(x -> [x; 0], sols); additional_sols]
+    γ = randn(rng, ComplexF64)
+    res1 = solve(
+        verify_system,
+        Continuation(S, [0.0; base_params] => [0.5 * γ; base_params]; tracker_options, endgame_options),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
+    )
+    S1 = solutions(res1)
+    if length(S1) != length(S)
+        show_progress && @warn "Lost solution during parameter homotopy. Abort."
+        return inconclusive
+    end
+
+    res2 = solve(
+        verify_system,
+        Continuation(S1, [0.5 * γ; base_params] => [1.0 * γ; base_params]; tracker_options, endgame_options),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
+    )
+    S2 = solutions(res2)
+    if length(S2) != length(S)
+        show_progress && @warn "Lost solution during parameter homotopy. Abort."
+        return inconclusive
+    end
+
+    scale = sum(LA.norm, S) + sum(LA.norm, S1) + sum(LA.norm, S2)
+    residual = trace_residual([sum(S) sum(S1) sum(S2)], scale)
+    show_progress && @info "Norm of trace: $residual"
+    return trace_test_result(residual, opts.trace_tol, Inf, s)
 end

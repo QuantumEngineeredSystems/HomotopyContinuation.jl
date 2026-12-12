@@ -1,13 +1,13 @@
 """
-    Decomposition(; options...)
+    IrreducibleDecomposition(; options...)
 
 Compute the numerical irreducible decomposition of a variety: run a
 [`Regeneration`](@ref) to obtain witness supersets, then split each into
-irreducible components. The [`undecided_points`](@ref) of a witness
+irreducible components. The [`inconclusive_points`](@ref) of a witness
 superset are not split: each set of them is returned as one unresolved witness
-set, counted by [`unresolved_degree`](@ref). The superset's
-[`undecided_queries`](@ref) and [`nlost_paths`](@ref) are carried by the
-result, and the outcome of its trace test by [`return_code`](@ref).
+set, counted by [`unresolved_degree`](@ref). The superset's counts are carried
+by the [`statistics`](@ref) of the result, and the outcome of its trace test by
+[`return_code`](@ref).
 
 Applied to a [`WitnessSet`](@ref) or a vector of them it runs only the splitting
 stage, so a regeneration with other options is a separate `solve` whose witness
@@ -23,7 +23,7 @@ sets are passed here.
   permutations and sample with [`weighted_normal`](@ref), without a progress bar
   or warnings, each on a seed drawn from the run's `seed`.
 * `trace_tol = 1e-10`: the trace test of a witness superset or of a candidate
-  component passes below this relative residual. Positive.
+  component passes below this relative residual. Positive and finite.
 * `max_iters = 50`: iterations of the splitting stage per witness superset.
   Non-negative.
 * `warning = true`: warn when a trace test fails or does not run, and when the
@@ -31,7 +31,7 @@ sets are passed here.
 * `atol = 1e-14`, `rtol = sqrt(eps())`: two points closer than
   `max(atol, rtol * ‖x‖∞)` in the infinity norm are the same point. Non-negative.
 """
-struct Decomposition <: AbstractAlgorithm
+struct IrreducibleDecomposition <: AbstractAlgorithm
     tracker_options::TrackerOptions
     monodromy_options::MonodromyOptions
     trace_tol::Float64
@@ -41,7 +41,7 @@ struct Decomposition <: AbstractAlgorithm
     rtol::Float64
 end
 
-function Decomposition(;
+function IrreducibleDecomposition(;
         tracker_options::TrackerOptions = TrackerOptions(),
         monodromy_options::MonodromyOptions = MonodromyOptions(),
         trace_tol::Real = 1.0e-10,
@@ -50,20 +50,20 @@ function Decomposition(;
         atol::Real = 1.0e-14,
         rtol::Real = sqrt(eps()),
     )
-    check_option(trace_tol > 0, :trace_tol, trace_tol, "positive")
+    check_option(0 < trace_tol < Inf, :trace_tol, trace_tol, "positive and finite")
     check_option(max_iters >= 0, :max_iters, max_iters, "non-negative")
     check_point_tolerances(atol, rtol)
-    return Decomposition(
+    return IrreducibleDecomposition(
         tracker_options, monodromy_options, Float64(trace_tol), max_iters, warning,
         atol, rtol,
     )
 end
 
-algorithm_tracker_options(alg::Decomposition)::TrackerOptions = alg.tracker_options
+algorithm_tracker_options(alg::IrreducibleDecomposition)::TrackerOptions = alg.tracker_options
 
 function decompose(
         Ws::Vector{WT},
-        alg::Decomposition,
+        alg::IrreducibleDecomposition,
         run::RunSettings,
         reported_seed::UInt32,
     )::NumericalIrreducibleDecomposition{WT} where {WT <: WitnessSet}
@@ -78,22 +78,23 @@ function decompose(
             append!(out, dec)
             codes[dim(witness)] = max(code, get(codes, dim(witness), code))
         end
-        isempty(witness.undecided) || push!(
+        isempty(witness.inconclusive) || push!(
             out,
             WitnessSet(
-                witness.F, witness.L, copy(witness.undecided);
+                witness.F, witness.L, copy(witness.inconclusive);
                 geometry = witness.geometry, irreducibility = Irreducibility.UNKNOWN,
             ),
         )
     end
     return NumericalIrreducibleDecomposition(
-        out, codes, sum(undecided_queries, Ws; init = 0), sum(nlost_paths, Ws; init = 0),
-        reported_seed,
+        WT[as_run_output(W, reported_seed) for W in out], codes,
+        sum(W -> W.inconclusive_queries, Ws; init = 0), sum(W -> W.lost_paths, Ws; init = 0),
+        count(W -> W.monodromy_stopped, Ws), reported_seed,
     )
 end
 
 solve(
-    F::Union{CompositionSystem, FixedParameterSystem}, alg::Decomposition,
+    F::Union{CompositionSystem, FixedParameterSystem}, alg::IrreducibleDecomposition,
     run::RunSettings,
 ) = solve(as_system(F), alg, run)
 
@@ -172,7 +173,7 @@ function absorb_monodromy_result!(
     )::Nothing
     path_results = results(result)
     indices = Int[point_identity!(identity, r, atol, rtol) for r in path_results]
-    Π = permutations(result)
+    Π = monodromy_permutations(result)
     for column in eachcol(Π), (i, j) in enumerate(column)
         (j == 0 || i > length(indices) || j > length(indices)) && continue
         union_identities!(identity, indices[i], indices[j])
@@ -197,23 +198,23 @@ discovered_new_points(res::MonodromyResult)::Bool =
 # Each run needs a fresh seed off `rng`; reusing one rebuilds the identical loops
 # and the iteration never converges.
 breakup_run(
-    G::System, starts::Vector{Vector{ComplexF64}}, L::LinearSubspace, alg::Decomposition,
+    G::System, starts::Vector{Vector{ComplexF64}}, L::AffineSubspace, alg::IrreducibleDecomposition,
     rng::Random.MersenneTwister, run::RunSettings,
-)::MonodromyResult{LinearSubspace{ComplexF64}, LinearSubspace{ComplexF64}} = solve(
+)::MonodromyResult{System, AffineSubspace{ComplexF64}} = solve(
     G,
     stage_monodromy(
         starts, L, alg.tracker_options, alg.monodromy_options, alg.atol, alg.rtol;
-        trace_test_tol = alg.trace_tol, permutations = true,
+        trace_tol = alg.trace_tol, record_permutations = true,
         single_loop_per_start_solution = true,
     ),
     nested_run(run, rand(rng, UInt32)),
 )
 
 function decompose_with_monodromy(
-        W::WT, alg::Decomposition, rng::Random.MersenneTwister, run::RunSettings,
+        W::WT, alg::IrreducibleDecomposition, rng::Random.MersenneTwister, run::RunSettings,
     )::Tuple{Vector{WT}, DecompositionCode.T} where {WT <: WitnessSet}
     P = solutions(W)
-    L = linear_subspace(W)
+    L = subspace(W)
     G = system(W)
     n = ambient_dim(L)
     max_iters = alg.max_iters
@@ -226,20 +227,20 @@ function decompose_with_monodromy(
         for p in P
             push!(decomposition, WitnessSet(G, L, [p]; irreducibility = Irreducibility.IRREDUCIBLE))
         end
-        return decomposition, DecompositionCode.TRACE_TEST_PASSED
+        return decomposition, DecompositionCode.COMPLETE
     end
 
     res = breakup_run(G, P, L, alg, rng, run)
     discovered = discovered_new_points(res)
     code = if trace_gate(res) <= alg.trace_tol
-        DecompositionCode.TRACE_TEST_PASSED
+        DecompositionCode.COMPLETE
     elseif statistics(res).trace_collected || discovered
-        DecompositionCode.TRACE_TEST_FAILED
+        DecompositionCode.INCOMPLETE
     else
-        DecompositionCode.TRACE_TEST_INCONCLUSIVE
+        DecompositionCode.INCONCLUSIVE
     end
 
-    if warning && code != DecompositionCode.TRACE_TEST_PASSED
+    if warning && code != DecompositionCode.COMPLETE
         if statistics(res).trace_collected
             @warn "Trying to decompose a non-complete set of witness points for " *
                 "codimension $(dim(L)) (trace test failed). Output contains all " *
@@ -312,7 +313,7 @@ function decompose_with_monodromy(
                     if !done[k] && identity_root!(identity, k) == root
             ]
 
-            if trace_gate(res_orbit) >= alg.trace_tol
+            if !(trace_gate(res_orbit) < alg.trace_tol)
                 (statistics(res_orbit).trace_collected || discovered_new_points(res_orbit)) ||
                     (inconclusive += 1)
                 continue
@@ -357,7 +358,7 @@ function decompose_with_monodromy(
         detail = inconclusive > 0 ?
             "; $inconclusive orbit trace test(s) were inconclusive because paths failed to track" :
             ""
-        @warn "Decomposition stopped after $max_iters iteration(s) with " *
+        @warn "IrreducibleDecomposition stopped after $max_iters iteration(s) with " *
             "$unresolved_degree of $running_degree witness point(s) still unresolved$detail. " *
             "They are returned with irreducibility UNKNOWN."
     end
@@ -366,47 +367,50 @@ function decompose_with_monodromy(
 end
 
 """
-    DecompositionCode.TRACE_TEST_PASSED
-    DecompositionCode.TRACE_TEST_INCONCLUSIVE
-    DecompositionCode.TRACE_TEST_FAILED
+    DecompositionCode.COMPLETE
+    DecompositionCode.INCONCLUSIVE
+    DecompositionCode.INCOMPLETE
 
-The outcome of the trace test [`Decomposition`](@ref) runs on a witness superset
-before splitting it, read with [`return_code`](@ref). `TRACE_TEST_PASSED` when it
-passed, so no component found is missing witness points; `TRACE_TEST_FAILED`
+The outcome of the trace test [`IrreducibleDecomposition`](@ref) runs on a witness superset
+before splitting it, read with [`return_code`](@ref). `COMPLETE` when it
+passed, so no component found is missing witness points; `INCOMPLETE`
 when it ran and failed, or the trace loop discovered missing witness points, so
-components miss witness points; `TRACE_TEST_INCONCLUSIVE` when paths failed
+components miss witness points; `INCONCLUSIVE` when paths failed
 around the trace loop, so it could not decide. The components found are returned
 in every case.
 """
 @enumx DecompositionCode::Int8 begin
-    TRACE_TEST_PASSED
-    TRACE_TEST_INCONCLUSIVE
-    TRACE_TEST_FAILED
+    COMPLETE
+    INCONCLUSIVE
+    INCOMPLETE
 end
 
 """
     NumericalIrreducibleDecomposition
 
 Stores the irreducible components of `V(F)` as witness sets grouped by
-dimension. Construct with [`Decomposition`](@ref).
+dimension. Construct with [`IrreducibleDecomposition`](@ref).
 """
 struct NumericalIrreducibleDecomposition{W <: WitnessSet} <: AbstractResult
     Witness_Sets::Dict{Int, Vector{W}}
     codes::Dict{Int, DecompositionCode.T}
-    undecided_queries::Int
+    inconclusive_queries::Int
     lost_paths::Int
+    stopped_fillups::Int
     seed::UInt32
 end
 
 function NumericalIrreducibleDecomposition(
-        Ws::Vector{WT}, codes::Dict{Int, DecompositionCode.T}, undecided_queries::Int,
-        lost_paths::Int, seed::UInt32,
+        Ws::Vector{WT}, codes::Dict{Int, DecompositionCode.T}, inconclusive_queries::Int,
+        lost_paths::Int, stopped_fillups::Int, seed::UInt32,
     ) where {WT <: WitnessSet}
     D = Dict{Int, Vector{WT}}()
     for witness in Ws
         push!(get!(D, dim(witness), WT[]), witness)
     end
-    return NumericalIrreducibleDecomposition(D, codes, undecided_queries, lost_paths, seed)
+    return NumericalIrreducibleDecomposition(
+        D, codes, inconclusive_queries, lost_paths, stopped_fillups, seed,
+    )
 end
 
 witness_dims(N::NumericalIrreducibleDecomposition) = collect(Int, keys(N.Witness_Sets))
@@ -435,8 +439,6 @@ numerical work is never hidden: [`irreducible_components`](@ref) and
 """
 witness_sets(N::NumericalIrreducibleDecomposition; dims::Vector{Int} = witness_dims(N)) =
     select_witness_sets(Returns(true), N, dims)
-
-seed(N::NumericalIrreducibleDecomposition) = N.seed
 
 """
     irreducible_components(N::NumericalIrreducibleDecomposition; dims)
@@ -501,35 +503,36 @@ function degrees(
 end
 
 """
-    undecided_queries(N::NumericalIrreducibleDecomposition) -> Int
+    statistics(N::NumericalIrreducibleDecomposition) -> NamedTuple
 
-The [`undecided_queries`](@ref) of the witness supersets `N` was split from:
-points the equation-by-equation stage could not test against a hypersurface. A
-positive count means a component may be missing points.
+The counts of the witness supersets `N` was split from, and the seed of the run:
+* `lost_paths`, `inconclusive_queries`: their sums over the supersets, see
+  `statistics(W)` of a [`WitnessSet`](@ref); a positive count means a component may
+  be missing points, or missing altogether;
+* `stopped_fillups`: the supersets whose [`Monodromy`](@ref) fill-up stopped short
+  of `MonodromyCode.SUCCESS`, so that a component may be missing points;
+* `seed`: the seed of the run, which every witness set of `N` reports too.
 """
-undecided_queries(N::NumericalIrreducibleDecomposition)::Int = N.undecided_queries
-
-"""
-    nlost_paths(N::NumericalIrreducibleDecomposition) -> Int
-
-The [`nlost_paths`](@ref) of the witness supersets `N` was split from. A positive
-count means a component may be missing points, or missing altogether.
-"""
-nlost_paths(N::NumericalIrreducibleDecomposition)::Int = N.lost_paths
+statistics(
+    N::NumericalIrreducibleDecomposition,
+)::@NamedTuple{lost_paths::Int, inconclusive_queries::Int, stopped_fillups::Int, seed::UInt32} = (;
+    lost_paths = N.lost_paths, inconclusive_queries = N.inconclusive_queries,
+    stopped_fillups = N.stopped_fillups, seed = N.seed,
+)
 
 """
     return_code(N::NumericalIrreducibleDecomposition; dims) -> DecompositionCode.T
 
 The worst [`DecompositionCode`](@ref) of the superset trace tests in the
-dimensions `dims`, by default every decomposed dimension: `TRACE_TEST_FAILED`
-over `TRACE_TEST_INCONCLUSIVE` over `TRACE_TEST_PASSED`. A dimension whose superset had no
+dimensions `dims`, by default every decomposed dimension: `INCOMPLETE`
+over `INCONCLUSIVE` over `COMPLETE`. A dimension whose superset had no
 witness points ran no test and does not count.
 """
 function return_code(
         N::NumericalIrreducibleDecomposition;
         dims::Vector{Int} = collect(Int, keys(N.codes)),
     )::DecompositionCode.T
-    code = DecompositionCode.TRACE_TEST_PASSED
+    code = DecompositionCode.COMPLETE
     for k in dims
         haskey(N.codes, k) && (code = max(code, N.codes[k]))
     end
@@ -554,12 +557,13 @@ function Base.show(io::IO, N::NumericalIrreducibleDecomposition)
     if unresolved_sets > 0
         println(io, "• $unresolved_sets unresolved witness set(s), total degree $unresolved_deg.")
     end
-    q = undecided_queries(N)
-    q > 0 && println(io, "• $q undecided hypersurface membership quer$(q == 1 ? "y" : "ies"): components may be missing points.")
-    l = nlost_paths(N)
+    s = statistics(N)
+    q = s.inconclusive_queries
+    q > 0 && println(io, "• $q inconclusive hypersurface membership quer$(q == 1 ? "y" : "ies"): components may be missing points.")
+    l = s.lost_paths
     l > 0 && println(io, "• $l lost path(s): components may be missing points.")
     for d in stable_sort!(collect(Int, keys(N.codes)), isgreater_than)
-        N.codes[d] == DecompositionCode.TRACE_TEST_PASSED ||
+        N.codes[d] == DecompositionCode.COMPLETE ||
             println(io, "• dimension $d: $(N.codes[d]), components may be missing points.")
     end
     mdim = max_dim(N)
@@ -617,29 +621,29 @@ function degree_table(io::IO, N::NumericalIrreducibleDecomposition)
 end
 
 """
-    solve(W::WitnessSet, alg::Decomposition = Decomposition(); run...)
-    solve(Ws::Vector{<:WitnessSet}, alg::Decomposition; run...)
+    solve(W::WitnessSet, alg::IrreducibleDecomposition = IrreducibleDecomposition(); run...)
+    solve(Ws::Vector{<:WitnessSet}, alg::IrreducibleDecomposition; run...)
 
 Decompose a witness set, or the witness supersets [`Regeneration`](@ref) returns,
 into irreducible components, returned as a
-[`NumericalIrreducibleDecomposition`](@ref) as `solve(F, Decomposition())` does.
-See [`Decomposition`](@ref) for the options.
+[`NumericalIrreducibleDecomposition`](@ref) as `solve(F, IrreducibleDecomposition())` does.
+See [`IrreducibleDecomposition`](@ref) for the options.
 """
 function solve(
-        Ws::Vector{WT}, alg::Decomposition, run::RunSettings,
+        Ws::Vector{WT}, alg::IrreducibleDecomposition, run::RunSettings,
     )::NumericalIrreducibleDecomposition{WT} where {WT <: WitnessSet}
     return decompose(Ws, alg, run, seed(run))
 end
 
 solve(
-    W::WitnessSet, alg::Decomposition,
+    W::WitnessSet, alg::IrreducibleDecomposition,
     run::RunSettings,
 ) = solve([W], alg, run)
 
-solve(W::WitnessSet, run::RunSettings) = solve([W], Decomposition(), run)
+solve(W::WitnessSet, run::RunSettings) = solve([W], IrreducibleDecomposition(), run)
 
 """
-    solve(F, alg::Decomposition; run...)
+    solve(F, alg::IrreducibleDecomposition; run...)
 
 Compute the numerical irreducible decomposition of `V(F)`, returned as a
 [`NumericalIrreducibleDecomposition`](@ref): run the [`Regeneration`](@ref) stage
@@ -647,13 +651,13 @@ to obtain witness supersets, then split each into irreducible components.
 
 `F` may be a [`System`](@ref), a [`CompositionSystem`](@ref) or a
 [`FixedParameterSystem`](@ref). See
-[`Decomposition`](@ref) for the options. Both stages draw from the run's `seed`, so
+[`IrreducibleDecomposition`](@ref) for the options. Both stages draw from the run's `seed`, so
 the same `seed` gives the same decomposition regardless of the state of the global
 random number generator.
 """
 function solve(
         F::S,
-        alg::Decomposition,
+        alg::IrreducibleDecomposition,
         run::RunSettings,
     )::NumericalIrreducibleDecomposition{WitnessSet{S}} where {S <: System}
     rng = Random.MersenneTwister(seed(run))

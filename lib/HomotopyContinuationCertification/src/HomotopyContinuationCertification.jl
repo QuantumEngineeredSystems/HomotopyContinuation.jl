@@ -27,12 +27,12 @@ using SciMLPublic: @public
 
 using HomotopyContinuation:
     HomotopyContinuation,
-    System, LinearSubspace, slice, nparameters, parameters, base_point,
+    System, AffineSubspace, slice, nparameters, parameters, base_point,
     InstructionSequence, Interpreter, execute!, instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,
     PathResult, MonodromyResult, AbstractSolutionResult,
     AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
-    ResultIterator, selection, restrict, is_success, npaths,
+    CertifiedDuplicates, ResultIterator, selection, restrict, is_success, npaths,
     foreach_path, replay_ntasks,
     make_progress, make_progress_spinner, NoProgress, next_progress!,
     SerialExecutor, ThreadedExecutor, ntasks
@@ -56,15 +56,12 @@ include("monodromy_certification.jl")
 
 export certify, Certification, IteratorCertification,
     CertificationResult, IteratorCertificationResult, DistinctCertifiedSolutions,
-    SolutionCertificate, ExtendedSolutionCertificate, CertificationStatistics,
-    certificates, solution_candidate, interval, krawczyk_interval, index,
+    SolutionCertificate, ExtendedSolutionCertificate,
+    certificates, solution_candidate, enclosure, krawczyk_enclosure,
     is_certified, is_real, is_complex, is_positive, solution,
     solutions, real_solutions, nsolutions, nreal, statistics,
-    ncandidates, ncertified, nuncertified, nduplicates,
-    add_solution!, add_solutions!, AddSolutionCode, write_certificates,
-    nstart_solutions, ntracked, nleaves, max_leaf_size,
-    oversized_leaves, unsplittable_leaves, nleaf_splits
+    add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates, write_certificates
 
-@public CertificationCache, BSPPartition, bsp, show_straight_line_program
+@public CertificationCache, BSPPartition, bsp, show_straight_line_program, certificate_index
 
 end

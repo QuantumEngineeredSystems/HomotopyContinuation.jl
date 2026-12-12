@@ -1,28 +1,28 @@
 """
-    PathResultCode
+    PathCode
 
 How a tracked path ended, as [`return_code`](@ref) reports it:
 
-* `PATH_SUCCESS`: the path reached a finite endpoint at `t = 0`.
-* `PATH_AT_INFINITY`, `PATH_AT_ZERO`: the endgame found the path diverging to
+* `SUCCESS`: the path reached a finite endpoint at `t = 0`.
+* `AT_INFINITY`, `AT_ZERO`: the endgame found the path diverging to
   infinity, or for a torus-only solve to a coordinate zero.
-* `PATH_EXCESS_SOLUTION`: the endpoint solves the squared-up system of an
+* `EXCESS_SOLUTION`: the endpoint solves the squared-up system of an
   overdetermined input but not the input itself.
-* `PATH_TERMINATED_ACCURACY`, `PATH_TERMINATED_MAX_STEPS`,
-  `PATH_TERMINATED_STEP_SIZE`, `PATH_TERMINATED_INVALID_START`,
-  `PATH_TERMINATED_INVALID_START_SINGULAR_JACOBIAN`: tracking stopped for a
+* `TERMINATED_ACCURACY`, `TERMINATED_MAX_STEPS`,
+  `TERMINATED_STEP_SIZE`, `TERMINATED_INVALID_START`,
+  `TERMINATED_INVALID_START_SINGULAR_JACOBIAN`: tracking stopped for a
   numerical reason, see [`is_failed`](@ref).
 """
-@enumx PathResultCode::Int8 begin
-    PATH_SUCCESS
-    PATH_AT_INFINITY
-    PATH_AT_ZERO
-    PATH_EXCESS_SOLUTION
-    PATH_TERMINATED_ACCURACY
-    PATH_TERMINATED_MAX_STEPS
-    PATH_TERMINATED_STEP_SIZE
-    PATH_TERMINATED_INVALID_START
-    PATH_TERMINATED_INVALID_START_SINGULAR_JACOBIAN
+@enumx PathCode::Int8 begin
+    SUCCESS
+    AT_INFINITY
+    AT_ZERO
+    EXCESS_SOLUTION
+    TERMINATED_ACCURACY
+    TERMINATED_MAX_STEPS
+    TERMINATED_STEP_SIZE
+    TERMINATED_INVALID_START
+    TERMINATED_INVALID_START_SINGULAR_JACOBIAN
 end
 
 """
@@ -38,7 +38,7 @@ Exactly one of `is_success`, `is_at_infinity`, `is_excess_solution` and
 `is_failed` holds.
 """
 struct PathResult
-    return_code::PathResultCode.T
+    return_code::PathCode.T
     solution::Vector{ComplexF64}
     t::Float64
     accuracy::Float64
@@ -89,17 +89,17 @@ certified_endpoint(r::PathResult, e::CertifiedEndpoint)::PathResult = with_field
 `true` if the path reached a finite endpoint at `t = 0`, regular or singular.
 Only such a path carries a solution of the system.
 """
-is_success(r::PathResult)::Bool = r.return_code == PathResultCode.PATH_SUCCESS
+is_success(r::PathResult)::Bool = r.return_code == PathCode.SUCCESS
 
 """
-    return_code(r::PathResult)::PathResultCode.T
+    return_code(r::PathResult)::PathCode.T
 
-Return how the path ended: `PathResultCode.PATH_SUCCESS`, `PATH_AT_INFINITY`,
-`PATH_AT_ZERO`, `PATH_EXCESS_SOLUTION`, or one of the `PATH_TERMINATED_*` codes
+Return how the path ended: `PathCode.SUCCESS`, `AT_INFINITY`,
+`AT_ZERO`, `EXCESS_SOLUTION`, or one of the `TERMINATED_*` codes
 for a failed path (`ACCURACY`, `MAX_STEPS`, `STEP_SIZE`,
 `INVALID_START`, `INVALID_START_SINGULAR_JACOBIAN`).
 """
-return_code(r::PathResult)::PathResultCode.T = r.return_code
+return_code(r::PathResult)::PathCode.T = r.return_code
 
 """
     is_singular(r::PathResult)
@@ -125,12 +125,12 @@ counts_as_singular(r::PathResult)::Bool = r.singular || r.multiplicity > 1
     is_at_infinity(r::PathResult) -> Bool
 
 `true` if the endgame found the path diverging: to infinity, or, for a solve
-restricted to the torus, to a coordinate zero (`PATH_AT_INFINITY` or
-`PATH_AT_ZERO`).
+restricted to the torus, to a coordinate zero (`AT_INFINITY` or
+`AT_ZERO`).
 """
 is_at_infinity(r::PathResult)::Bool =
-    r.return_code == PathResultCode.PATH_AT_INFINITY ||
-    r.return_code == PathResultCode.PATH_AT_ZERO
+    r.return_code == PathCode.AT_INFINITY ||
+    r.return_code == PathCode.AT_ZERO
 
 """
     is_excess_solution(r::PathResult) -> Bool
@@ -138,7 +138,7 @@ is_at_infinity(r::PathResult)::Bool =
 `true` if the endpoint solves the squared-up system of an overdetermined input
 but not the input itself. Never `true` for a square system.
 """
-is_excess_solution(r::PathResult)::Bool = r.return_code == PathResultCode.PATH_EXCESS_SOLUTION
+is_excess_solution(r::PathResult)::Bool = r.return_code == PathCode.EXCESS_SOLUTION
 
 """
     is_failed(r::PathResult)
@@ -263,7 +263,7 @@ function Base.show(io::IO, ::MIME"text/plain", r::PathResult)
     return
 end
 
-function with_return_code(r::PathResult, code::PathResultCode.T)::PathResult
+function with_return_code(r::PathResult, code::PathCode.T)::PathResult
     return PathResult(
         code, r.solution, r.t, r.accuracy, r.ω, r.μ, r.residual,
         r.condition_jacobian,
@@ -311,45 +311,45 @@ function is_real(r::PathResult; real_tol::Float64 = DEFAULT_REAL_TOL)::Bool
         all(x -> abs(imag(x)) < real_tol * max(1.0, abs(x)), r.solution)
 end
 
-function tracker_code_to_path_code(code::TrackerCode.T)::PathResultCode.T
-    if code == TrackerCode.TRACKER_SUCCESS
-        return PathResultCode.PATH_SUCCESS
+function tracker_code_to_path_code(code::TrackerCode.T)::PathCode.T
+    if code == TrackerCode.SUCCESS
+        return PathCode.SUCCESS
     elseif code == TrackerCode.TERMINATED_MAX_STEPS
-        return PathResultCode.PATH_TERMINATED_MAX_STEPS
+        return PathCode.TERMINATED_MAX_STEPS
     elseif code == TrackerCode.TERMINATED_ACCURACY_LIMIT
-        return PathResultCode.PATH_TERMINATED_ACCURACY
+        return PathCode.TERMINATED_ACCURACY
     elseif code == TrackerCode.TERMINATED_INVALID_STARTVALUE
-        return PathResultCode.PATH_TERMINATED_INVALID_START
+        return PathCode.TERMINATED_INVALID_START
     elseif code == TrackerCode.TERMINATED_INVALID_STARTVALUE_SINGULAR_JACOBIAN
-        return PathResultCode.PATH_TERMINATED_INVALID_START_SINGULAR_JACOBIAN
+        return PathCode.TERMINATED_INVALID_START_SINGULAR_JACOBIAN
     elseif code == TrackerCode.TERMINATED_STEP_SIZE_TOO_SMALL
-        return PathResultCode.PATH_TERMINATED_STEP_SIZE
+        return PathCode.TERMINATED_STEP_SIZE
     else
-        return PathResultCode.PATH_TERMINATED_MAX_STEPS
+        return PathCode.TERMINATED_MAX_STEPS
     end
 end
 
-function endgame_code_to_path_code(code::EndgameCode.T)::PathResultCode.T
+function endgame_code_to_path_code(code::EndgameCode.T)::PathCode.T
     if code == EndgameCode.SUCCESS
-        return PathResultCode.PATH_SUCCESS
+        return PathCode.SUCCESS
     elseif code == EndgameCode.AT_INFINITY
-        return PathResultCode.PATH_AT_INFINITY
+        return PathCode.AT_INFINITY
     elseif code == EndgameCode.AT_ZERO
-        return PathResultCode.PATH_AT_ZERO
+        return PathCode.AT_ZERO
     elseif code == EndgameCode.TERMINATED_MAX_STEPS ||
             code == EndgameCode.TERMINATED_MAX_EXTENDED_STEPS ||
             code == EndgameCode.TERMINATED_MAX_WINDING_NUMBER
-        return PathResultCode.PATH_TERMINATED_MAX_STEPS
+        return PathCode.TERMINATED_MAX_STEPS
     elseif code == EndgameCode.TERMINATED_ACCURACY_LIMIT
-        return PathResultCode.PATH_TERMINATED_ACCURACY
+        return PathCode.TERMINATED_ACCURACY
     elseif code == EndgameCode.TERMINATED_INVALID_STARTVALUE
-        return PathResultCode.PATH_TERMINATED_INVALID_START
+        return PathCode.TERMINATED_INVALID_START
     elseif code == EndgameCode.TERMINATED_INVALID_STARTVALUE_SINGULAR_JACOBIAN
-        return PathResultCode.PATH_TERMINATED_INVALID_START_SINGULAR_JACOBIAN
+        return PathCode.TERMINATED_INVALID_START_SINGULAR_JACOBIAN
     elseif code == EndgameCode.TERMINATED_STEP_SIZE_TOO_SMALL
-        return PathResultCode.PATH_TERMINATED_STEP_SIZE
+        return PathCode.TERMINATED_STEP_SIZE
     else
-        return PathResultCode.PATH_TERMINATED_MAX_STEPS
+        return PathCode.TERMINATED_MAX_STEPS
     end
 end
 
@@ -359,7 +359,7 @@ function homotopy_residual!(
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Float64
     evaluate!(scratch, H, x, t)
-    return inf_norm(scratch)
+    return InfNorm()(scratch)
 end
 
 function PathResult(
@@ -452,7 +452,7 @@ function PathResult(
 end
 
 """
-    track(tracker, x₀, t₁ = 1.0, t₀ = 0.0) -> PathResult
+    track(tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> PathResult
     track(tracker::SubspaceTracker, x₀) -> PathResult
 
 Track the path that starts at `x₀` for `t = t₁` with a [`Tracker`](@ref) or an
@@ -468,8 +468,8 @@ track(EndgameTracker(H), [2.0])
 """
 function track(
         tracker::Union{Tracker, EndgameTracker}, x₀::AbstractVector{<:Number},
-        t₁::Number = 1.0, t₀::Number = 0.0,
+        interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
     )::PathResult
-    track!(tracker, x₀, t₁, t₀)
+    track!(tracker, x₀, interval)
     return PathResult(tracker; start_solution = Vector{ComplexF64}(x₀))
 end
