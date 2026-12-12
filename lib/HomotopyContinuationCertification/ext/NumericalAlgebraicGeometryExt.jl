@@ -217,6 +217,7 @@ function reaches_zero(
     for v in (gradient_direction(ev, x), random)
         all(isfinite, v) || continue
         ρ = (Interval(rad) / Interval(maximum(modulus_bound, v))).lo
+        (isfinite(ρ) && ρ > 0) || continue
         holds(A) = any(k -> pellet_holds(A, k, ρ), 1:(length(A) - 1))
         holds(line_moduli(IComplexF64, ev, x, v)) && return true
         holds(line_moduli(Arblib.Acb, ev, x, v)) && return true

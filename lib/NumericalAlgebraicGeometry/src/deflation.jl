@@ -210,8 +210,8 @@ function deflate_core(
             converged, z_curr = refine_deflated_point(F_curr, z_curr, L_ref, d)
             J = jacobian(F_curr, z_curr)
             r = numerical_rank(J, tol)
-            if converged && r >= target_rank
-                return DeflationResult(F_curr, z_curr, d, stage, true, s)
+            if r >= target_rank
+                return DeflationResult(F_curr, z_curr, d, stage, converged, s)
             end
         end
         stage == max_deflations && break
@@ -239,7 +239,8 @@ With an affine linear slice `L` of complementary dimension (`dim = codim(L)`),
 deflates `F` at the singular witness point `x₀ ∈ V(F) ∩ L`, lifts `L` to the
 deflated ambient space, refines the lifted point on the slice, and computes a
 regular [`WitnessSet`](@ref) for the deflated component via [`Monodromy`](@ref)
-when `dim > 0`.
+when `dim > 0`. Operates in affine coordinates: passing a linear slice `L` with
+a homogeneous `F` throws an `ArgumentError`.
 """
 function deflate(
         F_in::SystemInput,

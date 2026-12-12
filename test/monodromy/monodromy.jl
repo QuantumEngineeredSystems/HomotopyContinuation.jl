@@ -378,9 +378,23 @@ include("../helpers/solution_sets.jl")
     end
 
     @testset "the in-run trace test does not depend on the scale of the coordinates" begin
-        # A normaliser that overflowed bounds nothing.
+        # A normaliser that overflowed, vanished, or is negative bounds nothing.
         @test isnan(trace_residual(ComplexF64[1 2 3], Inf))
-        @polyvar x y
+        @test isnan(trace_residual(ComplexF64[1 2 3], 0.0))
+        @test isnan(trace_residual(ComplexF64[1 2 3], -1.0))
+        @test_throws ArgumentError trace_residual(ComplexF64[1 2], 1.0)
+        @polyvar x y a
+        F_nop = System([x^2 - 1]; variables = [x])
+        F_p = System([x^2 - a]; variables = [x], parameters = [a])
+        @test_throws ArgumentError trace_test(F_nop, [[1.0]], [1.0])
+        @test_throws ArgumentError trace_test(F_p, [[1.0]], [1.0, 2.0])
+        @test_throws ArgumentError trace_test(F_p, [[1.0, 2.0]], [1.0])
+        M_empty = solve(
+            F_p, Monodromy([[10.0]], [1.0]);
+            executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
+        )
+        @test return_code(M_empty) == MonodromyCode.INVALID_STARTVALUE
+        @test_throws ArgumentError trace_test(M_empty)
         for r in (1.0, 1.0e5)
             F = System([x^2 + y^2 - r^2]; variables = [x, y])
             q0 = ComplexF64[r, 0]

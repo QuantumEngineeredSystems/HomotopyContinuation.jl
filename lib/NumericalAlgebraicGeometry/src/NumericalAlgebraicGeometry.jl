@@ -37,7 +37,8 @@ using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparam
 import HomotopyContinuation: solve, trace_test, system, subspace, solutions, solution,
     dim, codim, return_code, statistics, path_worker, algorithm_tracker_options,
     algorithm_endgame_options, trace_tol, incomplete_tol, seed
-import MultivariatePolynomials: degree, differentiate
+using MultivariatePolynomials: differentiate
+import MultivariatePolynomials: degree
 
 include("utils.jl")
 include("witness_set.jl")

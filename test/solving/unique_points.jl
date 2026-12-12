@@ -590,3 +590,10 @@ end
         @test add_point!(up, y, 2; atol = 0.0, rtol = 0.999 * d / ny) == (2, true)
     end
 end
+
+@testset "Non-finite points never match finite points" begin
+    for distance in (InfNorm(), EuclideanNorm())
+        pts = [ComplexF64[1.0, Inf], ComplexF64[1.0, 2.0]]
+        @test clusters(pts; distance, atol = 1.0e-14, rtol = 1.0e-8) == [[1], [2]]
+    end
+end

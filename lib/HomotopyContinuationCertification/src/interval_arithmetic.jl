@@ -39,7 +39,7 @@ function Interval(a::T, b::S) where {T <: Real, S <: Real}
     P = float(promote_type(T, S))
     return Interval(Interval{P}(a).lo, Interval{P}(b).hi)
 end
-Interval(a::T, b::T) where {T <: Integer} = Interval(float(a), float(b))
+Interval(a::T, b::T) where {T <: Integer} = Interval(Interval{Float64}(a).lo, Interval{Float64}(b).hi)
 
 Base.convert(::Type{Interval{T}}, a::Interval{S}) where {T, S} = Interval{T}(a)
 Base.convert(::Type{Interval{T}}, a::Real) where {T} = Interval{T}(a)

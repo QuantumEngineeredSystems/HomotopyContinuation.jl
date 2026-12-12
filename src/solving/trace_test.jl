@@ -355,9 +355,7 @@ function trace_test(
     stats = statistics(R)
     # A run that returned `INCOMPLETE` had this test confirm it.
     if stats.trace_collected && return_code(R) != MonodromyCode.INCOMPLETE
-        residual = R.trace_residual
-        code = residual < R.trace_tol ? TraceTestCode.COMPLETE : TraceTestCode.INCONCLUSIVE
-        return TraceTestResult(code, isfinite(residual) ? residual : NaN, R.trace_tol, Inf, stats.seed)
+        return trace_test_result(R.trace_residual, R.trace_tol, Inf, stats.seed)
     end
     return trace_test_on_slice(
         system(R), base_point(R), solutions(R), chart(R),
@@ -365,10 +363,14 @@ function trace_test(
     )
 end
 
-trace_test(
-    R::MonodromyResult{<:System, Vector{ComplexF64}}, opts::TraceTestOptions,
-    run::RunSettings,
-)::TraceTestResult = trace_test(system(R), solutions(R), base_point(R), opts, run)
+function trace_test(
+        R::MonodromyResult{<:System, Vector{ComplexF64}}, opts::TraceTestOptions,
+        run::RunSettings,
+    )::TraceTestResult
+    sols = solutions(R)
+    isempty(sols) && throw(ArgumentError("the trace test needs at least one point."))
+    return trace_test(system(R), sols, base_point(R), opts, run)
+end
 
 trace_test(R::MonodromyResult, ::TraceTestOptions, ::RunSettings) = throw(
     ArgumentError(
@@ -383,6 +385,15 @@ function trace_test(
     )::TraceTestResult
     opts, run = trace_test_settings(; kwargs...)
     isempty(xs) && throw(ArgumentError("the trace test needs at least one point."))
+    np = nparameters(F)
+    np > 0 || throw(ArgumentError("the parameter trace test requires a system with parameters."))
+    length(p) == np || throw(
+        ArgumentError("expected $np parameter value(s), got $(length(p))."),
+    )
+    n = nvariables(F)
+    all(x -> length(x) == n, xs) || throw(
+        ArgumentError("each point for the trace test must have length $n."),
+    )
     return trace_test(
         F, Vector{ComplexF64}[Vector{ComplexF64}(x) for x in xs], Vector{ComplexF64}(p),
         opts, run,

@@ -50,6 +50,11 @@ using DynamicPolynomials: @polyvar
         @test !is_regular(d_zero)
         @test deflations(d_zero) == 0
 
+        # Non-root critical point stops without degenerate runaway deflation.
+        d_crit = deflate(F_reg, [0.0]; max_deflations = 5, seed = 7)
+        @test !is_regular(d_crit)
+        @test deflations(d_crit) <= 1
+
         # Deterministic under a fixed seed.
         d_a = deflate(F_fat, [1.0 + 1.0e-4, 2.0 - 1.0e-4]; seed = 42)
         d_b = deflate(F_fat, [1.0 + 1.0e-4, 2.0 - 1.0e-4]; seed = 42)

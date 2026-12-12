@@ -443,7 +443,10 @@ function trace_residual(sums::AbstractMatrix{ComplexF64}, scale::Float64)::Float
     # The scale of the points and not the spread of the sums: the sums of a complete
     # fiber in the parameter form can stand still. Summed over the three slices, since
     # one of them may hold only the origin.
-    isfinite(scale) || return NaN
+    size(sums, 2) == 3 || throw(
+        ArgumentError("`trace_residual` requires a 3-column matrix, got $(size(sums, 2)) columns."),
+    )
+    (isfinite(scale) && scale > 0) || return NaN
     return LA.norm(view(sums, :, 1) - 2 * view(sums, :, 2) + view(sums, :, 3)) / scale
 end
 

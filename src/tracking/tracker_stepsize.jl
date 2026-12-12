@@ -26,7 +26,7 @@ end
 function trust_region_step(state::TrackerState, opts::TrackerOptions)::Float64
     τ = state.τ
     β_τ = dist_to_target(state.segment) < opts.β_τ * τ ? opts.strict_β_τ : opts.β_τ
-    return min(β_τ * τ, opts.max_step_size)
+    return nanmin(β_τ * τ, opts.max_step_size)
 end
 
 function update_stepsize!(

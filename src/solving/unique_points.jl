@@ -128,6 +128,7 @@ end
     )::Bool
     for i in eachindex(x, y)
         a, b = x[i], y[i]
+        (isfinite(a) && isfinite(b)) || return false
         abs(a - b) <= max(atol, rtol * max(abs(a), abs(b))) || return false
     end
     return true
@@ -137,7 +138,9 @@ end
         distance::D, x::AbstractVector, y::AbstractVector, nx::Float64, ny::Float64,
         atol::Float64, rtol::Float64,
     )::Bool where {D}
-    return distance(x, y) <= max(atol, rtol * max(nx, ny))
+    (isfinite(nx) && isfinite(ny)) || return false
+    d = distance(x, y)
+    return isfinite(d) && d <= max(atol, rtol * max(nx, ny))
 end
 
 function point_norm(distance::D, x::AbstractVector)::Float64 where {D}
@@ -162,8 +165,10 @@ end
     points_match(InfNorm(), m.x, y, m.nx, 0.0, m.atol, m.rtol)
 # `d` is the distance the tree computed; `y`'s norm is computed only when it decides.
 function (m::MatchesPoint)(y::AbstractVector, d::Float64)::Bool
+    (isfinite(d) && isfinite(m.nx)) || return false
     d <= max(m.atol, m.rtol * m.nx) && return true
-    return d <= m.rtol * Float64(m.distance(y, m.zero_vec))
+    ny = Float64(m.distance(y, m.zero_vec))
+    return isfinite(ny) && d <= m.rtol * ny
 end
 
 # Union-find over `1:k` whose root is the lowest index of its set, so that the

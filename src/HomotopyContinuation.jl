@@ -103,7 +103,7 @@ public monodromy_certified_solutions, monodromy_certify_candidate
 public monodromy_file_certified!, monodromy_certified_endpoint
 public TrackerCode, EndgameCode, start_parameters!, target_parameters!
 public AbstractSolutionResult, AbstractResult, AbstractHomotopy
-public AbstractExecutor, DEFAULT_REAL_TOL, chart
+public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
 public is_nested, with_seed, without_progress, nested_run
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after

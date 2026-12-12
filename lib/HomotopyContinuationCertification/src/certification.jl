@@ -1118,6 +1118,7 @@ function certify(
         show_progress::Bool = true,
         cache::CertificationCache = CertificationCache((parameter_base_point(R); F)),
     )
+    parameter_base_point(R)
     return certify(F, solutions(R), p, alg; executor, show_progress, cache)
 end
 

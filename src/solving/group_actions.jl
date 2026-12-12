@@ -63,6 +63,7 @@ function list_orbit!(
             if !isempty(chart)
                 iszero(evaluate_chart(chart, w)) && return
                 on_chart!(w, chart)
+                all(isfinite, w) || return
             end
             iszero(find_match(tree, w, atol, rtol, zero_vec)) || return
             length(out) < A.max_orbit_size || throw(
@@ -110,6 +111,8 @@ function orbit(
         atol::Real = DEFAULT_CLUSTER_ATOL,
         rtol::Real = DEFAULT_CLUSTER_RTOL,
     )::Vector{Vector{ComplexF64}}
+    check_option(0 <= atol < Inf, :atol, atol, "non-negative and finite")
+    check_option(0 <= rtol < Inf, :rtol, rtol, "non-negative and finite")
     A = as_group_actions(group_actions, max_orbit_size)
     return list_orbit!(
         Vector{ComplexF64}[], A, x, ComplexF64[], distance, Float64(atol), Float64(rtol),

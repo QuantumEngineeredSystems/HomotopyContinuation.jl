@@ -292,7 +292,10 @@ for R in (
 end
 Base.rem(a::DoubleF64, b::Union{Float64, DoubleF64}) = rem(a, b, RoundToZero)
 
-Base.divrem(a::DoubleF64, b::DoubleF64) = (round(a / b, RoundToZero), rem(a, b))
+function Base.divrem(a::DoubleF64, b::DoubleF64)
+    q = round(a / b, RoundToZero)
+    return (q, a - q * b)
+end
 Base.mod(x::DoubleF64, y::DoubleF64) = rem(x, y, RoundDown)
 
 @inline function square(a::DoubleF64)

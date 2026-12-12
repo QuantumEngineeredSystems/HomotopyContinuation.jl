@@ -162,7 +162,7 @@ function intersect_hypersurface(
     return map(W -> as_run_output(W, seed(run)), out)
 end
 
-function fresh_copy_variables(vars::AbstractVector{Expression})::Vector{Expression}
+function fresh_copy_variables(vars::Vector{Expression})::Vector{Expression}
     used = Set(string(v) for v in vars)
     out = Vector{Expression}(undef, length(vars))
     for i in eachindex(vars)
@@ -245,7 +245,7 @@ function merge_same_dim_witness_sets(
         )
         for k in 2:length(group)
             Wk = group[k]
-            if d == 0
+            if d == 0 || (isempty(solutions(Wk)) && isempty(inconclusive_points(Wk)))
                 append!(pts, solutions(Wk))
                 append!(inconc, inconclusive_points(Wk))
                 lost += statistics(Wk).lost_paths

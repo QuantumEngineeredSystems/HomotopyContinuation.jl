@@ -365,8 +365,10 @@ function power_sum_differences(
                 abs(w[q]) * (j * abs(u[q, i])^(j - 1) * δu[q, i] + (j + 2) * eps() * abs(u[q, i])^j)
             end
         end
+        (isfinite(noise) && noise > 0) || continue
         push!(rows, [sum(w[q] * u[q, i]^j for q in eachindex(window)) for i in 1:n] ./ (100 * noise))
     end
+    isempty(rows) && return zeros(ComplexF64, 0, n)
     return permutedims(reduce(hcat, rows)) ./ sqrt(length(rows))
 end
 
