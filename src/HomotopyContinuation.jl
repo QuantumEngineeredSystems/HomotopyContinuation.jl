@@ -94,7 +94,7 @@ public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 public skeel_row_scaling!, apply_row_scaling!
 public WeightedNorm, satisfies_triangle_inequality
 public NoProgress, next_progress!, make_progress, make_progress_spinner
-public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, arrived_points
+public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate, arrived_points
 public instruction_sequences
 public init, solve!, foreach_path, replay_ntasks
 public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode

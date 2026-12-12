@@ -48,7 +48,9 @@ function solve_cache(
     check_start_length(points, nvariables(F))
     isempty(chart) || place_on_chart!(points, chart)
 
-    plan = TrackingPlan(StartTargetRoute(G, F, chart, γ), points, alg.common, run)
+    plan = TrackingPlan(
+        StartTargetRoute(G, F, chart, γ), points, projective_groups(F, chart), alg.common, run,
+    )
     return SolveCache(run, plan, alg)
 end
 
@@ -82,7 +84,8 @@ function solve_cache(
     points = tracked_starts(alg)
     check_start_length(points, n)
     place_on_chart!(points, H)
-    return SolveCache(run, TrackingPlan(route, points, alg.common, run), alg)
+    plan = TrackingPlan(route, points, projective_groups(H), alg.common, run)
+    return SolveCache(run, plan, alg)
 end
 
 solve_cache(

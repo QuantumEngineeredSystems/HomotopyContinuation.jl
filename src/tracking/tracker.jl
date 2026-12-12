@@ -223,6 +223,12 @@ function compute_initial_stepsize(
     return max(Δs, opts.min_step_size)
 end
 
+function trust_region_step(state::TrackerState, opts::TrackerOptions)::Float64
+    τ = state.τ
+    β_τ = dist_to_target(state.segment) < opts.β_τ * τ ? opts.strict_β_τ : opts.β_τ
+    return min(β_τ * τ, opts.max_step_size)
+end
+
 function update_stepsize!(
         state::TrackerState,
         result::NewtonCorrectorResult,
@@ -235,7 +241,6 @@ function update_stepsize!(
     if result.return_code == CorrectorCode.NEWT_CONVERGED
         ω = clamp(state.ω + 2 * (state.ω - state.ω_prev), state.ω, 8 * state.ω)
         e = pred.local_error
-        τ = state.τ
 
         if isfinite(e) && e > 0 && isfinite(ω)
             Δs₁ = nthroot(consts.h_a_step / (ω * e), p) / opts.β_ω
@@ -243,14 +248,7 @@ function update_stepsize!(
             Δs₁ = Inf
         end
 
-        β_τ = if dist_to_target(state.segment) < opts.β_τ * τ
-            opts.strict_β_τ
-        else
-            opts.β_τ
-        end
-        Δs₂ = β_τ * τ
-
-        Δs = min(nanmin(Δs₁, Δs₂), opts.max_step_size)
+        Δs = nanmin(Δs₁, trust_region_step(state, opts))
 
         if state.Δs_prev > 0
             Δs = min(Δs, 10 * state.Δs_prev)
@@ -492,10 +490,7 @@ function init!(
     end
     state.last_steps_failed = 0
 
-    pred.t = complex(NaN)
-    pred.prev_t = complex(NaN)
-    pred.winding_number = 1
-    pred.local_error = NaN
+    reset_history!(pred)
 
     init!(state.norm, state.x)
     init!(state.jacobian)
@@ -503,19 +498,7 @@ function init!(
     # Either value alone may be given, so that a caller preserves a toric-phase μ while
     # ω is still derived at the handoff.
     if isnan(ω) || isnan(μ)
-        valid, ω_init, μ_init = init_newton!(
-            state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
-            state.jacobian, state.norm, false,
-        )
-
-        if !valid && opts.extended_precision
-            valid, ω_init, μ_init = init_newton!(
-                state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
-                state.jacobian, state.norm, true,
-            )
-            state.extended_prec = valid
-            state.used_extended_prec = valid
-        end
+        valid, ω_init, μ_init = start_newton!(tracker, t₁)
 
         if !valid
             evaluate_and_jacobian!(
@@ -543,16 +526,82 @@ function init!(
         state.accuracy = max(μ, eps())
     end
 
+    return start_segment!(tracker, t₁, max_initial_step_size)
+end
+
+# Newton's contraction ω and accuracy μ at the tracker's point at `t₁`, in extended
+# precision if double precision cannot start there.
+function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64, Float64}
+    state = tracker.state
+    use_ext = state.extended_prec && tracker.options.extended_precision
+    valid, ω, μ = init_newton!(
+        state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
+        state.jacobian, state.norm, use_ext,
+    )
+    if !valid && !use_ext && tracker.options.extended_precision
+        valid, ω, μ = init_newton!(
+            state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
+            state.jacobian, state.norm, true,
+        )
+        state.extended_prec = valid
+        state.used_extended_prec |= valid
+    end
+    return (valid, ω, μ)
+end
+
+# Expands the predictor at the tracker's point at `t₁` and proposes the first step.
+function start_segment!(
+        tracker::Tracker, t₁::ComplexF64, max_initial_step_size::Float64,
+    )::TrackerCode.T
+    state = tracker.state
+    pred = tracker.predictor
     linearize!(tracker.corrector, tracker.homotopy, state.x, t₁, state.jacobian, false)
     update!(pred, tracker.homotopy, state.x, t₁, state.jacobian, state.norm)
     state.τ = pred.trust_region
     state.cond_J_ẋ = pred.cond_H_x
 
-    Δs = compute_initial_stepsize(state, pred, opts, tracker.constants)
+    Δs = compute_initial_stepsize(state, pred, tracker.options, tracker.constants)
     Δs = min(Δs, max_initial_step_size)
     propose_step!(state.segment, Δs)
 
     return state.code
+end
+
+# Starts the tracker again at `x`, a point it accepted at `t₁`, as `init!` starts a path
+# but keeping its step counts and precision, with a first step of at most
+# `max_initial_step_size`. The step-size and predictor history describe the steps after
+# `x`, so they are estimated afresh. Where Newton cannot start from `x`, the path is at
+# the limit of the precision.
+function restart!(
+        tracker::Tracker, x::FSVec{ComplexF64}, t₁::ComplexF64, t₀::ComplexF64,
+        max_initial_step_size::Float64,
+    )::TrackerCode.T
+    state = tracker.state
+    reinit!(state.segment, t₁, t₀)
+    copyto!(state.x, x)
+    state.Δs_prev = 0.0
+    state.norm_Δx₀ = NaN
+    state.code = TrackerCode.TRACKING
+    state.last_steps_failed = 0
+    reset_history!(tracker.predictor)
+    init!(state.norm, state.x)
+    valid, ω, μ = start_newton!(tracker, t₁)
+    if !valid
+        state.accuracy = NaN
+        state.ω = 1.0
+        state.ω_prev = 1.0
+        state.μ = eps()
+        state.τ = Inf
+        state.cond_J_ẋ = NaN
+        state.code = TrackerCode.TERMINATED_ACCURACY_LIMIT
+        return state.code
+    end
+    copyto!(state.x, state.x̄)
+    state.ω = ω
+    state.ω_prev = ω
+    state.μ = max(μ, eps())
+    state.accuracy = state.μ
+    return start_segment!(tracker, t₁, max_initial_step_size)
 end
 
 ext_steps(state::TrackerState)::Int = state.ext_accepted_steps + state.ext_rejected_steps

@@ -174,6 +174,45 @@ end
         @test same_group_points(solutions(rg), solutions(rp), [[1, 2, 3]])
     end
 
+    @testset "realness is decided on the projective point" begin
+        @polyvar x y u v
+        F = System([x^2 - y^2, u * x - v * y]; variable_groups = [[x, y], [u, v]])
+        result = run_td(F, 1)
+        @test nsolutions(result) == 2
+        @test all(is_real, results(result))
+        @test nsolutions(result; only_real = true) == 2
+        real_points = real_solutions(result)
+        @test length(real_points) == 2
+        for s in real_points
+            @test maximum(abs, s[1:2]) ≈ 1 && maximum(abs, s[3:4]) ≈ 1
+            @test abs(s[1]^2 - s[2]^2) < 1.0e-8 && abs(s[3] * s[1] - s[4] * s[2]) < 1.0e-8
+        end
+
+        @polyvar w
+        for alg in (TotalDegree(), Polyhedral())
+            real_projective = System([x^2 - 4w^2, y^2 - w^2])
+            r = solve(real_projective, alg; seed = UInt32(1), show_progress = false)
+            @test length(real_solutions(r)) == 4
+            complex_projective = System([x^2 + 4w^2, y^2 - w^2])
+            r = solve(complex_projective, alg; seed = UInt32(1), show_progress = false)
+            @test nsolutions(r) == 4 && isempty(real_solutions(r))
+        end
+
+        L = rand_subspace(3; codim = 0, linear = true, seed = 1)
+        S = slice(System([x^2 - 4w^2, y^2 - w^2]), L; seed = 3)
+        S₀ = slice(System([x^2 - w^2, y^2 - w^2]), L; seed = 3)
+        starts = [ComplexF64[a, b, 1] for a in (1, -1) for b in (1, -1)]
+        foreach(s -> HomotopyContinuation.on_chart!(s, HomotopyContinuation.chart(S₀)), starts)
+        r = solve(S, Continuation(starts, S₀); seed = UInt32(1), show_progress = false)
+        @test nsolutions(r) == 4 && length(real_solutions(r)) == 4
+
+        @polyvar a
+        inner = System([x^2 - 4w^2 + a, y^2 - w^2]; variables = [x, y, w], parameters = [a])
+        G = fix_parameters(compose(System([u, v]), inner), [0.0])
+        r = solve(G, Polyhedral(); seed = UInt32(1), show_progress = false)
+        @test nsolutions(r) == 4 && length(real_solutions(r)) == 4
+    end
+
     @testset "fixed parameters preserve groups" begin
         @polyvar x y v w a
         F = System(

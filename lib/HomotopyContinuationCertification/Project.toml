@@ -17,6 +17,12 @@ ProgressMeter = "92933f4c-e287-5a05-a399-4b506db050ca"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 
+[weakdeps]
+NumericalAlgebraicGeometry = "93180191-5297-4537-963c-9118d4f8ff76"
+
+[extensions]
+NumericalAlgebraicGeometryExt = "NumericalAlgebraicGeometry"
+
 [sources]
 StraightLinePrograms = {path = "../StraightLinePrograms"}
 HomotopyContinuation = {path = "../.."}
@@ -28,6 +34,7 @@ IntervalTrees = "1"
 LinearAlgebra = "1"
 Moshi = "0.3.7"
 MultivariatePolynomials = "0.5, 0.6"
+NumericalAlgebraicGeometry = "0.1"
 OhMyThreads = "0.8"
 Printf = "1"
 ProgressMeter = "1.13"

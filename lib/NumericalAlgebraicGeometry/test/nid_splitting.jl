@@ -31,6 +31,17 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
     @test occursin("unresolved", sprint(show, N))
 end
 
+@testset "an input point rejected as a start counts as lost" begin
+    @polyvar x y
+    F = System([x * y]; variables = [x, y])
+    L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
+    # Off V(xy), and Newton's method on the slice stalls at it.
+    W = WitnessSet(F, L, [ComplexF64[1, 0], ComplexF64[0, 1], ComplexF64[0.5, 0.5]])
+    N = solve(W, IrreducibleDecomposition(); executor = SerialExecutor(), seed = UInt32(0x92))
+    @test statistics(N).lost_paths == 1
+    @test return_code(N) == DecompositionCode.INCONCLUSIVE
+end
+
 @testset "IrreducibleDecomposition tracks with its tracker options" begin
     @polyvar x y
     F = System([x * y]; variables = [x, y])

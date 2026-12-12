@@ -540,16 +540,27 @@ function certify_leaf!(
     leaf_starts = findall(selection(leaf_iter))
     distinct = DistinctSolutionCertificates{CertT}(ctx.reference_point)
     cluster_of_representative = Dict{Int, Int}()
+    cache = ctx.caches[1]
+    max_precision = ctx.options.max_precision
+    refine = ctx.options.refine
     for leaf_cert in certs
-        cert = with_index(
+        cert₀ = with_index(
             leaf_cert, searchsortedfirst(ctx.selected, leaf_starts[certificate_index(leaf_cert)]),
         )
-        entry = BSPLeafEntry(0, project(cert, ctx.options.coordinate)...)
+        entry = BSPLeafEntry(0, project(cert₀, ctx.options.coordinate)...)
         inside(entry, lo, hi) || error(
             "Re-tracking a leaf enclosed a solution in ($(entry.lo), $(entry.hi)), " *
                 "which reaches outside the leaf ($lo, $hi) it was filed into.",
         )
-        code, representative = add_certificate!(distinct, cert)
+        code, representative, cert = add_refining!(
+            c -> add_certificate!(distinct, c),
+            (c, prec) -> certify_solution(
+                ctx.system, solution_candidate(c), ctx.cert_params, cache,
+                certificate_index(c), ctx.is_real_system, CertT,
+                max_precision, refine, prec,
+            ),
+            cert₀, max_precision,
+        )
         if code == AddSolutionCode.NEW
             push!(ctx.certificates, cert)
             push!(ctx.clusters, [certificate_index(cert)])

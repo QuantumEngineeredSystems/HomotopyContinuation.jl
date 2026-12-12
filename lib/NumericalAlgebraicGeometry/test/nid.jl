@@ -214,6 +214,42 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         end
     end
 
+    @testset "a path jump does not join two components of 18 points" begin
+        @polyvar x y
+        F = System([(x^10 + y^10 - 1) * (x^8 + y^8 - 1.02)]; variables = [x, y])
+        tracker_options = TrackerOptions(; a = 0.9, β_τ = 3.0)
+        for s in UInt32.(2:9)
+            N = solve(
+                F, IrreducibleDecomposition(; tracker_options);
+                seed = s, show_progress = false,
+            )
+            @test sort(degree.(irreducible_components(N; dims = [1]))) == [8, 10]
+        end
+    end
+
+    @testset "three components in coordinates with linear relations" begin
+        @polyvar x y z w
+        tracker_options = TrackerOptions(; a = 0.9, β_τ = 3.0)
+        for (f, s) in (
+                ((x^3 + y^3 - 1 + x * y) * (x^4 + y^4 - 2 + x * y^2) * (x^2 + 3y^2 - 1), 9),
+                ((x^4 + y^4 - 1) * (x^3 + y^3 - 1.02) * (x^2 + y^2 - 1.04), 1),
+            )
+            F = System([f, z - x - y, w - x + 2y]; variables = [x, y, z, w])
+            N = solve(F, IrreducibleDecomposition(; tracker_options); seed = UInt32(s), show_progress = false)
+            @test sort(degree.(irreducible_components(N; dims = [1]))) == [2, 3, 4]
+        end
+    end
+
+    @testset "three components of 24 points under a loose tracker" begin
+        @polyvar x y
+        F = System(
+            [(x^10 + y^10 - 1) * (x^8 + y^8 - 1.02) * (x^6 + y^6 - 1.04)]; variables = [x, y],
+        )
+        tracker_options = TrackerOptions(; a = 0.9, β_τ = 3.0)
+        N = solve(F, IrreducibleDecomposition(; tracker_options); seed = UInt32(1), show_progress = false)
+        @test sort(degree.(irreducible_components(N; dims = [1]))) == [6, 8, 10]
+    end
+
     @testset "a nearly flat curve is one component" begin
         @polyvar x y
         F = System([y - 1.0e-12 * x^3]; variables = [x, y])

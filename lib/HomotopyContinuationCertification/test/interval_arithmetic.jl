@@ -66,6 +66,8 @@ end
         @test 0.0 ∈ sqr(Interval(-2.0, 3.0))
         @test (Interval(2.0, 3.0)^2) == sqr(Interval(2.0, 3.0))
         @test 8.0 ∈ (Interval(2.0, 2.0)^3)
+        @test (Interval(2.0, 3.0)^1) == Interval(2.0, 3.0)
+        @test 0.5 ∈ (Interval(2.0, 2.0)^-1)
         @test 0.5 ∈ inv(Interval(2.0, 2.0))
         @test 1.0 ∈ hull(Interval(0.0, 0.5), Interval(0.9, 1.0))
     end

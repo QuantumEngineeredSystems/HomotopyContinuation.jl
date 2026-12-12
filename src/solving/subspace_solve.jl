@@ -121,12 +121,12 @@ end
 function init_subspace(
         G::System, starts::Vector{Vector{ComplexF64}},
         L_start::AffineSubspace{ComplexF64}, L_target::AffineSubspace{ComplexF64},
-        chart::Vector{ComplexF64}, gamma::ComplexF64,
+        chart::Vector{ComplexF64}, gamma::ComplexF64, groups::Vector{Vector{Int}},
         run::RunSettings{E}, alg::Union{Continuation{SubspaceEnds}, ParameterSweep},
     )::SolveCache{E} where {E <: AbstractExecutor}
     coords = resolved_coords(alg.coords, L_start)
     route = SubspaceRoute(G, L_start, L_target, chart, gamma, coords)
-    plan = TrackingPlan(route, starts, alg.common, run)
+    plan = TrackingPlan(route, starts, groups, alg.common, run)
     worker = path_worker(plan)
     check_subspace_dimensions(worker)
     return SolveCache(run, plan, alg, WorkerPool([worker]))
@@ -156,5 +156,6 @@ function solve_cache(
     L₁, L₀ = alg.ends.start, alg.ends.target
     points = tracked_starts(alg)
     chart, gamma = subspace_solve_setup(G, points, L₁, L₀, run.seed)
-    return init_subspace(G, points, L₁, L₀, chart, gamma, run, alg)
+    groups = projective_groups(F, chart)
+    return init_subspace(G, points, L₁, L₀, chart, gamma, groups, run, alg)
 end

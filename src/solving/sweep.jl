@@ -37,7 +37,7 @@ function (w::SweepWork)(state::SweepState, f::Int)::PathResult
         retarget!(state.worker, w.qs[k - w.first_target + 1])
         state.targeted = k
     end
-    return track_path!(state.worker, w.plan.starts[i], i)
+    return w.plan(state.worker, i)
 end
 
 
@@ -179,7 +179,7 @@ function solve_cache(
     points = tracked_starts(alg)
     check_start_length(points, nvariables(F))
     route = ParameterRetargetRoute(as_system(F), alg.start, first(alg.targets))
-    return SolveCache(run, TrackingPlan(route, points, alg.common, run), alg)
+    return SolveCache(run, TrackingPlan(route, points, projective_groups(F, ComplexF64[]), alg.common, run), alg)
 end
 
 function solve_cache(
@@ -190,7 +190,8 @@ function solve_cache(
     L₁, L₀ = alg.start, first(alg.targets)
     points = tracked_starts(alg)
     chart, gamma = subspace_solve_setup(G, points, L₁, L₀, run.seed)
-    return init_subspace(G, points, L₁, L₀, chart, gamma, run, alg)
+    groups = projective_groups(F, chart)
+    return init_subspace(G, points, L₁, L₀, chart, gamma, groups, run, alg)
 end
 
 """

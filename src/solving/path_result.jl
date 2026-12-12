@@ -58,6 +58,7 @@ struct PathResult
     start_solution::Vector{ComplexF64}
     valuation::Vector{Float64}
     multiplicity::Int
+    projective_groups::Vector{Vector{Int}}
 end
 
 add_steps(r::PathResult, accepted::Int, rejected::Int)::PathResult = with_fields(
@@ -263,25 +264,10 @@ function Base.show(io::IO, ::MIME"text/plain", r::PathResult)
     return
 end
 
-function with_return_code(r::PathResult, code::PathCode.T)::PathResult
-    return PathResult(
-        code, r.solution, r.t, r.accuracy, r.ω, r.μ, r.residual,
-        r.condition_jacobian,
-        r.winding_number, r.singular, r.accepted_steps, r.rejected_steps,
-        r.steps_eg, r.extended_precision_used, r.last_path_point, r.last_path_t,
-        r.path_number, r.start_solution, r.valuation, r.multiplicity,
-    )
-end
+with_return_code(r::PathResult, code::PathCode.T)::PathResult =
+    with_fields(r, (return_code = code,))
 
-function with_multiplicity(r::PathResult, m::Int)::PathResult
-    return PathResult(
-        r.return_code, r.solution, r.t, r.accuracy, r.ω, r.μ, r.residual,
-        r.condition_jacobian,
-        r.winding_number, r.singular, r.accepted_steps, r.rejected_steps,
-        r.steps_eg, r.extended_precision_used, r.last_path_point, r.last_path_t,
-        r.path_number, r.start_solution, r.valuation, m,
-    )
-end
+with_multiplicity(r::PathResult, m::Int)::PathResult = with_fields(r, (multiplicity = m,))
 
 # Each point converts at the `t` it was reported at; the diagnostics and `valuation`
 # stay intrinsic.
@@ -291,24 +277,50 @@ function to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy)::PathResult
     ambient_coordinates!(solution, H, r.solution, complex(r.t))
     last_point = Vector{ComplexF64}(undef, n)
     ambient_coordinates!(last_point, H, r.last_path_point, complex(r.last_path_t))
-    return PathResult(
-        r.return_code, solution, r.t, r.accuracy, r.ω, r.μ, r.residual,
-        r.condition_jacobian, r.winding_number, r.singular,
-        r.accepted_steps, r.rejected_steps, r.steps_eg, r.extended_precision_used,
-        last_point, r.last_path_t, r.path_number, r.start_solution,
-        r.valuation, r.multiplicity,
-    )
+    return with_fields(r, (solution = solution, last_path_point = last_point))
 end
+
+with_projective_groups(r::PathResult, groups::Vector{Vector{Int}})::PathResult =
+    with_fields(r, (projective_groups = groups,))
+
+# The largest-modulus coordinate is the pivot because it is the best conditioned
+# divisor. A zero group is the zero vector, which is real.
+function group_pivot(x::Vector{ComplexF64}, g::Vector{Int})::ComplexF64
+    _, k = findmax(i -> abs(x[i]), g)
+    pivot = x[g[k]]
+    return iszero(pivot) ? one(ComplexF64) : pivot
+end
+
+function real_representative(r::PathResult)::Vector{ComplexF64}
+    x = copy(r.solution)
+    for g in r.projective_groups
+        pivot = group_pivot(x, g)
+        @views x[g] ./= pivot
+    end
+    return x
+end
+
+is_real_coordinate(x::ComplexF64, real_tol::Float64)::Bool =
+    abs(imag(x)) < real_tol * max(1.0, abs(x))
 
 """
     is_real(r::PathResult; real_tol = 1e-6) -> Bool
 
 `true` if the path succeeded and every coordinate `x` of its endpoint has
-`abs(imag(x)) < real_tol * max(1, abs(x))`.
+`abs(imag(x)) < real_tol * max(1, abs(x))`. When the endpoint represents a point
+of a projective space or of a product of projective spaces, as for a
+homogeneous or multi-homogeneous system, each variable group is first divided by
+its coordinate of largest modulus, so the test is relative to that coordinate
+and decides realness of the point rather than of its representative.
 """
 function is_real(r::PathResult; real_tol::Float64 = DEFAULT_REAL_TOL)::Bool
-    return is_success(r) &&
-        all(x -> abs(imag(x)) < real_tol * max(1.0, abs(x)), r.solution)
+    is_success(r) || return false
+    x = r.solution
+    isempty(r.projective_groups) && return all(xi -> is_real_coordinate(xi, real_tol), x)
+    return all(r.projective_groups) do g
+        pivot = group_pivot(x, g)
+        all(i -> is_real_coordinate(x[i] / pivot, real_tol), g)
+    end
 end
 
 function tracker_code_to_path_code(code::TrackerCode.T)::PathCode.T
@@ -393,6 +405,7 @@ function PathResult(
         start_solution,
         Float64[],
         0,
+        Vector{Int}[],
     )
 end
 
@@ -448,8 +461,12 @@ function PathResult(
         start_solution,
         valuation,
         0,
+        Vector{Int}[],
     )
 end
+
+projective_groups(tracker::Tracker)::Vector{Vector{Int}} = projective_groups(tracker.homotopy)
+projective_groups(eg::EndgameTracker)::Vector{Vector{Int}} = projective_groups(eg.tracker)
 
 """
     track(tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> PathResult
@@ -471,5 +488,8 @@ function track(
         interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
     )::PathResult
     track!(tracker, x₀, interval)
-    return PathResult(tracker; start_solution = Vector{ComplexF64}(x₀))
+    return with_projective_groups(
+        PathResult(tracker; start_solution = Vector{ComplexF64}(x₀)),
+        projective_groups(tracker),
+    )
 end

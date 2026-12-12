@@ -258,7 +258,7 @@ include("../helpers/solution_sets.jl")
         for F in (C, System(C))
             result = solve(F, alg; executor = SerialExecutor(), show_progress = false, seed = UInt32(0x5cc3))
             @test nsolutions(result) == 2
-            @test return_code(result) == MonodromyCode.HEURISTIC_STOP
+            @test return_code(result) == MonodromyCode.MAX_LOOPS_NO_PROGRESS
         end
     end
 end

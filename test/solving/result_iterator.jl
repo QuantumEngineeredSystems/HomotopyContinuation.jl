@@ -284,18 +284,20 @@ using LinearAlgebra: norm
         end
     end
 
-    @testset "two paths ending on one regular root start two paths from either" begin
+    @testset "two paths ending on one regular root give one solution and two iterated paths" begin
         @polyvar x a
         F = System([x^2 - a]; variables = [x], parameters = [a])
         s = [1.0 + 0im]
         run = (; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
         r = solve(F, Continuation([s, s], [1.0] => [4.0]); run...)
-        @test nsolutions(r) == 2
+        @test nsolutions(r) == 1
+        @test statistics(r).coincident_paths == 1
         ri = init(F, Continuation([s, s], [1.0] => [4.0]); seed = UInt32(1), show_progress = false)
         from_result = solve(F, Continuation(solutions(r), [4.0] => [9.0]); run...)
         nonsingular = [solution(p) for p in ri if is_success(p) && !is_singular(p)]
         from_iterator = solve(F, Continuation(nonsingular, [4.0] => [9.0]); run...)
-        @test npaths(from_result) == npaths(from_iterator) == 2
+        @test npaths(from_result) == 1
+        @test npaths(from_iterator) == 2
         @test solutions(from_result) ≈ solutions(from_iterator)
     end
 end

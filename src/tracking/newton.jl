@@ -3,12 +3,12 @@
 
 How [`newton`](@ref) stopped, as [`return_code`](@ref) reports it:
 
-* `SUCCESS`: `F` evaluated to exactly zero at an iterate, which is then returned
+* `SUCCESS`: `F` evaluated to exactly zero at an iterate with every equation active
+  (either its Jacobian row is nonzero or it evaluates nonzero at a unit-scale offset,
+  ruling out coefficients that underflowed to zero everywhere), which is then returned
   without an update; or the last update, taken once updates stop contracting or at
   `max_iters`, met the `atol`/`rtol` criterion; or the `min_contraction_iters`
-  bound accepted the iterate. A system whose coefficients underflow at the given
-  parameters, such as `a*b*(x - 1)` at `a = b = 1e-200`, evaluates to zero everywhere,
-  so for it a zero residual proves nothing.
+  bound accepted the iterate.
 * `REJECTED`: an update failed to contract and to converge, the first
   update exceeded `max_abs_norm_first_update` or `max_rel_norm_first_update`, or
   an update was not finite.
@@ -220,6 +220,61 @@ function newton(
     )
 end
 
+# On a zero residual, verify that no equation row vanished only because its coefficients
+# underflowed (such as `a*b*(x - 1)` at `a = b = 1e-200`): a row with a nonzero Jacobian
+# entry is already active; for any all-zero Jacobian row, evaluate at a deterministic
+# point that shrinks large coordinates (avoiding overflow) and shifts small ones, and
+# require a finite nonzero residual there.
+function verify_zero_residual!(
+        x_probe::FSVec{ComplexF64}, x_ext::FSVec{ComplexDF64}, r_probe::FSVec{ComplexF64},
+        S::SystemEvaluator, x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
+        J::FSMat{ComplexF64}, extended_precision::Bool,
+    )::Bool
+    m, n = size(J)
+    any_zero_row = false
+    @inbounds for row in 1:m
+        zero_row = true
+        for col in 1:n
+            if !iszero(J[row, col])
+                zero_row = false
+                break
+            end
+        end
+        if zero_row
+            any_zero_row = true
+            break
+        end
+    end
+    any_zero_row || return true
+    @inbounds for j in 1:n
+        xj = x[j]
+        # Shrink large coordinates so high-degree/exponential terms cannot overflow;
+        # shift small coordinates away from zero with distinct complex phases.
+        x_probe[j] = abs(xj) > 1.0 ?
+            xj * (0.5 + 0.25 * cis(Float64(j))) :
+            xj + 0.5 * cis(Float64(j))
+    end
+    if extended_precision
+        copy_df64!(x_ext, x_probe)
+        evaluate!(r_probe, S, x_ext, p)
+    else
+        evaluate!(r_probe, S, x_probe, p)
+    end
+    @inbounds for row in 1:m
+        zero_row = true
+        for col in 1:n
+            if !iszero(J[row, col])
+                zero_row = false
+                break
+            end
+        end
+        if zero_row && (!isfinite(r_probe[row]) || iszero(r_probe[row]))
+            return false
+        end
+    end
+    return true
+end
+
 function newton_iterate(
         cache::NewtonCache,
         x₀::AbstractVector,
@@ -260,11 +315,19 @@ function newton_iterate(
             evaluate!(r, S, x_ext, p)
         end
         res = InfNorm()(r)
-        # A zero residual is an exact root, which a singular Jacobian there must not
-        # turn into a rejected non-finite update.
-        iszero(res) && return NewtonResult(
-            NewtonCode.SUCCESS, Vector{ComplexF64}(x), 0.0, res, i, NaN,
-        )
+        # A zero residual is an exact root unless an equation vanished identically from
+        # coefficient underflow, which a singular Jacobian must not mask.
+        if iszero(res)
+            J = wide ? cache.J_wide : WS.A
+            if verify_zero_residual!(Δx, x_ext, r, S, x, p, J, extended_precision)
+                return NewtonResult(
+                    NewtonCode.SUCCESS, Vector{ComplexF64}(x), 0.0, res, i, NaN,
+                )
+            end
+            return NewtonResult(
+                NewtonCode.REJECTED, Vector{ComplexF64}(x), NaN, res, i, NaN,
+            )
+        end
         if wide
             solve_wide!(Δx, cache.J_wide, r)
         else

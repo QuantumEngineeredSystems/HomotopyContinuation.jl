@@ -5,9 +5,15 @@ Why a monodromy run stopped, as [`return_code`](@ref) reports it:
 
 * `SUCCESS`: the run reached `target_solutions_count`, the trace test passed, or
   the single loop of `single_loop_per_start_solution` is exhausted.
-* `HEURISTIC_STOP`: `max_loops_no_progress` generations in a row found no new
-  solution, four times as many while the trace residual exceeds
-  `max(1e-6, trace_tol)`. The solutions may be incomplete.
+* `HEURISTIC_STOP`: as many generations in a row found no new solution as the
+  run's own estimate asks for, see [`Monodromy`](@ref). The solutions may be
+  incomplete.
+* `MAX_LOOPS_NO_PROGRESS`: `max_loops_no_progress` generations in a row found no new
+  solution before the run's own estimate was met. The solutions may be incomplete;
+  `statistics(result).fruitless_bound` reports the estimate.
+* `INCOMPLETE`: a subspace run reached `max_loops_no_progress` while its trace failed,
+  and [`trace_test`](@ref) of the returned points says
+  `TraceTestCode.INCOMPLETE`, which proves a point missing.
 * `TIMEOUT`: the run exceeded `timeout` seconds.
 * `TERMINATED_CALLBACK`: `loop_finished_callback` returned `true`.
 * `INVALID_STARTVALUE`: no given start solution was valid at the base parameters.
@@ -18,6 +24,8 @@ Why a monodromy run stopped, as [`return_code`](@ref) reports it:
     IN_PROGRESS
     SUCCESS
     HEURISTIC_STOP
+    MAX_LOOPS_NO_PROGRESS
+    INCOMPLETE
     TIMEOUT
     TERMINATED_CALLBACK
     INVALID_STARTVALUE
@@ -189,7 +197,7 @@ always_false(args...) = false
 """
     independent_normal(rng, p::AbstractVector)
 
-Sample a vector where each entry is drawn independently from the complex
+Sample `p + z`, where each entry of `z` is drawn independently from the complex
 normal distribution by calling `randn(rng, ComplexF64)`.
 
     independent_normal(rng, L::AffineSubspace)
@@ -200,7 +208,7 @@ Usable as the `parameter_sampler` of [`Monodromy`](@ref), whose contract
 is `sampler(rng, p)`.
 """
 independent_normal(rng::Random.AbstractRNG, p::AbstractVector)::Vector{ComplexF64} =
-    randn(rng, ComplexF64, length(p))
+    p .+ randn(rng, ComplexF64, length(p))
 independent_normal(
     rng::Random.AbstractRNG, L::AffineSubspace,
 )::AffineSubspace{ComplexF64} = convert(
@@ -211,7 +219,7 @@ independent_normal(
     weighted_normal(rng, p::AbstractVector)
 
 Sample a vector `q` where each entry `q[i]` is drawn from the complex normal
-distribution with variance `|p[i]|^2`.
+distribution with mean `p[i]` and variance `|p[i]|^2`.
 
     weighted_normal(rng, L::AffineSubspace)
 
@@ -225,7 +233,7 @@ Usable as the `parameter_sampler` of [`Monodromy`](@ref), whose contract
 is `sampler(rng, p)`.
 """
 weighted_normal(rng::Random.AbstractRNG, p::AbstractVector)::Vector{ComplexF64} =
-    randn(rng, ComplexF64, length(p)) .* abs.(p)
+    p .+ randn(rng, ComplexF64, length(p)) .* abs.(p)
 function weighted_normal(
         rng::Random.AbstractRNG, L::AffineSubspace,
     )::AffineSubspace{ComplexF64}
@@ -361,7 +369,10 @@ generation.
 * `parameter_sampler = independent_normal`: a function `sampler(rng, p)` returning
   new random parameters `q` near `p`, see [`independent_normal`](@ref) and
   [`weighted_normal`](@ref). Drawing from the given `rng` is what makes the run's `seed`
-  determine the result.
+  determine the result. A loop of a parameter run from `p` passes through
+  `p + s (q - p)` for two draws `q`, with one scale `s` drawn log-uniformly from
+  `[1, 1000]`, so that loops also encircle the branch points far from the base. A
+  parameter that the sampler keeps at its value in `p` stays there.
 * `record_permutations = false`: record the permutation of the solutions each loop
   induces. The target count then stops the run only at the end of a loop
   generation, so it may return more solutions than `target_solutions_count`, the
@@ -385,20 +396,34 @@ Stopping:
 * `target_solutions_count = typemax(Int)`: stop once this many solutions are
   found; the default sets no target. At least `1`. A target above the true
   number of solutions is never reached, so such a run ends only by
-  `max_loops_no_progress` or the `timeout` of `monodromy_options`, and with a
-  target the no-progress bound
-  is off unless set.
-* `max_loops_no_progress`: stop after this many loop generations in a row found
-  no new solution, with or without a `target_solutions_count`. `5` without a
-  target; with a target the bound is off unless set, so a target above the true
-  number of solutions ends only by this bound or by the `timeout` of
-  `monodromy_options`. While the trace of loops of linear subspaces indicates a point
-  missing, with a residual above `max(1e-6, trace_tol)`, the bound is four times
-  this. Non-negative.
-* `min_solutions = 0`: the stop by `max_loops_no_progress` applies only once this
-  many solutions are found. Non-negative.
+  `max_loops_no_progress` or the `timeout` of `monodromy_options`.
+* Without a target the run stops with `HEURISTIC_STOP` after `k = ⌈log ε / log f⌉`
+  generations in a row found no new solution, with `ε = 1e-6` and `f` the run's
+  estimate of the probability that a generation finds nothing new: the larger of
+  the highest frequency with which a loop returns a point to itself and the
+  frequency of loops that move no point, each smoothed as
+  `(hits + 2φ) / (trials + 2)` towards `φ = 0.77`, so that a run without any
+  counted track stops after `53` generations. This is a heuristic, not a
+  guarantee: `ε` is the miss probability only under the model that a missing
+  solution is no harder for a loop to reach than the known ones are to move, and a
+  solution that no loop has reached tells `f` nothing. With a single known point
+  every successful loop returns it, so `f` grows towards `1` and such a run ends
+  on `max_loops_no_progress`.
+* `max_loops_no_progress`: stop with `MAX_LOOPS_NO_PROGRESS` after this many loop
+  generations in a row found no new solution, if the estimate above has not
+  stopped the run before, with or without a `target_solutions_count`. `100`
+  without a target; with a target the bound is off unless set, so a target above
+  the true number of solutions ends only by this bound or by the `timeout` of
+  `monodromy_options`. Non-negative.
+* `min_solutions = 0`: neither stop above applies before this many solutions are
+  found. Non-negative.
 * `stop_on_trace_test = true`: for loops of linear subspaces, stop once the trace test
-  passes.
+  passes. While the trace residual over every known point exceeds
+  `max(1e-6, trace_tol)`, which indicates a point missing, the run does not stop
+  on its estimate; at `max_loops_no_progress` it returns `INCOMPLETE` if
+  [`trace_test`](@ref) of its points proves a point missing, and
+  `MAX_LOOPS_NO_PROGRESS` otherwise. A trace test that lost a path decides
+  nothing, and the run stops as without a trace test.
 * `trace_tol = 1e-6`: the trace test passes when the trace residual, the second
   difference of the traces relative to the norms of the points, is below this
   tolerance. Positive and finite.
@@ -527,7 +552,7 @@ function Monodromy(
         max_orbit_size::Integer = DEFAULT_MAX_ORBIT_SIZE,
         equivalence_classes::Bool = true,
         target_solutions_count::Int = typemax(Int),
-        max_loops_no_progress::Int = target_solutions_count == typemax(Int) ? 5 : typemax(Int),
+        max_loops_no_progress::Int = target_solutions_count == typemax(Int) ? 100 : typemax(Int),
         min_solutions::Int = 0,
         stop_on_trace_test::Bool = true,
         trace_tol::Real = 1.0e-6,

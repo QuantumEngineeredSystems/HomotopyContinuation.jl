@@ -219,5 +219,7 @@ function init_multi_homogeneous(
         D, k, groups, C, homogeneous, n, bezout_assignments(D, k),
     )
     route = TotalDegreeRoute(system_evaluator(start), F, γ; A, perm, subspace = L)
-    return SolveCache(run, TrackingPlan(route, starts, alg.common, run, checkers), alg)
+    groups = homogeneous ? variable_groups(F) : Vector{Int}[]
+    plan = TrackingPlan(route, starts, groups, alg.common, run, checkers)
+    return SolveCache(run, plan, alg)
 end

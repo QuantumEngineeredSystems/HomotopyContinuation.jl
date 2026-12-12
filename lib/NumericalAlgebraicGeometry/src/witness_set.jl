@@ -257,11 +257,11 @@ afterwards.
 
 * `solver = TotalDegree()`: the algorithm of the intersection, see above.
 * `dim`, `codim`, `subspace`: the dimension (resp. codimension) of the component of
-  interest, non-negative, or the (affine) linear subspace to intersect with, which
-  fixes the dimension from its own. Give exactly one, since the rank of the system
-  bounds the dimension only from below. For a homogeneous system `dim` and `codim`
-  are those of the projective variety, and the subspace must be linear: an affine
-  `subspace` is an `ArgumentError`.
+  interest, non-negative and less than that of the ambient space, or the (affine)
+  linear subspace to intersect with, which fixes the dimension from its own. Give
+  exactly one, since the rank of the system bounds the dimension only from below.
+  For a homogeneous system `dim` and `codim` are those of the projective variety,
+  and the subspace must be linear: an affine `subspace` is an `ArgumentError`.
 
 The run keywords of [`solve`](@ref) govern `solver` too: its seed descends from the
 run's `seed`, and `show_progress` lets it draw its progress bar.
@@ -418,21 +418,40 @@ function solve(
     return witness_set_on_slice(F, witness_slice(F, alg, rng), rng, alg, run)
 end
 
-function witness_slice(
-        F::System, alg::Witness{<:SliceSolver, Int}, rng::Random.MersenneTwister,
-    )::AffineSubspace{ComplexF64}
+function variety_dimension(F::System, alg::Witness{<:Any, Int})::Int
     n = nvariables(F)
     projective = is_homogeneous(F)
-    variety_dim = if alg.dimension == DimensionSpec.CODIM
-        n - alg.given - Int(projective)
-    else
-        alg.given
-    end
+    ambient = n - Int(projective)
+    variety_dim = alg.dimension == DimensionSpec.CODIM ? ambient - alg.given : alg.given
     variety_dim < 0 && throw(
         ArgumentError(
             "The variety has negative dimension $variety_dim (V(F) is empty).",
         ),
     )
+    variety_dim >= ambient && throw(
+        ArgumentError(
+            "`Witness` asks for a component of dimension $variety_dim, but the " *
+                "ambient space has dimension $ambient, so its witness set is empty " *
+                "unless F vanishes identically. " *
+                (
+                projective ?
+                    "The system is homogeneous, so `dim` and `codim` are those of " *
+                    "the projective variety in ℙ^$ambient, one less than the affine " *
+                    "cone in its $n variables." :
+                    "The system is not homogeneous, so the ambient space is the " *
+                    "affine space of its $n variables."
+            ),
+        ),
+    )
+    return variety_dim
+end
+
+function witness_slice(
+        F::System, alg::Witness{<:SliceSolver, Int}, rng::Random.MersenneTwister,
+    )::AffineSubspace{ComplexF64}
+    n = nvariables(F)
+    projective = is_homogeneous(F)
+    variety_dim = variety_dimension(F, alg)
     return variety_dim == 0 ? AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[]) :
         rand_subspace(rng, n; codim = variety_dim, linear = projective)
 end
@@ -461,6 +480,7 @@ function solve(
     solver_run = with_seed(run, rand(rng, UInt32))
     G = as_system(F)
     check_parameter_free(G, "`Witness`")
+    variety_dimension(G, alg)
     x = find_start_pair(G; seed = rand(rng, UInt32)).x
     projective = is_homogeneous(G)
     n = length(x)

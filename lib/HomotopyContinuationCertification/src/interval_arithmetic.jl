@@ -44,6 +44,8 @@ Interval(a::T, b::T) where {T <: Integer} = Interval(float(a), float(b))
 Base.convert(::Type{Interval{T}}, a::Interval{S}) where {T, S} = Interval{T}(a)
 Base.convert(::Type{Interval{T}}, a::Real) where {T} = Interval{T}(a)
 
+# `power_by_squaring` copies its argument for the exponent one.
+Base.copy(a::Interval) = a
 Base.hash(x::Interval, h::UInt) = hash(x.hi, hash(x.lo, h))
 Base.:(==)(a::Interval, b::Interval) = a.lo == b.lo && a.hi == b.hi
 Base.eltype(::Interval{T}) where {T} = T

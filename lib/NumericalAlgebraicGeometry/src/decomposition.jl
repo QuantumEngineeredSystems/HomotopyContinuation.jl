@@ -13,6 +13,14 @@ Applied to a [`WitnessSet`](@ref) or a vector of them it runs only the splitting
 stage, so a regeneration with other options is a separate `solve` whose witness
 sets are passed here.
 
+A path that jumps during the splitting can join components into one orbit. A piece of
+an orbit is filed as a component when the traces of its points along a pencil of
+parallel slices prove it irreducible and, for at most 16 points, no proper subset of it
+passes the trace test; an orbit of at most 16 points that no pencil proves is split by
+its smallest passing subsets. Above 16 points no subsets are searched, so paths that
+swap points between components on two translates of the pencil can file their union as
+one component.
+
 ## Options
 
 * `tracker_options = TrackerOptions()`, `monodromy_options = MonodromyOptions()`:
@@ -79,24 +87,25 @@ function decompose(
     codes = Dict{Int, DecompositionCode.T}()
     bound = alg.incomplete_tol
 
-    for witness in Ws
-        dec, code, witness_bound = decompose_with_monodromy(witness, alg, rng, run)
+    rejected = zeros(Int, length(Ws))
+    for (i, witness) in enumerate(Ws)
+        dec, code, witness_bound, rejected[i] = decompose_with_monodromy(witness, alg, rng, run)
         append!(out, dec)
         codes[dim(witness)] = max(code, get(codes, dim(witness), code))
         bound = max(bound, witness_bound)
     end
-    # A set that lost paths, stopped its fill-up or left points undecided can miss
-    # whole components, which no trace test sees, and the lower dimensions a
-    # regeneration derives from it can miss points.
-    for W in Ws
-        may_miss_points(W) || continue
+    # A set that lost paths, stopped its fill-up, left points undecided or had input
+    # points rejected as starts can miss whole components, which no trace test sees,
+    # and the lower dimensions a regeneration derives from it can miss points.
+    for (W, r) in zip(Ws, rejected)
+        (may_miss_points(W) || r > 0) || continue
         for d in keys(codes)
             d <= dim(W) && (codes[d] = max(codes[d], DecompositionCode.INCONCLUSIVE))
         end
     end
     return NumericalIrreducibleDecomposition(
         Ws, WitnessSet[as_run_output(W, reported_seed) for W in out], codes, alg.trace_tol, bound,
-        sum(W -> W.inconclusive_queries, Ws; init = 0), sum(W -> W.lost_paths, Ws; init = 0),
+        sum(W -> W.inconclusive_queries, Ws; init = 0), sum(W -> W.lost_paths, Ws; init = 0) + sum(rejected),
         count(W -> W.monodromy_stopped, Ws), reported_seed,
     )
 end
@@ -227,34 +236,79 @@ const LONG_STEP = 10.0
 # The subsets of an orbit with more points than this are not searched.
 const MAX_SPLIT_POINTS = 16
 
+# An orbit's points on parallel translates of its slice, with the random linear forms
+# whose power sums are taken along them.
+struct TracePencil
+    translates::Vector{PencilTranslate}
+    forms::Vector{Vector{ComplexF64}}
+end
+
 # The pieces of an orbit to file as components, from the traces of its points on fresh
-# slices: the trace test passes on each piece and on no proper subset of one, on every
-# slice. A path that jumps onto another component joins two orbits into a union whose
-# trace passes, and its parts pass too, which splits it. None when a part fails.
-function irreducible_pieces(tests::Vector{T}, trace_tol::Float64)::Vector{Vector{Int}} where {T}
+# slices and along a pencil of translates of its own: the trace test passes on each piece
+# and on no proper subset of one, and the power-sum differences of a piece leave only its
+# indicator null. A path that jumps onto another component joins two orbits into a
+# union whose trace passes, and its parts pass too, which splits it. A path that swaps
+# two points on one translate of the pencil leaves only the union of their components
+# null, and the pencil without that translate splits it, so of the pencil and the
+# pencils short of one translate the one that proves the most pieces decides. Swaps on
+# two translates escape that, so a piece small enough is searched for passing subsets.
+# None when a part fails, when the search contradicts the pencil, or when no pencil
+# proves the pieces of an orbit too large to search.
+function irreducible_pieces(
+        tests::Vector{T}, pencil::TracePencil, trace_tol::Float64,
+    )::Vector{Vector{Int}} where {T}
     # The residual of a complete set comes from its points' errors and the rounding of
     # the sums, the residual of a set that misses points from curvature as well, which
     # on a nearly flat component stays below `trace_tol`. A point of unknown error
     # leaves the residual unexplained.
-    passes(S) = all(tests) do T
-        scale = sum(T.norms[S])
-        bound = 100 * (sum(T.errors[S]) / scale + eps())
-        return isfinite(bound) &&
-            trace_residual(sum(T.traces[S]), scale) < min(trace_tol, bound)
+    sums = zeros(ComplexF64, size(first(first(tests).traces)))
+    passes(S) = all(tests) do test
+        scale = sum(i -> test.norms[i], S)
+        bound = 100 * (sum(i -> test.errors[i], S) / scale + eps())
+        fill!(sums, 0)
+        for i in S
+            sums .+= test.traces[i]
+        end
+        return isfinite(bound) && trace_residual(sums, scale) < min(trace_tol, bound)
     end
-    rest = collect(eachindex(first(tests).traces))
-    passes(rest) || return Vector{Int}[]
-    length(rest) > MAX_SPLIT_POINTS && return [rest]
-    pieces = Vector{Int}[]
+    points = collect(eachindex(first(tests).traces))
+    passes(points) || return Vector{Int}[]
+    proven = Vector{Int}[]
+    translates = eachindex(pencil.translates)
+    for dropped in 0:length(translates)
+        D = power_sum_differences(pencil.translates[setdiff(translates, dropped)], pencil.forms, length(points))
+        pieces = trace_null_space_groups(D)
+        if length(pieces) > length(proven) &&
+                all(S -> passes(S) && trace_rank(D[:, S]) == length(S) - 1, pieces)
+            proven = pieces
+        end
+    end
+    if isempty(proven)
+        length(points) > MAX_SPLIT_POINTS && return Vector{Int}[]
+        return passing_parts(passes, points)
+    end
+    # A passing proper subset of a piece the pencil proves irreducible contradicts it,
+    # and then neither proof is trusted.
+    for piece in proven
+        length(piece) <= MAX_SPLIT_POINTS && !isempty(smallest_passing_subset(passes, piece)) &&
+            return Vector{Int}[]
+    end
+    return proven
+end
+
+# The parts of `rest` into which the smallest passing subsets split it, none when what is
+# left of it fails.
+function passing_parts(passes::F, rest::Vector{Int})::Vector{Vector{Int}} where {F}
+    parts = Vector{Int}[]
     S = smallest_passing_subset(passes, rest)
     while !isempty(S)
-        push!(pieces, S)
+        push!(parts, S)
         rest = setdiff(rest, S)
         passes(rest) || return Vector{Int}[]
         S = smallest_passing_subset(passes, rest)
     end
-    push!(pieces, rest)
-    return pieces
+    push!(parts, rest)
+    return parts
 end
 
 # The first proper subset of `idx`, by increasing size, on which `passes` holds. Where
@@ -280,10 +334,115 @@ function smallest_passing_subset(passes::F, idx::Vector{Int})::Vector{Int} where
     return Int[]
 end
 
+# Along a pencil of parallel slices, the power sum `Σ (a·x)ʲ` over a set of points that
+# holds every point of its components is a polynomial of degree at most `j` in the step
+# (Sommese, Verschelde and Wampler), so its divided differences of order `j + 1` vanish.
+# One row per form, power and window of `j + 2` consecutive translates, the points as
+# columns. To first order the noise of a row's product with a vector of entries at most
+# one in modulus is at most the sum of its entries' noise from the points' errors and
+# the rounding; each row is divided by a hundred times that sum and by the root of the
+# number of rows, so the indicators of components and every unit vector they span stay
+# below one, however many points and rows there are.
+function power_sum_differences(
+        translates::Vector{PencilTranslate},
+        forms::Vector{Vector{ComplexF64}}, n::Int,
+    )::Matrix{ComplexF64}
+    length(translates) < 3 && return zeros(ComplexF64, 0, n)
+    sorted = translates[sortperm([T.step for T in translates])]
+    t = [T.step for T in sorted]
+    scale = sum(LA.norm, first(translates).points) / n
+    rows = Vector{ComplexF64}[]
+    for a in forms, j in 1:(length(t) - 2), k in 1:(length(t) - j - 1)
+        window = k:(k + j + 1)
+        w = [inv(prod(t[m] - t[l] for l in window if l != m)) for m in window]
+        u = [sum(a .* sorted[m].points[i]) / scale for m in window, i in 1:n]
+        δu = [
+            LA.norm(a) * (sorted[m].errors[i] + eps() * LA.norm(sorted[m].points[i])) / scale
+                for m in window, i in 1:n
+        ]
+        noise = sum(1:n) do i
+            sum(eachindex(window)) do q
+                abs(w[q]) * (j * abs(u[q, i])^(j - 1) * δu[q, i] + (j + 2) * eps() * abs(u[q, i])^j)
+            end
+        end
+        push!(rows, [sum(w[q] * u[q, i]^j for q in eachindex(window)) for i in 1:n] ./ (100 * noise))
+    end
+    return permutedims(reduce(hcat, rows)) ./ sqrt(length(rows))
+end
+
+trace_rank(D::AbstractMatrix{ComplexF64})::Int = count(>(1.0), LA.svdvals(D))
+
+# The indicator of every union of components lies in the null space of the power-sum
+# differences. Once they have rows enough, that null space holds nothing else, so the
+# points of one component share their row of an orthonormal basis of it, and the rows
+# of two components lie at least `√(2/n)` apart.
+function trace_null_space_groups(D::Matrix{ComplexF64})::Vector{Vector{Int}}
+    n = size(D, 2)
+    F = LA.svd(D; full = true)
+    N = view(F.V, :, (count(>(1.0), F.S) + 1):n)
+    grouped = falses(n)
+    groups = Vector{Int}[]
+    for i in 1:n
+        grouped[i] && continue
+        group = [j for j in i:n if !grouped[j] && LA.norm(view(N, i, :) - view(N, j, :)) < inv(sqrt(2n))]
+        grouped[group] .= true
+        push!(groups, group)
+    end
+    return groups
+end
+
+# The pencil of an orbit's points at the steps `0, 1/2, -1/2, 1, -1, …` of a random
+# direction, in the unit of `pencil_points`, extended until the rank of its power-sum
+# differences reaches `n - 1`, where the points form one component, or two steps add
+# none; then by one spare step, which a swap of two points on one translate needs. A
+# translate that loses a point is moved again nearer to the slice, off those steps;
+# where that loses one too, a path passes near a branch point of this pencil, and
+# another direction starts over. Without translates when three directions fail.
+function trace_pencil(
+        G::System, L::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64}, rng::Random.MersenneTwister, run::RunSettings,
+        tracker_options::TrackerOptions,
+    )::TracePencil
+    n = length(points)
+    N = length(first(points))
+    forms = [randn(rng, ComplexF64, N) ./ sqrt(N) for _ in 1:2]
+    step(m) = (isodd(m) ? (m + 1) / 2 : -m / 2) / 2
+    for _ in 1:3
+        direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
+        pencil = TracePencil(PencilTranslate[], forms)
+        function extend!(t)
+            for shift in (0.0, 1 / 6, 1 / 3)
+                u = t - sign(t) * shift
+                P = pencil_points(G, L, points, chart, direction, [u], rng, run; tracker_options)
+                isempty(P) && continue
+                push!(pencil.translates, only(P))
+                return true
+            end
+            return false
+        end
+        extend!(0.0) || continue
+        rank = 0
+        stalls = 0
+        m = 0
+        while rank < n - 1 && stalls < 2 && m <= n + 2
+            m += 1
+            extend!(step(m)) || break
+            length(pencil.translates) < 3 && continue
+            grown = trace_rank(power_sum_differences(pencil.translates, forms, n))
+            stalls = grown == rank ? stalls + 1 : 0
+            rank = grown
+        end
+        (rank >= n - 1 || stalls == 2) || continue
+        n > 1 && extend!(step(m + 1))
+        return pencil
+    end
+    return TracePencil(PencilTranslate[], forms)
+end
+
 function decompose_with_monodromy(
         W::WitnessSet, alg::IrreducibleDecomposition, rng::Random.MersenneTwister,
         run::RunSettings,
-    )::Tuple{Vector{WitnessSet}, DecompositionCode.T, Float64}
+    )::Tuple{Vector{WitnessSet}, DecompositionCode.T, Float64, Int}
     P = solutions(W)
     L = subspace(W)
     G = system(W)
@@ -298,10 +457,11 @@ function decompose_with_monodromy(
         for p in P
             push!(decomposition, WitnessSet(G, L, [p]; irreducibility = Irreducibility.IRREDUCIBLE))
         end
-        return decomposition, DecompositionCode.COMPLETE, alg.incomplete_tol
+        return decomposition, DecompositionCode.COMPLETE, alg.incomplete_tol, 0
     end
 
     res = breakup_run(G, P, L, alg, rng, run)
+    rejected = length(P) - statistics(res).valid_starts
 
     # One loop fragments a component into partial orbits and every run lists its
     # points anew, so orbits are merged by point identity across iterations, on the
@@ -320,6 +480,7 @@ function decompose_with_monodromy(
 
     iter = 0
     inconclusive = 0
+    unproven = 0
     while any(!, done)
         iter += 1
         iter > max_iters && break
@@ -369,12 +530,22 @@ function decompose_with_monodromy(
                 inconclusive += 1
                 continue
             end
+            tests = [T]
             T_long = slice_traces(
                 G, L, P_grown, identity.chart, rng, filing_run;
                 alg.tracker_options, step_scale = LONG_STEP,
             )
-            pieces = irreducible_pieces(isempty(T_long.traces) ? [T] : [T, T_long], alg.trace_tol)
-            isempty(pieces) && continue
+            isempty(T_long.traces) || push!(tests, T_long)
+            pencil = trace_pencil(G, L, P_grown, identity.chart, rng, filing_run, alg.tracker_options)
+            if isempty(pencil.translates)
+                inconclusive += 1
+                continue
+            end
+            pieces = irreducible_pieces(tests, pencil, alg.trace_tol)
+            if isempty(pieces)
+                unproven += 1
+                continue
+            end
             for piece in pieces
                 push!(
                     decomposition,
@@ -412,6 +583,10 @@ function decompose_with_monodromy(
         detail = inconclusive > 0 ?
             "; $inconclusive orbit trace test(s) were inconclusive because paths failed to track" :
             ""
+        unproven > 0 && (
+            detail *= "; $unproven orbit(s) passed their trace test but did not split into " *
+                "components their traces prove"
+        )
         @warn "IrreducibleDecomposition stopped after $max_iters iteration(s) with " *
             "$unresolved_degree of $running_degree witness point(s) still unresolved$detail. " *
             "They are returned with irreducibility UNKNOWN."
@@ -438,7 +613,7 @@ function decompose_with_monodromy(
         (incomplete ? DecompositionCode.INCOMPLETE : DecompositionCode.INCONCLUSIVE),
             incomplete_tol(t)
     end
-    return decomposition, code, bound
+    return decomposition, code, bound, rejected
 end
 
 """
@@ -456,8 +631,8 @@ read with [`return_code`](@ref) and taken from the end of the splitting:
 * `INCOMPLETE`: the splitting found witness points the set lacked, or the set fails its
   trace test above `incomplete_tol(N)`, so components miss points.
 * `INCONCLUSIVE` otherwise: the set or one of higher dimension lost paths, stopped its
-  fill-up or left points undecided, or points stayed unresolved and the set's trace
-  test did not decide.
+  fill-up, left points undecided or had input points rejected as starts, or points
+  stayed unresolved and the set's trace test did not decide.
 The components found are returned in every case.
 """
 @enumx DecompositionCode::Int8 begin
@@ -574,8 +749,10 @@ end
 
 The counts of the witness supersets `N` was split from, and the seed of the run:
 * `lost_paths`, `inconclusive_queries`: their sums over the supersets, see
-  `statistics(W)` of a [`WitnessSet`](@ref); a positive count means a component may
-  be missing points, or missing altogether;
+  `statistics(W)` of a [`WitnessSet`](@ref), where `lost_paths` also counts the
+  rejected or duplicate input points: those the splitting did not take as starts,
+  because Newton's method did not converge there or the point repeats another; a
+  positive count means a component may be missing points, or missing altogether;
 * `stopped_fillups`: the supersets whose [`Monodromy`](@ref) fill-up stopped short
   of `MonodromyCode.SUCCESS`, so that a component may be missing points;
 * `seed`: the seed of the run, which every witness set of `N` reports too.

@@ -71,6 +71,32 @@ cluster_of(r, i) = only(filter(∋(i), clusters(r)))
         @test all(==(1), multiplicity.(path_results(r)))
     end
 
+    @testset "paths onto one regular root give one solution" begin
+        @var x p
+        F = System([x^2 - p]; parameters = [p])
+        starts = [[1.0 + 0im], [1.0 + 0im], [1.0 + 1.0e-13im]]
+        r = solve(F, Continuation(starts, [1.0] => [4.0]); show_progress = false)
+        @test nsolutions(r) == 1
+        @test solutions(r)[1] ≈ [2.0]
+        @test statistics(r).coincident_paths == 2
+        @test all(==(1), multiplicity.(path_results(r)))
+        @test occursin("2 paths coincided", sprint(show, r))
+    end
+
+    @testset "regular roots closer than rtol stay distinct" begin
+        # Continuation lands exactly on the roots 1 ± ε, with accuracy 0, so the merge
+        # radius is the eps floor, while 2ε is below rtol = 1e-8.
+        @var x p
+        F = System([(x - 1)^2 - p^2]; parameters = [p])
+        for ε in (1.0e-9, 1.0e-10)
+            starts = [[1 + 1.1ε], [1 - 1.1ε]]
+            r = solve(F, Continuation(starts, [1.1ε] => [ε]); show_progress = false)
+            @test all(is_nonsingular, path_results(r))
+            @test nsolutions(r) == 2
+            @test statistics(r).coincident_paths == 0
+        end
+    end
+
     @testset "recluster groups a symmetry orbit without changing root multiplicity" begin
         @polyvar x y
         F = System([x^2 - 1, y^2 - 1]; variables = [x, y])

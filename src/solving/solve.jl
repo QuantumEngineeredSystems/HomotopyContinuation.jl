@@ -25,6 +25,20 @@ end
 is_grouped(F::System)::Bool = !isempty(F.variable_groups)
 is_grouped(::CloneableSystem)::Bool = false
 
+# A solution is a projective point exactly when it is tracked on an affine chart, the
+# one a route drew or the one a `SlicedSystem` carries; a `SlicedSystem` is never
+# homogeneous, so no route draws a second chart for it.
+projective_groups(F::CloneableSystem, chart::Vector{ComplexF64})::Vector{Vector{Int}} =
+    isempty(chart) ? Vector{Int}[] : [collect(1:nvariables(F))]
+projective_groups(S::SlicedSystem, ::Vector{ComplexF64})::Vector{Vector{Int}} =
+    projective_groups(S.system, S.chart)
+projective_groups(::AbstractHomotopy)::Vector{Vector{Int}} = Vector{Int}[]
+projective_groups(H::AffineChartHomotopy)::Vector{Vector{Int}} = [collect(eachindex(H.chart))]
+projective_groups(H::HomotopyEvaluator)::Vector{Vector{Int}} = @match H begin
+    HomotopyBackend.AffineChart(_, chart) => [collect(eachindex(chart))]
+    _ => Vector{Int}[]
+end
+
 check_single_group(::CloneableSystem)::Nothing = nothing
 
 function check_single_group(F::System)::Nothing
@@ -119,7 +133,9 @@ function init_total_degree_square(
     )::SolveCache{E} where {E <: AbstractExecutor}
     degs = degrees(F)
     route = TotalDegreeRoute(total_degree_startevaluator(degs), F, γ)
-    plan = TrackingPlan(route, total_degree_start_solutions(degs), alg.common, run)
+    plan = TrackingPlan(
+        route, total_degree_start_solutions(degs), projective_groups(F, ComplexF64[]), alg.common, run,
+    )
     return SolveCache(run, plan, alg)
 end
 
@@ -133,7 +149,8 @@ function init_total_degree_overdetermined(
     degs = degrees(F)[perm[1:n]]
     route = TotalDegreeRoute(total_degree_startevaluator(degs), F, γ; A, perm)
     plan = TrackingPlan(
-        route, total_degree_start_solutions(degs), alg.common, run, ExcessCheckers([excess_checker]),
+        route, total_degree_start_solutions(degs), projective_groups(F, ComplexF64[]), alg.common, run,
+        ExcessCheckers([excess_checker]),
     )
     return SolveCache(run, plan, alg)
 end
@@ -226,7 +243,7 @@ function npaths(
         seed::Integer = random_seed(),
     )::Int
     s = checked_seed(seed)
-    return with_polyhedral_system(as_system(F), alg, s) do G
+    return with_polyhedral_system(as_system(F), alg, s) do G, _
         support_mixed_volume(polyhedral_support(G, alg, s))
     end
 end
@@ -282,13 +299,6 @@ function solve(
         F::CloneableSystem, alg::Polyhedral, run::RunSettings{E},
     )::Result where {E <: AbstractExecutor}
     return CommonSolve.solve!(CommonSolve.init(F, alg, run))
-end
-
-function solve_cache(
-        F::Union{CompositionSystem, FixedParameterSystem, SlicedSystem}, alg::Polyhedral,
-        run::RunSettings{E},
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    return solve_cache(as_system(F), alg, run)
 end
 
 """
@@ -355,7 +365,7 @@ function solve_cache(
     points = tracked_starts(alg)
     check_start_length(points, nvariables(F))
     route = ParameterRoute(F, p₁, p₀)
-    return SolveCache(run, TrackingPlan(route, points, alg.common, run), alg)
+    return SolveCache(run, TrackingPlan(route, points, projective_groups(F, ComplexF64[]), alg.common, run), alg)
 end
 
 function solve_cache(::CloneableSystem, ::Continuation{HomotopyEnds}, ::RunSettings)

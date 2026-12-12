@@ -50,7 +50,7 @@ import MultivariatePolynomials as MP
             solver = Monodromy(; max_loops_no_progress = 2, tracker_options = TrackerOptions(; max_steps = 2)), dim = 2
         )
         for exec in (SerialExecutor(), ThreadedExecutor())
-            W = @test_logs (:warn, r"HEURISTIC_STOP") solve(Q, algorithm; executor = exec, seed = UInt32(99), show_progress = false)
+            W = @test_logs (:warn, r"MAX_LOOPS_NO_PROGRESS") solve(Q, algorithm; executor = exec, seed = UInt32(99), show_progress = false)
             @test degree(W) == 1
             @test return_code(W) == WitnessSetCode.MONODROMY_STOPPED
         end
@@ -120,7 +120,7 @@ import MultivariatePolynomials as MP
             @test (return_code(r) == MonodromyCode.SUCCESS) == (nsolutions(r) == 4)
             if nsolutions(r) < 4
                 incomplete_runs += 1
-                @test return_code(r) == MonodromyCode.HEURISTIC_STOP
+                @test return_code(r) == MonodromyCode.INCOMPLETE
                 @test trace_residual(r) > 1.0e-6
             end
         end

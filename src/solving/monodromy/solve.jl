@@ -28,33 +28,69 @@ function generation_stop(
         MS::MonodromySolver, results::Vector{PathResult},
     )::MonodromyCode.T
     opts = MS.options
+    stats = MS.statistics
     n = length(results)
     opts.loop_finished_callback(results) && return MonodromyCode.TERMINATED_CALLBACK
-    traced = opts.stop_on_trace_test && trace_conclusive(MS, n)
-    residual = traced ? trace_residual(MS.trace, MS.trace_scale) : NaN
-    traced && residual < opts.trace_tol && return MonodromyCode.SUCCESS
+    record_trace!(MS, n)
+    traced = n > 0 && stats.traced_solutions == n
+    traced && stats.traced_residual < opts.trace_tol && return MonodromyCode.SUCCESS
     n >= opts.target_solutions_count && return MonodromyCode.SUCCESS
-    n >= opts.min_solutions &&
-        loops_no_change(MS.statistics, n) >= no_progress_bound(opts, residual) &&
-        return MonodromyCode.HEURISTIC_STOP
+    if n >= opts.min_solutions
+        fruitless = loops_no_change(stats, n)
+        # A trace over every known point that fails by more than rounding indicates a
+        # missing point, whatever the loops suggest.
+        failing = traced &&
+            stats.traced_residual > max(INCOMPLETE_TRACE_TOL, opts.trace_tol)
+        !failing && opts.target_solutions_count == typemax(Int) &&
+            fruitless >= fruitless_bound(stats) && return MonodromyCode.HEURISTIC_STOP
+        # `INCOMPLETE` is provisional until the refined trace test confirms it.
+        fruitless >= opts.max_loops_no_progress && return failing ?
+            MonodromyCode.INCOMPLETE : MonodromyCode.MAX_LOOPS_NO_PROGRESS
+    end
     nloops(MS) > 0 && opts.single_loop_per_start_solution && return MonodromyCode.SUCCESS
     return MonodromyCode.IN_PROGRESS
 end
 
-# A trace residual above `incomplete_tol`'s default indicates a missing point; unlike
-# `trace_test` it carries no error bound, since the loop endpoints are not refined, so
-# an ill-conditioned complete set can also exceed it and then costs the longer bound.
-# Two points that 5 fruitless loops left apart in 13 runs in 100 stay apart for 20 in
-# about 3e-4. The bound stays finite, since a missing point may lie behind paths that
-# fail on every loop.
-const INCOMPLETE_TRACE_FACTOR = 4
+# The residual above which a trace test indicates a missing point rather than the
+# rounding of a complete set; also the default `incomplete_tol` of `trace_test`.
+const INCOMPLETE_TRACE_TOL = 1.0e-6
 
-function no_progress_bound(opts::MonodromySettings, residual::Float64)::Int
-    bound = opts.max_loops_no_progress
-    residual > max(1.0e-6, opts.trace_tol) || return bound
-    bound > typemax(Int) ÷ INCOMPLETE_TRACE_FACTOR && return typemax(Int)
-    return INCOMPLETE_TRACE_FACTOR * bound
+# A non-finite residual decides nothing, so it is not recorded.
+function record_trace!(MS::MonodromySolver, n::Int)::Nothing
+    trace_conclusive(MS, n) || return nothing
+    residual = trace_residual(MS.trace, MS.trace_scale)
+    isfinite(residual) || return nothing
+    MS.statistics.traced_solutions = n
+    MS.statistics.traced_residual = residual
+    return nothing
 end
+
+# The in-run trace is taken on unrefined loop endpoints, so only the error-bounded
+# `trace_test` of the returned points proves a point missing.
+function confirm_incomplete!(
+        F::System, L::AffineSubspace{ComplexF64}, results::Vector{PathResult},
+        chart::Vector{ComplexF64}, trace_tol::Float64, tracker_options::TrackerOptions,
+        stats::MonodromyStatistics, seed::UInt32,
+    )::MonodromyCode.T
+    opts, run = trace_test_settings(;
+        trace_tol, tracker_options, executor = SerialExecutor(), seed, show_progress = false,
+    )
+    verdict = trace_test_on_slice(
+        F, L, map(solution, results), chart, tagged_rng(seed, 0x0000_0002), opts, run,
+    )
+    code = return_code(verdict)
+    if code == TraceTestCode.COMPLETE
+        stats.traced_solutions = length(results)
+        stats.traced_residual = trace_residual(verdict)
+        return MonodromyCode.SUCCESS
+    end
+    code == TraceTestCode.INCOMPLETE && return MonodromyCode.INCOMPLETE
+    return MonodromyCode.MAX_LOOPS_NO_PROGRESS
+end
+confirm_incomplete!(
+    F, L, results, chart, trace_tol::Float64, tracker_options::TrackerOptions,
+    stats::MonodromyStatistics, seed::UInt32,
+) = MonodromyCode.MAX_LOOPS_NO_PROGRESS
 
 collects_trace(::MonodromySolver{Vector{ComplexF64}}, ::Int)::Bool = false
 collects_trace(MS::MonodromySolver{AffineSubspace{ComplexF64}}, loop_id::Int)::Bool =
@@ -98,6 +134,7 @@ function admit!(
         )
         added && push!(results, accepted)
         opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
+        slot != 0 && count_track!(stats, r.loop_id, r.id, slot)
         added
     end
     got_added || return nothing
@@ -306,14 +343,22 @@ function monodromy_solve_body!(
         end
     end
 
-    traced = p isa AffineSubspace && trace_conclusive(MS, length(results))
     stats = MS.statistics
+    chart = copy(MS.work.builder.chart)
+    if retcode == MonodromyCode.INCOMPLETE
+        retcode = confirm_incomplete!(
+            MS.work.builder.system, p, results, chart, MS.options.trace_tol,
+            MS.work.builder.tracker_options, stats, seed,
+        )
+    end
+    traced = !isempty(results) && stats.traced_solutions == length(results)
+    groups = projective_groups(F, chart)
     return MonodromyResult(
         retcode,
-        results,
+        PathResult[with_projective_groups(r, groups) for r in results],
         F,
         p,
-        copy(MS.work.builder.chart),
+        chart,
         MS.loops,
         (;
             tracked_loops = stats.tracked_loops[],
@@ -325,14 +370,15 @@ function monodromy_solve_body!(
             valid_starts = isempty(stats.solutions) ? length(results) :
                 first(stats.solutions),
             trace_collected = traced,
-            trace_paths = MS.trace_paths,
-            trace_dropped = MS.trace_dropped,
+            trace_paths = traced ? length(results) : MS.trace_paths,
+            trace_dropped = traced ? 0 : MS.trace_dropped,
             seed,
             certified_check = MS.options.duplicate_check isa CertifiedDuplicates,
+            fruitless_bound = fruitless_bound(stats),
         ),
         stats.permutations,
         MS.options.equivalence_classes,
-        traced ? trace_residual(MS.trace, MS.trace_scale) : 0.0,
+        traced ? stats.traced_residual : 0.0,
         MS.options.trace_tol,
     )
 end

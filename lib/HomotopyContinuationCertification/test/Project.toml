@@ -9,6 +9,7 @@ HomotopyContinuationCertification = "c5a0faa6-2749-4b24-8533-d01374868c85"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MultivariatePolynomials = "102ac46a-7ee4-5c85-9060-abc95bfdeaa3"
+NumericalAlgebraicGeometry = "93180191-5297-4537-963c-9118d4f8ff76"
 ParallelTestRunner = "d3525ed8-44d0-4b2c-a655-542cee43accc"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
@@ -18,3 +19,4 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 StraightLinePrograms = {path = "../../StraightLinePrograms"}
 HomotopyContinuation = {path = "../../.."}
 HomotopyContinuationCertification = {path = ".."}
+NumericalAlgebraicGeometry = {path = "../../NumericalAlgebraicGeometry"}

@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using LinearAlgebra: cond
 
 @testset "standalone Newton scenarios" begin
     @polyvar x y
@@ -85,11 +86,27 @@ using HomotopyContinuation
 
     @testset "an exact root is a success even where the Jacobian is singular" begin
         @var u v
-        result = newton(System([u^2, v^2]), [0.0, 0.0])
+        S_sing = System([u^2, v^2])
+        cache = NewtonCache(S_sing)
+        result = newton(cache, [0.0, 0.0])
         @test is_success(result)
         @test residual(result) == 0
         @test accuracy(result) == 0
         @test solution(result) == ComplexF64[0, 0]
+        @test cond(cache) == Inf
+
+        # A nonzero but singular Jacobian also reports Inf condition number, not NaN.
+        S_rank1 = System([u + v - 1, u + v - 1])
+        cache_r1 = NewtonCache(S_rank1)
+        @test is_success(newton(cache_r1, [1.0, 0.0]))
+        @test cond(cache_r1) == Inf
+
+        # Underflowing coefficients evaluate to zero everywhere and must be rejected.
+        @var a b w
+        S_under = System([a * b * (w - 1)]; variables = [w], parameters = [a, b])
+        res_under = newton(S_under, [2.0], [1.0e-200, 1.0e-200])
+        @test !is_success(res_under)
+        @test return_code(res_under) == NewtonCode.REJECTED
     end
 
     @testset "reusable public NewtonCache preserves independent solves" begin
