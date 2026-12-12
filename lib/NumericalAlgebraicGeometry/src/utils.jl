@@ -1,9 +1,7 @@
 # The systems a witness set is computed for; each is rebuilt symbolically first.
 const SystemInput = Union{System, CompositionSystem, FixedParameterSystem}
 
-# Unannotated: `::System` would assert the UnionAll and lose the concrete parameters
-# that `WitnessSet{S}` return types depend on.
-as_system(F::System) = F
+as_system(F::System)::System = F
 as_system(F::Union{CompositionSystem, FixedParameterSystem})::System = System(F)
 
 check_option(ok::Bool, name::Symbol, value, requirement::String)::Nothing =

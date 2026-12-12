@@ -14,8 +14,8 @@ include("../helpers/test_systems.jl")
             System([(x - 10)^2]),
             TotalDegree(); seed = UInt32(0xabcd), show_progress = false,
         )
-        @test nresults(quadratic) == 1
-        @test nsingular(quadratic) == 1
+        @test nsolutions(quadratic; singularity = Singularity.ANY) == 1
+        @test nsolutions(quadratic; singularity = Singularity.SINGULAR) == 1
         @test multiplicity(only(results(quadratic; singularity = Singularity.SINGULAR))) == 2
         @test any(path -> winding_number(path) == 2, path_results(quadratic))
 
@@ -52,7 +52,7 @@ include("../helpers/test_systems.jl")
                 result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = seed, show_progress = false)
                 @test count(is_success, path_results(result)) == 2
                 @test all(p -> winding_number(p) == 2, path_results(result))
-                @test nsingular(result) == 1
+                @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
                 @test solution(only(results(result; singularity = Singularity.SINGULAR))) ≈ [c, 1] atol = 1.0e-6
             end
         end
@@ -66,7 +66,7 @@ include("../helpers/test_systems.jl")
             result = solve(System([(u - c)^2]), TotalDegree(); seed = seed, show_progress = false)
             @test count(is_success, path_results(result)) == 2
             @test statistics(result).at_infinity == 0
-            @test nsingular(result) == 1
+            @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
         end
     end
 
@@ -88,7 +88,7 @@ include("../helpers/test_systems.jl")
         @test last_path_point(path) == (ComplexF64[2, 0], 1.0)
         @test statistics(result).failed == 1
         @test nsolutions(result) == 0
-        @test nsingular(result) == 0
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 0
         @test statistics(result).at_infinity == 0
     end
 
@@ -183,8 +183,8 @@ include("../helpers/test_systems.jl")
 
         @test count(is_success, path_results(result)) == 12
         @test count(path -> winding_number(path) == 3, path_results(result)) == 12
-        @test nresults(result) == 2
-        @test nsingular(result) == 2
+        @test nsolutions(result; singularity = Singularity.ANY) == 2
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 2
         @test all(path -> multiplicity(path) == 6, results(result; singularity = Singularity.SINGULAR))
     end
 
@@ -202,9 +202,9 @@ include("../helpers/test_systems.jl")
             F,
             TotalDegree(); seed = UInt32(12345), show_progress = false,
         )
-        @test nresults(result) == 2
-        @test nsingular(result) == 1
-        @test nnonsingular(result) == 1
+        @test nsolutions(result; singularity = Singularity.ANY) == 2
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
+        @test nsolutions(result) == 1
     end
 
     # The plane meets the surface `p = 0` in a curve, so the endpoints there are not
@@ -219,7 +219,7 @@ include("../helpers/test_systems.jl")
         for seed in UInt32(0x5eed) .+ UInt32.(0:7)
             L = rand_subspace(MersenneTwister(seed), 3; codim = 1)
             result = solve(slice(F, L), TotalDegree(); seed = seed, show_progress = false)
-            @test nnonsingular(result) == 8
+            @test nsolutions(result) == 8
         end
     end
 
@@ -233,7 +233,7 @@ include("../helpers/test_systems.jl")
             result = solve(
                 F, Continuation([[1 + c, 1 + c / 2], [1 - c, 1 - c / 2]], [c] => [0.0]); seed = UInt32(seed), show_progress = false,
             )
-            @test nsingular(result) == 1
+            @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
             @test nsolutions(result) == 0
         end
     end
@@ -246,7 +246,7 @@ include("../helpers/test_systems.jl")
             System([((x - 1)^2 - 1.0e-10) * (x + 2) * (x - 3im)]),
             TotalDegree(); seed = UInt32(2), show_progress = false,
         )
-        @test nnonsingular(result) == 4
+        @test nsolutions(result) == 4
         @test nsolutions(result) == 4 && isapprox(
             sort(real.(first.(solutions(result))))[3:4], [1 - 1.0e-5, 1 + 1.0e-5];
             rtol = 1.0e-12,
@@ -261,7 +261,7 @@ include("../helpers/test_systems.jl")
             System([(x - 1) * (x - 1 - 2.0e-15)]),
             TotalDegree(); seed = UInt32(1), show_progress = false,
         )
-        @test nnonsingular(result) == 2
+        @test nsolutions(result) == 2
     end
 
     # The whole Jacobian vanishes at the quadruple root, so every coordinate approaches
@@ -278,7 +278,7 @@ include("../helpers/test_systems.jl")
                 F, Continuation(starts, [c] => [0.0]); seed = UInt32(1), show_progress = false,
             )
             @test all(is_singular, path_results(result))
-            @test nnonsingular(result) == 0
+            @test nsolutions(result) == 0
         end
     end
 

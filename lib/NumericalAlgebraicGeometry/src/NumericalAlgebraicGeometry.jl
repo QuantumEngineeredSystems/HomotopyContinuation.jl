@@ -21,10 +21,10 @@ using HomotopyContinuation: HomotopyContinuation,
     TotalDegree, Polyhedral, Continuation, Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
-    TraceTestResult, trace_test_settings, trace_test_on_slice, arrived_points,
-    Result, PathResult, Singularity, solution, results, nresults, nsolutions,
-    seed, is_success, is_failed, is_nonsingular,
-    last_path_point, UniquePoints, add_point!, unique_points,
+    TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces, arrived_points,
+    Result, PathResult, Singularity, solution, results, nsolutions,
+    seed, is_success, is_failed, is_nonsingular, is_singular, path_results,
+    last_path_point, accuracy, UniquePoints, add_point!, unique_points,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
     AbstractHomotopy, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
     RunSettings, executor, show_progress, AbstractAlgorithm, AbstractResult,
@@ -34,8 +34,8 @@ using HomotopyContinuation: HomotopyContinuation,
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
     is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable
 import HomotopyContinuation: solve, trace_test, system, subspace, solutions,
-    degrees, dim, codim, return_code, statistics, path_worker, algorithm_tracker_options,
-    algorithm_endgame_options
+    dim, codim, return_code, statistics, path_worker, algorithm_tracker_options,
+    algorithm_endgame_options, trace_tol, incomplete_tol
 import MultivariatePolynomials: degree
 
 include("utils.jl")
@@ -66,7 +66,7 @@ export WitnessSet, move_slice, membership, MembershipCode, WitnessSetCode
 public MembershipResult
 export inconclusive_points
 export irreducibility, Irreducibility
-export NumericalIrreducibleDecomposition, ncomponents, witness_sets
-export irreducible_components, unresolved_witness_sets, unresolved_degree, DecompositionCode
+export NumericalIrreducibleDecomposition, witness_set, decomposed_dims
+export irreducible_components, unresolved_witness_sets, DecompositionCode
 
 end

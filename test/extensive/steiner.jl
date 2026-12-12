@@ -60,15 +60,15 @@ const REAL_CONICS = [
         real_res = solve(
             F, Continuation(solutions(generic), p => REAL_CONICS; tracker_options = CONSERVATIVE_TRACKER_OPTIONS); seed = STEINER_SEED, show_progress = false,
         )
-        endpoints = [solution(r) for r in results(real_res)]
+        endpoints = [solution(r) for r in results(real_res; singularity = Singularity.ANY)]
         @test length(endpoints) == 3264
         @test nsolutions(real_res) == 3264
-        @test nsingular(real_res) == 0
+        @test nsolutions(real_res; singularity = Singularity.SINGULAR) == 0
 
         cert = certify(F, endpoints, REAL_CONICS)
         @test statistics(cert).certified == 3264
         @test nsolutions(cert) == 3264
-        @test nreal(cert) == 3264
+        @test nsolutions(cert; only_real = true) == 3264
     end
 
     @testset "solved at the real conics directly" begin
@@ -78,11 +78,11 @@ const REAL_CONICS = [
         )
         # The direct solve also returns non-solution endpoints at condition ≥ 1e17;
         # those are the ones reported singular, and certification rejects exactly them.
-        endpoints = [solution(r) for r in results(direct)]
+        endpoints = [solution(r) for r in results(direct; singularity = Singularity.ANY)]
         @test length(endpoints) >= 3264
-        @test nreal(certify(F, endpoints, REAL_CONICS)) == 3264
-        @test nresults(direct; singularity = Singularity.NONSINGULAR) == 3264
+        @test nsolutions(certify(F, endpoints, REAL_CONICS); only_real = true) == 3264
+        @test nsolutions(direct; singularity = Singularity.NONSINGULAR) == 3264
         nonsingular_sols = [solution(r) for r in results(direct; singularity = Singularity.NONSINGULAR)]
-        @test nreal(certify(F, nonsingular_sols, REAL_CONICS)) == 3264
+        @test nsolutions(certify(F, nonsingular_sols, REAL_CONICS); only_real = true) == 3264
     end
 end

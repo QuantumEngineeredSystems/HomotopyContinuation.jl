@@ -169,8 +169,26 @@ Base.transpose(e::Expression)::Expression = e
 
 Base.promote_rule(::Type{Expression}, ::Type{<:Real}) = Expression
 Base.promote_rule(::Type{Expression}, ::Type{<:Complex}) = Expression
+# More specific than Base's rule for irrationals, which asks for `real(Expression)`;
+# `promote_type` reads both orders.
+Base.promote_rule(::Type{Expression}, ::Type{<:AbstractIrrational}) = Expression
+Base.promote_rule(::Type{<:AbstractIrrational}, ::Type{Expression}) = Expression
 Expression(x::Expression)::Expression = x
-Expression(x::Number)::Expression = Expression(SymExpr.ENum(ComplexF64(x)))
+Expression(x::Number)::Expression = Expression(SymExpr.ENum(checked_constant(x)))
+
+# An expression holds exact constants, which an irrational is not.
+checked_constant(x::AbstractIrrational) = throw(
+    ArgumentError(
+        "an irrational constant has no exact value; use a rational or Float64 " *
+            "approximation such as $(Float64(x)) instead of $x",
+    ),
+)
+
+function checked_constant(x::Number)::ComplexF64
+    c = ComplexF64(x)
+    isfinite(c) || throw(ArgumentError("a constant must be finite in ComplexF64, got $c from $x"))
+    return c
+end
 
 # Beyond this many distinct keys a linear scan stops beating a hash lookup.
 const LINEAR_SCAN_MAX = 8
@@ -347,12 +365,22 @@ end
 
 emul(args::Vector{Expression})::Expression = Expression(emul_node(SymExprT[a.node for a in args]))
 
+# Products of factors add their exponents in `Float64`, which counts integers exactly
+# below 2^53. Below that bound a sum that leaves it still rounds to at least 2^53, so
+# the check catches it.
+function checked_exponent(k::Real)::Int
+    -maxintfloat(Float64) < k < maxintfloat(Float64) || throw(
+        ArgumentError("an integer exponent must be below 2^53 in magnitude, got $k"),
+    )
+    return Int(k)
+end
+
 function epow_node(base::SymExprT, k::Int)::SymExprT
     k == 0 && return ONE_NODE
     k == 1 && return base
     return @match base begin
         SymExpr.ENum(val) => SymExpr.ENum(op_pow_int(val, k))
-        SymExpr.EPow(b, exp) => epow_node(b, exp * k)
+        SymExpr.EPow(b, exp) => epow_node(b, checked_exponent(widemul(exp, k)))
         # (a*b)^k = a^k * b^k keeps powers next to their base for CSE.
         SymExpr.EMul(args) =>
             emul_node(SymExprT[epow_node(a, k) for a in args])
@@ -365,7 +393,7 @@ epow(base::Expression, k::Int)::Expression = Expression(epow_node(base.node, k))
 function erpow_node(base::SymExprT, r::ComplexF64)::SymExprT
     # An integer-valued exponent belongs in `EPow`, which the degree, numerator
     # and power-collection paths all read.
-    iszero(imag(r)) && isinteger(real(r)) && return epow_node(base, Int(real(r)))
+    iszero(imag(r)) && isinteger(real(r)) && return epow_node(base, checked_exponent(real(r)))
     v = expr_number(base)
     v.found && return SymExpr.ENum(v.val^r)
     return SymExpr.ERPow(base, r)
@@ -402,9 +430,10 @@ Base.:-(a::Expression, b::Expression)::Expression =
 Base.:/(a::Expression, b::Expression)::Expression =
     Expression(emul_node(SymExprT[a.node, epow_node(b.node, -1)]))
 Base.inv(a::Expression)::Expression = Expression(epow_node(a.node, -1))
-Base.:^(a::Expression, k::Integer)::Expression = Expression(epow_node(a.node, Int(k)))
+Base.:^(a::Expression, k::Integer)::Expression =
+    Expression(epow_node(a.node, checked_exponent(k)))
 Base.literal_pow(::typeof(^), a::Expression, ::Val{K}) where {K} =
-    Expression(epow_node(a.node, Int(K)))
+    Expression(epow_node(a.node, checked_exponent(K)))
 Base.sqrt(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_SQRT, a.node))
 Base.sin(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_SIN, a.node))
 Base.cos(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_COS, a.node))
@@ -420,10 +449,12 @@ Base.sinh(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_SINH
 Base.cosh(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_COSH, a.node))
 Base.tanh(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_TANH, a.node))
 
-Base.:^(a::Expression, r::Real)::Expression = Expression(erpow_node(a.node, ComplexF64(r)))
-Base.:^(a::Expression, r::Complex)::Expression = Expression(erpow_node(a.node, ComplexF64(r)))
+Base.:^(a::Expression, r::Real)::Expression = Expression(erpow_node(a.node, checked_constant(r)))
+Base.:^(a::Expression, r::Complex)::Expression =
+    Expression(erpow_node(a.node, checked_constant(r)))
 # Disambiguates against `^(::Number, ::Rational)`.
-Base.:^(a::Expression, r::Rational)::Expression = Expression(erpow_node(a.node, ComplexF64(r)))
+Base.:^(a::Expression, r::Rational)::Expression =
+    Expression(erpow_node(a.node, checked_constant(r)))
 
 # The exponent has to be numeric: the tape has no instruction for a symbolic one.
 function Base.:^(a::Expression, b::Expression)::Expression
@@ -1231,13 +1262,13 @@ function Expression(poly::MP.AbstractPolynomialLike)::Expression
     Base.@nospecialize poly
     terms = SymExprT[]
     for term in MP.terms(poly)
-        coeff = ComplexF64(MP.coefficient(term))
+        coeff = checked_constant(MP.coefficient(term))
         iszero(coeff) && continue
         factors = SymExprT[SymExpr.ENum(coeff)]
         mono = MP.monomial(term)
         for (var, exp) in zip(MP.variables(mono), MP.exponents(mono))
             exp == 0 && continue
-            push!(factors, epow_node(polynomial_variable(var).node, exp))
+            push!(factors, epow_node(polynomial_variable(var).node, checked_exponent(exp)))
         end
         push!(terms, emul_node(factors))
     end

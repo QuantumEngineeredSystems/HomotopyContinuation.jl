@@ -2,7 +2,7 @@ using Test
 using HomotopyContinuation, NumericalAlgebraicGeometry
 
 @testset "show" begin
-    objects = Any[Witness(), Regeneration(), IrreducibleDecomposition()]
+    objects = Any[Witness(; dim = 1), Regeneration(), IrreducibleDecomposition()]
     for obj in objects
         for text in (repr(obj), repr(MIME"text/plain"(), obj))
             for internal in (

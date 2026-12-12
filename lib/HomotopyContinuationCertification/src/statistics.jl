@@ -64,10 +64,10 @@ solutions nor duplicates.
 """
 function statistics(R::CertificationResult)::CertificationCounts
     candidates = length(R.certificates)
-    certified = count(is_certified, R.certificates)
+    certified = count(c -> c.certified, R.certificates)
     return (;
         candidates, certified, uncertified = candidates - certified,
-        duplicates = sum(group -> length(group) - 1, R.duplicates; init = 0),
+        duplicates = sum(cluster -> length(cluster) - 1, R.clusters; init = 0),
     )
 end
 
@@ -109,6 +109,6 @@ function show_counts(io::IO, R::CertificationOutcome)
         s.uncertified, " uncertified)",
     )
     println(io, "• ", s.duplicates, " duplicates")
-    print(io, "• ", nsolutions(R), " distinct certified solutions (", nreal(R), " real)")
+    print(io, "• ", nsolutions(R), " distinct certified solutions (", nsolutions(R; only_real = true), " real)")
     return
 end

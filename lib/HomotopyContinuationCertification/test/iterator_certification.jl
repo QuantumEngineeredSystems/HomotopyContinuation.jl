@@ -6,7 +6,7 @@ using HomotopyContinuation:
     ParameterHomotopy, select_paths, Continuation, solution, is_singular
 using HomotopyContinuationCertification:
     IteratorCertification, IteratorCertificationResult, BSPPartition,
-    Certification, certify, bsp, nsolutions, nreal, real_solutions, statistics,
+    Certification, certify, bsp, nsolutions, real_solutions, statistics,
     BSPLeafEntry, build_partition, ensure_leaf!, inside
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -22,9 +22,8 @@ quiet(;
     boundaries::AbstractVector{<:Real} = -100:0.1:100,
     max_depth::Int = 500,
     certify_oversized_leaves::Bool = false,
-) = IteratorCertification(
-    Certification(); leaf_size_bound, coordinate, boundaries,
-    max_depth, certify_oversized_leaves,
+) = IteratorCertification(;
+    leaf_size_bound, coordinate, boundaries, max_depth, certify_oversized_leaves,
 )
 
 @testset "iterator certification draws no randomness" begin
@@ -33,7 +32,7 @@ quiet(;
     ri = init(F; executor = SerialExecutor(), seed = 0x17, show_progress = false)
     Random.seed!(0x5eed)
     before = copy(Random.default_rng())
-    res = certify(F, ri, quiet(; boundaries = -3:3); executor = SerialExecutor())
+    res = certify(F, ri, quiet(; boundaries = -3:3))
     @test Random.default_rng() == before
     @test nsolutions(res) == 2
 end
@@ -51,7 +50,7 @@ end
     @test nsolutions(res) == 2
     @test statistics(res).uncertified == 0
     @test statistics(res).duplicates == 0
-    @test nreal(res) == 2
+    @test nsolutions(res; only_real = true) == 2
     @test keys(statistics(res)) == (
         :candidates, :certified, :uncertified, :duplicates, :tracked, :start_solutions,
         :leaves, :max_leaf_size, :oversized_leaves, :unsplittable_leaves, :leaf_splits,
@@ -127,6 +126,24 @@ end
     @test statistics(none).tracked == 7
 end
 
+@testset "iterator certification takes nonsingular endpoints by default" begin
+    # Two paths end at the double root x = 0 and one at x = 1.
+    @var x y
+    F = System([x^2 * (x - 1), y - 1]; variables = [x, y])
+    ri = init(F; executor = SerialExecutor(), seed = 0x5a, show_progress = false)
+    @test count(is_singular, ri) == 2
+
+    res = certify(F, ri, quiet(; boundaries = -3:3))
+    @test statistics(res).candidates == 1
+    @test statistics(res).uncertified == 0
+    @test solutions(res) ≈ [[1.0, 1.0]]
+
+    # A filter's predicate replaces the default.
+    singular = certify(F, Iterators.filter(is_singular, ri), quiet(; boundaries = -3:3))
+    @test statistics(singular).candidates == 2
+    @test nsolutions(singular) == 0
+end
+
 @testset "iterator certification: iterator as start solutions" begin
     @var u v p
     F = System([v - u^2 + p, v - u^3 - p]; variables = [u, v], parameters = [p])
@@ -137,7 +154,7 @@ end
 
     res = certify(F, second_iter, [-2], quiet(; max_depth = 0))
     results = collect(second_iter)
-    nsuccess = count(is_success, results)
+    nsuccess = count(r -> is_success(r) && !is_singular(r), results)
 
     @test statistics(res).start_solutions == length(starts)
     @test statistics(res).tracked >= length(results)
@@ -250,12 +267,12 @@ end
     @var x y
     F = System([x^2 + y^2 - 4, x * y - 1]; variables = [x, y])
     alg = quiet(; leaf_size_bound = 1, boundaries = Float64[])
-    # The same iterator both times: a fresh one would draw its own seed, and
-    # which solution the iterator yields first is what picks the split points.
-    ri = init(F; show_progress = false)
+    # One seed for both iterators: which solution the iterator yields first is what
+    # picks the split points.
+    iterator(executor) = init(F; executor, seed = 0x21, show_progress = false)
 
-    serial = certify(F, ri, alg; executor = SerialExecutor())
-    threaded = certify(F, ri, alg; executor = ThreadedExecutor(; ntasks = min(4, Threads.nthreads())))
+    serial = certify(F, iterator(SerialExecutor()), alg)
+    threaded = certify(F, iterator(ThreadedExecutor(; ntasks = min(4, Threads.nthreads()))), alg)
 
     for f in (statistics, solutions)
         @test f(serial) == f(threaded)
@@ -273,10 +290,12 @@ end
     H = ParameterHomotopy(F, [1.0] => [4.0])
     G = fix_parameters(F, [4.0])
     alg = quiet(; leaf_size_bound = 1, boundaries = Float64[])
-    ri = init(H, Continuation([[1.0, 0.0], [-1.0, 0.0]]); show_progress = false)
+    starts = Continuation([[1.0, 0.0], [-1.0, 0.0]])
 
-    serial = certify(G, ri, alg; executor = SerialExecutor())
-    threaded = certify(G, ri, alg; executor = ThreadedExecutor(; ntasks = 4))
+    serial = certify(G, init(H, starts; executor = SerialExecutor(), show_progress = false), alg)
+    threaded = certify(
+        G, init(H, starts; executor = ThreadedExecutor(; ntasks = 4), show_progress = false), alg,
+    )
 
     @test statistics(serial).certified == 2
     @test nsolutions(serial) == nsolutions(threaded)
@@ -317,6 +336,7 @@ end
     F = System([x^2 - 1, y - 1]; variables = [x, y])
     ri = init(F; show_progress = false)
 
+    @test_throws ArgumentError IteratorCertification(; max_precision = 52)
     @test_throws ArgumentError IteratorCertification(; leaf_size_bound = 0)
     @test_throws ArgumentError IteratorCertification(; coordinate = 0)
     @test_throws ArgumentError IteratorCertification(; ε = 0.0)

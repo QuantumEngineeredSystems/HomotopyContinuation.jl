@@ -158,7 +158,7 @@ function build_support_instruction_sequence(
     end
 
     return finalize_compiler(
-        Val(false), compiler, result_slots,
-        nvariables, nparams, nequations,
+        compiler, result_slots, nvariables, nparams, nequations,
+        InstructionOrder.AS_COMPILED,
     )
 end

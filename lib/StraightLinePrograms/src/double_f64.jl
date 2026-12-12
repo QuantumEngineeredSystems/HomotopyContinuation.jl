@@ -281,26 +281,50 @@ function Base.inv(z::ComplexDF64)::ComplexDF64
     return ComplexDF64(ldexp(xs / d, -k), ldexp(-ys / d, -k))
 end
 
+function Base.divrem(a::DoubleF64, b::DoubleF64)
+    (!isfinite(a) || !isfinite(b) || iszero(b)) &&
+        return (DoubleF64(NaN), DoubleF64(NaN))
+    q = trunc(a / b)
+    r = a - q * b
+    ab = abs(b)
+    if !iszero(r) && signbit(r) != signbit(a)
+        q += signbit(a) == signbit(b) ? -one(DoubleF64) : one(DoubleF64)
+        r = a - q * b
+    elseif abs(r) >= ab
+        q += signbit(r) == signbit(b) ? one(DoubleF64) : -one(DoubleF64)
+        r = a - q * b
+    end
+    return (q, r)
+end
+
+function Base.mod(x::DoubleF64, y::DoubleF64)
+    (!isfinite(x) || !isfinite(y) || iszero(y)) && return DoubleF64(NaN)
+    q = floor(x / y)
+    r = x - q * y
+    if !iszero(r) && signbit(r) != signbit(y)
+        q -= one(DoubleF64)
+        r = x - q * y
+    elseif abs(r) >= abs(y)
+        q += one(DoubleF64)
+        r = x - q * y
+    end
+    return iszero(r) ? copysign(zero(DoubleF64), y) : r
+end
+
 # Base defines `rem(x, y, ::RoundingMode{M})` for each mode `M` listed, so each
 # needs its own method here to stay unambiguous.
+Base.rem(a::DoubleF64, b::Union{Float64, DoubleF64}, ::RoundingMode{:ToZero}) =
+    divrem(a, DoubleF64(b))[2]
+Base.rem(a::DoubleF64, b::Union{Float64, DoubleF64}, ::RoundingMode{:Down}) =
+    mod(a, DoubleF64(b))
 for R in (
-        :RoundingMode, :(RoundingMode{:ToZero}), :(RoundingMode{:Nearest}),
-        :(RoundingMode{:Up}), :(RoundingMode{:Down}), :(RoundingMode{:FromZero}),
+        :RoundingMode, :(RoundingMode{:Nearest}),
+        :(RoundingMode{:Up}), :(RoundingMode{:FromZero}),
     )
     @eval Base.rem(a::DoubleF64, b::Union{Float64, DoubleF64}, r::$R) =
         a - round(a / b, r) * b
 end
 Base.rem(a::DoubleF64, b::Union{Float64, DoubleF64}) = rem(a, b, RoundToZero)
-
-@inline function Base.divrem(a::DoubleF64, b::DoubleF64)
-    n = round(a / b)
-    return n, a - n * b
-end
-
-function Base.mod(x::DoubleF64, y::DoubleF64)
-    n = round(x / y)
-    return (x - y * n)
-end
 
 @inline function square(a::DoubleF64)
     p1, p2 = two_square(a.hi)
@@ -437,21 +461,29 @@ Base.isinf(a::DoubleF64) = isinf(a.hi)
 Base.isfinite(a::DoubleF64) = isfinite(a.hi) & isfinite(a.lo)
 
 # Disambiguate specific RoundingModes that Base defines methods for on AbstractFloat
-Base.round(a::DoubleF64, ::RoundingMode{:NearestTiesAway}) = round(a, RoundNearest)
-Base.round(a::DoubleF64, ::RoundingMode{:NearestTiesUp}) = round(a, RoundNearest)
+Base.round(a::DoubleF64, ::RoundingMode{:Down}) = floor(a)
+Base.round(a::DoubleF64, ::RoundingMode{:Up}) = ceil(a)
+Base.round(a::DoubleF64, ::RoundingMode{:ToZero}) = trunc(a)
 Base.round(a::DoubleF64, ::RoundingMode{:FromZero}) =
-    a >= zero(a) ? floor(a + DoubleF64(0.5)) : ceil(a - DoubleF64(0.5))
+    iszero(a) ? a : (signbit(a) ? floor(a) : ceil(a))
+Base.round(a::DoubleF64, ::RoundingMode{:NearestTiesAway}) =
+    iszero(a) ? a : (signbit(a) ? ceil(a - DoubleF64(0.5)) : floor(a + DoubleF64(0.5)))
+Base.round(a::DoubleF64, ::RoundingMode{:NearestTiesUp}) = round_nearest(a, RoundNearestTiesUp)
+Base.round(a::DoubleF64, ::RoundingMode{:Nearest}) = round_nearest(a, RoundNearest)
 
-@inline function Base.round(a::DoubleF64, r::RoundingMode = RoundNearest)
+@inline function round_nearest(a::DoubleF64, r::RoundingMode)
+    isfinite(a.hi) || return DoubleF64(a.hi, 0.0)
+    isfinite(a.lo) || return DoubleF64(NaN, NaN)
     hi = round(a.hi, r)
     lo = 0.0
 
     if hi == a.hi
         lo = round(a.lo, r)
-        # Renormalization is needed when `hi` is an integer and `lo = 1/2`.
-        hi, lo = quick_two_sum(hi, lo)
-    else
-        if abs(hi - a.hi) == 0.5 && a.lo < 0.0
+        hi, lo = two_sum(hi, lo)
+    elseif abs(hi - a.hi) == 0.5
+        if a.lo > 0.0 && hi < a.hi
+            hi += 1.0
+        elseif a.lo < 0.0 && hi > a.hi
             hi -= 1.0
         end
     end
@@ -459,13 +491,25 @@ Base.round(a::DoubleF64, ::RoundingMode{:FromZero}) =
     return DoubleF64(hi, lo)
 end
 
+@inline function Base.round(a::DoubleF64, r::RoundingMode = RoundNearest)
+    r == RoundDown && return floor(a)
+    r == RoundUp && return ceil(a)
+    r == RoundToZero && return trunc(a)
+    r == RoundFromZero && return round(a, RoundFromZero)
+    r == RoundNearestTiesAway && return round(a, RoundNearestTiesAway)
+    r == RoundNearestTiesUp && return round_nearest(a, RoundNearestTiesUp)
+    return round_nearest(a, r)
+end
+
 @inline function Base.floor(a::DoubleF64)
+    isfinite(a.hi) || return DoubleF64(a.hi, 0.0)
+    isfinite(a.lo) || return DoubleF64(NaN, NaN)
     hi = floor(a.hi)
     lo = 0.0
 
     if hi == a.hi
         lo = floor(a.lo)
-        hi, lo = quick_two_sum(hi, lo)
+        hi, lo = two_sum(hi, lo)
     end
 
     return DoubleF64(hi, lo)
@@ -483,12 +527,14 @@ end
 end
 
 @inline function Base.ceil(a::DoubleF64)
+    isfinite(a.hi) || return DoubleF64(a.hi, 0.0)
+    isfinite(a.lo) || return DoubleF64(NaN, NaN)
     hi = ceil(a.hi)
     lo = 0.0
 
     if hi == a.hi
         lo = ceil(a.lo)
-        hi, lo = quick_two_sum(hi, lo)
+        hi, lo = two_sum(hi, lo)
     end
 
     return DoubleF64(hi, lo)

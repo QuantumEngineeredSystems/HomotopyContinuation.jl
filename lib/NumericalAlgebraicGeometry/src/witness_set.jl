@@ -55,8 +55,8 @@ counts the points of this slice that a hypersurface query could not place.
 short of success; all three enter its [`return_code`](@ref), and the counts its
 [`statistics`](@ref). A set built here is not from a run and has seed `0`.
 """
-struct WitnessSet{S <: System} <: AbstractResult
-    F::S
+struct WitnessSet <: AbstractResult
+    F::System
     L::AffineSubspace{ComplexF64}
     R::Vector{Vector{ComplexF64}}
     geometry::Geometry.T
@@ -114,7 +114,7 @@ function WitnessSet(
 end
 
 # The run that returns `W` reports its seed on it.
-function as_run_output(W::WitnessSet{S}, s::UInt32)::WitnessSet{S} where {S}
+function as_run_output(W::WitnessSet, s::UInt32)::WitnessSet
     return WitnessSet(
         W.F, W.L, W.R, W.geometry, W.irreducibility, W.inconclusive, W.inconclusive_queries,
         W.lost_paths, W.monodromy_stopped, true, s,
@@ -161,9 +161,11 @@ dim_greater(a, b)::Bool = dim(a) > dim(b)
 """
     codim(W::WitnessSet)
 
-The codimension of the algebraic set encoded by the witness set.
+The codimension of the algebraic set encoded by the witness set: in projective
+space when the set is projective, as for the `codim` keyword of [`Witness`](@ref),
+so that `dim(W) + codim(W)` is the dimension of the ambient space.
 """
-codim(W::WitnessSet)::Int = dim(W.L)
+codim(W::WitnessSet)::Int = dim(W.L) - (W.geometry == Geometry.PROJECTIVE)
 
 """
     irreducibility(W::WitnessSet) -> Irreducibility.T
@@ -188,10 +190,11 @@ inconclusive_points(W::WitnessSet)::Vector{Vector{ComplexF64}} = W.inconclusive
     statistics(W::WitnessSet) -> NamedTuple
 
 The counts of the run that computed `W`, and its seed:
-* `lost_paths`: the paths towards witness points that failed: the u-homotopy paths
-  of [`Regeneration`](@ref) or `intersect` that failed before reaching
-  the endgame, and the points that did not arrive when `W` was moved to a new
-  subspace;
+* `lost_paths`: the paths towards witness points that failed: the paths of
+  [`Witness`](@ref) that failed or ended singular, as on a non-reduced component,
+  the u-homotopy paths of [`Regeneration`](@ref) or `intersect` that failed before
+  reaching the endgame, and the points that did not arrive when `W` was moved to a
+  new subspace;
 * `inconclusive_queries`: the points of this slice [`Regeneration`](@ref) or
   `intersect` could not test against a later hypersurface, because the
   membership query failed on every attempt (`MembershipCode.INCONCLUSIVE`); such a
@@ -222,6 +225,10 @@ function return_code(W::WitnessSet)::WitnessSetCode.T
     return WitnessSetCode.SUCCESS
 end
 
+# An undecided point may be a witness point the set lacks.
+may_miss_points(W::WitnessSet)::Bool =
+    return_code(W) != WitnessSetCode.SUCCESS || !isempty(W.inconclusive)
+
 function Base.show(io::IO, W::WitnessSet)
     print(io, "Witness set for dimension $(dim(W)) of degree $(degree(W))")
     u = length(W.inconclusive)
@@ -234,21 +241,15 @@ function Base.show(io::IO, W::WitnessSet)
     return
 end
 
-# An upper bound on the dimension of `V(F)`: the corank of the Jacobian at a random
-# point.
-corank(F::System, rng::Random.AbstractRNG)::Int =
-    nvariables(F) - LA.rank(jacobian(F, randn(rng, ComplexF64, nvariables(F))))
-
 const SliceSolver = Union{TotalDegree, Polyhedral}
 
-# The step limits let a move that degenerates fail fast. `Witness()` keeps the default
+# The step limits let a move that degenerates fail fast. `Witness` keeps the default
 # limits for its slice solve, because some nonsingular slice points need more steps.
 const WITNESS_ENDGAME = EndgameOptions(;
     max_endgame_steps = 100, max_endgame_extended_steps = 100,
 )
 
 @enumx DimensionSpec::Int8 begin
-    RANK
     DIM
     CODIM
     SUBSPACE
@@ -266,8 +267,7 @@ intersection and of [`trace_test`](@ref); with a [`Monodromy`](@ref) solver, whi
 runs no endgame, neither does the trace test. With a
 [`Monodromy`](@ref) solver the witness points are found by tracking loops of
 subspaces from one point of the component, which avoids the paths of a full solve.
-This needs `dim` or `codim`, since the rank only bounds the dimension, and it
-draws its slice through a start point, so `subspace` is an `ArgumentError`. The loops
+This draws its slice through a start point, so `subspace` is an `ArgumentError`. The loops
 stop on a trace test, and a run that ends without passing it warns that the
 witness set may be incomplete and returns it with [`return_code`](@ref)
 `WitnessSetCode.MONODROMY_STOPPED`; [`trace_test`](@ref) checks a witness set
@@ -278,9 +278,10 @@ afterwards.
 * `solver = TotalDegree()`: the algorithm of the intersection, see above.
 * `dim`, `codim`, `subspace`: the dimension (resp. codimension) of the component of
   interest, non-negative, or the (affine) linear subspace to intersect with, which
-  fixes the dimension from its own. Give at most one; with none, the dimension is
-  estimated from the rank of the system. For a homogeneous system the subspace
-  must be linear, and an affine `subspace` is an `ArgumentError`.
+  fixes the dimension from its own. Give exactly one, since the rank of the system
+  bounds the dimension only from below. For a homogeneous system `dim` and `codim`
+  are those of the projective variety, and the subspace must be linear: an affine
+  `subspace` is an `ArgumentError`.
 
 The run keywords of [`solve`](@ref) govern `solver` too: its seed descends from the
 run's `seed`, and `show_progress` lets it draw its progress bar.
@@ -289,8 +290,8 @@ struct Witness{
         S <: Union{SliceSolver, Monodromy}, D <: Union{Int, AffineSubspace{ComplexF64}},
     } <: AbstractAlgorithm
     dimension::DimensionSpec.T
-    # The dimension or codimension under `DIM` and `CODIM`, unused under `RANK`, where
-    # the dimension is read off the system, and the slice itself under `SUBSPACE`.
+    # The dimension or codimension under `DIM` and `CODIM`, and the slice itself under
+    # `SUBSPACE`.
     given::D
     solver::S
 end
@@ -307,12 +308,6 @@ end
 
 function Witness(; solver::Union{SliceSolver, Monodromy} = TotalDegree(), dimension...)
     spec, given = dimension_spec(values(dimension))
-    solver isa Monodromy && spec == DimensionSpec.RANK && throw(
-        ArgumentError(
-            "`Witness` with a `Monodromy` solver needs the `dim` or `codim` of " *
-                "the component of interest.",
-        ),
-    )
     solver isa Monodromy && spec == DimensionSpec.SUBSPACE && throw(
         ArgumentError(
             "`Witness` with a `Monodromy` solver draws its slice through a start " *
@@ -329,7 +324,12 @@ algorithm_tracker_options(alg::Witness)::TrackerOptions =
 algorithm_endgame_options(alg::Witness)::EndgameOptions =
     algorithm_endgame_options(alg.solver)
 
-dimension_spec(::@NamedTuple{})::Tuple{DimensionSpec.T, Int} = (DimensionSpec.RANK, 0)
+dimension_spec(::@NamedTuple{}) = throw(
+    ArgumentError(
+        "`Witness` needs the `dim`, `codim` or `subspace` of the component of " *
+            "interest; the rank of the system bounds the dimension only from below.",
+    ),
+)
 dimension_spec(d::NamedTuple{(:dim,), <:Tuple{Integer}})::Tuple{DimensionSpec.T, Int} =
     (DimensionSpec.DIM, checked_dimension(d.dim, :dim))
 dimension_spec(d::NamedTuple{(:codim,), <:Tuple{Integer}})::Tuple{DimensionSpec.T, Int} =
@@ -358,17 +358,21 @@ function checked_dimension(k::Integer, name::Symbol)::Int
 end
 
 # The slice draws its chart off `rng` and the solve its seed after it, so one seed
-# reproduces subspace and solve.
+# reproduces subspace and solve. The witness points are the nonsingular endpoints; a
+# path that failed or ended singular, as on a non-reduced component, may have been
+# heading for one and is lost.
 function witness_init(
         F::System,
         L::AffineSubspace,
         rng::Random.MersenneTwister,
         alg::Witness{<:SliceSolver},
         run::RunSettings,
-    )::Vector{Vector{ComplexF64}}
+    )::Tuple{Vector{Vector{ComplexF64}}, Int}
     S = slice(F, L; seed = rand(rng, UInt32))
     res = solve(S, alg.solver, with_seed(run, rand(rng, UInt32)))
-    return [solution(pr) for pr in results(res; singularity = Singularity.NONSINGULAR)]
+    points = [solution(pr) for pr in results(res; singularity = Singularity.NONSINGULAR)]
+    lost = count(pr -> is_failed(pr) || is_singular(pr), path_results(res))
+    return points, lost
 end
 
 # Each move draws its own chart and gamma from a seed off `rng`; points on a
@@ -408,7 +412,7 @@ number generator.
 ```julia
 @polyvar x y
 F = System([x^2 + y^2 - 5])
-W = solve(F, Witness())   # Witness set for dimension 1 of degree 2
+W = solve(F, Witness(; dim = 1))   # degree 2
 ```
 """
 function solve(
@@ -429,9 +433,7 @@ function witness_slice(
     )::AffineSubspace{ComplexF64}
     n = nvariables(F)
     projective = is_homogeneous(F)
-    variety_dim = if alg.dimension == DimensionSpec.RANK
-        corank(F, rng) - Int(projective)
-    elseif alg.dimension == DimensionSpec.CODIM
+    variety_dim = if alg.dimension == DimensionSpec.CODIM
         n - alg.given - Int(projective)
     else
         alg.given
@@ -478,14 +480,14 @@ function solve(
         rand_subspace(rng, n; dim = alg.given + Int(projective), linear = projective, through = x)
     end
     result = solve(G, rebase(solver, [x], L), solver_run)
-    solver.warning && return_code(result) != MonodromyCode.SUCCESS && @warn(
-        "Monodromy stopped with $(return_code(result)) before the trace test " *
-            "passed: the witness set may be incomplete."
+    # A target count or a callback ends a run with `SUCCESS` too, so only the trace
+    # tells whether the set is complete.
+    passed = statistics(result).trace_collected && trace_residual(result) < trace_tol(result)
+    solver.warning && !passed && @warn(
+        "Monodromy stopped with $(return_code(result)) without its trace test " *
+            "passing: the witness set may be incomplete."
     )
-    W = WitnessSet(
-        G, L, solutions(result);
-        monodromy_stopped = return_code(result) != MonodromyCode.SUCCESS,
-    )
+    W = WitnessSet(G, L, solutions(result); monodromy_stopped = !passed)
     return as_run_output(W, seed(run))
 end
 
@@ -493,7 +495,8 @@ function witness_set_on_slice(
         F::System, L::AffineSubspace, rng::Random.MersenneTwister,
         alg::Witness{<:SliceSolver}, run::RunSettings,
     )::WitnessSet
-    return as_run_output(WitnessSet(F, L, witness_init(F, L, rng, alg, run)), seed(run))
+    points, lost = witness_init(F, L, rng, alg, run)
+    return as_run_output(WitnessSet(F, L, points; lost_paths = lost), seed(run))
 end
 
 """

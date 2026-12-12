@@ -17,7 +17,7 @@ using Random: Xoshiro
         @testset "membership and witness moves" begin
             wseed = UInt32(0x5eed)
             rng = Xoshiro(0x5eed)
-            W = solve(F_curve, Witness(); executor = SerialExecutor(), seed = wseed, show_progress = false)
+            W = solve(F_curve, Witness(; dim = 1); executor = SerialExecutor(), seed = wseed, show_progress = false)
             P = [solutions(W); [randn(rng, 3) for _ in 1:3]]
             expected = membership(W, P; executor = SerialExecutor(), seed = wseed, show_progress = false)
             L = rand_subspace(rng, 3; codim = 1)

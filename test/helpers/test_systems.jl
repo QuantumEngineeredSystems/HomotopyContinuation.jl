@@ -274,14 +274,7 @@ end
 
 # The cube roots of unity acting on the first two coordinates, which is the group
 # action of `toric_ed_system`.
-function toric_ed_roots_of_unity(s)
-    t = cis(π * 2 / 3)
-    t² = t * t
-    return (
-        vcat(t * s[1], t * s[2], s[3:end]),
-        vcat(t² * s[1], t² * s[2], s[3:end]),
-    )
-end
+toric_ed_roots_of_unity(s) = vcat(cis(2π / 3) .* s[1:2], s[3:end])
 
 # (name, builder), the builder returning `(polys, variables, parameters)`. Lazy, so a
 # file including this one for a single system does not build the rest.
