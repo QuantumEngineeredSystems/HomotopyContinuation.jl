@@ -18,6 +18,7 @@ const WORKLOADS = (
     :regeneration,
     :regeneration_unsorted,
     :intersection,
+    :diagonal_intersection,
     :deflation,
     :decomposition,
 )
@@ -81,6 +82,14 @@ function run(::Val{:decomposition})
     return N, return_code(N), statistics(N), trace_tol(N), incomplete_tol(N),
         irreducible_components(N), unresolved_witness_sets(N), inconclusive_points(N),
         witness_set(N, first(decomposed_dims(N))), sprint(show, N)
+end
+
+function run(::Val{:diagonal_intersection})
+    @polyvar x y z w
+    vars = [x, y, z, w]
+    W1 = solve(System([x - 1, y - 2]; variables = vars), Witness(; dim = 2); executor = SerialExecutor(), seed = SEED, show_progress = false)
+    W2 = solve(System([z - 3, w - 4]; variables = vars), Witness(; dim = 2); executor = SerialExecutor(), seed = SEED + UInt32(1), show_progress = false)
+    return intersect(W1, W2; executor = SerialExecutor(), seed = SEED + UInt32(2), show_progress = false)
 end
 
 function run(::Val{:deflation})

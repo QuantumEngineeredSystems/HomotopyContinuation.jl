@@ -294,9 +294,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         message(V, W = We) = sprint(showerror, (@test_throws ArgumentError intersect(W, V; show_progress = false)).value)
         @test occursin("same order", message(System([x1^2 - x4^2])))
         @test occursin("same order", message(System([y1^2 - y2^2]; variables = [y2, y1, y3])))
-        @test occursin("one equation", message(System([y1, y2]; variables = Y)))
-        line = solve(System([y1, y2]; variables = Y), Witness(; dim = 0); show_progress = false)
-        @test occursin("one equation", message(line))
+        @test degree(only(intersect(We, System([y1, y2]; variables = Y); show_progress = false))) == 2
         cone = solve(System([y1^2 + y2^2 - y3^2]; variables = Y), Witness(; dim = 1); show_progress = false)
         @test occursin("projective", message(System([y1 - 1]; variables = Y), cone))
     end
