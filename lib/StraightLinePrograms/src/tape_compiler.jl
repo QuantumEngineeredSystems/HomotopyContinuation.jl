@@ -3,7 +3,8 @@
 mutable struct TapeCompiler
     const instructions::Vector{Instruction}
     const constants::Vector{ComplexF64}
-    const constants_map::Dict{ComplexF64, Int32}
+    const exact_constants::Vector{ExactConstant}
+    const constants_map::Dict{ExactConstant, Int32}
     const var_slots::Vector{Int32}
     const param_slots::Vector{Int32}
     const cse_defs::Dict{Int32, Int32}
@@ -21,7 +22,8 @@ function TapeCompiler(nvars::Int, nparams::Int)
     return TapeCompiler(
         Instruction[],
         ComplexF64[],
-        Dict{ComplexF64, Int32}(),
+        ExactConstant[],
+        Dict{ExactConstant, Int32}(),
         Vector{Int32}(undef, nvars),
         Vector{Int32}(undef, nparams),
         Dict{Int32, Int32}(),
@@ -35,21 +37,28 @@ function TapeCompiler(nvars::Int, nparams::Int)
 end
 
 # Constant slots are 1-based relative to the constants block.
-function get_constant_slot!(c::TapeCompiler, val::ComplexF64)::Int32
+function get_constant_slot!(c::TapeCompiler, val::ExactConstant)::Int32
     slot = get(c.constants_map, val, SLOT_NONE)
     slot != SLOT_NONE && return slot
-    push!(c.constants, val)
+    rounded = ComplexF64(val)
+    isfinite(rounded) || throw(
+        ArgumentError("a constant must be finite in ComplexF64, got $val"),
+    )
+    push!(c.constants, rounded)
+    push!(c.exact_constants, val)
     slot = Int32(length(c.constants))
     c.constants_map[val] = slot
-    if val == one(ComplexF64)
+    if isone(val)
         c.one_slot = slot
-    elseif val == -one(ComplexF64)
+    elseif val == -1
         c.minus_one_slot = slot
-    elseif val == ComplexF64(2)
+    elseif val == 2
         c.two_slot = slot
     end
     return slot
 end
+get_constant_slot!(c::TapeCompiler, val::Integer)::Int32 =
+    get_constant_slot!(c, ExactConstant(val))
 
 # Every operation is pure and every slot is written once, so an instruction that repeats
 # an earlier one reuses its slot. This shares the inverse of a base among all its powers.
@@ -94,7 +103,7 @@ end
 function tape_pow!(c::TapeCompiler, a::Int32, k::Int)::Int32
     k < 0 && return tape_pow!(c, emit!(c, OpType.OP_INV, a), -k)
     if k == 0
-        return get_constant_slot!(c, one(ComplexF64))
+        return get_constant_slot!(c, 1)
     elseif k == 1
         return a
     elseif k == 2
@@ -125,7 +134,7 @@ end
 
 function compile_node!(c::TapeCompiler, g::SGraph, expr::Int32)::Int32
     k = node_kind(g, expr)
-    k == SKind.S_CONST && return get_constant_slot!(c, node_val(g, expr))
+    k == SKind.S_CONST && return get_constant_slot!(c, node_exact(g, expr))
     k == SKind.S_VAR && return c.var_slots[node_int(g, expr)]
     k == SKind.S_PARAM && return c.param_slots[node_int(g, expr)]
     k == SKind.S_TMP && return compile_tmp!(c, g, node_int(g, expr))
@@ -133,7 +142,7 @@ function compile_node!(c::TapeCompiler, g::SGraph, expr::Int32)::Int32
         return tape_pow!(c, compile_node!(c, g, node_arg(g, expr, 1)), node_int(g, expr))
     k == SKind.S_RPOW && return emit!(
         c, OpType.OP_POW, compile_node!(c, g, node_arg(g, expr, 1)),
-        get_constant_slot!(c, node_val(g, expr)),
+        get_constant_slot!(c, node_exact(g, expr)),
     )
     k == SKind.S_MUL && return compile_mul!(c, g, get_args(g, expr))
     k == SKind.S_ADD && return compile_sum!(c, g, get_args(g, expr))
@@ -146,7 +155,7 @@ end
 
 function split_off_minus_one(g::SGraph, args::Vector{Int32})::Tuple{Int, Vector{Int32}}
     if !isempty(args) && is_kind(g, args[1], SKind.S_CONST) &&
-            node_val(g, args[1]) == -one(ComplexF64)
+            node_exact(g, args[1]) == -1
         return -1, args[2:end]
     end
     return 1, args
@@ -176,7 +185,7 @@ end
 
 function compile_mul!(c::TapeCompiler, g::SGraph, args::Vector{Int32})::Int32
     (m, args2) = split_off_minus_one(g, args)
-    m_slot = get_constant_slot!(c, ComplexF64(m))
+    m_slot = get_constant_slot!(c, m)
     isempty(args2) && return m_slot
     factors = Int32[compile_node!(c, g, arg) for arg in args2]
     return tape_mul!(c, m_slot, compile_prod_parts!(c, factors))
@@ -553,6 +562,7 @@ function finalize_compiler(
     return InstructionSequence(
         instructions_final,
         copy(compiler.constants),
+        copy(compiler.exact_constants),
         layout.constants_range,
         layout.parameters_range,
         layout.variables_range,

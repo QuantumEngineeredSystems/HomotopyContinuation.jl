@@ -121,9 +121,9 @@ include("../helpers/solution_sets.jl")
             [z[1]^2 + 2z[2]^2 + 3z[3]^2 + z[1] * z[2] - 1];
             variables = z,
         )
-        @test_throws ArgumentError Monodromy(; unique_points_rtol = NaN)
+        @test_throws ArgumentError Monodromy(; rtol = NaN)
         @test_throws ArgumentError Monodromy(; trace_tol = Inf)
-        @test_throws ArgumentError Monodromy(; unique_points_rtol = "invalid")
+        @test_throws ArgumentError Monodromy(; rtol = "invalid")
         @test_throws ArgumentError solve(Q, Monodromy(); executor = SerialExecutor(), show_progress = false)
     end
 

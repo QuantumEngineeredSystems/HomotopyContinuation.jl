@@ -2,7 +2,7 @@
     InfNorm()
 
 The infinity norm, as a value that can be passed wherever a `distance` is taken
-(`UniquePoints`, `multiplicities`, `unique_points`, `monodromy`). This is the
+(`clusters`, `UniquePoints`, `Monodromy`). This is the
 default everywhere.
 
 `N = InfNorm()` is callable: `N(x)` is the norm ``\\max_i |x_i|`` and `N(x, y)`
@@ -16,7 +16,7 @@ struct InfNorm end
     EuclideanNorm()
 
 The Euclidean norm, as a value that can be passed wherever a `distance` is
-taken (`UniquePoints`, `multiplicities`, `unique_points`, `monodromy`).
+taken (`clusters`, `UniquePoints`, `Monodromy`).
 
 `N = EuclideanNorm()` is callable: `N(x)` is the norm
 ``\\sqrt{\\sum_i |x_i|^2}`` and `N(x, y)` the distance
@@ -66,24 +66,30 @@ Base.@kwdef struct WeightedNormOptions
 end
 
 """
-    WeightedNorm(weights, options)
+    WeightedNorm(n::Integer)
+    WeightedNorm(weights::AbstractVector{<:Real})
 
-A weighted infinity norm ``||D⁻¹x||_∞`` where ``D`` is the diagonal matrix with
-diagonal `weights`. Weights are updated dynamically via `init!` and `update!`
-so that ``||D⁻¹x||_∞ ≈ 1``.
+The weighted infinity norm with positive, finite `weights`, all one for
+`WeightedNorm(n)`. It can be passed wherever a `distance` is taken, and it
+satisfies the triangle inequality.
 
 `N::WeightedNorm` is callable: `N(x)` is the norm
 ``\\max_i |x_i / w_i|`` and `N(x, y)` the distance
 ``\\max_i |(x_i - y_i) / w_i|``. Vectors whose length differs from the number
-of weights throw a `DimensionMismatch`.
+of weights throw a `DimensionMismatch`. The tracker adapts the weights of its own
+`WeightedNorm` along a path, so one `WeightedNorm` belongs to one worker.
 """
 struct WeightedNorm
     weights::FSVec{Float64}
     options::WeightedNormOptions
 end
 
-WeightedNorm(weights::FSVec{Float64}) = WeightedNorm(weights, WeightedNormOptions())
 WeightedNorm(n::Integer) = WeightedNorm(FSVec{Float64}(ones(n)), WeightedNormOptions())
+function WeightedNorm(weights::AbstractVector{<:Real})
+    all(w -> isfinite(w) && w > 0, weights) ||
+        throw(ArgumentError("the weights of a `WeightedNorm` must be positive and finite"))
+    return WeightedNorm(FSVec{Float64}(collect(Float64, weights)), WeightedNormOptions())
+end
 
 Base.length(w::WeightedNorm) = length(w.weights)
 

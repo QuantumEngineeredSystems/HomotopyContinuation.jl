@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: Interpreter, execute!, instruction_sequences
+using StraightLinePrograms: Interpreter, execute!
+using HomotopyContinuation: instruction_sequences
 
 @testset "execute! rejects arguments of the wrong size" begin
     @var x y p

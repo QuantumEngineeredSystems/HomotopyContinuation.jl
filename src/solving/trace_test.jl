@@ -181,7 +181,7 @@ function arrived_points(res::Result)::Vector{Vector{ComplexF64}}
     paths = path_results(recluster(res; atol = 0.0, rtol = 0.0))
     R = Vector{ComplexF64}[solution(pr) for pr in paths if is_nonsingular(pr)]
     isempty(R) && return R
-    return unique_points(R)
+    return R[first.(clusters(R))]
 end
 
 """

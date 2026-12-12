@@ -72,7 +72,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         N = solve(F, IrreducibleDecomposition())
         @test isa(N, NumericalIrreducibleDecomposition)
 
-        N = solve(F, IrreducibleDecomposition(; warning = false))
+        N = solve(F, IrreducibleDecomposition())
         @test isa(N, NumericalIrreducibleDecomposition)
 
         # options
@@ -207,7 +207,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         tracker_options = TrackerOptions(; a = 0.9, β_τ = 3.0)
         for s in UInt32.(1:10)
             N = solve(
-                F, IrreducibleDecomposition(; tracker_options, warning = false);
+                F, IrreducibleDecomposition(; tracker_options);
                 seed = s, show_progress = false,
             )
             @test all(V -> degree(V) == 2, irreducible_components(N; dims = [1]))
@@ -226,7 +226,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
     @testset "a double point is reported, not dropped" begin
         @polyvar x y
         F = System([y - x^2, y]; variables = [x, y])
-        N = solve(F, IrreducibleDecomposition(; warning = false); seed = UInt32(3), show_progress = false)
+        N = solve(F, IrreducibleDecomposition(); seed = UInt32(3), show_progress = false)
         @test return_code(N) != DecompositionCode.COMPLETE
         # A singular junk endpoint on the line `x = 0`, whose accuracy the clamp leaves
         # unknown, is placed on the line rather than counted lost.

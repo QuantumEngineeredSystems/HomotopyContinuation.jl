@@ -25,7 +25,7 @@ distribute_collected(terms::Vector{SymExprT}, factor::Vector{SymExprT}) =
     expression_summands(eadd_node(distribute(terms, factor)))
 
 function expand_product(args::Vector{SymExprT})::SymExprT
-    terms = SymExprT[ONE_NODE]
+    terms = SymExprT[one_node()]
     for a in args
         terms = distribute_collected(terms, expression_summands(expand_node(a)))
     end
@@ -244,14 +244,13 @@ end
 function numeric_coefficients(c::Vector{Expression})::Vector{ComplexF64}
     out = Vector{ComplexF64}(undef, length(c))
     for (i, e) in enumerate(c)
-        v = expr_number(e)
-        v.found || throw(
+        is_constant_node(e.node) || throw(
             ArgumentError(
                 "the coefficient `" * string(e) *
                     "` is not a number; use `to_dict` for symbolic coefficients",
             ),
         )
-        out[i] = v.val
+        out[i] = to_number(e)
     end
     return out
 end
@@ -465,11 +464,10 @@ function coeffs_as_dense_poly(
     for (i, e) in enumerate(exponents)
         haskey(terms, e) || continue
         c = terms[e]
-        v = expr_number(c)
-        v.found || throw(
+        is_constant_node(c.node) || throw(
             ArgumentError("the coefficient `" * string(c) * "` is not a number"),
         )
-        out[i] = v.val
+        out[i] = to_number(c)
         delete!(terms, e)
     end
     isempty(terms) || throw(
@@ -576,12 +574,32 @@ horner(f::Expression, var::Expression)::Expression = horner(f, Expression[var])
 """
     to_number(e::Expression) -> ComplexF64
 
-The value of `e`, which must carry no variables.
+The value of `e`, which must carry no variables, evaluated in `ComplexF64`.
 """
-function to_number(e::Expression)::ComplexF64
-    v = expr_number(e)
-    v.found || throw(ArgumentError("`" * string(e) * "` is not a number"))
-    return v.val
+to_number(e::Expression)::ComplexF64 = numeric_value(e.node, e)
+
+function is_constant_node(e::SymExprT)::Bool
+    return @match e begin
+        SymExpr.ENum(_) => true
+        SymExpr.EVar(_) => false
+        SymExpr.EAdd(args) => all(is_constant_node, args)
+        SymExpr.EMul(args) => all(is_constant_node, args)
+        SymExpr.EPow(base, _) => is_constant_node(base)
+        SymExpr.ERPow(base, _) => is_constant_node(base)
+        SymExpr.EFn(_, arg) => is_constant_node(arg)
+    end
+end
+
+function numeric_value(e::SymExprT, whole::Expression)::ComplexF64
+    return @match e begin
+        SymExpr.ENum(val) => ComplexF64(val)
+        SymExpr.EVar(_) => throw(ArgumentError("`" * string(whole) * "` is not a number"))
+        SymExpr.EAdd(args) => sum(a -> numeric_value(a, whole), args)
+        SymExpr.EMul(args) => prod(a -> numeric_value(a, whole), args)
+        SymExpr.EPow(base, exp) => numeric_value(base, whole)^exp
+        SymExpr.ERPow(base, exp) => numeric_value(base, whole)^ComplexF64(exp)
+        SymExpr.EFn(kind, arg) => apply_unary(kind, numeric_value(arg, whole))
+    end
 end
 
 # A broad `convert(::Type{T}, ::Expression) where T <: Number` invalidates

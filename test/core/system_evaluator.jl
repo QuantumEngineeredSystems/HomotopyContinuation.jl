@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation
 using HomotopyContinuation: system_evaluator, evaluate!, evaluate_and_jacobian!, taylor!,
-    taylor_prefix!, TaylorVector, EMPTY_PARAMS, FSVec, FSMat
+    taylor_prefix!, TaylorVector, EMPTY_PARAMS, FSVec, FSMat, ComplexDF64, DoubleF64
 
 @testset "System evaluator" begin
     @var x y a
@@ -48,5 +48,28 @@ using HomotopyContinuation: system_evaluator, evaluate!, evaluate_and_jacobian!,
         E′ = system_evaluator(E)
         evaluate!(u, E′, xv, FSVec{ComplexF64}(ComplexF64[3]))
         @test u ≈ [xs[1]^2 - 3, xs[2] - 1]
+    end
+
+    @testset "a transcendental tape is accurate in double-double, $mode" for mode in (
+            CompileMode.INTERPRETED, CompileMode.COMPILED,
+        )
+        # At a double-double rounding of the root every residual cancels to ~1e-32;
+        # rounded to Float64 the root leaves ~1e-17.
+        G = System(
+            [exp(x) - 3, cos(y) - 0.2, log(a) - 0.7];
+            variables = [x, y, a], compile = mode,
+        )
+        E = system_evaluator(G)
+        v = FSVec{ComplexF64}(zeros(ComplexF64, 3))
+        setprecision(BigFloat, 256) do
+            roots = (log(big(3)), acos(big(0.2)), exp(big(0.7)))
+            hi = Float64.(roots)
+            lo = Float64.(roots .- hi)
+            dd = ComplexDF64[ComplexDF64(DoubleF64(h, l)) for (h, l) in zip(hi, lo)]
+            evaluate!(v, E, FSVec{ComplexDF64}(dd), EMPTY_PARAMS)
+            @test maximum(abs, v) < 1.0e-28
+            evaluate!(v, E, FSVec{ComplexF64}(complex.(collect(hi))), EMPTY_PARAMS)
+            @test maximum(abs, v) > 1.0e-17
+        end
     end
 end

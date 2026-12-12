@@ -186,9 +186,7 @@ function monodromy_solver_from_builder(
     ) where {
         P, B, GA <: GroupActions, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
-    unique_points = UniquePoints(
-        n, options.distance, group_actions, orbit_chart, options.triangle_inequality,
-    )
+    unique_points = UniquePoints(n, options.distance, group_actions, orbit_chart)
     trace = zeros(ComplexF64, n, 3)
     return MonodromySolver(
         LoopWork(builder),

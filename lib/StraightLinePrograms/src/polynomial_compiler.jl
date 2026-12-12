@@ -32,7 +32,7 @@ function power_slot!(cache::MonomialCache, base_slot::Int32, exp::Int)::Int32
 end
 
 function cached_monomial_slot!(cache::MonomialCache, key::MonomialKey)::Int32
-    isempty(key.data) && return get_constant_slot!(cache.compiler, one(ComplexF64))
+    isempty(key.data) && return get_constant_slot!(cache.compiler, 1)
     slot = get(cache.monomial_slots, key, SLOT_NONE)
     slot != SLOT_NONE && return slot
 
@@ -47,11 +47,11 @@ end
 
 # Coefficients that rewrite to a cheaper instruction never register a constant, so no
 # dead tape slot is left.
-function coeff_mul_slot!(c::TapeCompiler, coeff::ComplexF64, slot::Int32)::Int32
-    coeff == one(ComplexF64) && return slot
+function coeff_mul_slot!(c::TapeCompiler, coeff::ExactConstant, slot::Int32)::Int32
+    isone(coeff) && return slot
     is_one_slot(c, slot) && return get_constant_slot!(c, coeff)
-    coeff == -one(ComplexF64) && return tape_neg!(c, slot)
-    coeff == ComplexF64(2) && return tape_add!(c, slot, slot)
+    coeff == -1 && return tape_neg!(c, slot)
+    coeff == 2 && return tape_add!(c, slot, slot)
     return tape_mul!(c, get_constant_slot!(c, coeff), slot)
 end
 
@@ -76,7 +76,7 @@ function support_term_parts!(
         cache::MonomialCache, parameter::Int, key::MonomialKey, multiplier::Int = 1,
     )::Tuple{Int32, Int32}
     monomial_slot = cached_monomial_slot!(cache, key)
-    monomial_slot = coeff_mul_slot!(cache.compiler, ComplexF64(multiplier), monomial_slot)
+    monomial_slot = coeff_mul_slot!(cache.compiler, ExactConstant(multiplier), monomial_slot)
     return cache.compiler.param_slots[parameter], monomial_slot
 end
 
@@ -105,7 +105,7 @@ function compile_support_derivative!(
             support_term_parts!(cache, parameter_offset + term, key, Int(exponent)),
         )
     end
-    isempty(terms) && return get_constant_slot!(cache.compiler, zero(ComplexF64))
+    isempty(terms) && return get_constant_slot!(cache.compiler, 0)
     return compile_sum_products!(cache.compiler, terms)
 end
 

@@ -27,6 +27,22 @@ include("../helpers/minors_polys.jl")
         @test rsols[2] ≈ [1.0, 1.0] atol = 1.0e-8
     end
 
+    @testset "an inconsistent system has no solution, however small its least-squares residual" begin
+        # x = 1 + 1e-7 misses both roots of x² = 1; Gauss-Newton still converges to
+        # the least-squares minimiser near x = 1.
+        @polyvar x
+        # Scaling one equation must not hide the residual of the other.
+        for F in (System([x^2 - 1, x - 1 - 1.0e-7]), System([1.0e6 * (x^2 - 1), x - 1 - 1.0e-7]))
+            for seed in UInt32.(1:5)
+                result = solve(F, TotalDegree(); seed, show_progress = false)
+                @test nsolutions(result) == 0
+                @test statistics(result).success == 0
+            end
+        end
+        G = System([x^2 - 1, x - 1])
+        @test all(seed -> nsolutions(solve(G, TotalDegree(); seed, show_progress = false)) == 1, UInt32.(1:5))
+    end
+
     @testset "Polyhedral separates genuine and excess roots ($exec)" for exec in
         (SerialExecutor(), ThreadedExecutor())
         @polyvar x y

@@ -29,8 +29,6 @@ sets are passed here.
   points where that is larger, see [`trace_test`](@ref). At least `trace_tol`.
 * `max_iters = 50`: iterations of the splitting stage per witness superset.
   Non-negative.
-* `warning = true`: warn when a trace test fails or does not run, and when the
-  splitting stops at `max_iters` with witness points unresolved.
 * `atol = 1e-14`, `rtol = sqrt(eps())`: two points closer than
   `max(atol, rtol * ‖x‖∞)` in the infinity norm are the same point. Non-negative.
 """
@@ -40,7 +38,6 @@ struct IrreducibleDecomposition <: AbstractAlgorithm
     trace_tol::Float64
     incomplete_tol::Float64
     max_iters::Int
-    warning::Bool
     atol::Float64
     rtol::Float64
 end
@@ -51,7 +48,6 @@ function IrreducibleDecomposition(;
         trace_tol::Real = 1.0e-10,
         incomplete_tol::Real = max(1.0e-6, trace_tol),
         max_iters::Int = 50,
-        warning::Bool = true,
         atol::Real = 1.0e-14,
         rtol::Real = sqrt(eps()),
     )
@@ -65,7 +61,7 @@ function IrreducibleDecomposition(;
     check_point_tolerances(atol, rtol)
     return IrreducibleDecomposition(
         tracker_options, monodromy_options, Float64(trace_tol), Float64(incomplete_tol),
-        max_iters, warning, atol, rtol,
+        max_iters, atol, rtol,
     )
 end
 
@@ -293,7 +289,7 @@ function decompose_with_monodromy(
     G = system(W)
     n = ambient_dim(L)
     max_iters = alg.max_iters
-    warning = alg.warning
+    warning = !is_nested(run)
     atol = alg.atol
     rtol = alg.rtol
     decomposition = WitnessSet[]

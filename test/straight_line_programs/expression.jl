@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using StraightLinePrograms: @unique_var, num_den, is_polynomial
 using LinearAlgebra: det, dot
 
 @testset "Expression frontend" begin
@@ -123,17 +124,12 @@ using LinearAlgebra: det, dot
         @test A' == Expression[(1 - 2im) * u v; -3im 1]
     end
 
-    @testset "an exponent beyond exact counting is rejected" begin
+    @testset "an exponent beyond an Int is rejected" begin
         @var x
-        @test_throws ArgumentError x^(2^53)
         @test_throws ArgumentError x^big(2)^70
         @test_throws ArgumentError (x^(2^32))^(2^32)
-        @test_throws ArgumentError (x^(2^31))^(2^22)
-        @test_throws ArgumentError x^(2^52) * x^(2^52)
-        @test_throws ArgumentError x^(2^52) * x^(2^52 - 1) * x
-        @test degree(x^(2^52) * x^(2^52 - 1), [x]) == 2^53 - 1
-        @polyvar z
-        @test_throws ArgumentError Expression(z^(2^53))
+        @test_throws ArgumentError x^(2^62) * x^(2^62)
+        @test degree(x^(2^52) * x^(2^52), [x]) == 2^53
     end
 
     @testset "a non-finite constant is rejected" begin
@@ -269,5 +265,17 @@ using LinearAlgebra: det, dot
         @test occursin("cos(", sprint(show, cos(x)))
         @test sprint(show, x) == "x"
         @test occursin("^-1", sprint(show, inv(x + y)))
+        # Negative and fractional constants in a power, and a complex rational, read back.
+        @test sprint(show, x - Expression(-2)^(1 // 2)) == "x + -1*(-2)^0.5"
+        @test sprint(show, x^(1 // 3)) == "x^(1//3)"
+        @test sprint(show, Expression(1 // 3 - 2im // 7)) == "(1//3 + -2//7*im)"
+    end
+
+    @testset "a constant power too large to hold exactly is rejected" begin
+        @var x
+        @test_throws ArgumentError Expression(3 // 7)^(10^7)
+        @test_throws ArgumentError Expression(10.0)^400
+        @test_throws ArgumentError Expression(1.0e-10)^-40
+        @test Expression(2)^10 == Expression(1024)
     end
 end

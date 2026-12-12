@@ -253,12 +253,15 @@ include("../helpers/test_systems.jl")
         )
     end
 
-    # Roots `2e-15` apart are conditioned near 5e14, below `1/eps`, and their
-    # double-precision residual is already near the double-double level.
+    # Roots `2^-49` apart are conditioned near 5e14, below `1/eps`, and their
+    # double-precision residual is already near the double-double level. The gap is a
+    # power of two, so every constant of the system and its Jacobian is a double: at a
+    # gap of 2e-15 the half-ulp rounding of the Jacobian's constant decides the
+    # classification, and either rounding is as accurate.
     @testset "two regular roots close together stay regular" begin
         @var x
         result = solve(
-            System([(x - 1) * (x - 1 - 2.0e-15)]),
+            System([(x - 1) * (x - 1 - 2.0^-49)]),
             TotalDegree(); seed = UInt32(1), show_progress = false,
         )
         @test nsolutions(result) == 2

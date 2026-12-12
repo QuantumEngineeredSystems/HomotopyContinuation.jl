@@ -212,19 +212,15 @@ iterator_showvalues(s::IteratorCertificationStats, nsolutions::Int) = (
     ("# leaf splits", s.splits),
 )
 
-struct CertifiedPoint
-    solution::Vector{ComplexF64}
-    real::Bool
-end
-
 """
     IteratorCertificationResult
 
-The result of [`certify`](@ref) for a `ResultIterator`. It holds the distinct
-certified solutions, read with [`solutions`](@ref) and [`real_solutions`](@ref),
-the counts of [`statistics`](@ref), and the partition the
-solutions were filed into, but not their certificates: the point of this route is
-that the certificates are never all held at once.
+The result of [`certify`](@ref) for a `ResultIterator`. It answers what a
+[`CertificationResult`](@ref) does, with the paths of the iterator, numbered by
+their position in it, as the candidates: [`certificates`](@ref), [`clusters`](@ref),
+[`solutions`](@ref), [`real_solutions`](@ref), [`nsolutions`](@ref) and
+[`statistics`](@ref). [`bsp`](@ref) returns the partition the solutions were filed
+into. Only the certificate of each distinct solution is kept, never one per path.
 """
 struct IteratorCertificationResult{C <: AbstractSolutionCertificate}
     # Leaf counts are read off `bsp` rather than stored, so they cannot drift.
@@ -232,8 +228,9 @@ struct IteratorCertificationResult{C <: AbstractSolutionCertificate}
     options::IteratorCertification{C}
     nstart_solutions::Int
     stats::IteratorCertificationStats
-    # In the order of the leaves, and within a leaf of the paths.
-    points::Vector{CertifiedPoint}
+    # One per distinct solution, aligned with `clusters`, sorted by representative.
+    certificates::Vector{C}
+    clusters::Vector{Vector{Int}}
 end
 
 """
@@ -244,12 +241,16 @@ Return the [`BSPPartition`](@ref) of the real line the solutions were filed into
 bsp(R::IteratorCertificationResult)::BSPPartition = R.bsp
 
 nsolutions(R::IteratorCertificationResult; only_real::Bool = false)::Int =
-    only_real ? count(point -> point.real, R.points) : length(R.points)
+    only_real ? count(is_real, R.certificates) : length(R.certificates)
 
 solutions(
     R::IteratorCertificationResult; only_real::Bool = false,
-)::Vector{Vector{ComplexF64}} =
-    Vector{ComplexF64}[point.solution for point in R.points if !only_real || point.real]
+)::Vector{Vector{ComplexF64}} = solution.(certificates(R; only_real))
+
+certificates(R::IteratorCertificationResult{C}; only_real::Bool = false) where {C} =
+    C[c for c in R.certificates if !only_real || is_real(c)]
+
+clusters(R::IteratorCertificationResult)::Vector{Vector{Int}} = map(copy, R.clusters)
 
 Base.show(io::IO, R::IteratorCertificationResult) = print(
     io, "IteratorCertificationResult with ", nsolutions(R),
@@ -298,7 +299,8 @@ struct IteratorCertificationContext{
     # write per entry rather than a walk over every start solution.
     selected::Vector{Int}
     stats::IteratorCertificationStats
-    points::Vector{CertifiedPoint}
+    certificates::Vector{CertT}
+    clusters::Vector{Vector{Int}}
     # How many passes the refinement needs is not known in advance, so the meter
     # counts paths tracked rather than a fraction of a known total.
     meter::M
@@ -331,7 +333,7 @@ function certified_pass(
         end
         cert = certify_solution(
             ctx.system, solution(path_result), ctx.cert_params, cache, k,
-            ctx.is_real_system, CertT, alg.max_precision, alg.refine,
+            ctx.is_real_system, CertT, alg.max_precision, alg.refine, 53,
         )
         Base.@lock lk begin
             stats.ntracked += 1
@@ -356,7 +358,7 @@ end
 # Per-path calls run inside the pass's lock, so the allocating `showvalues` tuple is
 # built only when a redraw is due.
 draw_progress!(ctx::IteratorCertificationContext, throttled::Bool = false)::Nothing =
-    draw_progress!(ctx.meter, ctx.stats, length(ctx.points), throttled)
+    draw_progress!(ctx.meter, ctx.stats, length(ctx.certificates), throttled)
 draw_progress!(::NoProgress, ::IteratorCertificationStats, ::Int, ::Bool)::Nothing = nothing
 function draw_progress!(
         meter::ProgressMeter.ProgressUnknown, stats::IteratorCertificationStats,
@@ -369,7 +371,7 @@ end
 
 function finish_progress!(ctx::IteratorCertificationContext)::Nothing
     ctx.stats.phase = IteratorCertificationPhase.finished
-    return finish_progress!(ctx.meter, ctx.stats, length(ctx.points))
+    return finish_progress!(ctx.meter, ctx.stats, length(ctx.certificates))
 end
 finish_progress!(::NoProgress, ::IteratorCertificationStats, ::Int)::Nothing = nothing
 function finish_progress!(
@@ -433,7 +435,9 @@ function best_split(
     best = lo
     imbalance = typemax(Int)
     for k in 1:(n - 1)
-        cut = entries[order[k]].hi + ε
+        # An `ε` below half an ulp of `hi` rounds back onto it; the cut must lie
+        # strictly above the enclosure.
+        cut = max(entries[order[k]].hi + ε, nextfloat(entries[order[k]].hi))
         cut < lower_bound_after[k + 1] || continue
         lo < cut < hi || continue
         score = abs(2k - n)
@@ -531,18 +535,31 @@ function certify_leaf!(
     length(certs) == expected || error(
         "Re-tracking a leaf certified $(length(certs)) of $expected enclosures.",
     )
+    # A certificate is numbered by its position in the leaf; the result numbers paths
+    # by their position in the iterator.
+    leaf_starts = findall(selection(leaf_iter))
     distinct = DistinctSolutionCertificates{CertT}(ctx.reference_point)
-    for cert in certs
+    cluster_of_representative = Dict{Int, Int}()
+    for leaf_cert in certs
+        cert = with_index(
+            leaf_cert, searchsortedfirst(ctx.selected, leaf_starts[certificate_index(leaf_cert)]),
+        )
         entry = BSPLeafEntry(0, project(cert, ctx.options.coordinate)...)
         inside(entry, lo, hi) || error(
             "Re-tracking a leaf enclosed a solution in ($(entry.lo), $(entry.hi)), " *
                 "which reaches outside the leaf ($lo, $hi) it was filed into.",
         )
-        added, _ = add_certificate!(distinct, cert)
-        if added
-            push!(ctx.points, CertifiedPoint(solution(cert), is_real(cert)))
-        else
+        code, representative = add_certificate!(distinct, cert)
+        if code == AddSolutionCode.NEW
+            push!(ctx.certificates, cert)
+            push!(ctx.clusters, [certificate_index(cert)])
+            cluster_of_representative[certificate_index(cert)] = length(ctx.clusters)
+        elseif code == AddSolutionCode.DUPLICATE
+            cluster = cluster_of_representative[certificate_index(representative)]
+            push!(ctx.clusters[cluster], certificate_index(cert))
             ctx.stats.duplicates += 1
+        else
+            ctx.stats.certified -= 1
         end
     end
     return nothing
@@ -587,9 +604,10 @@ function certify_iterator(
     selected = findall(selection(ri))
     ntasks = min(replay_ntasks(ri), max(length(selected), 1))
     ctx = IteratorCertificationContext(
-        F, cert_params, is_real(F), predicate, alg, default_reference_point(n),
+        F, cert_params, cert_params.is_real_problem, predicate, alg,
+        default_reference_point(n),
         cache_set(F, cache, ntasks), selected,
-        IteratorCertificationStats(), CertifiedPoint[], meter,
+        IteratorCertificationStats(), CertT[], Vector{Int}[], meter,
     )
     stats = ctx.stats
 
@@ -623,7 +641,10 @@ function certify_iterator(
             "raise max_depth, pick another coordinate, or pass " *
             "certify_oversized_leaves = true."
     end
-    return IteratorCertificationResult(bsp, alg, start_length, stats, ctx.points)
+    order = sortperm(ctx.clusters; by = first)
+    return IteratorCertificationResult(
+        bsp, alg, start_length, stats, ctx.certificates[order], ctx.clusters[order],
+    )
 end
 
 # A lazy filter is carried as a predicate rather than materialized, so `certify` still
@@ -683,6 +704,7 @@ function certify(
         show_progress::Bool = true,
         cache::CertificationCache = CertificationCache(F),
     )::IteratorCertificationResult
+    check_cache(cache, F)
     ri, predicate = iterator_and_predicate(it)
     cert_params = certification_parameters(F, p; prec = alg.max_precision)
     # The progress branch is taken once, so each call compiles against one

@@ -109,6 +109,15 @@ end
 
 # `setprecision!` re-views the tape at a new working precision, so `tape` cannot be
 # `const`.
+"""
+    AcbInterpreter(sequence::InstructionSequence; prec = 128)
+
+Executes the instruction sequence of a system (as `instruction_sequences(F)` returns
+it) in Arb ball arithmetic at precision `prec` bits, so that every value is an
+enclosure of the exact one. An operation that Arb answers only with a discontinuous
+enclosure, such as a function evaluated on a ball that crosses its branch cut,
+returns a non-finite ball.
+"""
 mutable struct AcbInterpreter
     const sequence::InstructionSequence
     const instructions::Vector{ExecInstructionT}
@@ -119,19 +128,42 @@ function Base.show(io::IO, I::AcbInterpreter)
     return print(io, "AcbInterpreter for ", length(I.sequence), " instructions")
 end
 
+# An interval tape encloses the exact constant, so that it evaluates the system as given.
+tape_constant(::Type{IComplexF64}, ::ComplexF64, exact::Complex{Rational{BigInt}}) =
+    IComplexF64(exact)
+
+function set_exact!(z::AcbRef, val::Complex{Rational{BigInt}})::AcbRef
+    set_exact!(Arblib.realref(z), real(val))
+    set_exact!(Arblib.imagref(z), imag(val))
+    return z
+end
+
+function set_exact!(x::ArbRef, val::Rational{BigInt})::ArbRef
+    Arblib.set!(x, numerator(val))
+    return Arblib.div!(x, x, Arblib.Arb(denominator(val); prec = Arblib.precision(x)))
+end
+
 function AcbInterpreter(seq::InstructionSequence; prec::Int = 128)
     instructions = compile_exec_instructions(seq.instructions)
     tape = AcbRefVector(seq.tape_space_needed; prec = prec)
     @inbounds for (i, k) in enumerate(seq.constants_range)
-        Arblib.set!(tape[k], seq.constants[i])
+        set_exact!(tape[k], seq.exact_constants[i])
     end
     return AcbInterpreter(seq, instructions, tape)
 end
 
-# Constants keep their exact loaded midpoints: the tape data is shared and only the
-# precision view changes.
+# The tape data is shared and only the precision view changes, so the constants are
+# enclosed again at the new precision.
+"""
+    setprecision!(I::AcbInterpreter, prec::Int) -> AcbInterpreter
+
+Set the working precision of `I` to `prec` bits.
+"""
 function setprecision!(I::AcbInterpreter, prec::Int)
     I.tape = Base.setprecision(I.tape, prec)
+    @inbounds for (i, k) in enumerate(I.sequence.constants_range)
+        set_exact!(I.tape[k], I.sequence.exact_constants[i])
+    end
     return I
 end
 
@@ -161,6 +193,14 @@ Base.@propagate_inbounds function acb_extract_U!(U, I::AcbInterpreter)::Nothing
     return nothing
 end
 
+"""
+    acb_execute!(u, I::AcbInterpreter, x, p) -> u
+    acb_execute!(u, U, I::AcbInterpreter, x, p) -> u
+
+Enclose the values of the system of `I` at the variables `x` and parameters `p`, each
+a vector of numbers or Arb balls, in `u`; with `U`, also its Jacobian, which needs `I`
+built from the Jacobian sequence.
+"""
 Base.@propagate_inbounds function acb_execute!(
         u::AcbRefMatrix, I::AcbInterpreter, x, p,
     )
@@ -170,6 +210,12 @@ Base.@propagate_inbounds function acb_execute!(
     return u
 end
 
+"""
+    acb_execute_jacobian!(U, I::AcbInterpreter, x, p) -> U
+
+Enclose the Jacobian of the system of `I`, built from the Jacobian sequence, at the
+variables `x` and parameters `p` in `U`.
+"""
 Base.@propagate_inbounds function acb_execute_jacobian!(
         U::AcbRefMatrix, I::AcbInterpreter, x, p,
     )

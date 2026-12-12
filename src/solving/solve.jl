@@ -1,15 +1,6 @@
 function check_square_or_overdetermined(F::CloneableSystem)::Nothing
-    return with_system_shape(F) do shape
-        check_square_or_overdetermined(shape, F)
-    end
-end
-
-check_square_or_overdetermined(::SquareShape, ::CloneableSystem)::Nothing = nothing
-check_square_or_overdetermined(::OverdeterminedShape, ::CloneableSystem)::Nothing = nothing
-function check_square_or_overdetermined(
-        ::UnderdeterminedShape, F::CloneableSystem,
-    )::Nothing
     m, n = size(F)
+    m < n || return nothing
     throw(
         ArgumentError(
             "The system has $m equation(s) in $n variables. The solution set is " *
@@ -114,28 +105,17 @@ function solve_cache(
 
     rng = Random.MersenneTwister(run.seed)
     γ = random_gamma(rng)
-    return init_total_degree_shaped(F, alg, run, rng, γ)
+    is_overdetermined(F) || return init_total_degree_square(F, alg, run, γ)
+    return init_total_degree_overdetermined(F, alg, run, rng, γ)
 end
 
-function init_total_degree_shaped(
-        F::CloneableSystem, alg::TotalDegree, run::RunSettings{E},
-        rng::Random.MersenneTwister, γ::ComplexF64,
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    return with_system_shape(F) do shape
-        init_total_degree(shape, F, alg, run, rng, γ)
-    end
+function is_overdetermined(F::CloneableSystem)::Bool
+    m, n = size(F)
+    return m > n
 end
 
-function init_total_degree(
-        shape::UnderdeterminedShape, F::CloneableSystem, ::TotalDegree, ::RunSettings{E},
-        ::Random.MersenneTwister, ::ComplexF64,
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    return check_square_or_overdetermined(shape, F)
-end
-
-function init_total_degree(
-        ::SquareShape, F::CloneableSystem, alg::TotalDegree, run::RunSettings{E},
-        ::Random.MersenneTwister, γ::ComplexF64,
+function init_total_degree_square(
+        F::CloneableSystem, alg::TotalDegree, run::RunSettings{E}, γ::ComplexF64,
     )::SolveCache{E} where {E <: AbstractExecutor}
     degs = degrees(F)
     route = TotalDegreeRoute(total_degree_startevaluator(degs), F, γ)
@@ -143,8 +123,8 @@ function init_total_degree(
     return SolveCache(run, plan, alg)
 end
 
-function init_total_degree(
-        ::OverdeterminedShape, F::CloneableSystem, alg::TotalDegree,
+function init_total_degree_overdetermined(
+        F::CloneableSystem, alg::TotalDegree,
         run::RunSettings{E}, rng::Random.MersenneTwister, γ::ComplexF64,
     )::SolveCache{E} where {E <: AbstractExecutor}
     n = nvariables(F)

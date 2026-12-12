@@ -47,11 +47,6 @@ degrees(S::SlicedSystem)::Vector{Int} = [degrees(S.system); ones(Int, nlinear_ro
 # A chart row is affine, and without one either `F` or `L` is not homogeneous.
 is_homogeneous(::SlicedSystem)::Bool = false
 
-@inline function with_system_shape(f::F, S::SlicedSystem) where {F}
-    m, n = size(S)
-    return m < n ? f(UnderdeterminedShape()) :
-        m == n ? f(SquareShape()) : f(OverdeterminedShape())
-end
 
 function Base.show(io::IO, S::SlicedSystem)
     m, n = size(S)

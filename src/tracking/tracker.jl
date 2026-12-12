@@ -40,11 +40,11 @@ Step lengths are measured in the homotopy parameter `t`.
   step length proposed by, respectively, the corrector accuracy, the Newton
   contraction estimate `ω`, and the distance-to-singularity estimate `τ`. Smaller
   means shorter, safer steps. Positive.
-* `strict_β_τ = 0.3`: the `β_τ` used near the target and after a path-jumping
-  suspicion. Positive and at most `β_τ`.
+* `strict_β_τ = 0.3`: the `β_τ` used near the target. Positive and at most
+  `β_τ`.
 
-An invalid value throws an `ArgumentError`. See `DEFAULT_TRACKER_OPTIONS`, `FAST_TRACKER_OPTIONS` and
-`CONSERVATIVE_TRACKER_OPTIONS` for ready-made sets.
+An invalid value throws an `ArgumentError`. See [`FAST_TRACKER_OPTIONS`](@ref) and
+[`CONSERVATIVE_TRACKER_OPTIONS`](@ref) for ready-made sets.
 """
 struct TrackerOptions
     max_steps::Int
@@ -91,14 +91,22 @@ end
 
 Base.show(io::IO, o::TrackerOptions) = show_call(io, o, TrackerOptions())
 
-# Preset option sets; strict_β_τ = min(0.75 β_τ, 0.4).
+# The presets keep strict_β_τ = min(0.75 β_τ, 0.4).
 
-const DEFAULT_TRACKER_OPTIONS = TrackerOptions()
+"""
+    FAST_TRACKER_OPTIONS
 
-# Trades speed against a higher chance of path jumping.
+[`TrackerOptions`](@ref) that take longer steps, `β_ω = 2`, `β_τ = 0.75` and
+`strict_β_τ = 0.4`: faster, at a higher chance of path jumping.
+"""
 const FAST_TRACKER_OPTIONS = TrackerOptions(; β_ω = 2.0, β_τ = 0.75, strict_β_τ = 0.4)
 
-# Trades robustness against some speed.
+"""
+    CONSERVATIVE_TRACKER_OPTIONS
+
+[`TrackerOptions`](@ref) that take shorter steps, `β_ω = 4`, `β_τ = 0.25` and
+`strict_β_τ = 0.1875`: more robust against path jumping, at some speed.
+"""
 const CONSERVATIVE_TRACKER_OPTIONS =
     TrackerOptions(; β_ω = 4.0, β_τ = 0.25, strict_β_τ = 0.1875)
 
@@ -129,7 +137,6 @@ mutable struct TrackerState
     used_extended_prec::Bool
     keep_extended_prec::Bool
     const norm::WeightedNorm
-    use_strict_β_τ::Bool
     const jacobian::Jacobian
     cond_J_ẋ::Float64
     code::TrackerCode.T
@@ -149,7 +156,6 @@ function TrackerState(m::Int, n::Int, segment::SegmentStepper)
         0.0, eps(), 1.0, 1.0, eps(), Inf, NaN,
         false, false, false,
         WeightedNorm(n),
-        false,
         Jacobian(MatrixWorkspace(m, n)),
         NaN,
         TrackerCode.TRACKING,
@@ -237,7 +243,7 @@ function update_stepsize!(
             Δs₁ = Inf
         end
 
-        β_τ = if state.use_strict_β_τ || dist_to_target(state.segment) < opts.β_τ * τ
+        β_τ = if dist_to_target(state.segment) < opts.β_τ * τ
             opts.strict_β_τ
         else
             opts.β_τ
@@ -245,10 +251,6 @@ function update_stepsize!(
         Δs₂ = β_τ * τ
 
         Δs = min(nanmin(Δs₁, Δs₂), opts.max_step_size)
-
-        if state.use_strict_β_τ && dist_to_target(state.segment) < Δs
-            Δs *= opts.strict_β_τ
-        end
 
         if state.Δs_prev > 0
             Δs = min(Δs, 10 * state.Δs_prev)
@@ -480,7 +482,6 @@ function init!(
     state.extended_prec = extended_precision
     state.used_extended_prec = extended_precision
     state.keep_extended_prec = false
-    state.use_strict_β_τ = false
     state.cond_J_ẋ = NaN
     state.code = TrackerCode.TRACKING
     if !keep_steps

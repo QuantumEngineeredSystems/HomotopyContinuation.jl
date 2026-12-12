@@ -296,8 +296,18 @@ function Witness(; solver::Union{SliceSolver, Monodromy} = TotalDegree(), dimens
                 "`solve(F, Monodromy(starts, L))`.",
         ),
     )
+    check_witness_solver(solver)
     return Witness(spec, given, solver)
 end
+
+check_witness_solver(::Union{SliceSolver, Monodromy{HeuristicDuplicates}})::Nothing = nothing
+check_witness_solver(::Monodromy{CertifiedDuplicates}) = throw(
+    ArgumentError(
+        "`Witness` keeps witness points it cannot certify, so its `Monodromy` solver " *
+            "takes no `duplicate_check = CertifiedDuplicates()`; certify the points of " *
+            "the witness set afterwards.",
+    ),
+)
 
 algorithm_tracker_options(alg::Witness)::TrackerOptions =
     algorithm_tracker_options(alg.solver)
@@ -463,7 +473,7 @@ function solve(
     # A target count or a callback ends a run with `SUCCESS` too, so only the trace
     # tells whether the set is complete.
     passed = statistics(result).trace_collected && trace_residual(result) < trace_tol(result)
-    solver.warning && !passed && @warn(
+    !is_nested(run) && !passed && @warn(
         "Monodromy stopped with $(return_code(result)) without its trace test " *
             "passing: the witness set may be incomplete."
     )

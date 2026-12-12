@@ -1,8 +1,14 @@
 using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
-using HomotopyContinuation: UniquePoints, add_point!, multiplicities,
-    unique_points, InfNorm, EuclideanNorm, satisfies_triangle_inequality
+using HomotopyContinuation: UniquePoints, add_point!, InfNorm, EuclideanNorm, satisfies_triangle_inequality
+
+struct SquaredDistance end
+(::SquaredDistance)(x, y) = sum(abs2, x .- y)
+# Declares the triangle inequality it violates, so the tree prunes.
+struct ClaimedMetric end
+(::ClaimedMetric)(x, y) = sum(abs2, x .- y)
+HomotopyContinuation.satisfies_triangle_inequality(::ClaimedMetric) = true
 
 @testset "UniquePoints" begin
     Random.seed!(0x75b1)
@@ -39,10 +45,56 @@ using HomotopyContinuation: UniquePoints, add_point!, multiplicities,
     @test length(up3) == 2
 end
 
+@testset "clusters: the coordinatewise rule and the transitive closure" begin
+    # Mixed scales stay distinct: the second coordinates differ at their own scale.
+    @test clusters([[1.0e9, 1.0], [1.0e9, 2.0]]) == [[1], [2]]
+    # The rule is symmetric and relative per coordinate.
+    @test clusters([[1.0, 1.0e-20], [1.0 + 1.0e-9, 1.0e-20]]) == [[1, 2]]
+    @test clusters([[1.0, 1.0e-20], [1.0, 2.0e-20]]; atol = 0.0) == [[1], [2]]
+    @test clusters([[1.0, 1.0e-20], [1.0, 2.0e-20]]; atol = 1.0e-19) == [[1, 2]]
+
+    # A chain within the tolerance pair by pair is one group, whatever the order.
+    chain = [[0.0], [0.6], [1.2]]
+    @test clusters(chain; atol = 0.7, rtol = 0.0) == [[1, 2, 3]]
+    @test clusters(chain[[3, 1, 2]]; atol = 0.7, rtol = 0.0) == [[1, 2, 3]]
+
+    # Groups by representative, the lowest index first; a non-finite point is alone.
+    xs = [[3.0], [1.0], [NaN], [1.0 + 1.0e-12], [3.0], [Inf]]
+    @test clusters(xs) == [[1, 5], [2, 4], [3], [6]]
+    @test xs[first.(clusters(xs))][1:2] == [[3.0], [1.0]]
+
+    # An exact image differing only in a near-zero coordinate is one orbit.
+    flip(x) = [-x[1], x[2]]
+    near_zero = [[1.0e-10, 1.0], [-1.0e-10, 1.0]]
+    @test length(orbit(near_zero[1]; group_actions = flip)) == 2
+    @test clusters(near_zero; group_actions = flip) == [[1, 2]]
+    UP = UniquePoints(2; group_actions = flip)
+    add_point!(UP, near_zero[1], 1)
+    @test add_point!(UP, near_zero[2], 2) == (1, false)
+
+    # The orbit merge is closed: -5.6 is the image of 5.6, which matches 5.0.
+    @test clusters([[5.0], [5.6], [-6.2]]; atol = 0.7, rtol = 0.0, group_actions = x -> -x) ==
+        [[1, 2, 3]]
+
+    # A non-metric distance bounds no candidates, so the insertion order does not matter.
+    @test clusters([[2.2], [1.0]]; distance = SquaredDistance(), rtol = 0.5) == [[1, 2]]
+    for order in ([[2.2], [1.0]], [[1.0], [2.2]])
+        up = UniquePoints(1; distance = SquaredDistance())
+        add_point!(up, ComplexF64.(order[1]), 1; atol = 0.0, rtol = 0.5)
+        @test add_point!(up, ComplexF64.(order[2]), 2; atol = 0.0, rtol = 0.5) == (1, false)
+    end
+
+    @test_throws ArgumentError clusters([[1.0], [1.0, 2.0]])
+    @test_throws ArgumentError clusters([[1.0]]; atol = -1.0)
+end
+
+# The groups of more than one point, which version 2 called multiplicities.
+repeated(groups) = filter(c -> length(c) > 1, groups)
+
 @testset "Multiplicities" begin
     Random.seed!(0x75b2)
     # empty input
-    @test isempty(multiplicities(Vector{Vector{ComplexF64}}()))
+    @test isempty(clusters(Vector{Vector{ComplexF64}}()))
 
     V = [randn(3) + im .* randn(3) for i in 1:10]
     W = [
@@ -52,16 +104,16 @@ end
     ]
     U = [[cis(rand()) for _ in 1:3] for _ in 1:20]
 
-    M = multiplicities(V)
+    M = repeated(clusters(V))
     @test length(M) == 0
 
-    N = multiplicities(W; distance = InfNorm(), atol = 1.0e-5)
+    N = repeated(clusters(W; distance = InfNorm(), atol = 1.0e-5))
     sort!(N; by = first)
     @test length(N) == 10
     @test unique([length(m) for m in N]) == [2]
     @test N == [[i, i + 10] for i in 11:20]
 
-    O = multiplicities([U; U])
+    O = repeated(clusters([U; U]))
     @test length(O) == 20
 
     # group actions
@@ -70,16 +122,16 @@ end
     permutation2(x) = [x[1]; x[2]; x[4]; x[3]]
     X = orbit(x; group_actions = (permutation1, permutation2))
 
-    m1 = sort(multiplicities(X; group_actions = permutation1))
+    m1 = sort(repeated(clusters(X; group_actions = permutation1)))
     @test m1 == [[1, 2], [3, 4]]
 
-    m2 = multiplicities(X; group_actions = (permutation1, permutation2))
+    m2 = repeated(clusters(X; group_actions = (permutation1, permutation2)))
     @test m2 == [[1, 2, 3, 4]]
 
     # docstring example
     Xd = [[1, 2, 3, 4], [2, 1, 3, 4], [1, 2, 4, 3], [2, 1, 4, 3]]
     permutation(x) = [x[2], x[1], x[3], x[4]]
-    md = sort(multiplicities(Xd; group_actions = permutation))
+    md = sort(repeated(clusters(Xd; group_actions = permutation)))
     @test md == [[1, 2], [3, 4]]
 end
 
@@ -380,10 +432,12 @@ end
     # 1 - |<x, y>| on (near-)unit vectors is not a metric; the probabilistic
     # triangle-inequality autodetection must disable pruning so classes are
     # still found. The 30 fixed points fall into 3 classes under this distance.
-    P = multiplicities(
-        _unique_points_X_data();
-        distance = (x, y) -> 1 - abs(LinearAlgebra.dot(x, y)),
-        atol = 1.0e-5,
+    P = repeated(
+        clusters(
+            _unique_points_X_data();
+            distance = (x, y) -> 1 - abs(LinearAlgebra.dot(x, y)),
+            atol = 1.0e-5,
+        )
     )
     @test length(P) == 3
 end
@@ -392,20 +446,18 @@ end
     Random.seed!(0x75b3)
     V = [randn(ComplexF64, 3) for _ in 1:8]
     W = [V; map(v -> v .+ 1.0e-12, V)]
-    UP = unique_points(W)
-    @test length(UP) == 8
-    @test unique_points(W; atol = 0.0, rtol = 0.0) == W
-    @test unique_points(Vector{ComplexF64}[]) == Vector{ComplexF64}[]
-    @test isempty(multiplicities(Vector{ComplexF64}[]))
+    @test length(clusters(W)) == 8
+    @test W[first.(clusters(W; atol = 0.0, rtol = 0.0))] == W
+    @test isempty(clusters(Vector{ComplexF64}[]))
 end
 
 @testset "EuclideanNorm as the distance" begin
     Random.seed!(0x75b4)
     V = [randn(ComplexF64, 3) for _ in 1:8]
     W = [V; map(v -> v .+ 1.0e-12, V)]
-    @test length(unique_points(W; distance = EuclideanNorm())) == 8
-    @test sort(multiplicities(W; distance = EuclideanNorm())) ==
-        sort(multiplicities(W; distance = InfNorm()))
+    @test length(clusters(W; distance = EuclideanNorm())) == 8
+    @test repeated(clusters(W; distance = EuclideanNorm())) ==
+        repeated(clusters(W; distance = InfNorm()))
 
     # ‖·‖₂ ≤ √d‖·‖∞, so a point at inf-distance just inside the tolerance can sit
     # outside it in the Euclidean one.
@@ -431,7 +483,7 @@ end
     # Squared distance violates the triangle inequality. With eight root entries
     # at 0, 10, ..., 70, the point 4.9 lands below the entry at 0, while the
     # query 5.05 is nearest to the entry at 10, so pruning skips 4.9's subtree.
-    squared = (x, y) -> sum(abs2, x .- y)
+    squared = SquaredDistance()
     function misses_near_duplicate(up)
         for (i, r) in enumerate(0.0:10.0:70.0)
             add_point!(up, ComplexF64[r], i, 0.03)
@@ -446,7 +498,7 @@ end
     @test !misses_near_duplicate(a)
     @test !misses_near_duplicate(b)
     @test search_in_radius(a, ComplexF64[5.05], 0.03) == 9
-    opted_in = UniquePoints(1; distance = squared, triangle_inequality = true)
+    opted_in = UniquePoints(1; distance = ClaimedMetric())
     @test misses_near_duplicate(opted_in)
 
     # Constructing one must not advance the ambient stream.
@@ -507,9 +559,9 @@ end
     @test search_in_radius(up, x, 1.0) == 1
     @test search_in_radius(up, y, 4.001 * s) == 1
     @test search_in_radius(up, y, 3.999 * s) == 0
-    # The relative tolerance is measured against ‖y‖∞ = |5 + 2i|·2⁷⁰⁰.
-    @test add_point!(up, y, 2; atol = 0.0, rtol = 0.75) == (1, false)
-    @test add_point!(up, y, 2; atol = 0.0, rtol = 0.7) == (2, true)
+    # Under `InfNorm` the relative tolerance is per coordinate: |x₁ - y₁| = 2|y₁|.
+    @test add_point!(up, y, 2; atol = 0.0, rtol = 2.001) == (1, false)
+    @test add_point!(up, y, 2; atol = 0.0, rtol = 1.999) == (2, true)
 
     euc_up = UniquePoints(3; distance = EuclideanNorm())
     @test add_point!(euc_up, x, 1, 0.0) == (1, true)
@@ -526,7 +578,8 @@ end
     s = exp2(-600)
     x = s .* ComplexF64[2im, 3 - 1im, 5 + 2im]
     y = s .* ComplexF64[-2im, 3 - 1im, 5 + 2im]
-    for (distance, d, ny) in ((InfNorm(), 4.0, abs(5 + 2im)), (EuclideanNorm(), 4.0, sqrt(43.0)))
+    # Under `InfNorm` the relative tolerance is per coordinate, against |y₁| = 2s.
+    for (distance, d, ny) in ((InfNorm(), 4.0, 2.0), (EuclideanNorm(), 4.0, sqrt(43.0)))
         up = UniquePoints(3; distance)
         @test add_point!(up, x, 1; atol = 0.0, rtol = 1.0e-8) == (1, true)
         @test search_in_radius(up, x, 1.0e-300) == 1

@@ -20,14 +20,6 @@ function check_parameter_free(F::System, route::String)::Nothing
     return nothing
 end
 
-with_seed(run::RunSettings, s::UInt32)::RunSettings =
-    RunSettings(executor(run), s, show_progress(run))
-
-# A stage runs on the caller's executor, quietly under the caller's display.
-without_progress(run::RunSettings)::RunSettings =
-    RunSettings(executor(run), seed(run), false)
-
-nested_run(run::RunSettings, s::UInt32)::RunSettings = RunSettings(executor(run), s, false)
 
 # The rows `A x - b` of the extrinsic description of `L`.
 function slice_equations(L::AffineSubspace, vars::AbstractVector)

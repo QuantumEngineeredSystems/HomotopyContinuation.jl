@@ -71,19 +71,14 @@ end
     @test length(UP) == 1
 end
 
-@testset "multiplicities" begin
+@testset "clusters with group actions" begin
     Random.seed!(43)
     pts = [[1.0 + 0im, 2.0], [1.0 + 1.0e-12im, 2.0], [3.0 + 0im, 4.0]]
-    m = multiplicities(pts; atol = 1.0e-8)
-    @test length(m) == 1
-    @test sort(only(m)) == [1, 2]
+    @test clusters(pts; atol = 1.0e-8) == [[1, 2], [3]]
 
     base = [randn(ComplexF64, 3) for _ in 1:100]
     cloud = vcat(base, [-b for b in base], [b .+ 1.0e-13 .* randn(ComplexF64, 3) for b in base])
-    classes = multiplicities(cloud; atol = 1.0e-8, group_actions = s -> -s)
+    classes = clusters(cloud; atol = 1.0e-8, group_actions = s -> -s)
     @test length(classes) == 100
-    @test all(c -> length(c) == 3, classes)
-
-    u = unique_points(pts; atol = 1.0e-8)
-    @test length(u) == 2
+    @test all(c -> c == [c[1], c[1] + 100, c[1] + 200], classes)
 end

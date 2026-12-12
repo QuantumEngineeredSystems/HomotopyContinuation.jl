@@ -1,6 +1,7 @@
 using Test, Random
 using HomotopyContinuation
-using HomotopyContinuation: TaylorVector, ComplexDF64, evaluate!, evaluate_and_jacobian!, taylor!
+using StraightLinePrograms: ComplexDF64
+using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!
 using DynamicPolynomials: @polyvar, differentiate
 using MultivariatePolynomials: coefficient
 

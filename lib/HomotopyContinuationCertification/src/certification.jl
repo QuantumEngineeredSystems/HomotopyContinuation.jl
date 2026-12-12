@@ -10,8 +10,8 @@ Options for [`certify`](@ref).
 
 ## Options
 
-- `max_precision = 256`: largest precision, in bits, of the Arb fallback. At
-  least `53`.
+- `max_precision = 256`: largest precision, in bits, of the Arb fallback, which
+  starts at 128 bits, so below 128 only the `Float64` test runs. At least `53`.
 - `refine = true`: refine each solution with Newton's method before
   certifying it.
 - `extended_certificate = false`: additionally store the Krawczyk operator data.
@@ -55,6 +55,8 @@ struct SolutionCertificate <: AbstractSolutionCertificate
     prec::Int
     # `0×0` when uncertified; the public accessors refuse to return it.
     I::AcbMatrix
+    # A box in which the zero in `I` is the only one; `0×0` when uncertified.
+    U::AcbMatrix
     # Empty when uncertified.
     solution::Vector{ComplexF64}
 end
@@ -77,6 +79,8 @@ struct ExtendedSolutionCertificate <: AbstractSolutionCertificate
     I′::AcbMatrix
     x̃::AcbMatrix
     Y::AcbMatrix
+    # A box inside `I`, in which the zero in `I′` is the only one.
+    U::AcbMatrix
     solution::Vector{ComplexF64}
 end
 
@@ -164,12 +168,19 @@ end
 
 # The enclosures are shared, not copied.
 with_index(C::SolutionCertificate, index::Int)::SolutionCertificate = SolutionCertificate(
-    C.solution_candidate, C.certified, C.real, C.complex, index, C.prec, C.I, C.solution,
+    C.solution_candidate, C.certified, C.real, C.complex, index, C.prec, C.I, C.U,
+    C.solution,
 )
+
+# The Krawczyk image, which contains the zero, and the box it is the only zero in.
+solution_enclosure(C::SolutionCertificate)::AcbMatrix = C.I
+uniqueness_box(C::SolutionCertificate)::AcbMatrix = C.U
+solution_enclosure(C::ExtendedSolutionCertificate)::AcbMatrix = C.I′
+uniqueness_box(C::ExtendedSolutionCertificate)::AcbMatrix = C.U
 with_index(C::ExtendedSolutionCertificate, index::Int)::ExtendedSolutionCertificate =
     ExtendedSolutionCertificate(
     C.solution_candidate, C.certified, C.real, C.complex, index, C.prec,
-    C.I, C.I′, C.x̃, C.Y, C.solution,
+    C.I, C.I′, C.x̃, C.Y, C.U, C.solution,
 )
 
 """
@@ -235,6 +246,7 @@ end
 
 """
     certificates(R::CertificationResult; only_real = false)
+    certificates(R::IteratorCertificationResult; only_real = false)
 
 Return one certified [`SolutionCertificate`](@ref) per distinct certified
 solution, the one of the lowest-numbered candidate, in the order of
@@ -252,9 +264,11 @@ end
 
 """
     clusters(R::CertificationResult) -> Vector{Vector{Int}}
+    clusters(R::IteratorCertificationResult) -> Vector{Vector{Int}}
 
 The certified candidates grouped by the true solution they approximate, as
-indices into the candidates given to [`certify`](@ref), in the order given. Each
+indices into the candidates given to [`certify`](@ref), in the order given, or for
+an iterator as positions of its paths. Each
 cluster is sorted, so its first index is the representative whose certificate
 [`certificates`](@ref) returns, and the clusters are sorted by it. An uncertified
 candidate is in no cluster.
@@ -321,7 +335,7 @@ function squared_distance_interval(
         reference_point::Vector{ComplexF64},
     )
     a, b = Arblib.Arf(; prec = 53), Arblib.Arf(; prec = 53)
-    I = cert.I::AcbMatrix
+    I = solution_enclosure(cert)
     n = length(reference_point)
     d = zero(Interval{Float64})
     for i in 1:n
@@ -390,11 +404,17 @@ function add_certificate!(
     # Every match is scanned, so the representative is the lowest-numbered match
     # whatever order the tree yields them in.
     matched = false
+    unresolved = false
     representative = cert
     for match in intersect(distinct_sols.distinct_tree, d)
         bucket = IntervalTrees.value(match)
         for certᵢ in bucket
-            Bool(Arblib.overlaps(cert.I, certᵢ.I)) || continue
+            relation = solution_relation(cert, certᵢ)
+            relation == SolutionRelation.DISTINCT && continue
+            if relation == SolutionRelation.UNRESOLVED
+                unresolved = true
+                continue
+            end
             if !matched || certificate_index(certᵢ) < certificate_index(representative)
                 representative = certᵢ
             end
@@ -404,11 +424,28 @@ function add_certificate!(
             bucket_for_d = bucket
         end
     end
-    matched && return (false, representative)
+    matched && return (AddSolutionCode.DUPLICATE, representative)
+    unresolved && return (AddSolutionCode.INCONCLUSIVE, cert)
     isempty(bucket_for_d) && (distinct_sols.distinct_tree[d] = bucket_for_d)
     push!(bucket_for_d, cert)
     push!(distinct_sols.stored, cert)
-    return (true, cert)
+    return (AddSolutionCode.NEW, cert)
+end
+
+@enumx SolutionRelation::Int8 SAME DISTINCT UNRESOLVED
+
+# A zero lies in both enclosures, so the zero of `b` lies in the uniqueness box of `a`
+# when that box contains `b`'s enclosure, and then it is `a`'s. Disjoint enclosures
+# hold different zeros. Overlap alone proves neither: two zeros can each lie in the
+# other's enclosure outside the other's uniqueness box.
+function solution_relation(
+        a::AbstractSolutionCertificate, b::AbstractSolutionCertificate,
+    )::SolutionRelation.T
+    Bool(Arblib.contains(uniqueness_box(a), solution_enclosure(b))) && return SolutionRelation.SAME
+    Bool(Arblib.contains(uniqueness_box(b), solution_enclosure(a))) && return SolutionRelation.SAME
+    Bool(Arblib.overlaps(solution_enclosure(a), solution_enclosure(b))) ||
+        return SolutionRelation.DISTINCT
+    return SolutionRelation.UNRESOLVED
 end
 
 function guaranteed_duplicate_certificate(
@@ -426,7 +463,8 @@ function guaranteed_duplicate_certificate(
             assigned = true
         end
         for certᵢ in IntervalTrees.value(match)
-            Bool(Arblib.contains(certᵢ.I, distinct_sols.acb_solution_candidate)) || continue
+            Bool(Arblib.contains(uniqueness_box(certᵢ), distinct_sols.acb_solution_candidate)) ||
+                continue
             if isempty(found)
                 push!(found, certᵢ)
             elseif certificate_index(certᵢ) < certificate_index(only(found))
@@ -441,9 +479,10 @@ struct CertificationParameters
     params::Vector{ComplexF64}
     interval_params::Vector{IComplexF64}
     arb_interval_params::AcbRefVector
+    is_real_problem::Bool
 end
 
-function CertificationParameters(p::AbstractVector; prec::Int = 256)
+function CertificationParameters(p::AbstractVector, is_real_problem::Bool; prec::Int = 256)
     arb_ip = AcbRefVector(length(p); prec = prec)
     for (i, pᵢ) in enumerate(p)
         arb_ip[i][] = pᵢ
@@ -452,7 +491,21 @@ function CertificationParameters(p::AbstractVector; prec::Int = 256)
         convert(Vector{ComplexF64}, p),
         convert(Vector{IComplexF64}, p),
         arb_ip,
+        is_real_problem,
     )
+end
+
+# A real root of `F` at complex parameters need not be real, and neither need one at real
+# parameters where a function of a parameter leaves its real domain, as `sqrt(p)` at
+# `p = -2`. So realness is decided on `F` at the exact values of `p`. A function of a
+# variable needs no such check: a box around a real root that crosses its branch cut
+# fails to certify. An irrational parameter has no exact value and makes no root real.
+function is_real_at(F::System, p::AbstractVector)::Bool
+    all(pᵢ -> isreal(pᵢ) && isfinite(pᵢ) && !(pᵢ isa AbstractIrrational), p) ||
+        return false
+    nparameters(F) == 0 && return has_real_coefficients(expressions(F))
+    values = Expression[Expression(real(pᵢ)) for pᵢ in p]
+    return has_real_coefficients(subs(expressions(F), parameters(F) => values))
 end
 
 function certification_parameters(F::System, p::AbstractVector; prec::Int = 256)
@@ -461,7 +514,7 @@ function certification_parameters(F::System, p::AbstractVector; prec::Int = 256)
             "The given system expects $(nparameters(F)) parameters, got $(length(p)).",
         ),
     )
-    return CertificationParameters(p; prec = prec)
+    return CertificationParameters(p, is_real_at(F, p); prec = prec)
 end
 
 complexF64_params(C::CertificationParameters) = C.params
@@ -615,6 +668,18 @@ end
 
 # `ntasks` caches, one per task, since `certify_solution` mutates a cache's
 # buffers. The caller's own cache is reused as the first rather than discarded.
+# A cache holds the tapes of one system; one of another system of the same size would
+# certify that system instead.
+function check_cache(cache::CertificationCache, F::System)::Nothing
+    cache.system === F && return nothing
+    throw(
+        ArgumentError(
+            "`cache` was built for another system; pass `CertificationCache(F)` " *
+                "of the system being certified.",
+        ),
+    )
+end
+
 function cache_set(
         F::System, cache::CertificationCache, ntasks::Int,
     )::Vector{CertificationCache}
@@ -724,7 +789,7 @@ function float64_certificate(
     )
     return SolutionCertificate(
         candidate, true, is_real, is_complex_sol, index, 53,
-        AcbMatrix(x₁; prec = 53), collect(mid.(x₁)),
+        AcbMatrix(x₁; prec = 53), inner_box(x₀), collect(mid.(x₁)),
     )
 end
 function float64_certificate(
@@ -736,8 +801,30 @@ function float64_certificate(
     return ExtendedSolutionCertificate(
         candidate, true, is_real, is_complex_sol, index, 53,
         AcbMatrix(x₀; prec = 53), AcbMatrix(x₁; prec = 53),
-        AcbMatrix(x̃₀; prec = 53), AcbMatrix(C; prec = 53), collect(mid.(x₁)),
+        AcbMatrix(x̃₀; prec = 53), AcbMatrix(C; prec = 53), inner_box(x₀), collect(mid.(x₁)),
     )
+end
+
+# Uniqueness is proven for the Float64 box `x₀` itself, and a ball around its midpoint
+# with the half-width rounded up would reach outside it. The ball stored instead has its
+# radius cut below the smaller distance from the midpoint to an end, with room for the
+# upward rounding of the radius to `Mag`.
+function inner_box(x::Vector{IComplexF64})::AcbMatrix
+    U = AcbMatrix(length(x), 1; prec = 53)
+    for (i, xᵢ) in enumerate(x)
+        z = Arblib.ref(U, i, 1)
+        set_inner!(Arblib.realref(z), real(xᵢ))
+        set_inner!(Arblib.imagref(z), imag(xᵢ))
+    end
+    return U
+end
+
+function set_inner!(b::ArbRef, x::Interval{Float64})::ArbRef
+    m = mid(x)
+    distance = min(m - x.lo, x.hi - m)
+    Arblib.midref(b)[] = m
+    Arblib.radref(b)[] = max(0.0, prevfloat(distance) * (1 - 2.0^-20))
+    return b
 end
 
 # `x̃₀_ref` and `C_ref` are copied into an `AcbMatrix` only for the extended variant.
@@ -748,7 +835,7 @@ function arb_certificate(
         x̃₀_ref::AcbRefMatrix, C_ref::AcbRefMatrix, sol::Vector{ComplexF64},
     )
     return SolutionCertificate(
-        candidate, true, is_real, is_complex_sol, index, prec, x₁, sol,
+        candidate, true, is_real, is_complex_sol, index, prec, x₁, x₀, sol,
     )
 end
 function arb_certificate(
@@ -759,16 +846,18 @@ function arb_certificate(
     )
     return ExtendedSolutionCertificate(
         candidate, true, is_real, is_complex_sol, index, prec,
-        x₀, x₁, AcbMatrix(x̃₀_ref), AcbMatrix(C_ref), sol,
+        x₀, x₁, AcbMatrix(x̃₀_ref), AcbMatrix(C_ref), x₀, sol,
     )
 end
 
 uncertified_certificate(::Type{SolutionCertificate}, candidate::Vector{ComplexF64}, index::Int, prec::Int) =
-    SolutionCertificate(candidate, false, false, false, index, prec, empty_acb(), ComplexF64[])
+    SolutionCertificate(
+    candidate, false, false, false, index, prec, empty_acb(), empty_acb(), ComplexF64[],
+)
 uncertified_certificate(::Type{ExtendedSolutionCertificate}, candidate::Vector{ComplexF64}, index::Int, prec::Int) =
     ExtendedSolutionCertificate(
     candidate, false, false, false, index, prec,
-    empty_acb(), empty_acb(), empty_acb(), empty_acb(), ComplexF64[],
+    empty_acb(), empty_acb(), empty_acb(), empty_acb(), empty_acb(), ComplexF64[],
 )
 
 function certify_solution(
@@ -783,6 +872,7 @@ function certify_solution(
         # neither specializes nor stays allocation-free.
         max_precision::Int,
         refine::Bool,
+        start_precision::Int,
     ) where {CertT <: AbstractSolutionCertificate}
     candidate = convert(Vector{ComplexF64}, solution_candidate)
     params_c64 = complexF64_params(cert_params)
@@ -811,21 +901,46 @@ function certify_solution(
         return uncertified_certificate(CertT, candidate, index, 53)
     LinearAlgebra.inv!(J_lu)
 
-    certified, x₁, x₀, is_real = ε_inflation_krawczyk(x̃₀, cert_params, C, cert_cache)
-    is_real_system || (is_real = false)
+    if start_precision <= 53
+        certified, x₁, x₀, is_real = ε_inflation_krawczyk(x̃₀, cert_params, C, cert_cache)
+        is_real_system || (is_real = false)
 
-    if certified
-        is_complex_sol = any(xi -> !(0.0 in imag(xi)), x₁)
-        is_complex_sol && (is_real = false)
-        return float64_certificate(
-            CertT, candidate, is_real, is_complex_sol, index, x₀, x₁, x̃₀, C,
-        )
+        if certified
+            is_complex_sol = any(xi -> !(0.0 in imag(xi)), x₁)
+            is_complex_sol && (is_real = false)
+            return float64_certificate(
+                CertT, candidate, is_real, is_complex_sol, index, x₀, x₁, x̃₀, C,
+            )
+        end
     end
 
+    # The Arb fallback starts at 128 bits or `start_precision`, which a lower
+    # `max_precision` rules out.
+    arb_precision = max(128, start_precision)
+    max_precision < arb_precision && return uncertified_certificate(CertT, candidate, index, 53)
     return extended_prec_certify_solution(
         F, candidate, x̃₀, C, cert_params, cert_cache, index, is_real_system, CertT,
-        max_precision,
+        max_precision, arb_precision,
     )
+end
+
+# Overlapping enclosures that prove neither one zero nor two are decided again by a
+# certificate above `cert`'s precision, whose tighter enclosure can separate the zeros
+# or place one in the other's uniqueness box. `add` files a certificate and `recertify`
+# certifies `cert`'s candidate at a given precision; past `max_precision` the overlap
+# stays undecided and the candidate uncertified, at the last precision tried.
+function add_refining!(
+        add::Add, recertify::Recertify, cert::C, max_precision::Int,
+    ) where {Add, Recertify, C <: AbstractSolutionCertificate}
+    code, representative = add(cert)
+    while code == AddSolutionCode.INCONCLUSIVE
+        prec = max(128, precision(cert) + 64)
+        prec > max_precision && break
+        cert = recertify(cert, prec)
+        cert.certified || break
+        code, representative = add(cert)
+    end
+    return (code, representative, cert)
 end
 
 function certify_candidates(
@@ -858,14 +973,26 @@ function certify_candidates(
     # and the clusters come out sorted by it.
     clusters = Vector{Int}[]
     cluster_of_representative = Dict{Int, Int}()
-    for cert in certs
-        cert.certified || continue
-        is_distinct, distinct_cert = add_certificate!(distinct_sols, cert)
-        if is_distinct
+    for (i, cert₀) in enumerate(certs)
+        cert₀.certified || continue
+        code, distinct_cert, cert = add_refining!(
+            c -> add_certificate!(distinct_sols, c),
+            (c, prec) -> certify_solution(
+                F, solution_candidate(c), p, cache, c.index, p.is_real_problem, CertT,
+                alg.max_precision, alg.refine, prec,
+            ),
+            cert₀, alg.max_precision,
+        )
+        certs[i] = cert
+        if code == AddSolutionCode.NEW
             push!(clusters, [cert.index])
             cluster_of_representative[cert.index] = length(clusters)
-        else
+        elseif code == AddSolutionCode.DUPLICATE
             push!(clusters[cluster_of_representative[distinct_cert.index]], cert.index)
+        else
+            certs[i] = uncertified_certificate(
+                CertT, cert.solution_candidate, cert.index, cert.prec,
+            )
         end
     end
 
@@ -884,7 +1011,7 @@ function certify_all!(
         progress::Progress,
     )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
     N = length(solution_candidates)
-    is_real_system = is_real(F)
+    is_real_system = p.is_real_problem
     max_precision = alg.max_precision
     refine = alg.refine
     if ntasks(exec) > 1 && N > 1
@@ -896,7 +1023,7 @@ function certify_all!(
             @local task_cache = take!(pool)
             certs[i] = certify_solution(
                 F, solution_candidates[i], p, task_cache, i, is_real_system, CertT,
-                max_precision, refine,
+                max_precision, refine, 53,
             )
             next_progress!(progress, plock)
         end
@@ -904,7 +1031,7 @@ function certify_all!(
         for i in 1:N
             certs[i] = certify_solution(
                 F, solution_candidates[i], p, cache, i, is_real_system, CertT,
-                max_precision, refine,
+                max_precision, refine, 53,
             )
             next_progress!(progress)
         end
@@ -958,6 +1085,7 @@ function certify(
         show_progress::Bool = true,
         cache::CertificationCache = CertificationCache(F),
     )
+    check_cache(cache, F)
     exec = local_executor(executor)
     cert_params = certification_parameters(F, p; prec = alg.max_precision)
     return certify_candidates(
@@ -983,6 +1111,15 @@ function certify(
         cache::CertificationCache = CertificationCache((parameter_base_point(R); F)),
     )
     p = parameter_base_point(R)
+    return certify(F, solutions(R), p, alg; executor, show_progress, cache)
+end
+
+function certify(
+        F::System, R::MonodromyResult, p::AbstractVector, alg::Certification = Certification();
+        executor::AbstractExecutor = ThreadedExecutor(),
+        show_progress::Bool = true,
+        cache::CertificationCache = CertificationCache((parameter_base_point(R); F)),
+    )
     return certify(F, solutions(R), p, alg; executor, show_progress, cache)
 end
 
@@ -1124,7 +1261,7 @@ function DistinctCertifiedSolutions(
         cert_params,
         alg,
         CertificationCache(F),
-        is_real(F),
+        cert_params.is_real_problem,
         ReentrantLock(),
         DistinctSolutionCertificates{C}(default_reference_point(n)),
         DistinctCertifiedSolutionsTally(),
@@ -1199,6 +1336,7 @@ function add_solution!(
         cache::CertificationCache = d.cache,
     )::Tuple{AddSolutionCode.T, Int}
     k >= 1 || throw(ArgumentError("a solution index must be at least 1, got $k."))
+    check_cache(cache, d.system)
     Threads.atomic_max!(d.tally.largest_index, Int(k))
     return offer!(d, convert(Vector{ComplexF64}, s), Int(k), cache)
 end
@@ -1209,7 +1347,7 @@ function offer!(
     )::Tuple{AddSolutionCode.T, Int}
     status, representative, cert = certify_candidate!(d, s, cache, k)
     status == AddSolutionCode.NEW || return (status, representative)
-    status, representative, _ = file_certificate!(d, cert, k)
+    status, representative, _ = file_certificate!(d, cert, k, cache)
     return (status, representative)
 end
 
@@ -1240,40 +1378,42 @@ end
 # Passing the concrete `C` keeps `certify_solution` from returning a `Union`.
 certify_against(
     d::DistinctCertifiedSolutions{S, C}, s::Vector{ComplexF64},
-    cache::CertificationCache, k::Integer,
+    cache::CertificationCache, k::Integer, start_precision::Int = 53,
 ) where {S, C} = certify_solution(
     d.system, s, d.parameters, cache, Int(k), d.is_real_system, C,
-    d.alg.max_precision, d.alg.refine,
+    d.alg.max_precision, d.alg.refine, start_precision,
 )
 
+# Filing takes the lock; refining an undecided overlap runs outside it.
 function file_certificate!(
         d::DistinctCertifiedSolutions{S, C}, cert::C, k::Integer,
+        cache::CertificationCache,
     ) where {S, C}
     stored = certificate_index(cert) == k ? cert : with_index(cert, Int(k))
-    Base.@lock d.access_lock begin
-        added, certⱼ = add_certificate!(d.distinct, stored)
-        record_add!(
-            d, added ? AddSolutionCode.NEW : AddSolutionCode.DUPLICATE,
-        )
-        return added ?
-            (AddSolutionCode.NEW, Int(k), stored) :
-            (AddSolutionCode.DUPLICATE, certificate_index(certⱼ), certⱼ::C)
-    end
+    code, certⱼ, stored = add_refining!(
+        c -> Base.@lock(d.access_lock, add_certificate!(d.distinct, c)),
+        (c, prec) -> certify_against(d, solution_candidate(c), cache, k, prec),
+        stored, d.alg.max_precision,
+    )
+    record_add!(d, code)
+    code == AddSolutionCode.NEW && return (code, Int(k), stored)
+    code == AddSolutionCode.DUPLICATE && return (code, certificate_index(certⱼ), certⱼ)
+    return (code, 0, stored)
 end
 
 # The decision `offer!` reaches for `s`, given the certificate it would compute, so
 # that certificates computed concurrently file exactly as a serial run files them.
 function file_offered!(
         d::DistinctCertifiedSolutions{S, C}, s::Vector{ComplexF64}, cert::C, k::Int,
+        cache::CertificationCache,
     ) where {S, C}
-    Base.@lock d.access_lock begin
-        if !isempty(guaranteed_duplicate_certificate(d.distinct, s))
-            record_add!(d, AddSolutionCode.DUPLICATE)
-        elseif !cert.certified
-            record_add!(d, AddSolutionCode.INCONCLUSIVE)
-        else
-            file_certificate!(d, cert, k)
-        end
+    known = Base.@lock d.access_lock !isempty(guaranteed_duplicate_certificate(d.distinct, s))
+    if known
+        record_add!(d, AddSolutionCode.DUPLICATE)
+    elseif !cert.certified
+        record_add!(d, AddSolutionCode.INCONCLUSIVE)
+    else
+        file_certificate!(d, cert, k, cache)
     end
     return nothing
 end
@@ -1296,7 +1436,9 @@ end
 
 File every certificate stored in `src` into `dest` after the ones `dest` holds,
 keeping only the ones distinct from what `dest` already holds, and return `dest`.
-The certificate of index `i` in `src` is filed under `next + i - 1`, where `next`
+A certificate whose enclosure overlaps a stored one without deciding it is
+certified again at a higher precision on the cache of `dest`, so `merge!` must
+not run concurrently with calls that use that cache. The certificate of index `i` in `src` is filed under `next + i - 1`, where `next`
 is the next index of `dest`, and each one counts as a candidate of `dest`. Both
 accumulators must store the same certificate type.
 """
@@ -1306,7 +1448,7 @@ function Base.merge!(
     ) where {S₁, S₂, C}
     next = reserve_indices!(dest, src.tally.largest_index[])
     for cert in sort!(certificates(src); by = certificate_index)
-        file_certificate!(dest, cert, next + certificate_index(cert) - 1)
+        file_certificate!(dest, cert, next + certificate_index(cert) - 1, dest.cache)
     end
     return dest
 end
@@ -1329,6 +1471,7 @@ function add_solutions!(
         show_progress::Bool = true,
         cache::CertificationCache = d.cache,
     )
+    check_cache(cache, d.system)
     exec = local_executor(executor)
     next = reserve_indices!(d, length(S))
     if show_progress
@@ -1353,13 +1496,18 @@ function add_all!(
     N = length(S)
     candidates = Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in S]
     if ntasks(exec) > 1 && N > 1
-        # Certified concurrently, filed in index order afterwards.
+        # Certified concurrently and filed in index order as the prefix completes, so
+        # every filing sees exactly the solutions the serial path would, and a later
+        # duplicate of a filed solution skips its certification.
         plock = ReentrantLock()
         nt = min(ntasks(exec), N)
         pool = cache_pool(cache_set(d.system, cache, nt))
         certs = Vector{C}(undef, N)
+        ready = falses(N)
+        nfiled = Ref(0)
         @tasks for i in 1:N
             @set ntasks = nt
+            @set scheduler = :greedy
             @local task_cache = take!(pool)
             s, k = candidates[i], next + i - 1
             known = Base.@lock d.access_lock !isempty(
@@ -1367,10 +1515,15 @@ function add_all!(
             )
             certs[i] = known ? uncertified_certificate(C, s, k, 53) :
                 certify_against(d, s, task_cache, k)
-            next_progress!(progress, plock)
-        end
-        for i in 1:N
-            file_offered!(d, candidates[i], certs[i], next + i - 1)
+            Base.@lock plock begin
+                ready[i] = true
+                while nfiled[] < N && ready[nfiled[] + 1]
+                    j = nfiled[] + 1
+                    file_offered!(d, candidates[j], certs[j], next + j - 1, task_cache)
+                    nfiled[] = j
+                end
+                next_progress!(progress)
+            end
         end
     else
         for i in 1:N

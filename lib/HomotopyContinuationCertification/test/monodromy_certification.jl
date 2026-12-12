@@ -1,12 +1,13 @@
 using Test
 using HomotopyContinuation:
-    @polyvar, System, Monodromy, with_monodromy_solver, add_endpoint!, SerialExecutor, ThreadedExecutor,
-    solve, solutions, nsolutions, results, is_singular, Singularity,
-    winding_number, slice, base_point, AffineSubspace, PathResult, PathCode,
+    @polyvar, System, Monodromy, SerialExecutor, ThreadedExecutor,
+    monodromy_certified_solutions, monodromy_certify_candidate, monodromy_file_certified!,
+    monodromy_certified_endpoint, AddSolutionCode,
+    solve, solutions, nsolutions, results, Singularity,
+    slice, base_point, AffineSubspace,
     SubspaceCoords, statistics,
     return_code, MonodromyCode,
-    accuracy, residual, condition_jacobian, path_results, TrackerOptions
-using Random: Random
+    residual, path_results
 using HomotopyContinuationCertification:
     Certification, CertifiedDuplicates, certify
 using DynamicPolynomials: differentiate
@@ -63,55 +64,28 @@ certified(base...; kwargs...) = Monodromy(
         @test statistics(r).certification_attempts == 0
     end
 
-    @testset "a certified endpoint is not singular" begin
-        # A path that stopped 1e-7 short of the solution with a winding number
-        # and an ill-conditioned Jacobian, and was therefore reported singular:
-        # certification decides the point is a simple solution, so it is accepted
-        # and stored as non-singular.
-        singular_endpoint = PathResult(
-            PathCode.SUCCESS, ComplexF64[1.0 + 1.0e-7], 0.0, 1.0e-6, 1.0,
-            1.0e-6, 3.2e-7, 1.0e10, 2, true, 0, 0, 0, false, ComplexF64[1.0], 0.0, 1,
-            ComplexF64[1.0], Float64[], 1,
-        )
-        with_monodromy_solver(
-            F, p, Monodromy(; duplicate_check = CertifiedDuplicates()).options,
-            TrackerOptions(), Random.default_rng(), Vector{ComplexF64}[],
-        ) do MS
-            id, added, accepted = add_endpoint!(MS, singular_endpoint, 1)
-            @test added
-            @test id == 1
-            @test !is_singular(accepted)
-            # The winding number describes the path, so it survives.
-            @test winding_number(accepted) == 2
-            @test residual(accepted) < 1.0e-12 < residual(singular_endpoint)
-            @test accuracy(accepted) < 1.0e-12 < accuracy(singular_endpoint)
-            @test condition_jacobian(accepted) <
-                1.0e3 < condition_jacobian(singular_endpoint)
-            # The same point is now a certified duplicate, not a second solution.
-            _, added_again, _ = add_endpoint!(MS, singular_endpoint, 2)
-            @test !added_again
-            @test MS.statistics.certified_duplicates[] == 1
-            return nothing
-        end
+    @testset "a certified endpoint is the refined solution" begin
+        # A point 1e-7 short of a simple root, which a path would report singular
+        # from its winding number and conditioning: certification files it as new
+        # and stores the refined midpoint, at which the solution is well conditioned.
+        store = monodromy_certified_solutions(F, p, CertifiedDuplicates())
+        near = ComplexF64[1.0 + 1.0e-7]
+        candidate = monodromy_certify_candidate(store, near)
+        @test monodromy_file_certified!(store, candidate, 1) == (AddSolutionCode.NEW, 1)
+        endpoint = monodromy_certified_endpoint(store, candidate)
+        @test abs(only(endpoint.solution) - 1) < 1.0e-12
+        @test endpoint.residual < 1.0e-12
+        @test endpoint.accuracy < 1.0e-12
+        @test endpoint.condition < 1.0e3
+        # The same point is now a certified duplicate of the stored solution.
+        again = monodromy_certify_candidate(store, near)
+        @test monodromy_file_certified!(store, again, 2) == (AddSolutionCode.DUPLICATE, 1)
 
-        # A point that is no solution certifies as neither, and is discarded.
-        # Refinement is off: Newton would pull it onto a solution first.
-        far_off = PathResult(
-            PathCode.SUCCESS, ComplexF64[100.0], 0.0, 0.0, 0.0, 0.0, 0.0,
-            1.0, 1, false, 0, 0, 0, false, ComplexF64[100.0], 0.0, 2,
-            ComplexF64[100.0], Float64[], 1,
-        )
-        with_monodromy_solver(
-            F, p,
-            Monodromy(; duplicate_check = CertifiedDuplicates(; refine = false)).options,
-            TrackerOptions(), Random.default_rng(), Vector{ComplexF64}[],
-        ) do MS_raw
-            id_far, added_far, _ = add_endpoint!(MS_raw, far_off, 1)
-            @test !added_far
-            @test id_far == 0
-            @test MS_raw.statistics.uncertified_discards[] == 1
-            return nothing
-        end
+        # A point that is no solution certifies as neither. Refinement is off:
+        # Newton would pull it onto a solution first.
+        raw = monodromy_certified_solutions(F, p, CertifiedDuplicates(; refine = false))
+        far = monodromy_certify_candidate(raw, ComplexF64[100.0])
+        @test first(monodromy_file_certified!(raw, far, 1)) == AddSolutionCode.INCONCLUSIVE
     end
 
     @testset "equivalence classes" begin

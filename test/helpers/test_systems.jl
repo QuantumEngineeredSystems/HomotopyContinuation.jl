@@ -2,7 +2,8 @@
 # tracker regression cases. Each entry returns `(polys, variables, parameters)`.
 using DynamicPolynomials: @polyvar, subs, monomials
 using DynamicPolynomials: differentiate as mp_differentiate
-using HomotopyContinuation: @var, System, dense_poly, to_dict, horner, differentiate
+using HomotopyContinuation: @var, System, dense_poly, differentiate
+using StraightLinePrograms: horner, to_dict
 using HomotopyContinuation: subs as hc_subs
 using MultivariatePolynomials: variables as mp_variables
 

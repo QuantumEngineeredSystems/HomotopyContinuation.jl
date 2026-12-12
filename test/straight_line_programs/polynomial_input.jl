@@ -1,9 +1,10 @@
 using Test, Random
 using HomotopyContinuation
+using StraightLinePrograms: ComplexDF64
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using MultivariatePolynomials: differentiate as mp_diff
-using HomotopyContinuation: TaylorVector, ComplexDF64, evaluate!, taylor!
+using HomotopyContinuation: TaylorVector, evaluate!, taylor!
 using FixedSizeArrays: FixedSizeVectorDefault
 
 const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPILED_ALL)

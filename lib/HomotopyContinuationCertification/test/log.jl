@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation: @var, System, instruction_sequences
 using HomotopyContinuationCertification:
-    AcbInterpreter, acb_execute!, acb_execute_jacobian!, acb_op_log!,
+    AcbInterpreter, acb_execute!, acb_execute_jacobian!,
     Certification, certify, statistics, certificates, solution
 import Arblib
 
@@ -31,16 +31,14 @@ import Arblib
             Arblib.add_error!(z, Arblib.Mag(err));
             z
         )
-        t = Arblib.Acb(0; prec = prec)
+        @var x
+        I = AcbInterpreter(instruction_sequences(System([log(x)]; variables = [x])).evaluate; prec)
+        u = Arblib.AcbRefMatrix(1, 1; prec)
+        value(z) = (acb_execute!(u, I, [z], ComplexF64[]); u[1])
 
-        acb_op_log!(t, ball(0.7, -1.3, 0.0), ())
-        @test ComplexF64(t) ≈ log(0.7 - 1.3im) rtol = 1.0e-12
-
-        acb_op_log!(t, ball(-2.0, 0.0, 1.0e-12), ())
-        @test !isfinite(t)
-
-        acb_op_log!(t, ball(-2.0, 0.2, 1.0e-12), ())
-        @test isfinite(t)
+        @test ComplexF64(value(ball(0.7, -1.3, 0.0))) ≈ log(0.7 - 1.3im) rtol = 1.0e-12
+        @test !isfinite(value(ball(-2.0, 0.0, 1.0e-12)))
+        @test isfinite(value(ball(-2.0, 0.2, 1.0e-12)))
     end
 
     @testset "end-to-end certification" begin

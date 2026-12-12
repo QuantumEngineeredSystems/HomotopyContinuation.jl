@@ -1,8 +1,8 @@
 using Test
 using HomotopyContinuation: Expression, System, @var, subs, variables, degree,
-    expand, to_dict, horner, monomials, dense_poly, rand_poly, coefficients,
-    coeffs_as_dense_poly, exponents_coefficients, poly_from_exponents_coefficients,
-    to_number, evaluate, jacobian, is_real, compose, fix_parameters
+    expand, monomials, dense_poly, rand_poly, coefficients,
+    coeffs_as_dense_poly, to_number, evaluate, jacobian, is_real, compose, fix_parameters
+using StraightLinePrograms: horner, to_dict, exponents_coefficients, poly_from_exponents_coefficients
 using Random: Random, MersenneTwister
 
 @testset "expand" begin
