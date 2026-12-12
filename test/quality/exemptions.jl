@@ -76,16 +76,8 @@ const NOT_KERNELS = Dict(
         :MatrixWorkspace => CONSTRUCTION,
         :make_matrix_workspace => CONSTRUCTION,
         :Jacobian => CONSTRUCTION,
-        :NewtonCorrector => CONSTRUCTION,
         :Predictor => CONSTRUCTION,
-        :TrackerOptions => CONSTRUCTION,
-        :TrackerConstants => CONSTRUCTION,
-        :TrackerState => CONSTRUCTION,
-        :Tracker => CONSTRUCTION,
         :Valuation => CONSTRUCTION,
-        :start_jacobian_corank => "cold invalid-startvalue SVD rank diagnostic allocates a dense copy",
-        :init! => "tracker/endgame `init!` calls `start_jacobian_corank` on invalid start values; pure `init!` methods are proved separately",
-        :track! => "entry point calling `init!` (and `start_jacobian_corank` on invalid start values)",
     ),
     StraightLinePrograms => Dict(
         :cauchy_product_exprs => CODE_GENERATION,
@@ -98,48 +90,10 @@ const NOT_KERNELS = Dict(
         :compile_exec_instruction_branches => CODE_GENERATION,
         :execute_operands => CODE_GENERATION,
         :generate_execute_arms => CODE_GENERATION,
-        :value_arm => CODE_GENERATION,
+        :generate_run_arms => CODE_GENERATION,
         :Interpreter => CONSTRUCTION,
         :create_tape => CONSTRUCTION,
         :compile_exec_instructions => CONSTRUCTION,
-    ),
-)
-
-# Allocation-free tracking kernels that invoke `HomotopyEvaluator`. Because
-# `HomotopyEvaluator` and `SystemEvaluator` are closed sum types whose `Custom`
-# and `Kernels` arms reach `FunctionWrappers.reinit_wrapper`,
-# raw `(:noalloc, :noboxing, :trim_compatible)` sees `FunctionWrappers` statically.
-# Their zero-allocation property outside `FUNCTION_WRAPPER_BOUNDARIES` is proved in
-# `test/quality/allocations.jl`, and their type stability outside `EXEMPTIONS` is
-# proved by `test/quality/strict_mode/strict_mode.jl` and `test/quality/jet.jl`.
-const EVALUATOR_BOUNDARY = "crosses HomotopyEvaluator sum type whose Custom/Kernels arms reach FunctionWrappers; proved zero-alloc outside FunctionWrappers in allocations.jl"
-
-const EVALUATOR_BOUNDARY_KERNELS = Dict(
-    HomotopyContinuation => Dict(
-        :evaluate_residual! => EVALUATOR_BOUNDARY,
-        :linearize! => EVALUATOR_BOUNDARY,
-        :extended_prec_refinement_step! => EVALUATOR_BOUNDARY,
-        :newton! => EVALUATOR_BOUNDARY,
-        :init_newton! => EVALUATOR_BOUNDARY,
-        :update! => "Predictor `update!` crosses HomotopyEvaluator; pure `WeightedNorm`/`Valuation` `update!` methods are proved separately",
-        :use_extended_precision! => EVALUATOR_BOUNDARY,
-        :update_precision! => EVALUATOR_BOUNDARY,
-        :refine! => EVALUATOR_BOUNDARY,
-        :refine_prediction! => EVALUATOR_BOUNDARY,
-        :step! => EVALUATOR_BOUNDARY,
-        :verify_endpoint_residual! => EVALUATOR_BOUNDARY,
-        :verify_endpoint! => EVALUATOR_BOUNDARY,
-        :accept_singular! => EVALUATOR_BOUNDARY,
-        :predict_and_finalize! => EVALUATOR_BOUNDARY,
-        :give_up! => EVALUATOR_BOUNDARY,
-        :singular_endgame_step! => EVALUATOR_BOUNDARY,
-        :tracking_stopped! => EVALUATOR_BOUNDARY,
-        :classify_endpoint! => EVALUATOR_BOUNDARY,
-        :classify_in_double_double! => EVALUATOR_BOUNDARY,
-        :refine_in_double_double! => EVALUATOR_BOUNDARY,
-        :jacobian_column! => EVALUATOR_BOUNDARY,
-        :jacobian_cond! => EVALUATOR_BOUNDARY,
-        :newton_step! => EVALUATOR_BOUNDARY,
-        :converges_quadratically! => EVALUATOR_BOUNDARY,
+        :compile_exec_runs => CONSTRUCTION,
     ),
 )
