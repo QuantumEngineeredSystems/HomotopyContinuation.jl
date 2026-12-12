@@ -28,7 +28,7 @@ The package includes:
 - parameter and custom homotopies;
 - intrinsic and extrinsic subspace continuation and sweeps;
 - monodromy, completeness checks, witness sets, regeneration, and numerical irreducible decomposition;
-- `Serial()`, `Threaded()`, and `DistributedExecutor` execution;
+- `SerialExecutor()`, `ThreadedExecutor()`, and `DistributedExecutor()` execution;
 - interpreted and RuntimeGeneratedFunctions-backed evaluation modes through `CompileMode`.
 
 Mutable numerical state is owned by per-worker trackers/evaluators, so the same solver semantics are available across execution modes without sharing hot-path scratch storage.

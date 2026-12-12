@@ -136,7 +136,7 @@ end
 
 # Only the admitting task writes it.
 mutable struct MonodromySolver{
-        P, B, UP <: UniquePoints, MO <: MonodromyOptions,
+        P, B, UP <: UniquePoints, MO <: MonodromySettings,
         CS <: DuplicateCheckStore,
     }
     const work::LoopWork{B}
@@ -157,17 +157,17 @@ end
 # method for every solver.
 const HeuristicMonodromySolver = MonodromySolver{
     P, B, UP, MO, NoCertifiedSolutions,
-} where {P, B, UP <: UniquePoints, MO <: MonodromyOptions}
+} where {P, B, UP <: UniquePoints, MO <: MonodromySettings}
 const CertifiedMonodromySolver = MonodromySolver{
     P, B, UP, MO, CS,
 } where {
-    P, B, UP <: UniquePoints, MO <: MonodromyOptions,
+    P, B, UP <: UniquePoints, MO <: MonodromySettings,
     CS <: AbstractCertifiedSolutions,
 }
 
 # `has_actions` is a constant of the options type, so only one branch compiles.
 function with_chart_actions(
-        f::Fn, options::MonodromyOptions, chart::Vector{ComplexF64}, use_chart::Bool,
+        f::Fn, options::MonodromySettings, chart::Vector{ComplexF64}, use_chart::Bool,
     ) where {Fn}
     actions = options.group_actions
     (has_actions(actions) && options.equivalence_classes) || return f(GroupActions())
@@ -180,7 +180,7 @@ function with_monodromy_solver_from_builder(
         # Required, so a new route cannot silently downgrade to the heuristic check.
         certified_solutions::CS,
     ) where {
-        Fn, P, B, MO <: MonodromyOptions, CS <: DuplicateCheckStore,
+        Fn, P, B, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
     return with_chart_actions(options, chart, use_chart) do group_actions
         f(
@@ -195,7 +195,7 @@ function monodromy_solver_from_builder(
         worker::MonodromyWorkerState{P}, builder::B, n::Int, options::MO,
         group_actions::GA, certified_solutions::CS,
     ) where {
-        P, B, GA, MO <: MonodromyOptions, CS <: DuplicateCheckStore,
+        P, B, GA, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
     unique_points = UniquePoints(
         n;
@@ -328,7 +328,7 @@ end
 
 with_certified_system(fn::F, G::System, chart::Vector{ComplexF64}) where {F} =
     isempty(chart) ? fn(G) :
-    fn(slice(G, full_subspace(nvariables(G)); chart = chart))
+    fn(rebuild_sliced(G, full_subspace(nvariables(G)), chart))
 with_certified_system(
     fn::F, G::System, L::LinearSubspace{ComplexF64}, chart::Vector{ComplexF64},
 ) where {F} = fn(rebuild_sliced(G, L, chart))
@@ -339,7 +339,7 @@ with_certified_system(
 ) where {F} = certification_needs_equations(G)
 
 function with_certified_accumulator(
-        f::Fn, F::SystemLike, options::MonodromyOptions, p::Vector{ComplexF64},
+        f::Fn, F::SystemLike, options::MonodromySettings, p::Vector{ComplexF64},
         chart::Vector{ComplexF64},
     ) where {Fn}
     options.duplicate_check == DuplicateCheck.CERTIFIED ||
@@ -355,7 +355,7 @@ function with_certified_accumulator(
 end
 
 function with_certified_accumulator(
-        f::Fn, F::SystemLike, options::MonodromyOptions,
+        f::Fn, F::SystemLike, options::MonodromySettings,
         L::LinearSubspace{ComplexF64}, chart::Vector{ComplexF64},
     ) where {Fn}
     options.duplicate_check == DuplicateCheck.CERTIFIED ||
@@ -374,7 +374,7 @@ end
 
 # All workers share one affine chart so that deduplication is consistent.
 function with_monodromy_solver(
-        f::Fn, F::SystemLike, p::Vector{ComplexF64}, options::MonodromyOptions,
+        f::Fn, F::SystemLike, p::Vector{ComplexF64}, options::MonodromySettings,
         tracker_options::TrackerOptions, rng::Random.AbstractRNG,
         start_solutions::AbstractVector{<:AbstractVector},
     ) where {Fn}
@@ -394,7 +394,7 @@ function with_monodromy_solver(
 end
 
 function with_monodromy_solver(
-        f::Fn, F::SystemLike, L::LinearSubspace{ComplexF64}, options::MonodromyOptions,
+        f::Fn, F::SystemLike, L::LinearSubspace{ComplexF64}, options::MonodromySettings,
         tracker_options::TrackerOptions, coords::SubspaceCoords.T,
         rng::Random.AbstractRNG,
         start_solutions::AbstractVector{<:AbstractVector},

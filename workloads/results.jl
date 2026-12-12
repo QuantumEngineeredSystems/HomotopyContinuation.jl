@@ -10,7 +10,7 @@ const RESULTS = (
 function run(::Val{:recluster})
     @polyvar x y
     F = System([x^2 - y^2, x * y - 1]; variables = [x, y])
-    r = solve(F, TotalDegree(; seed = SEED, show_progress = false), Serial())
+    r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
     return recluster(r; group_actions = s -> ([-s[1], -s[2]],))
 end
 
@@ -30,7 +30,7 @@ function run(::Val{:unique_points_group_action})
 end
 
 function run(::Val{:solution_files})
-    r = solve_total_degree(CompileMode.INTERPRETED, Serial())
+    r = solve_total_degree(CompileMode.INTERPRETED, SerialExecutor())
     return mktempdir() do dir
         solutions_path = joinpath(dir, "solutions")
         parameters_path = joinpath(dir, "parameters")
@@ -41,7 +41,7 @@ function run(::Val{:solution_files})
 end
 
 function run(::Val{:result_queries})
-    r = solve_total_degree(CompileMode.INTERPRETED, Serial())
+    r = solve_total_degree(CompileMode.INTERPRETED, SerialExecutor())
     p = first(path_results(r))
     return (
         statistics(r), nsolutions(r), nreal(r), real_solutions(r), results(r; singularity = Singularity.NONSINGULAR),

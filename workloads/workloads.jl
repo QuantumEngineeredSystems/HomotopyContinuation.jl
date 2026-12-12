@@ -22,16 +22,14 @@ end
 function solve_total_degree(mode, executor; progress = false)
     return solve(
         square_system(mode),
-        TotalDegree(; seed = SEED, show_progress = progress),
-        executor,
+        TotalDegree(); executor = executor, seed = SEED, show_progress = progress,
     )
 end
 
 function solve_polyhedral(mode, executor)
     return solve(
         square_system(mode),
-        Polyhedral(; seed = SEED, show_progress = false),
-        executor,
+        Polyhedral(); executor = executor, seed = SEED, show_progress = false,
     )
 end
 

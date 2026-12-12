@@ -453,10 +453,12 @@ end
 
 """
     track(tracker, x₀, t₁ = 1.0, t₀ = 0.0) -> PathResult
+    track(tracker::SubspaceTracker, x₀) -> PathResult
 
 Track the path that starts at `x₀` for `t = t₁` with a [`Tracker`](@ref) or an
 [`EndgameTracker`](@ref), as [`track!`](@ref) does, and return its outcome as a
-[`PathResult`](@ref) whose `start_solution` is `x₀`.
+[`PathResult`](@ref) whose `start_solution` is `x₀`. A [`SubspaceTracker`](@ref)
+tracks from its start subspace to its target subspace.
 
 ```julia
 @var x t

@@ -4,7 +4,7 @@ using HomotopyContinuation
 @testset "path diagnostics on a two-solution problem" begin
     @polyvar x y
     F = System([x^2 + y^2 - 1, x + y - 1])
-    result = solve(F, TotalDegree(; seed = UInt32(0x1234), show_progress = false), Serial())
+    result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
     paths = path_results(result)
 
     @test nfailed(result) == 0
@@ -79,8 +79,7 @@ end
         @polyvar x
         result = solve(
             System([(x - 10)^5]),
-            TotalDegree(; seed = UInt32(1), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
         paths = path_results(result)
         @test length(paths) == 5
@@ -100,8 +99,7 @@ end
                     2.3x^2 + 1.2y^2 + 5x + 2y - 5,
                 ],
             ),
-            TotalDegree(; seed = UInt32(0x1f1f), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1f1f), show_progress = false,
         )
         paths = path_results(result)
         finite = filter(is_success, paths)
@@ -124,8 +122,7 @@ end
         f2 = (a[1] * x^2 + a[2] * y) * (a[5] * x + a[6] * y) + 1
         result = solve(
             System([f1, f2]),
-            TotalDegree(; seed = UInt32(0x1002), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1002), show_progress = false,
         )
         paths = path_results(result)
         @test length(paths) == 9

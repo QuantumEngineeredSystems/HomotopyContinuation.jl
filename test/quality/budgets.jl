@@ -27,7 +27,7 @@ alloc_retarget_and_track(tracker, H, p, q, x) =
 
 alloc_iterate_first(ri) = @allocated iterate(ri)
 alloc_iterate_next(ri, st) = @allocated iterate(ri, st)
-alloc_sweep(F, starts, p0, targets, alg) = @allocated solve(F, starts, p0, targets, alg, Serial())
+alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
 
 @testset "Retargeting, sweep-step, and ResultIterator budgets" begin
     @polyvar x y a b c
@@ -40,7 +40,7 @@ alloc_sweep(F, starts, p0, targets, alg) = @allocated solve(F, starts, p0, targe
     p1 = randn(rng, ComplexF64, 3)
     p2 = randn(rng, ComplexF64, 3)
     starts = solutions(
-        solve(fix_parameters(F, p0), TotalDegree(; seed = UInt32(1), show_progress = false), Serial()),
+        solve(fix_parameters(F, p0), TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false),
     )
     x0 = starts[1]
 
@@ -77,16 +77,17 @@ alloc_sweep(F, starts, p0, targets, alg) = @allocated solve(F, starts, p0, targe
         @test a_eg == 0
     end
 
-    @testset "Sweep marginal per-target allocation budget" begin
+    @testset "ParameterSweep marginal per-target allocation budget" begin
         targets1 = [p1]
         targets10 = [randn(rng, ComplexF64, 3) for _ in 1:10]
-        alg = Sweep(; seed = UInt32(1), show_progress = false)
+        alg1 = ParameterSweep(starts, p0 => targets1)
+        alg10 = ParameterSweep(starts, p0 => targets10)
 
-        alloc_sweep(F, starts, p0, targets1, alg)
-        alloc_sweep(F, starts, p0, targets10, alg)
+        alloc_sweep(F, alg1)
+        alloc_sweep(F, alg10)
 
-        a1 = alloc_sweep(F, starts, p0, targets1, alg)
-        a10 = alloc_sweep(F, starts, p0, targets10, alg)
+        a1 = alloc_sweep(F, alg1)
+        a10 = alloc_sweep(F, alg10)
         marginal = div(a10 - a1, 9)
         # A worker rebuilt for every target would make a target cost at least the setup.
         @test marginal < a1 - marginal
@@ -140,12 +141,12 @@ alloc_sweep(F, starts, p0, targets, alg) = @allocated solve(F, starts, p0, targe
         starts256 = [copy(x0) for _ in 1:256]
 
         # Warmup compilation before measuring fresh iterators.
-        ri_warm = result_iterator(F, starts4, p0, p1)
+        ri_warm = result_iterator(F, Continuation(starts4, p0 => p1))
         _, st_warm = iterate(ri_warm)
         iterate(ri_warm, st_warm)
 
-        ri4 = result_iterator(F, starts4, p0, p1)
-        ri256 = result_iterator(F, starts256, p0, p1)
+        ri4 = result_iterator(F, Continuation(starts4, p0 => p1))
+        ri256 = result_iterator(F, Continuation(starts256, p0 => p1))
 
         # The cost of a result does not depend on the number of start paths.
         @test alloc_iterate_first(ri256) == alloc_iterate_first(ri4)
@@ -169,7 +170,7 @@ alloc_sweep(F, starts, p0, targets, alg) = @allocated solve(F, starts, p0, targe
             variables = z,
         )
         function td_costs(G)
-            ri = result_iterator(G, TotalDegree(; seed = UInt32(1)))
+            ri = result_iterator(G, TotalDegree(); seed = UInt32(1))
             first = alloc_iterate_first(ri)
             _, st = iterate(ri)
             next1 = alloc_iterate_next(ri, st)

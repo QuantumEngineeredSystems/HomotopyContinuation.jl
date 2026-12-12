@@ -16,6 +16,7 @@ const SOLVE = (
     :multi_homogeneous,
     :singular_endgame,
     :progress_enabled,
+    :progress_meter,
     :default_solve,
     :large_symbolic_interpreted_build,
     :large_symbolic_compiled_all_build,
@@ -24,27 +25,27 @@ const SOLVE = (
 )
 
 run(::Val{:total_degree_interpreted_serial}) =
-    solve_total_degree(CompileMode.INTERPRETED, Serial())
+    solve_total_degree(CompileMode.INTERPRETED, SerialExecutor())
 run(::Val{:total_degree_compiled_serial}) =
-    solve_total_degree(CompileMode.COMPILED, Serial())
+    solve_total_degree(CompileMode.COMPILED, SerialExecutor())
 run(::Val{:total_degree_compiled_all_serial}) =
-    solve_total_degree(CompileMode.COMPILED_ALL, Serial())
+    solve_total_degree(CompileMode.COMPILED_ALL, SerialExecutor())
 run(::Val{:total_degree_interpreted_threaded}) =
-    solve_total_degree(CompileMode.INTERPRETED, Threaded(1))
+    solve_total_degree(CompileMode.INTERPRETED, ThreadedExecutor(; ntasks = 1))
 
 run(::Val{:polyhedral_interpreted_serial}) =
-    solve_polyhedral(CompileMode.INTERPRETED, Serial())
+    solve_polyhedral(CompileMode.INTERPRETED, SerialExecutor())
 run(::Val{:polyhedral_compiled_serial}) =
-    solve_polyhedral(CompileMode.COMPILED, Serial())
+    solve_polyhedral(CompileMode.COMPILED, SerialExecutor())
 run(::Val{:polyhedral_compiled_all_serial}) =
-    solve_polyhedral(CompileMode.COMPILED_ALL, Serial())
+    solve_polyhedral(CompileMode.COMPILED_ALL, SerialExecutor())
 run(::Val{:polyhedral_interpreted_threaded}) =
-    solve_polyhedral(CompileMode.INTERPRETED, Threaded(1))
+    solve_polyhedral(CompileMode.INTERPRETED, ThreadedExecutor(; ntasks = 1))
 
 function run(::Val{:expression_frontend})
     @var x y
     F = System([x^2 + y - 1, x * y - 0.5]; variables = [x, y])
-    return solve(F, TotalDegree(; seed = SEED, show_progress = false), Serial())
+    return solve(F, TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
 end
 
 function overdetermined_system()
@@ -53,22 +54,27 @@ function overdetermined_system()
 end
 
 run(::Val{:overdetermined_total_degree}) = solve(
-    overdetermined_system(), TotalDegree(; seed = UInt32(0x42), show_progress = false),
-    Serial(),
+    overdetermined_system(), TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x42), show_progress = false,
 )
 run(::Val{:overdetermined_polyhedral}) = solve(
-    overdetermined_system(), Polyhedral(; seed = UInt32(0x42), show_progress = false),
-    Serial(),
+    overdetermined_system(), Polyhedral(); executor = SerialExecutor(), seed = UInt32(0x42), show_progress = false,
 )
 
 function run(::Val{:singular_endgame})
     @polyvar x y
     F = System([(x - 1)^2, y - 1]; variables = [x, y])
-    return solve(F, TotalDegree(; seed = UInt32(3), show_progress = false), Serial())
+    return solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false)
 end
 
 run(::Val{:progress_enabled}) =
-    solve_total_degree(CompileMode.INTERPRETED, Serial(); progress = true)
+    solve_total_degree(CompileMode.INTERPRETED, SerialExecutor(); progress = true)
+
+function run(::Val{:progress_meter})
+    progress = HomotopyContinuation.make_progress(2, "Workload items... ")
+    HomotopyContinuation.next_progress!(progress)
+    HomotopyContinuation.next_progress!(progress, ReentrantLock())
+    return progress
+end
 
 function run(::Val{:default_solve})
     @polyvar x y
@@ -99,7 +105,7 @@ function run(::Val{:composition_solve})
     outer = System([x^2 + y^2 - 2, x - y]; variables = [x, y])
     inner = System([x + 0.5y, y - 0.25x]; variables = [x, y])
     return solve(
-        compose(outer, inner), TotalDegree(; seed = SEED, show_progress = false), Serial(),
+        compose(outer, inner), TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
 end
 
@@ -107,8 +113,7 @@ function run(::Val{:fixed_parameters_solve})
     @polyvar x y a
     F = System([x^2 + y^2 - a, x - y]; variables = [x, y], parameters = [a])
     return solve(
-        fix_parameters(F, [2.0]), TotalDegree(; seed = SEED, show_progress = false),
-        Serial(),
+        fix_parameters(F, [2.0]), TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
 end
 
@@ -117,5 +122,5 @@ run(::Val{:mixed_volume}) = mixed_volume(square_system(CompileMode.INTERPRETED))
 function run(::Val{:multi_homogeneous})
     @polyvar x y
     F = System([x * y - 2, x^2 * y + y - 3]; variable_groups = [[x], [y]])
-    return solve(F, TotalDegree(; seed = SEED, show_progress = false), Serial())
+    return solve(F, TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
 end

@@ -13,7 +13,7 @@ The number of paths tracked equals the mixed volume, which is at most the Bezout
 * `early_stop_callback`: called with each successful [`PathResult`](@ref); returning
   `true` stops the run. Stops nothing by default.
 * `excess_residual_tol = 0.0`: see [`excess_residual_tol`](@ref). Non-negative.
-* `options...`: the keywords `tracker_options`, `endgame_options`, `seed` and `show_progress`.
+* `options...`: the keywords `tracker_options` and `endgame_options`.
 
 # Examples
 ```julia
@@ -40,10 +40,8 @@ Polyhedral(;
     excess_residual_tol::Real = 0.0,
     tracker_options::TrackerOptions = TrackerOptions(),
     endgame_options::EndgameOptions = EndgameOptions(),
-    seed::UInt32 = rand(Random.RandomDevice(), UInt32),
-    show_progress::Bool = true,
 ) = Polyhedral(
-    CommonOptions(tracker_options, endgame_options, seed, show_progress),
+    CommonOptions(tracker_options, endgame_options),
     to_early_stop(early_stop_callback),
     only_torus,
     checked_excess_residual_tol(excess_residual_tol),
@@ -52,15 +50,6 @@ Polyhedral(;
 early_stop_callback(alg::Polyhedral)::EarlyStop = alg.early_stop
 
 excess_residual_tol(alg::Polyhedral)::Float64 = alg.excess_residual_tol
-
-with_common(alg::Polyhedral, common::CommonOptions)::Polyhedral = Polyhedral(
-    common, alg.early_stop, alg.only_torus, alg.excess_residual_tol,
-)
-
-reseed(alg::Polyhedral, seed::UInt32)::Polyhedral =
-    with_common(alg, with_seed(alg.common, seed))
-
-without_progress(alg::Polyhedral)::Polyhedral = with_common(alg, without_progress(alg.common))
 
 struct PolyhedralRoute <: PathRoute
     support_system::EvaluatorKernels
@@ -286,23 +275,23 @@ end
 
 # Every preparation happens here, so `npaths` reads the support of the system a
 # solve tracks.
-function with_polyhedral_system(f::F, S::System, alg::Polyhedral) where {F}
+function with_polyhedral_system(f::F, S::System, alg::Polyhedral, seed::UInt32) where {F}
     check_parameter_free(S, "`Polyhedral`")
     check_polynomial(S, "`Polyhedral`")
     if is_homogeneous(S)
         check_single_group(S)
         check_projective_determined(S, "`Polyhedral`")
-        G = S
+        L = full_subspace(nvariables(S))
         return with_polyhedral_system(
-            f, sliced_solve_system(G, full_subspace(nvariables(G)), algorithm_seed(alg)), alg,
+            f, rebuild_sliced(S, L, seeded_chart(S, L, seed)), alg, seed,
         )
     end
     check_square_or_overdetermined(S)
     return f(S)
 end
 
-function polyhedral_support(F::System, alg::Polyhedral)::Vector{Matrix{Int32}}
-    rng = Random.MersenneTwister(algorithm_seed(alg))
+function polyhedral_support(F::System, alg::Polyhedral, seed::UInt32)::Vector{Matrix{Int32}}
+    rng = Random.MersenneTwister(seed)
     source_support, _, _ = with_system_shape(F) do shape
         polyhedral_source_data(shape, rng, F, alg.excess_residual_tol)
     end
@@ -315,17 +304,17 @@ padded_support(A::Matrix{Int32}, only_torus::Bool)::Matrix{Int32} =
 
 function CommonSolve.init(
         F::System, alg::Polyhedral,
-        exec::E = Threaded(),
+        run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    return with_polyhedral_system(F, alg) do G
-        init_polyhedral(G, alg, exec)
+    return with_polyhedral_system(F, alg, run.seed) do G
+        init_polyhedral(G, alg, run)
     end
 end
 
 function init_polyhedral(
-        F::System, alg::Polyhedral, exec::E,
+        F::System, alg::Polyhedral, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    seed = algorithm_seed(alg)
+    seed = run.seed
     n = F.nvars
 
     rng = Random.MersenneTwister(seed)
@@ -379,7 +368,7 @@ function init_polyhedral(
     route = PolyhedralRoute(
         lower(SystemSpec(support), CompileMode.INTERPRETED), support, lifting, start_coeffs, target_coeffs,
     )
-    return SolveCache(exec, TrackingPlan(route, all_starts, alg, excess_checkers), alg)
+    return SolveCache(run, TrackingPlan(route, all_starts, alg.common, run, excess_checkers), alg)
 end
 
 function init_toric!(

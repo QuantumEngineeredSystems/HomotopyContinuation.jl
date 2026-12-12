@@ -1,4 +1,4 @@
-function dedup_tolerances(opts::MonodromyOptions, res::PathResult)::Tuple{Float64, Float64}
+function dedup_tolerances(opts::MonodromySettings, res::PathResult)::Tuple{Float64, Float64}
     rtol = opts.endpoint_rtol ? uniqueness_rtol(res) : opts.unique_points_rtol
     return opts.unique_points_atol, rtol
 end
@@ -92,7 +92,7 @@ function check_start_solutions!(
     )::Vector{PathResult}
     ws = MS.pool.states[1]
     results = PathResult[]
-    check = MS.options.check_start_solutions
+    check = MS.options.monodromy_options.check_start_solutions
     for x in X
         res = track_start!(ws, ComplexF64.(x))
         check && !is_success(res) && continue

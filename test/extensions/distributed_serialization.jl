@@ -74,8 +74,8 @@ roundtrip(v) = (io = IOBuffer(); serialize(io, v); seekstart(io); deserialize(io
         @test jacobian(G, pt) == jacobian(F, pt)
         @test jacobian(G, pt) ≈ [3u^2 - 2v 2v - 2u; v^2 - 3 2u * v + 2]
 
-        alg = TotalDegree(; seed = UInt32(0x5e71), show_progress = false)
-        rF, rG = solve(F, alg, Serial()), solve(G, alg, Serial())
+        alg = TotalDegree()
+        rF, rG = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0x5e71), show_progress = false), solve(G, alg; executor = SerialExecutor(), seed = UInt32(0x5e71), show_progress = false)
         @test nsolutions(rG) == nsolutions(rF)
         @test isequal(solutions(rG), solutions(rF))
     end
@@ -109,8 +109,8 @@ roundtrip(v) = (io = IOBuffer(); serialize(io, v); seekstart(io); deserialize(io
         )
         G = roundtrip(F)
         @test variable_groups(G) == variable_groups(F)
-        alg = TotalDegree(; seed = UInt32(0x6a09), show_progress = false)
-        @test npaths(G, alg) == npaths(F, alg)
+        alg = TotalDegree()
+        @test npaths(G, alg; seed = UInt32(0x6a09)) == npaths(F, alg; seed = UInt32(0x6a09))
     end
 
     @testset "CompositionSystem" begin

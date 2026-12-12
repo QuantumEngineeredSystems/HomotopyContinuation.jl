@@ -16,6 +16,7 @@ ttfx_output.json
 *.codex
 test-run.log
 test-cert.log
+test-nag.log
 test-extensive.log
 ttfx_benchmark.json
 coverage/

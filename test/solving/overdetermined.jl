@@ -8,10 +8,10 @@ include("../helpers/minors_polys.jl")
     # Squaring the system up tracks four paths; the two extra endpoints must not
     # be returned as solutions of the original system.
     @testset "TotalDegree separates genuine and excess roots ($exec)" for exec in
-        (Serial(), Threaded())
+        (SerialExecutor(), ThreadedExecutor())
         @polyvar x y
         F = System([x^2 - 1, y^2 - 1, x * y - 1])
-        result = solve(F, TotalDegree(; seed = UInt32(0x42), show_progress = false), exec)
+        result = solve(F, TotalDegree(); executor = exec, seed = UInt32(0x42), show_progress = false)
 
         @test npaths(result) == 4
         @test nsolutions(result) == 2
@@ -28,10 +28,10 @@ include("../helpers/minors_polys.jl")
     end
 
     @testset "Polyhedral separates genuine and excess roots ($exec)" for exec in
-        (Serial(), Threaded())
+        (SerialExecutor(), ThreadedExecutor())
         @polyvar x y
         F = System([x^2 - 1, y^2 - 1, x * y - 1])
-        result = solve(F, Polyhedral(; seed = UInt32(0x42), show_progress = false), exec)
+        result = solve(F, Polyhedral(); executor = exec, seed = UInt32(0x42), show_progress = false)
 
         @test nsolutions(result) == 2
         @test count(is_success, path_results(result)) == 2
@@ -41,8 +41,8 @@ include("../helpers/minors_polys.jl")
     @testset "randomization is reproducible at a fixed seed" begin
         @polyvar x y
         F = System([x^2 - 1, y^2 - 1, x * y - 1])
-        r1 = solve(F, TotalDegree(; seed = UInt32(7), show_progress = false), Serial())
-        r2 = solve(F, TotalDegree(; seed = UInt32(7), show_progress = false), Serial())
+        r1 = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(7), show_progress = false)
+        r2 = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(7), show_progress = false)
 
         @test sort(map(first, solutions(r1)); by = real) ≈
             sort(map(first, solutions(r2)); by = real)
@@ -56,7 +56,7 @@ include("../helpers/minors_polys.jl")
         UInt32.(1:5)
         @polyvar x y
         F = System([x^2 + y^2 - 1, x - y, x * y - 1 // 2])
-        result = solve(F, TotalDegree(; seed = s, show_progress = false), Serial())
+        result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = s, show_progress = false)
 
         @test npaths(result) == 4
         @test nsolutions(result) == 2
@@ -79,7 +79,7 @@ include("../helpers/minors_polys.jl")
     @testset "singular solution of an overdetermined system is retained" begin
         @polyvar x y
         F = System([(x - 1)^2, y - 1, (x - 1) * y])
-        result = solve(F, TotalDegree(; seed = UInt32(3), show_progress = false), Serial())
+        result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false)
 
         @test nresults(result) >= 1
         @test any(results(result)) do r
@@ -96,8 +96,7 @@ include("../helpers/minors_polys.jl")
         @test size(F) == (10, 3)
         result = solve(
             F,
-            TotalDegree(; seed = UInt32(0x1234), show_progress = false),
-            Threaded(),
+            TotalDegree(); executor = ThreadedExecutor(), seed = UInt32(0x1234), show_progress = false,
         )
 
         @test npaths(result) == 216
@@ -111,18 +110,18 @@ include("../helpers/minors_polys.jl")
         @polyvar x y z
         affine = System([2.3 * x^2 + 1.2 * y^2 + 3x - 2y + 3])
         @test_throws ArgumentError solve(
-            affine, TotalDegree(; seed = UInt32(2), show_progress = false), Serial(),
+            affine, TotalDegree(); executor = SerialExecutor(), seed = UInt32(2), show_progress = false,
         )
         @test_throws ArgumentError solve(
-            affine, Polyhedral(; seed = UInt32(2), show_progress = false), Serial(),
+            affine, Polyhedral(); executor = SerialExecutor(), seed = UInt32(2), show_progress = false,
         )
 
         projective = System([2.3 * x^2 + 1.2 * y^2 + 3x * z])
         @test_throws "affine chart" solve(
-            projective, TotalDegree(; seed = UInt32(2), show_progress = false), Serial(),
+            projective, TotalDegree(); executor = SerialExecutor(), seed = UInt32(2), show_progress = false,
         )
         @test_throws "affine chart" solve(
-            projective, Polyhedral(; seed = UInt32(2), show_progress = false), Serial(),
+            projective, Polyhedral(); executor = SerialExecutor(), seed = UInt32(2), show_progress = false,
         )
     end
 
@@ -130,12 +129,7 @@ include("../helpers/minors_polys.jl")
         @polyvar x y z a b
         F = System([x^2 - a]; variables = [x, y], parameters = [a, b])
         @test_throws ArgumentError solve(
-            F,
-            [[1.0, 1.0]],
-            [1, 0],
-            [2, 4],
-            Continuation(; show_progress = false),
-            Serial(),
+            F, Continuation([[1.0, 1.0]], [1, 0] => [2, 4]); executor = SerialExecutor(), show_progress = false,
         )
 
         F_projective = System(
@@ -143,19 +137,14 @@ include("../helpers/minors_polys.jl")
             variables = [x, y, z], parameters = [a, b],
         )
         @test_throws ArgumentError solve(
-            F_projective,
-            [[1.0, 1.0, 1.0]],
-            [1, 0],
-            [2, 4],
-            Continuation(; show_progress = false),
-            Serial(),
+            F_projective, Continuation([[1.0, 1.0, 1.0]], [1, 0] => [2, 4]); executor = SerialExecutor(), show_progress = false,
         )
     end
 
     @testset "square systems are unaffected" begin
         @polyvar x y
         F = System([x^2 - 1, y^2 - 4])
-        result = solve(F, TotalDegree(; seed = UInt32(11), show_progress = false), Serial())
+        result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(11), show_progress = false)
         @test nsolutions(result) == 4
         @test nexcess_solutions(result) == 0
         @test nfailed(result) == 0

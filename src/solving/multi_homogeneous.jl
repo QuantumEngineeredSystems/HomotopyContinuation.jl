@@ -178,7 +178,7 @@ function check_multi_determined(F::System, N::Int, M::Int)::Nothing
 end
 
 function init_multi_homogeneous(
-        F::System, alg::TotalDegree, exec::E,
+        F::System, alg::TotalDegree, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
     groups = variable_groups(F)
     homogeneous = is_homogeneous(F)
@@ -192,7 +192,7 @@ function init_multi_homogeneous(
         check_square_or_overdetermined(F)
     end
 
-    rng = Random.MersenneTwister(algorithm_seed(alg))
+    rng = Random.MersenneTwister(run.seed)
     γ = random_gamma(rng)
 
     D = multi_degrees(F)
@@ -219,5 +219,5 @@ function init_multi_homogeneous(
         D, k, groups, C, homogeneous, n, bezout_assignments(D, k),
     )
     route = TotalDegreeRoute(clone_system_evaluator(start), F, γ; A, perm, subspace = L)
-    return SolveCache(exec, TrackingPlan(route, starts, alg, checkers), alg)
+    return SolveCache(run, TrackingPlan(route, starts, alg.common, run, checkers), alg)
 end

@@ -1,10 +1,4 @@
-"""
-    StartPair
-
-A start pair `(x, p)` for monodromy: `x` solves the system at parameters `p`.
-`found` is `false` when no pair could be produced, and `p` is empty for a
-parameter-free system (use [`is_parameterized`](@ref)).
-"""
+# `p` is empty for a parameter-free system.
 struct StartPair
     found::Bool
     x::Vector{ComplexF64}
@@ -15,51 +9,59 @@ StartPair() = StartPair(false, ComplexF64[], ComplexF64[])
 StartPair(x::Vector{ComplexF64}) = StartPair(true, x, ComplexF64[])
 StartPair(x::Vector{ComplexF64}, p::Vector{ComplexF64}) = StartPair(true, x, p)
 
-"""
-    is_parameterized(pair::StartPair)
-
-Whether `pair` carries parameters; `false` for a parameter-free system.
-"""
 is_parameterized(pair::StartPair)::Bool = !isempty(pair.p)
 
 """
-    find_start_pair(F::SystemLike; max_tries = 1_000, atol = 1e-12, rtol = 1e-12,
-                    rng = Random.default_rng())
+    find_start_pair(F; seed, max_tries = 1_000, atol = 1e-12, rtol = 1e-12) -> (; x, p)
 
-Try to find a pair `(x, p)` for the system `F` such that `F(x, p) = 0` by
-sampling a random `x` from `rng` and solving the linear system in the parameters
-(when `F` is linear in the parameters), or by a Newton solve of the joint system
-in `(x, p)` otherwise. Returns a [`StartPair`](@ref); `pair.found` is `false` if
-no pair could be found in `max_tries` tries. For a parameter-free system the
-returned pair has an empty `p`, so [`is_parameterized`](@ref) is `false`.
-`atol` and `rtol` are the tolerances of the Newton refinement of a found pair;
-`atol` is positive.
+A point `x` and parameters `p` with `F(x; p) = 0`, for a [`System`](@ref) or a
+[`CompositionSystem`](@ref) `F`: a random `x` and the parameters solving the
+linear system in them when `F` is linear in its parameters, otherwise a Newton
+solve of the joint system in `(x, p)`. `p` is empty for a parameter-free `F`.
+Every draw descends from `seed`, an integer in `0:typemax(UInt32)` drawn from the
+system's entropy when not given. `atol` and `rtol` are the tolerances of the
+Newton refinement of a found pair; `atol` is positive. Throws an `ErrorException`
+when `max_tries` draws find no pair.
 """
 function find_start_pair(
-        F::System;
+        F::Union{System, CompositionSystem};
+        seed::Integer = rand(Random.RandomDevice(), UInt32),
         max_tries::Int = 1_000,
         atol::Float64 = 1.0e-12,
         rtol::Float64 = 1.0e-12,
-        rng::Random.AbstractRNG = Random.default_rng(),
-    )::StartPair
+    )::@NamedTuple{x::Vector{ComplexF64}, p::Vector{ComplexF64}}
+    check_option(0 <= seed <= typemax(UInt32), :seed, seed, "in 0:typemax(UInt32)")
     check_option(atol > 0, :atol, atol, "positive")
-    nparameters(F) == 0 &&
-        return parameter_free_start_pair(F, rng, max_tries, atol, rtol)
-    return parameterized_start_pair(F, rng, max_tries, atol, rtol)
+    pair = monodromy_start_pair(
+        F, Random.MersenneTwister(UInt32(seed)), max_tries, atol, rtol,
+    )
+    return (; pair.x, pair.p)
 end
 
+search_start_pair(
+    F::System, rng::Random.AbstractRNG, max_tries::Int, atol::Float64, rtol::Float64,
+)::StartPair = nparameters(F) == 0 ?
+    parameter_free_start_pair(F, rng, max_tries, atol, rtol) :
+    parameterized_start_pair(F, rng, max_tries, atol, rtol)
+
 # A composition keeps no equations, so Newton runs on the joint system.
-function find_start_pair(
-        C::CompositionSystem;
-        max_tries::Int = 1_000,
-        atol::Float64 = 1.0e-12,
+search_start_pair(
+    C::CompositionSystem, rng::Random.AbstractRNG, max_tries::Int, atol::Float64,
+    rtol::Float64,
+)::StartPair = nparameters(C) == 0 ?
+    parameter_free_start_pair(C, rng, max_tries, atol, rtol) :
+    composition_start_pair(C, rng, max_tries, atol, rtol)
+
+@noinline function monodromy_start_pair(
+        F, rng::Random.AbstractRNG, max_tries::Int = 1_000, atol::Float64 = 1.0e-12,
         rtol::Float64 = 1.0e-12,
-        rng::Random.AbstractRNG = Random.default_rng(),
     )::StartPair
-    check_option(atol > 0, :atol, atol, "positive")
-    nparameters(C) == 0 &&
-        return parameter_free_start_pair(C, rng, max_tries, atol, rtol)
-    return composition_start_pair(C, rng, max_tries, atol, rtol)
+    pair = search_start_pair(F, rng, max_tries, atol, rtol)
+    pair.found || error(
+        "Cannot compute a start pair (x, p) for the system in $max_tries tries. " *
+            "Pass start solutions and their parameters to `Monodromy(starts, p)`.",
+    )
+    return pair
 end
 
 @noinline function composition_start_pair(

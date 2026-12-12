@@ -58,8 +58,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         F = System([(x - 1) * (x - 101 // 100)]; variables = [x])
         raw = solve(
             F,
-            TotalDegree(; seed = UInt32(0x51a7), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x51a7), show_progress = false,
         )
 
         @test nsolutions(raw) == 2
@@ -80,8 +79,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         F = System([x^2 - 1, y^2 - 1]; variables = [x, y])
         r = solve(
             F,
-            TotalDegree(; seed = UInt32(0x2c71), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x2c71), show_progress = false,
         )
         @test nsolutions(r) == 4
         @test sort(length.(clusters(r))) == [1, 1, 1, 1]
@@ -128,7 +126,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
                 ]
             )
             r = solve(
-                F, Polyhedral(; seed = UInt32(trial), show_progress = false), Serial(),
+                F, Polyhedral(); executor = SerialExecutor(), seed = UInt32(trial), show_progress = false,
             )
             prs = path_results(r)
             @test npaths(r) == sum(ms) * sum(ns)
@@ -151,7 +149,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         # (1, 1) is both a total-degree start point and the double root, so one
         # path never moves and is flagged singular while the other arrives
         # through the regular tracker without the flag.
-        r = solve(System([(x - 1)^2, y - 1]), TotalDegree(; seed = UInt32(1), show_progress = false))
+        r = solve(System([(x - 1)^2, y - 1]), TotalDegree(); seed = UInt32(1), show_progress = false)
         @test count(is_success, path_results(r)) == 2
         @test sort(length.(clusters(r))) == [2]
         @test all(is_singular, path_results(r))
@@ -162,7 +160,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
     @testset "double root at x = 2 forms one cluster" begin
         @polyvar x y
         F = System([(x - 2)^2, y - 1])
-        r = solve(F, TotalDegree(; seed = UInt32(1), show_progress = false), Serial())
+        r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
         @test all(p -> inf_dist(solution(p), [2, 1]) < 1.0e-8, path_results(r))
         @test count(is_success, path_results(r)) == 2
         @test sort(length.(clusters(r))) == [2]
@@ -173,7 +171,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         # Double roots at the fourth roots of unity and a simple root at 3.
         rot(v) = (im .* v,)
         F = System([(x^4 - 1)^2 * (x - 3)]; variables = [x])
-        r = solve(F, TotalDegree(; seed = UInt32(0x0b17), show_progress = false), Serial())
+        r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x0b17), show_progress = false)
         @test nresults(r) == 5
         ro = recluster(r; group_actions = rot)
         @test sort(length.(clusters(ro))) == [1, 8]
@@ -187,7 +185,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         swap(v) = ([v[2], v[1]],)
         neg(v) = (-v,)
         G = System([(x^2 - 1)^2 * (x - 2), (y^2 - 1)^2 * (y - 2)])
-        rg = solve(G, TotalDegree(; seed = UInt32(0x5a), show_progress = false), Serial())
+        rg = solve(G, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x5a), show_progress = false)
         @test npaths(rg) == 25
         @test nresults(rg) == 9
         for actions in ((swap,), (neg,), (swap, neg))
@@ -204,7 +202,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         @polyvar z[1:5]
         # 4·3·3·3·2 = 216 paths onto 108 roots of multiplicity 2 each.
         F = System([(z[1]^2 - 1)^2, z[2]^3 - 1, z[3]^3 - 1, z[4]^3 - 1, z[5]^2 - 1])
-        r = solve(F, TotalDegree(; seed = UInt32(0x99), show_progress = false))
+        r = solve(F, TotalDegree(); seed = UInt32(0x99), show_progress = false)
         @test npaths(r) == 216
         @test all(is_success, path_results(r))
         @test nresults(r) == 108
@@ -225,7 +223,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
     @testset "clusters and cluster_of partition the successful paths" begin
         @polyvar x
         F = System([(x - 1)^3 * (x + 2)]; variables = [x])
-        r = solve(F, TotalDegree(; seed = UInt32(0x1111), show_progress = false), Serial())
+        r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1111), show_progress = false)
         groups = clusters(r)
         @test sum(length, groups) == count(is_success, path_results(r))
         @test sort(length.(groups)) == [1, 3]

@@ -9,7 +9,7 @@ The number of paths tracked is prod(degrees), the Bezout bound.
 * `early_stop_callback`: called with each successful [`PathResult`](@ref); returning
   `true` stops the run. Stops nothing by default.
 * `excess_residual_tol = 0.0`: see [`excess_residual_tol`](@ref). Non-negative.
-* `options...`: the keywords `tracker_options`, `endgame_options`, `seed` and `show_progress`.
+* `options...`: the keywords `tracker_options` and `endgame_options`.
 
 # Examples
 ```julia
@@ -17,8 +17,8 @@ The number of paths tracked is prod(degrees), the Bezout bound.
 F = System([x^2 + y - 1, x*y - 2])
 result = solve(F, TotalDegree())
 
-# With explicit seed for reproducibility
-result = solve(F, TotalDegree(; seed = UInt32(42)))
+# With an explicit seed for reproducibility
+result = solve(F, TotalDegree(); seed = 42)
 
 # Tune tracker options
 result = solve(F, TotalDegree(; tracker_options = TrackerOptions(; max_steps = 500)))
@@ -35,10 +35,8 @@ TotalDegree(;
     excess_residual_tol::Real = 0.0,
     tracker_options::TrackerOptions = TrackerOptions(),
     endgame_options::EndgameOptions = EndgameOptions(),
-    seed::UInt32 = rand(Random.RandomDevice(), UInt32),
-    show_progress::Bool = true,
 ) = TotalDegree(
-    CommonOptions(tracker_options, endgame_options, seed, show_progress),
+    CommonOptions(tracker_options, endgame_options),
     to_early_stop(early_stop_callback),
     checked_excess_residual_tol(excess_residual_tol),
 )
@@ -46,14 +44,6 @@ TotalDegree(;
 early_stop_callback(alg::TotalDegree)::EarlyStop = alg.early_stop
 
 excess_residual_tol(alg::TotalDegree)::Float64 = alg.excess_residual_tol
-
-with_common(alg::TotalDegree, common::CommonOptions)::TotalDegree =
-    TotalDegree(common, alg.early_stop, alg.excess_residual_tol)
-
-reseed(alg::TotalDegree, seed::UInt32)::TotalDegree =
-    with_common(alg, with_seed(alg.common, seed))
-
-without_progress(alg::TotalDegree)::TotalDegree = with_common(alg, without_progress(alg.common))
 
 function total_degree_startsystem(degrees::Vector{Int})::TotalDegreeStartSystem
     return TotalDegreeStartSystem(copy(degrees))

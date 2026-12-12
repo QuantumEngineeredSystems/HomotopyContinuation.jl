@@ -64,12 +64,7 @@ include("../helpers/solution_sets.jl")
 
         results = map((SubspaceCoords.INTRINSIC, SubspaceCoords.EXTRINSIC)) do coords
             solve(
-                SUBSPACE_QUADRIC,
-                starts,
-                V,
-                W,
-                Continuation(; coords, seed = UInt32(11), show_progress = false),
-                Serial(),
+                SUBSPACE_QUADRIC, Continuation(starts, V => W; coords); executor = SerialExecutor(), seed = UInt32(11), show_progress = false,
             )
         end
 
@@ -93,12 +88,7 @@ include("../helpers/solution_sets.jl")
 
         for (k, W) in enumerate(targets)
             result = solve(
-                SUBSPACE_QUADRIC,
-                starts,
-                V,
-                W,
-                Continuation(; seed = UInt32(0x2900 + k), show_progress = false),
-                Serial(),
+                SUBSPACE_QUADRIC, Continuation(starts, V => W); executor = SerialExecutor(), seed = UInt32(0x2900 + k), show_progress = false,
             )
             expected = exact_quadric_slice_points(W)
             @test nfailed(result) == 0
@@ -135,9 +125,7 @@ include("../helpers/solution_sets.jl")
 
         for coords in (SubspaceCoords.INTRINSIC, SubspaceCoords.EXTRINSIC)
             result = solve(
-                G, [start], L1, L2,
-                Continuation(; coords, seed = UInt32(0x90), show_progress = false),
-                Serial(),
+                G, Continuation([start], L1 => L2; coords); executor = SerialExecutor(), seed = UInt32(0x90), show_progress = false,
             )
             @test nfailed(result) == 0
             @test nsolutions(result) == 1
@@ -245,15 +233,4 @@ include("../helpers/solution_sets.jl")
             @test hom_taylor(H, X, t0, K) ≈ cauchy_hom_taylor(H, X, t0, K) rtol = 1.0e-8
         end
     end
-end
-
-@testset "with_linear_subspace_homotopy follows coords" begin
-    @polyvar x y z
-    F = System([x^2 + y^2 + z^2 - 1])
-    V = rand_subspace(3; dim = 1)
-    W = rand_subspace(3; dim = 1)
-    kind(coords) = with_linear_subspace_homotopy(H -> typeof(H), F, V, W; coords, gamma = 1)
-    @test kind(SubspaceCoords.AUTO) == IntrinsicSubspaceHomotopy
-    @test kind(SubspaceCoords.INTRINSIC) == IntrinsicSubspaceHomotopy
-    @test kind(SubspaceCoords.EXTRINSIC) == ExtrinsicSubspaceHomotopy
 end

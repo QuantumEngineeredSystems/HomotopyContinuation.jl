@@ -1,129 +1,64 @@
-# `A` is stored transposed so the inner loop runs over the contiguous index.
-struct SlicedSystem{S} <: AbstractSystem
+"""
+    SlicedSystem{S}
+
+The intersection `V(F) ∩ L` of the zero set of a system `F` with an affine subspace
+`L`, built by [`slice`](@ref). It is solved in the ambient coordinates of `F`,
+through `F`'s own evaluator with the linear equations of `L` appended, so no code
+is generated for it. A homogeneous `F` sliced by a linear `L` carries the affine
+chart `c ⋅ x = 1` as one more equation.
+
+Read it with [`system`](@ref), [`linear_subspace`](@ref) and [`chart`](@ref)
+(empty when there is none); `System(S)` gives the equations of `F`, `L` and the
+chart as one symbolic system.
+"""
+struct SlicedSystem{S <: Union{SystemLike, FixedParameterSystem}}
     system::S
-    Aᵗ::FSMat{ComplexF64}
-    b::FSVec{ComplexF64}
-    # empty unless the problem is projective
+    subspace::LinearSubspace{ComplexF64}
     chart::Vector{ComplexF64}
+
+    function SlicedSystem(
+            F::S, L::LinearSubspace, chart::Vector{ComplexF64},
+        )::SlicedSystem{S} where {S <: Union{SystemLike, FixedParameterSystem}}
+        n = nvariables(F)
+        ambient_dim(L) == n || throw(
+            ArgumentError(
+                "The subspace lives in dimension $(ambient_dim(L)), but the system " *
+                    "has $n variables.",
+            ),
+        )
+        return new{S}(F, convert(LinearSubspace{ComplexF64}, L), chart)
+    end
 end
 
-function SlicedSystem(
-        system::S, L::LinearSubspace,
-        chart::Vector{ComplexF64} = ComplexF64[],
-    )::SlicedSystem{S} where {S}
-    E = extrinsic(convert(LinearSubspace{ComplexF64}, L))
-    n = size(system)[2]
-    size(E.A, 2) == n || throw(
-        ArgumentError(
-            "The subspace lives in dimension $(size(E.A, 2)), but the system has " *
-                "$n variables.",
-        ),
-    )
-    isempty(chart) || length(chart) == n || throw(
-        ArgumentError("The chart must have length $n, got $(length(chart))."),
-    )
-    return SlicedSystem(
-        system,
-        FSMat{ComplexF64}(collect(transpose(E.A))),
-        FSVec{ComplexF64}(copy(E.b)),
-        chart,
-    )
-end
+const CloneableSystem = Union{System, CompositionSystem, FixedParameterSystem, SlicedSystem}
 
-clone_system(S::SlicedSystem)::SlicedSystem = SlicedSystem(
-    clone_system_evaluator(S.system), copy(S.Aᵗ), copy(S.b), copy(S.chart),
-)
+clone_system_evaluator(S::SlicedSystem)::SystemEvaluator =
+    sliced_evaluator(clone_system_evaluator(S.system), S.subspace, S.chart)
 
-nlinear(S::SlicedSystem)::Int = size(S.Aᵗ, 2)
+nlinear_rows(S::SlicedSystem)::Int = codim(S.subspace) + (isempty(S.chart) ? 0 : 1)
 
-function Base.size(S::SlicedSystem)::Tuple{Int, Int}
-    m, n = size(S.system)
-    return (m + nlinear(S) + (isempty(S.chart) ? 0 : 1), n)
-end
-
+Base.size(S::SlicedSystem)::Tuple{Int, Int} =
+    (size(S.system)[1] + nlinear_rows(S), nvariables(S.system))
+nvariables(S::SlicedSystem)::Int = nvariables(S.system)
 nparameters(S::SlicedSystem)::Int = nparameters(S.system)
+variables(S::SlicedSystem)::Vector{Expression} = collect(Expression, variables(S.system))
+parameters(S::SlicedSystem)::Vector{Expression} = collect(Expression, parameters(S.system))
+degrees(S::SlicedSystem)::Vector{Int} = [degrees(S.system); ones(Int, nlinear_rows(S))]
+# A chart row is affine, and without one either `F` or `L` is not homogeneous.
+is_homogeneous(::SlicedSystem)::Bool = false
 
-# The accumulator follows the input precision; only the store rounds.
-@inline function sliced_rows!(
-        u::FSVec{U}, S::SlicedSystem, x::FSVec{X}, m::Int,
-    )::Nothing where {U <: Complex, X <: Complex}
-    k = nlinear(S)
-    n = size(S.Aᵗ, 1)
-    @inbounds for i in 1:k
-        acc = -X(S.b[i])
-        for j in 1:n
-            acc = muladd(S.Aᵗ[j, i], x[j], acc)
-        end
-        u[m + i] = U(acc)
-    end
-    isempty(S.chart) || (u[m + k + 1] = U(evaluate_chart(S.chart, x)))
-    return nothing
+@inline function with_system_shape(f::F, S::SlicedSystem) where {F}
+    m, n = size(S)
+    return m < n ? f(UnderdeterminedShape()) :
+        m == n ? f(SquareShape()) : f(OverdeterminedShape())
 end
 
-function evaluate!(
-        u::FSVec{T}, S::SlicedSystem,
-        x::FSVec{X}, p::FSVec{ComplexF64},
-    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, X <: Union{T, ComplexDF64}}
-    evaluate!(u, S.system, x, p)
-    sliced_rows!(u, S, x, size(S.system)[1])
-    return nothing
-end
-
-function evaluate_and_jacobian!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, S::SlicedSystem,
-        x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing
-    evaluate_and_jacobian!(u, U, S.system, x, p)
-    m = size(S.system)[1]
-    sliced_rows!(u, S, x, m)
-    k = nlinear(S)
-    n = size(S.Aᵗ, 1)
-    @inbounds for j in 1:n, i in 1:k
-        U[m + i, j] = S.Aᵗ[j, i]
-    end
-    if !isempty(S.chart)
-        @inbounds for j in 1:n
-            U[m + k + 1, j] = S.chart[j]
-        end
-    end
-    return nothing
-end
-
-# The order-K coefficient of `A x(t) − b` is `A x_K`, not zero; a straight-line
-# homotopy reads it with a nonzero top row.
-@inline function sliced_taylor_rows!(
-        u::FSVec{ComplexF64}, S::SlicedSystem, tx::TaylorVector{N, ComplexF64},
-        ::Val{K},
-    )::Nothing where {N, K}
-    x_K = vectors(tx)[K + 1]
-    m = size(S.system)[1]
-    k = nlinear(S)
-    n = size(S.Aᵗ, 1)
-    @inbounds for i in 1:k
-        acc = zero(ComplexF64)
-        for j in 1:n
-            acc = muladd(S.Aᵗ[j, i], x_K[j], acc)
-        end
-        u[m + i] = acc
-    end
-    isempty(S.chart) || (u[m + k + 1] = chart_taylor_row(S.chart, tx, Val(K)))
-    return nothing
-end
-
-function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, S::SlicedSystem,
-        tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing where {K, N}
-    taylor!(u, v, S.system, tx, p)
-    sliced_taylor_rows!(u, S, tx, v)
-    return nothing
-end
-
-function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, S::SlicedSystem,
-        tx::TaylorVector{N, ComplexF64}, tp::TaylorVector{M, ComplexF64},
-    )::Nothing where {K, N, M}
-    taylor!(u, v, S.system, tx, tp)
-    sliced_taylor_rows!(u, S, tx, v)
-    return nothing
+function Base.show(io::IO, S::SlicedSystem)
+    m, n = size(S)
+    print(
+        io, "SlicedSystem: ", m, " equations, ", n, " variables, ",
+        codim(S.subspace), " linear",
+        isempty(S.chart) ? "" : " and 1 chart", " equation(s)",
+    )
+    return
 end

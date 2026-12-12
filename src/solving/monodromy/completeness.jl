@@ -45,10 +45,10 @@ of solutions is the whole fiber.
 * `max_loops_no_progress = 5`: the auxiliary monodromy run that computes witnesses
   on the second component stops after this many loop generations in a row found
   no new witness. Non-negative.
-* `options...`: the keywords `tracker_options`, `endgame_options`, `seed` and `show_progress`. `tracker_options` apply to
+* `options...`: the keywords `tracker_options` and `endgame_options`. `tracker_options` apply to
   every path, `endgame_options` to the two trace parameter homotopies (the
-  auxiliary monodromy run uses the endgame of [`Monodromy`](@ref)), and `seed`
-  and `show_progress` to the whole verification.
+  auxiliary monodromy run uses the endgame of [`Monodromy`](@ref)). The run's
+  `seed` and `show_progress` apply to the whole verification.
 """
 struct TraceTest <: AbstractAlgorithm
     common::CommonOptions
@@ -61,8 +61,6 @@ function TraceTest(;
         max_loops_no_progress::Int = 5,
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(),
-        seed::UInt32 = rand(Random.RandomDevice(), UInt32),
-        show_progress::Bool = true,
     )
     check_option(trace_test_tol > 0, :trace_test_tol, trace_test_tol, "positive")
     check_option(
@@ -70,14 +68,14 @@ function TraceTest(;
         "non-negative",
     )
     return TraceTest(
-        CommonOptions(tracker_options, endgame_options, seed, show_progress),
+        CommonOptions(tracker_options, endgame_options),
         Float64(trace_test_tol), max_loops_no_progress,
     )
 end
 
 """
-    verify_solution_completeness(F::System, R::MonodromyResult, alg = TraceTest(), exec = Threaded())
-    verify_solution_completeness(F::System, sols, p, alg = TraceTest(), exec = Threaded())
+    verify_solution_completeness(F::System, R::MonodromyResult, alg = TraceTest(); run...)
+    verify_solution_completeness(F::System, sols, p, alg = TraceTest(); run...)
 
 Verify that a monodromy computation found all solutions of the polynomial
 system `F(x; p) = 0` on the fiber over the parameters `p` using the trace
@@ -99,14 +97,26 @@ Returns a [`Completeness`](@ref) verdict: `COMPLETE`, `INCOMPLETE`, or
 `INCONCLUSIVE` when a parameter homotopy lost solutions or the auxiliary monodromy
 run failed, so no verdict is possible.
 """
+verify_solution_completeness(F::System, args...; run...)::Completeness.T =
+    verify_solution_completeness(F, args..., RunSettings(; run...))
+
+verify_solution_completeness(
+    F::System, R::MonodromyResult, run::RunSettings,
+)::Completeness.T = verify_solution_completeness(F, R, TraceTest(), run)
+
+verify_solution_completeness(
+    F::System, sols::AbstractVector{<:AbstractVector}, q::AbstractVector,
+    run::RunSettings,
+)::Completeness.T = verify_solution_completeness(F, sols, q, TraceTest(), run)
+
 function verify_solution_completeness(
         F::System,
         mres::MonodromyResult,
-        alg::TraceTest = TraceTest(),
-        exec::E = Threaded(),
+        alg::TraceTest,
+        run::RunSettings{E},
     )::Completeness.T where {E <: AbstractExecutor}
     return verify_solution_completeness(
-        F, solutions(mres), Vector(base_point(mres)), alg, exec,
+        F, solutions(mres), Vector(base_point(mres)), alg, run,
     )
 end
 
@@ -130,12 +140,11 @@ function verify_solution_completeness(
         F::System,
         sols::AbstractVector{<:AbstractVector},
         q::AbstractVector,
-        alg::TraceTest = TraceTest(),
-        exec::E = Threaded(),
+        alg::TraceTest,
+        run::RunSettings{E},
     )::Completeness.T where {E <: AbstractExecutor}
     endgame_options = algorithm_endgame_options(alg)
-    show_progress = algorithm_show_progress(alg)
-    seed = algorithm_seed(alg)
+    show_progress = run.show_progress
     tracker_options = algorithm_tracker_options(alg)
     n = nvariables(F)
     m = nparameters(F)
@@ -149,17 +158,13 @@ function verify_solution_completeness(
         @info "Compute additional witnesses for completeness check..."
     end
 
-    rng = Random.MersenneTwister(seed)
+    rng = Random.MersenneTwister(run.seed)
     q0 = convert(Vector{ComplexF64}, q)
 
     qq = randn(rng, ComplexF64, m)
     qq_res = solve(
-        F, sols[1:min(n, length(sols))], q0, qq,
-        Continuation(;
-            seed = rand(rng, UInt32), tracker_options = tracker_options,
-            endgame_options = endgame_options, show_progress = show_progress,
-        ),
-        Serial(),
+        F, Continuation(sols[1:min(n, length(sols))], q0 => qq; tracker_options, endgame_options),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
     )
     if nsolutions(qq_res) != min(n, length(sols))
         show_progress && @warn "Lost solution during parameter homotopy. Abort."
@@ -170,14 +175,13 @@ function verify_solution_completeness(
     base_params = [q0; qq .- q0; a0]
 
     additional_mres = solve(
-        verify_system, Y, [0.0; base_params],
-        Monodromy(;
-            parameter_sampler = zero_first_parameter_sampler,
-            seed = rand(rng, UInt32), show_progress = show_progress,
-            tracker_options = tracker_options,
+        verify_system,
+        Monodromy(
+            Y, [0.0; base_params];
+            parameter_sampler = zero_first_parameter_sampler, tracker_options,
             max_loops_no_progress = alg.max_loops_no_progress,
         ),
-        exec,
+        with_seed(run, rand(rng, UInt32)),
     )
     # The run ends on its no-progress bound; any other stop leaves the witnesses
     # on the second component unknown.
@@ -195,12 +199,9 @@ function verify_solution_completeness(
     S = [map(s -> [s; 0], sols); additional_sols]
     γ = randn(rng, ComplexF64)
     res1 = solve(
-        verify_system, S, [0.0; base_params], [0.5 * γ; base_params],
-        Continuation(;
-            seed = rand(rng, UInt32), tracker_options = tracker_options,
-            endgame_options = endgame_options, show_progress = show_progress,
-        ),
-        Serial(),
+        verify_system,
+        Continuation(S, [0.0; base_params] => [0.5 * γ; base_params]; tracker_options, endgame_options),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
     )
     S1 = solutions(res1)
     if length(S1) != length(S)
@@ -209,12 +210,9 @@ function verify_solution_completeness(
     end
 
     res2 = solve(
-        verify_system, S1, [0.5 * γ; base_params], [1.0 * γ; base_params],
-        Continuation(;
-            seed = rand(rng, UInt32), tracker_options = tracker_options,
-            endgame_options = endgame_options, show_progress = show_progress,
-        ),
-        Serial(),
+        verify_system,
+        Continuation(S1, [0.5 * γ; base_params] => [1.0 * γ; base_params]; tracker_options, endgame_options),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
     )
     S2 = solutions(res2)
     if length(S2) != length(S)

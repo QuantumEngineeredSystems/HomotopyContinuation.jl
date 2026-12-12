@@ -2,7 +2,7 @@ using Test
 import HomotopyContinuation as HCN
 using HomotopyContinuation:
     @polyvar, @var, System, solve, solutions, is_real, path_results,
-    nsolutions, Expression, differentiate, TotalDegree, Monodromy, Serial
+    nsolutions, Expression, differentiate, TotalDegree, Monodromy, SerialExecutor
 using HomotopyContinuationCertification:
     Certification, certify, certificates, is_certified, is_complex, is_positive,
     interval, krawczyk_interval, solution, solution_candidate, index,
@@ -70,9 +70,9 @@ end
         f₁ = (x^4 + y^4 - 1) * (x^2 + y^2 - 2) + x^5 * y
         f₂ = x^2 + 2x * y^2 - 2y^2 - 1 // 2
         F = System([f₁, f₂])
-        result = solve(F, TotalDegree(; show_progress = false))
+        result = solve(F, TotalDegree(); show_progress = false)
 
-        cert = certify(F, result, Certification(; show_progress = false))
+        cert = certify(F, result, Certification(); show_progress = false)
         @test cert isa CertificationResult
         @test ncertified(cert) == 18
         @test nsolutions(cert) == 18
@@ -88,7 +88,7 @@ end
 
         # serial path
         cert_nothread = certify(
-            F, result, Certification(; show_progress = false), Serial(),
+            F, result, Certification(); executor = SerialExecutor(), show_progress = false,
         )
         @test ncertified(cert_nothread) == 18
 
@@ -96,7 +96,7 @@ end
         S = solutions(result)
         cert2 = certify(
             F, [S; S],
-            Certification(; extended_certificate = true, show_progress = false),
+            Certification(; extended_certificate = true); show_progress = false,
         )
         @test ncertified(cert2) == 36
         @test nsolutions(cert2) == 18
@@ -109,8 +109,8 @@ end
     @testset "circle ∩ line (2 real)" begin
         @polyvar x y
         F = System([x^2 + y^2 - 1, x - y])
-        res = solve(F, TotalDegree(; show_progress = false))
-        cert = certify(F, res, Certification(; show_progress = false))
+        res = solve(F, TotalDegree(); show_progress = false)
+        cert = certify(F, res, Certification(); show_progress = false)
         @test cert isa CertificationResult
         @test ncertified(cert) == 2
         @test nreal(cert) == 2
@@ -134,11 +134,11 @@ end
         x0 = [1.0]
         # a solution just off the real axis is not certified real
         F = System([x - 1 + 1.0e-16 * im])
-        certF = certify(F, [x0], Certification(; show_progress = false))
+        certF = certify(F, [x0], Certification(); show_progress = false)
         @test is_real(certificates(certF)[1]) == false
         # a genuinely real solution is certified real
         G = System([x - 1])
-        certG = certify(G, [x0], Certification(; show_progress = false))
+        certG = certify(G, [x0], Certification(); show_progress = false)
         @test is_real(certificates(certG)[1]) == true
     end
 
@@ -155,28 +155,28 @@ end
         eqs_sub = [DP.subs(e, u[1] => u₀[1], u[2] => u₀[2]) for e in eqs]
         res = solve(
             System(eqs_sub; variables = [x, y, λ[1]]),
-            TotalDegree(; show_progress = false),
+            TotalDegree(); show_progress = false,
         )
         cands = solutions(res)
         @test length(cands) == 36
 
         # certify against the parametric system at those parameter values
-        cert = certify(C, cands, u₀, Certification(; show_progress = false))
+        cert = certify(C, cands, u₀, Certification(); show_progress = false)
         @test ncertified(cert) == 36
         @test nsolutions(cert) == 36
         @test nreal(cert) == 8
 
         # invalid solutions: random points certify (almost) none
         invalid = [100 .* randn(ComplexF64, 3) for _ in 1:10]
-        cert_bad = certify(C, invalid, u₀, Certification(; show_progress = false))
+        cert_bad = certify(C, invalid, u₀, Certification(); show_progress = false)
         @test ncertified(cert_bad) < 10
     end
 
     @testset "positive" begin
         @polyvar x y
         F = System([x^2 + y^2 - 1, x - y])
-        res = solve(F, TotalDegree(; show_progress = false))
-        cert = certify(F, res, Certification(; show_progress = false))
+        res = solve(F, TotalDegree(); show_progress = false)
+        cert = certify(F, res, Certification(); show_progress = false)
         # exactly one of ±(√½, √½) is positive in every coordinate
         @test count(is_positive, certificates(cert)) == 1
         @test count(s -> is_positive(s, 1), certificates(cert)) == 1
@@ -221,14 +221,14 @@ end
         @test length(real_sols) == 3264
 
         cert = certify(
-            F, real_sols, real_conics, Certification(; show_progress = false),
+            F, real_sols, real_conics, Certification(); show_progress = false,
         )
         @test ncertified(cert) == 3264
         @test nreal(cert) == 3264
 
         # certifying a parametric system without parameters is an error
         @test_throws ArgumentError certify(
-            F, real_sols, Certification(; show_progress = false),
+            F, real_sols, Certification(); show_progress = false,
         )
 
         # streaming accumulator: add solutions one by one, keep only distinct
@@ -240,10 +240,8 @@ end
 
         # and the batch entry point deduplicates repeated inputs
         dcs2 = add_solutions!(
-            DistinctCertifiedSolutions(
-                F, real_conics, Certification(; show_progress = false),
-            ),
-            [real_sols; real_sols[1:100]],
+            DistinctCertifiedSolutions(F, real_conics, Certification()),
+            [real_sols; real_sols[1:100]]; show_progress = false,
         )
         @test length(solutions(dcs2)) == 3264
         @test nduplicates(dcs2) == 100
@@ -252,7 +250,7 @@ end
     @testset "DistinctCertifiedSolutions incremental API" begin
         @polyvar x y
         F = System([x^2 + y^2 - 1, x - y])
-        sols = solutions(solve(F, TotalDegree(; show_progress = false)))
+        sols = solutions(solve(F, TotalDegree(); show_progress = false))
 
         dcs = DistinctCertifiedSolutions(F)
         status, representative = add_solution!(dcs, sols[1], 1)
@@ -291,19 +289,19 @@ end
         @test sort(map(s -> real(s[1]), solutions(collision))) == [-1.0, 1.0]
 
         # Two batches into one accumulator: the repeated solution is a duplicate.
-        alg = Certification(; show_progress = false)
+        alg = Certification()
         batches = DistinctCertifiedSolutions(F, alg)
-        add_solutions!(batches, sols[1:1], Serial())
-        add_solutions!(batches, [sols[2], sols[1]], Serial())
+        add_solutions!(batches, sols[1:1]; executor = SerialExecutor())
+        add_solutions!(batches, [sols[2], sols[1]]; executor = SerialExecutor())
         @test length(solutions(batches)) == 2
         @test nsolutions(batches) == 2
         @test nduplicates(batches) == 1
         @test ncandidates(batches) == 3
         @test nuncertified(batches) == 0
 
-        left = add_solutions!(DistinctCertifiedSolutions(F, alg), sols[1:1], Serial())
+        left = add_solutions!(DistinctCertifiedSolutions(F, alg), sols[1:1]; executor = SerialExecutor())
         right = add_solutions!(
-            DistinctCertifiedSolutions(F, alg), [sols[2], sols[1]], Serial(),
+            DistinctCertifiedSolutions(F, alg), [sols[2], sols[1]]; executor = SerialExecutor(),
         )
         merge!(left, right)
         @test length(solutions(left)) == 2
@@ -313,8 +311,8 @@ end
     @testset "duplicate detection" begin
         @polyvar x y
         F = System([x^2 + y^2 - 1, x - y])
-        s = solutions(solve(F, TotalDegree(; show_progress = false)))[1]
-        cert = certify(F, [s, s, s], Certification(; show_progress = false))
+        s = solutions(solve(F, TotalDegree(); show_progress = false))[1]
+        cert = certify(F, [s, s, s], Certification(); show_progress = false)
         @test ncertified(cert) == 3
         @test nsolutions(cert) == 1
         @test nduplicates(cert) == 2
@@ -326,24 +324,24 @@ end
     @testset "single solution and PathResult inputs" begin
         @polyvar x y
         F = System([x^2 + y^2 - 1, x - y])
-        res = solve(F, TotalDegree(; show_progress = false))
+        res = solve(F, TotalDegree(); show_progress = false)
         s = solutions(res)[1]
-        cert = certify(F, s, Certification(; show_progress = false))
+        cert = certify(F, s, Certification(); show_progress = false)
         @test ncertified(cert) == 1
         @test index(only(certificates(cert))) == 1
 
         pr = path_results(res)[1]
-        certpr = certify(F, pr, Certification(; show_progress = false))
+        certpr = certify(F, pr, Certification(); show_progress = false)
         @test ncertified(certpr) == 1
     end
 
     @testset "extended certificate" begin
         @polyvar x y
         F = System([x^2 + y^2 - 1, x - y])
-        res = solve(F, TotalDegree(; show_progress = false))
+        res = solve(F, TotalDegree(); show_progress = false)
         cert = certify(
             F, res,
-            Certification(; extended_certificate = true, show_progress = false),
+            Certification(; extended_certificate = true); show_progress = false,
         )
         @test ncertified(cert) == 2
         for c in certificates(cert)
@@ -361,10 +359,10 @@ end
             variables = y, parameters = p,
         )
         monres = solve(
-            F, Monodromy(; seed = UInt32(4242), show_progress = false), Serial(),
+            F, Monodromy(); executor = SerialExecutor(), seed = UInt32(4242), show_progress = false,
         )
         @test nsolutions(monres) == 2
-        cert = certify(F, monres, Certification(; show_progress = false))
+        cert = certify(F, monres, Certification(); show_progress = false)
         @test nsolutions(cert) >= 1
         @test ncertified(cert) == nsolutions(monres)
     end
@@ -376,15 +374,10 @@ end
         G = System([z[1]^2 + z[2]^2 - 1]; variables = z)
         L = HCN.LinearSubspace([1.0 + 0im 0.0 + 0im], [0.0 + 0im])
         r = solve(
-            G, [[0.0 + 0im, 1.0 + 0im], [0.0 + 0im, -1.0 + 0im]], L,
-            Monodromy(;
-                show_progress = false, target_solutions_count = 2,
-                seed = UInt32(0x51ce),
-            ),
-            Serial(),
+            G, Monodromy([[0.0 + 0im, 1.0 + 0im], [0.0 + 0im, -1.0 + 0im]], L; target_solutions_count = 2); executor = SerialExecutor(), show_progress = false, seed = UInt32(0x51ce),
         )
         @test nsolutions(r) == 2
-        cert = certify(G, r, Certification(; show_progress = false), Serial())
+        cert = certify(G, r, Certification(); executor = SerialExecutor(), show_progress = false)
         @test nsolutions(cert) == 2
         @test nreal(cert) == 2
     end
@@ -471,7 +464,7 @@ end
         Fr = System([x / y - 2, x^2 + y^2 - 5])
         cr = certify(
             Fr, [ComplexF64[2, 1], ComplexF64[-2, -1]],
-            Certification(; show_progress = false),
+            Certification(); show_progress = false,
         )
         @test ncertified(cr) == 2
         @test nreal(cr) == 2
@@ -482,7 +475,7 @@ end
         xs = [(-1 + sqrt(1 + 4s5)) / (2s5), (-1 - sqrt(1 + 4s5)) / (2s5)]
         cq = certify(
             Fq, [ComplexF64[xi, 1 - xi] for xi in xs], ComplexF64[2.0, 3.0],
-            Certification(; show_progress = false),
+            Certification(); show_progress = false,
         )
         @test ncertified(cq) == 2
         @test nreal(cq) == 2
@@ -490,7 +483,7 @@ end
 
         Ft = System([sin(x) + y, cos(x) - y - 1]; variables = [x, y])
         ct = certify(
-            Ft, [ComplexF64[0, 0]], Certification(; show_progress = false),
+            Ft, [ComplexF64[0, 0]], Certification(); show_progress = false,
         )
         @test ncertified(ct) == 1
         @test precision(only(certificates(ct))) == 53
@@ -498,14 +491,14 @@ end
         # A certificate at 53 bits means the interval path carried it, not Arb.
         Fe = System([exp(x) + tan(y) - (exp(0.4) + tan(0.3)), sinh(x) - sinh(0.4)])
         ce = certify(
-            Fe, [ComplexF64[0.4, 0.3]], Certification(; show_progress = false),
+            Fe, [ComplexF64[0.4, 0.3]], Certification(); show_progress = false,
         )
         @test ncertified(ce) == 1
         @test precision(only(certificates(ce))) == 53
 
         Fi = System([asin(x / 4) - asin(0.1), acos(y / 4) - acos(0.05)])
         ci = certify(
-            Fi, [ComplexF64[0.4, 0.2]], Certification(; show_progress = false),
+            Fi, [ComplexF64[0.4, 0.2]], Certification(); show_progress = false,
         )
         @test ncertified(ci) == 1
         @test precision(only(certificates(ci))) == 53
@@ -513,7 +506,7 @@ end
         Fp = System([(x + 1)^(3 // 2) - 2, y^2 - 4])
         cp = certify(
             Fp, [ComplexF64[2^(2 / 3) - 1, 2.0], ComplexF64[2^(2 / 3) - 1, -2.0]],
-            Certification(; show_progress = false),
+            Certification(); show_progress = false,
         )
         @test ncertified(cp) == 2
         @test nreal(cp) == 2
@@ -648,7 +641,7 @@ end
         -0.42153938328192286 + 0.13323037611055516im,
     ]
 
-    r = certify(F, [sol], p, Certification(; show_progress = false))
+    r = certify(F, [sol], p, Certification(); show_progress = false)
     @test ncertified(r) == 1
     cert = only(certificates(r))
     @test is_certified(cert)
@@ -662,7 +655,7 @@ end
     # including the ones the endgame flagged singular.
     @var x y
     F = System([x^2, y - 1]; variables = [x, y])
-    r = certify(F, [[0.0, 1.0]], Certification(; show_progress = false))
+    r = certify(F, [[0.0, 1.0]], Certification(); show_progress = false)
 
     @test ncandidates(r) == 1
     @test ncertified(r) == 0
@@ -674,5 +667,5 @@ end
     @test_throws ArgumentError solution(cert)
     @test occursin("is_certified = false", sprint(show, cert))
     @test isempty(solutions(r))
-    @test_throws ArgumentError certify(F, 1.0, Certification(; show_progress = false))
+    @test_throws ArgumentError certify(F, 1.0, Certification(); show_progress = false)
 end

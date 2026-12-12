@@ -7,12 +7,16 @@ struct MonodromyResult{P, LP} <: AbstractSolutionResult
     returncode::MonodromyCode.T
     results::Vector{PathResult}
     parameters::P
+    chart::Vector{ComplexF64}
     loops::Vector{MonodromyLoop{LP}}
-    statistics::MonodromyStatistics
+    statistics::@NamedTuple{
+        tracked_loops::Int, generated_loops::Int, tracking_failures::Int,
+        certified_duplicates::Int, certification_attempts::Int,
+        discarded_uncertified::Int, valid_starts::Int, trace_collected::Bool,
+        trace_paths::Int, trace_dropped::Int, seed::UInt32, certified_check::Bool,
+    }
+    permutations::Vector{Vector{Int}}
     equivalence_classes::Bool
-    duplicate_check::DuplicateCheck.T
-    seed::UInt32
-    has_trace_test::Bool
     trace_residual::Float64
 end
 
@@ -31,21 +35,13 @@ function Base.show(io::IO, result::MonodromyResult)
     else
         println(io, "• $(nsolutions(result)) solutions")
     end
-    println(io, "• $(result.statistics.tracked_loops[]) tracked loops")
-    print(io, "• random_seed → ", sprint(show, result.seed))
-    if result.has_trace_test
+    println(io, "• $(result.statistics.tracked_loops) tracked loops")
+    print(io, "• random_seed → ", sprint(show, result.statistics.seed))
+    if result.statistics.trace_collected
         print(io, "\n• trace_residual → ", sprint(show, result.trace_residual))
     end
     return
 end
-
-"""
-    is_heuristic_stop(result::MonodromyResult)
-
-Returns true if the monodromy computation stopped due to the heuristic.
-"""
-is_heuristic_stop(result::MonodromyResult)::Bool =
-    result.returncode == MonodromyCode.HEURISTIC_STOP
 
 """
     return_code(result::MonodromyResult)::MonodromyCode.T
@@ -57,38 +53,36 @@ Return why the monodromy computation stopped: `MonodromyCode.SUCCESS`,
 return_code(result::MonodromyResult)::MonodromyCode.T = result.returncode
 
 """
-    ncertified(R) -> Int
+    statistics(result::MonodromyResult) -> NamedTuple
 
-The number of solution candidates of `R` that certified, duplicates included.
-Methods are defined for a [`MonodromyResult`](@ref) and for the results of the
-certification package.
+The counts of the run, its seed and two flags, taken when the run ended:
 
-For a `MonodromyResult` the candidates are the tracked endpoints: the
-[`nsolutions`](@ref) solutions that certified as pairwise distinct plus the
-endpoints that certified as one of them. With `equivalence_classes = true` the
-distinct solutions are one point per orbit found, but whether two of them lie in
-the same orbit is still decided by distance. Throws an `ArgumentError` unless the
-run used `duplicate_check = DuplicateCheck.CERTIFIED`.
+* `tracked_loops`, `tracking_failures`: the loop tracks that succeeded and failed;
+* `generated_loops`: the loops drawn;
+* `valid_starts`: the distinct start solutions that passed the start check;
+* `certification_attempts`, `certified_duplicates`, `discarded_uncertified`: the
+  endpoints offered to certification, those certified as a known solution, and
+  those dropped because certification could not decide them; all `0` unless
+  `certified_check`;
+* `certified_check`: whether duplicates were certified
+  (`duplicate_check = DuplicateCheck.CERTIFIED`), so a zero count is not mistaken
+  for none found;
+* `trace_collected`: whether a subspace run's trace test summed every point
+  around its last loop, so that [`trace_residual`](@ref) exists;
+* `trace_paths`, `trace_dropped`: the points that trace summed and the paths that
+  failed around the trace loop;
+* `seed`: the seed of the run.
 """
-function ncertified end
-
-function ncertified(r::MonodromyResult)::Int
-    r.duplicate_check == DuplicateCheck.CERTIFIED || throw(
-        ArgumentError(
-            "the run did not certify its solutions; pass " *
-                "`duplicate_check = DuplicateCheck.CERTIFIED` to `Monodromy`.",
-        ),
-    )
-    return nresults(r) + r.statistics.certified_duplicates[]
-end
+statistics(r::MonodromyResult) = r.statistics
 
 """
-    ndiscarded_uncertified(result::MonodromyResult)
+    chart(result::MonodromyResult) -> Vector{ComplexF64}
 
-Return the number of tracked endpoints that were discarded because they failed
-certification, which is `0` unless the run used `duplicate_check = DuplicateCheck.CERTIFIED`.
+The affine chart `c` (`c·x = 1`) the solutions of `result` lie on, which a run on a
+homogeneous system draws; empty for an affine run. Points of two runs on one
+homogeneous system are compared after mapping them onto one chart.
 """
-ndiscarded_uncertified(r::MonodromyResult)::Int = r.statistics.uncertified_discards[]
+chart(r::MonodromyResult)::Vector{ComplexF64} = r.chart
 
 """
     path_results(result::MonodromyResult)
@@ -110,34 +104,18 @@ lie over it.
 base_point(r::MonodromyResult) = r.parameters
 
 """
-    seed(result::MonodromyResult)
-
-Return the random seed used for the computations.
-"""
-seed(r::MonodromyResult)::UInt32 = r.seed
-
-"""
-    has_trace_test(result::MonodromyResult) -> Bool
-
-Whether `result` carries a conclusive trace test, which [`trace_residual`](@ref)
-then returns. `false` for a parameter monodromy, where the test does not apply,
-and when a path of the last loop is missing from the sum.
-"""
-has_trace_test(r::MonodromyResult)::Bool = r.has_trace_test
-
-"""
     trace_residual(result::MonodromyResult) -> Float64
 
 The relative deviation from collinearity of the traces in the last trace test of
 a subspace monodromy: the smallest over the largest singular value of the trace
 matrix, which vanishes for a complete witness set. Throws an `ArgumentError`
-unless [`has_trace_test`](@ref) holds.
+unless `statistics(result).trace_collected`.
 """
 function trace_residual(r::MonodromyResult)::Float64
-    r.has_trace_test || throw(
+    r.statistics.trace_collected || throw(
         ArgumentError(
             "the monodromy run carries no conclusive trace test; check " *
-                "`has_trace_test(result)` first.",
+                "`statistics(result).trace_collected` first.",
         ),
     )
     return r.trace_residual
@@ -152,7 +130,7 @@ recorded permutations are returned; otherwise repetitions are removed.
 If a solution was not tracked in a loop, the corresponding entry is 0.
 """
 function permutations(r::MonodromyResult; reduced::Bool = true)::Matrix{Int}
-    π = reduced ? unique(r.statistics.permutations) : r.statistics.permutations
+    π = reduced ? unique(r.permutations) : r.permutations
     N = nresults(r)
     for πⱼ in π
         N = max(N, length(πⱼ))

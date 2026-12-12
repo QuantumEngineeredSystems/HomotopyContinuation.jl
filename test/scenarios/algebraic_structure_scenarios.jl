@@ -9,8 +9,7 @@ using HomotopyContinuation
         @test mixed_volume(F) == 5
         result = solve(
             F,
-            Polyhedral(; seed = UInt32(0x6301), show_progress = false),
-            Serial(),
+            Polyhedral(); executor = SerialExecutor(), seed = UInt32(0x6301), show_progress = false,
         )
 
         @test nfailed(result) == 0
@@ -26,8 +25,7 @@ using HomotopyContinuation
         F = System([(x - 1)^2])
         result = solve(
             F,
-            TotalDegree(; seed = UInt32(0x6302), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x6302), show_progress = false,
         )
 
         @test nfailed(result) == 0
@@ -45,8 +43,7 @@ using HomotopyContinuation
         F = System([x^2 + y^2 - 5, x * y - 2])
         result = solve(
             F,
-            TotalDegree(; seed = UInt32(0x6303), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x6303), show_progress = false,
         )
 
         @test nfailed(result) == 0
