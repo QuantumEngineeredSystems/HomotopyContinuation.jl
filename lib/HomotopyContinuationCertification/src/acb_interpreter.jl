@@ -90,16 +90,18 @@ end
 acb_op_call(op::OpType.T)::Symbol = Symbol(:acb_, op_call(op), :!)
 
 acb_arm(op::OpType.T, operands::Vector{Any})::Expr =
-    :(@inbounds $(Expr(:call, acb_op_call(op), :(tape[output]), operands..., :m)))
+    :(@inbounds $(Expr(:call, acb_op_call(op), :(tape[instr.output]), operands..., :m)))
 
-let arms = generate_execute_arms(acb_arm)
+let arms = generate_run_arms(acb_arm, ExecRun)
     @eval Base.@propagate_inbounds function execute_acb_instructions!(
             tape::AcbRefVector,
-            instructions::Vector{ExecInstructionT},
+            instructions::Vector{Instruction},
+            runs::Vector{ExecRunT},
         )::Nothing
         m = (copy(tape[1]), copy(tape[1]))
-        @inbounds for instr in instructions
-            @match instr begin
+        i = Int32(1)
+        @inbounds for run in runs
+            @match run begin
                 $(arms...)
             end
         end
@@ -120,7 +122,7 @@ returns a non-finite ball.
 """
 mutable struct AcbInterpreter
     const sequence::InstructionSequence
-    const instructions::Vector{ExecInstructionT}
+    const runs::Vector{ExecRunT}
     tape::AcbRefVector
 end
 
@@ -140,16 +142,16 @@ end
 
 function set_exact!(x::ArbRef, val::Rational{BigInt})::ArbRef
     Arblib.set!(x, numerator(val))
-    return Arblib.div!(x, x, Arblib.Arb(denominator(val); prec = Arblib.precision(x)))
+    return Arblib.div!(x, x, Arblib.Arb(denominator(val); prec = precision(x)))
 end
 
 function AcbInterpreter(seq::InstructionSequence; prec::Int = 128)
-    instructions = compile_exec_instructions(seq.instructions)
+    runs = compile_exec_runs(seq.instructions)
     tape = AcbRefVector(seq.tape_space_needed; prec = prec)
     @inbounds for (i, k) in enumerate(seq.constants_range)
         set_exact!(tape[k], seq.exact_constants[i])
     end
-    return AcbInterpreter(seq, instructions, tape)
+    return AcbInterpreter(seq, runs, tape)
 end
 
 # The tape data is shared and only the precision view changes, so the constants are
@@ -205,7 +207,7 @@ Base.@propagate_inbounds function acb_execute!(
         u::AcbRefMatrix, I::AcbInterpreter, x, p,
     )
     acb_load!(I, x, p)
-    execute_acb_instructions!(I.tape, I.instructions)
+    execute_acb_instructions!(I.tape, I.sequence.instructions, I.runs)
     acb_extract_u!(u, I)
     return u
 end
@@ -220,7 +222,7 @@ Base.@propagate_inbounds function acb_execute_jacobian!(
         U::AcbRefMatrix, I::AcbInterpreter, x, p,
     )
     acb_load!(I, x, p)
-    execute_acb_instructions!(I.tape, I.instructions)
+    execute_acb_instructions!(I.tape, I.sequence.instructions, I.runs)
     acb_extract_U!(U, I)
     return U
 end

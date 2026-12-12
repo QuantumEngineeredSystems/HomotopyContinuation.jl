@@ -46,8 +46,8 @@ end
 end
 
 # The allocation-free kernel files proved for `(:noalloc, :noboxing, :trim_compatible)`.
-# `tracking/endgame_tracker/types.jl` holds only constructors and `show` methods, so it
-# has no runtime kernels to sweep.
+# Evaluator-calling tracking files live outside this set and are proved zero-alloc
+# outside `FUNCTION_WRAPPER_BOUNDARIES` in `test/quality/allocations.jl`.
 const STATIC_CORE = Set(
     [
         "core/abstract_types.jl",
@@ -60,15 +60,11 @@ const STATIC_CORE = Set(
         "double_f64.jl",
         "primitives/linear_algebra.jl",
         "primitives/norms.jl",
-        "tracking/endgame_tracker/classification.jl",
-        "tracking/endgame_tracker/lifecycle.jl",
         "tracking/endgame_tracker/numerics.jl",
-        "tracking/endgame_tracker/precision.jl",
-        "tracking/endgame_tracker/singular.jl",
-        "tracking/endgame_tracker/tracking.jl",
-        "tracking/newton_corrector.jl",
+        "tracking/endgame_tracker/precision_linalg.jl",
+        "tracking/endgame_tracker/prediction.jl",
         "tracking/predictor.jl",
-        "tracking/tracker.jl",
+        "tracking/tracker_stepsize.jl",
         "tracking/valuation.jl",
     ]
 )
@@ -85,16 +81,11 @@ function in_static_core(f)
 end
 
 function static_core_exemptions(mod)
-    exempt = Symbol[]
-    haskey(NOT_KERNELS, mod) && append!(exempt, keys(NOT_KERNELS[mod]))
-    haskey(EVALUATOR_BOUNDARY_KERNELS, mod) &&
-        append!(exempt, keys(EVALUATOR_BOUNDARY_KERNELS[mod]))
-    return exempt
+    return haskey(NOT_KERNELS, mod) ? collect(keys(NOT_KERNELS[mod])) : Symbol[]
 end
 
-# Pure methods of functions (`init!`, `update!`) whose other methods live in
-# `NOT_KERNELS` or `EVALUATOR_BOUNDARY_KERNELS` are proved directly so they never
-# lose coverage.
+# Pure methods of functions (`init!`, `update!`) whose other methods live outside
+# `STATIC_CORE` are proved directly so they never lose coverage.
 const MIXED_STATIC_SIGNATURES = [
     (HC.init!, (HC.WeightedNorm, HC.FSVec{ComplexF64})),
     (HC.init!, (HC.Jacobian,)),

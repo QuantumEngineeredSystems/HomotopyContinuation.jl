@@ -8,11 +8,11 @@ using ExplicitImports: ExplicitImports,
 
 @testset "ExplicitImports" begin
     # `@enumx` expands to a module, which the checks cannot see into.
-    allow_unanalyzable = (Cert.IteratorCertificationPhase,)
-    # `ExecInstruction` is only named inside generated `@match` arms.
-    ignore = (:ExecInstruction,)
+    allow_unanalyzable = (
+        Cert.IteratorCertificationPhase, Cert.SolutionRelation, Cert.CertifiedMembershipCode,
+    )
     @test check_no_implicit_imports(Cert; allow_unanalyzable) === nothing
-    @test check_no_stale_explicit_imports(Cert; allow_unanalyzable, ignore) === nothing
+    @test check_no_stale_explicit_imports(Cert; allow_unanalyzable) === nothing
     @test check_all_explicit_imports_via_owners(Cert) === nothing
     @test check_all_qualified_accesses_via_owners(Cert) === nothing
     @test check_all_explicit_imports_are_public(Cert) === nothing

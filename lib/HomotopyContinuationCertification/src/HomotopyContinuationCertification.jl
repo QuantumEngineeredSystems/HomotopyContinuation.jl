@@ -21,13 +21,12 @@ import MultivariatePolynomials as MP
 using Arblib: Arblib, AcbMatrix, AcbRef, AcbRefVector, AcbRefMatrix, ArbRef, Mag
 using EnumX: @enumx
 using IntervalTrees: IntervalTrees
-using OhMyThreads: @tasks, @set, @local
 using Moshi.Match: @match
 
 using HomotopyContinuation:
     HomotopyContinuation,
     System, Expression, AffineSubspace, SlicedSystem, chart, system, expressions, variables,
-    subs, has_real_coefficients,
+    subs,
     nparameters, parameters, base_point,
     instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,
@@ -36,16 +35,17 @@ using HomotopyContinuation:
     CertifiedDuplicates, ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
     make_progress, make_progress_spinner, NoProgress, next_progress!,
-    AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks
+    AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks,
+    PathWork, WorkerPool, map_paths, StepReport, NoStop
 
 # The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
-using StraightLinePrograms: InstructionSequence, Interpreter, execute!,
-    ExecInstruction, ExecInstructionT, OpType, op_call, generate_execute_arms,
-    compile_exec_instructions
+using StraightLinePrograms: InstructionSequence, Instruction, Interpreter, execute!,
+    ExecRun, ExecRunT, OpType, op_call, generate_run_arms,
+    compile_exec_runs, has_real_coefficients
 import StraightLinePrograms: tape_constant
 
 import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions, clusters,
-    statistics, return_code
+    statistics, return_code, path_worker
 
 include("interval_arithmetic.jl")
 include("interval_arblib.jl")

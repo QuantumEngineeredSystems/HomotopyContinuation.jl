@@ -8,7 +8,7 @@ function nested_ifs(cond_body::Vector{Tuple{Expr, Expr}}, elsebranch::Expr)::Exp
 end
 
 # Rows are `(opcode, arity, immediate)`; `immediate` names the literal-integer input or is
-# `0`. `OpType`, `ExecInstruction` and every dispatch switch follow the row order.
+# `0`. `OpType`, `ExecRun` and every dispatch switch follow the row order.
 const INSTRUCTION_SET = (
     (:OP_STOP, 0, 0),
     (:OP_CB, 1, 0),

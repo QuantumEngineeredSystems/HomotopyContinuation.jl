@@ -1007,7 +1007,24 @@ function certify_candidates(
     return CertificationResult(certs, clusters, instruction_sequences(F).evaluate)
 end
 
-# A quiet run takes no lock: `next_progress!` of a `NoProgress` meter is a no-op.
+struct CertifySolutionsWork{CertT <: AbstractSolutionCertificate} <: PathWork{CertT}
+    system::System
+    candidates::Vector{Vector{ComplexF64}}
+    params::CertificationParameters
+    is_real_system::Bool
+    max_precision::Int
+    refine::Bool
+end
+
+path_worker(w::CertifySolutionsWork)::CertificationCache = CertificationCache(w.system)
+
+function (w::CertifySolutionsWork{CertT})(cache::CertificationCache, i::Int)::CertT where {CertT}
+    return certify_solution(
+        w.system, w.candidates[i], w.params, cache, i, w.is_real_system, CertT,
+        w.max_precision, w.refine, 53,
+    )
+end
+
 function certify_all!(
         certs::Vector{CertT},
         F::System,
@@ -1019,31 +1036,15 @@ function certify_all!(
         progress::Progress,
     )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
     N = length(solution_candidates)
-    is_real_system = p.is_real_problem
-    max_precision = alg.max_precision
-    refine = alg.refine
-    if ntasks(exec) > 1 && N > 1
-        plock = ReentrantLock()
-        nt = min(ntasks(exec), N)
-        pool = cache_pool(cache_set(F, cache, nt))
-        @tasks for i in 1:N
-            @set ntasks = nt
-            @local task_cache = take!(pool)
-            certs[i] = certify_solution(
-                F, solution_candidates[i], p, task_cache, i, is_real_system, CertT,
-                max_precision, refine, 53,
-            )
-            next_progress!(progress, plock)
-        end
-    else
-        for i in 1:N
-            certs[i] = certify_solution(
-                F, solution_candidates[i], p, cache, i, is_real_system, CertT,
-                max_precision, refine, 53,
-            )
-            next_progress!(progress)
-        end
-    end
+    N == 0 && return nothing
+    candidates = solution_candidates isa Vector{Vector{ComplexF64}} ?
+        solution_candidates :
+        Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in solution_candidates]
+    work = CertifySolutionsWork{CertT}(
+        F, candidates, p, p.is_real_problem, alg.max_precision, alg.refine,
+    )
+    pool = WorkerPool(CertificationCache[cache])
+    copyto!(certs, map_paths(exec, pool, work, 1:N, StepReport(progress), NoStop()))
     return nothing
 end
 
@@ -1504,6 +1505,39 @@ function add_solutions!(
     return d
 end
 
+struct DistinctCertifyWork{
+        C <: AbstractSolutionCertificate, D <: DistinctCertifiedSolutions,
+    } <: PathWork{C}
+    distinct::D
+    candidates::Vector{Vector{ComplexF64}}
+    next::Int
+end
+
+path_worker(w::DistinctCertifyWork)::CertificationCache = CertificationCache(w.distinct.system)
+
+function (w::DistinctCertifyWork{C})(cache::CertificationCache, i::Int)::C where {C}
+    s, k = w.candidates[i], w.next + i - 1
+    known = Base.@lock w.distinct.access_lock !isempty(
+        guaranteed_duplicate_certificate(w.distinct.distinct, s),
+    )
+    return known ? uncertified_certificate(C, s, k, 53) :
+        certify_against(w.distinct, s, cache, k)
+end
+
+struct FileDistinctReport{D <: DistinctCertifiedSolutions, P}
+    distinct::D
+    candidates::Vector{Vector{ComplexF64}}
+    next::Int
+    cache::CertificationCache
+    progress::P
+end
+
+function (r::FileDistinctReport)(i::Int, cert)::Nothing
+    file_offered!(r.distinct, r.candidates[i], cert, r.next + i - 1, r.cache)
+    next_progress!(r.progress)
+    return nothing
+end
+
 function add_all!(
         d::DistinctCertifiedSolutions{T, C},
         S::AbstractVector{<:AbstractVector{<:Number}},
@@ -1513,42 +1547,16 @@ function add_all!(
         progress::Progress,
     )::Nothing where {T, C, Progress}
     N = length(S)
+    N == 0 && return nothing
     candidates = Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in S]
-    if ntasks(exec) > 1 && N > 1
-        # Certified concurrently and filed in index order as the prefix completes, so
-        # every filing sees exactly the solutions the serial path would, and a later
-        # duplicate of a filed solution skips its certification.
-        plock = ReentrantLock()
-        nt = min(ntasks(exec), N)
-        pool = cache_pool(cache_set(d.system, cache, nt))
-        certs = Vector{C}(undef, N)
-        ready = falses(N)
-        nfiled = Ref(0)
-        @tasks for i in 1:N
-            @set ntasks = nt
-            @set scheduler = :greedy
-            @local task_cache = take!(pool)
-            s, k = candidates[i], next + i - 1
-            known = Base.@lock d.access_lock !isempty(
-                guaranteed_duplicate_certificate(d.distinct, s),
-            )
-            certs[i] = known ? uncertified_certificate(C, s, k, 53) :
-                certify_against(d, s, task_cache, k)
-            Base.@lock plock begin
-                ready[i] = true
-                while nfiled[] < N && ready[nfiled[] + 1]
-                    j = nfiled[] + 1
-                    file_offered!(d, candidates[j], certs[j], next + j - 1, task_cache)
-                    nfiled[] = j
-                end
-                next_progress!(progress)
-            end
-        end
-    else
-        for i in 1:N
-            offer!(d, candidates[i], next + i - 1, cache)
-            next_progress!(progress)
-        end
-    end
+    work = DistinctCertifyWork{C, typeof(d)}(d, candidates, next)
+    # `map_paths` invokes `report` in index order while worker tasks may still hold pool
+    # caches, so a threaded run gives `report` its own cache; serial shares `cache`.
+    report_cache = ntasks(exec) > 1 && N > 1 ? CertificationCache(d.system) : cache
+    pool = WorkerPool(CertificationCache[cache])
+    report = FileDistinctReport{typeof(d), Progress}(
+        d, candidates, next, report_cache, progress,
+    )
+    map_paths(exec, pool, work, 1:N, report, NoStop())
     return nothing
 end

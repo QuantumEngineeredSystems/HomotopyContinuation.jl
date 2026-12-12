@@ -7,6 +7,7 @@ using SemialgebraicSets: SemialgebraicSets
 using Serialization: Serialization
 
 include(joinpath(dirname(dirname(@__DIR__)), "workloads", "workloads.jl"))
+include(joinpath(dirname(dirname(@__DIR__)), "workloads", "distributed.jl"))
 include(joinpath(dirname(@__DIR__), "helpers", "jet_analysis.jl"))
 include(joinpath(@__DIR__, "exemptions.jl"))
 
@@ -24,7 +25,11 @@ end
 
 errors(result) = filter(r -> !moshi_binding(r) && !extension_contract(r), JET.get_reports(result))
 
-foreach(name -> Workloads.run(Val(name)), Workloads.workloads())
+const ALL_WORKLOADS = (Workloads.workloads()..., DistributedWorkloads.workloads()...)
+run_workload(v::Val{N}) where {N} =
+    N in DistributedWorkloads.workloads() ? DistributedWorkloads.run(v) : Workloads.run(v)
+
+foreach(name -> run_workload(Val(name)), ALL_WORKLOADS)
 const SPECIALIZATIONS = compiled_specializations(TARGETS)
 
 # Negative control: verify `unexempted_dispatch` catches dynamic dispatch and
@@ -70,7 +75,7 @@ end
     end
 
     test_jet_workloads(
-        Workloads.run, Workloads.workloads(), SPECIALIZATIONS;
+        run_workload, ALL_WORKLOADS, SPECIALIZATIONS;
         targets = TARGETS, exemptions = EXEMPTIONS, ignore = extension_contract,
     )
 end
