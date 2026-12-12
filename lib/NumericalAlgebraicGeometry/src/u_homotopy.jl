@@ -162,18 +162,27 @@ function intersect_with_hypersurface!(
         executor(run), WorkerPool{UWorker}(), work, 1:length(starts), NoReport(), NoStop(),
     )
     for q in endpoints
-        q.lost && (X.lost_paths += 1)
-        isempty(q.point) || push!(X, q.point)
+        q.outcome == UOutcome.LOST && (X.lost_paths += 1)
+        q.outcome == UOutcome.WITNESS && push!(X, q.point)
+        q.outcome == UOutcome.SINGULAR && push!(X.singular, SingularEndpoint(q.point, q.rtol))
     end
     return nothing
 end
 
-# A singular or diverging endpoint is not a witness point. A path that fails inside the
-# endgame zone approaches an endpoint the endgame cannot resolve, which on a regular
-# witness point does not happen, so only a failure before the endgame counts as lost.
+# A path that fails inside the endgame zone approaches an endpoint the endgame cannot
+# resolve, which on a regular witness point does not happen, so only a failure before
+# the endgame counts as lost.
+@enumx UOutcome::Int8 begin
+    WITNESS
+    SINGULAR
+    LOST
+    DROPPED
+end
+
 struct UEndpoint
     point::Vector{ComplexF64}
-    lost::Bool
+    outcome::UOutcome.T
+    rtol::Float64
 end
 
 struct UWork <: PathWork{UEndpoint}
@@ -216,11 +225,15 @@ function track_u_root(
         q = solution(pr)
         # A valid endpoint is trackable slightly back from t = 0.
         code = track!(st.tracker, q, 0.0 => 0.1)
-        code == TrackerCode.SUCCESS && return UEndpoint(q, false)
+        code == TrackerCode.SUCCESS && return UEndpoint(q, UOutcome.WITNESS, 0.0)
+    elseif is_singular(pr)
+        # The accuracy is relative. Clamping can leave it unknown, and the query then
+        # falls back to its own `rtol`.
+        r = accuracy(pr)
+        return UEndpoint(solution(pr), UOutcome.SINGULAR, isfinite(r) ? r : 0.0)
     end
-    return UEndpoint(
-        ComplexF64[], is_failed(pr) && last(last_path_point(pr)) >= endgame_start,
-    )
+    lost = is_failed(pr) && last(last_path_point(pr)) >= endgame_start
+    return UEndpoint(ComplexF64[], lost ? UOutcome.LOST : UOutcome.DROPPED, 0.0)
 end
 
 # Charting rescales x and u together, which keeps `u^d = ℓ(x)^d` and the linear

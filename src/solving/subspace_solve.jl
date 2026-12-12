@@ -124,8 +124,7 @@ function init_subspace(
         chart::Vector{ComplexF64}, gamma::ComplexF64,
         run::RunSettings{E}, alg::Union{Continuation{SubspaceEnds}, ParameterSweep},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    coords = use_intrinsic(alg.coords, L_start) ? SubspaceCoords.INTRINSIC :
-        SubspaceCoords.EXTRINSIC
+    coords = resolved_coords(alg.coords, L_start)
     route = SubspaceRoute(G, L_start, L_target, chart, gamma, coords)
     plan = TrackingPlan(route, starts, alg.common, run)
     worker = path_worker(plan)

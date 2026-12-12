@@ -358,10 +358,10 @@ checked here: at least one, each of the start's length or dimension.
 ```julia
 @polyvar x y a b c
 F = System([x^2 + y^2 - 1, a * x + b * y + c]; variables = [x, y], parameters = [a, b, c])
-p₀ = randn(ComplexF64, 3)
-S₀ = solutions(solve(fix_parameters(F, p₀)))
+p₁ = randn(ComplexF64, 3)
+S₁ = solutions(solve(fix_parameters(F, p₁)))
 targets = [rand(3) for _ in 1:100]
-solve(F, ParameterSweep(S₀, p₀ => targets; transform_result = (r, p) -> real_solutions(r)))
+solve(F, ParameterSweep(S₁, p₁ => targets; transform_result = (r, p) -> real_solutions(r)))
 ```
 """
 struct ParameterSweep{X <: Union{Vector{ComplexF64}, AffineSubspace{ComplexF64}}, TR} <:

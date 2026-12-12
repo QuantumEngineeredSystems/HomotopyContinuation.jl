@@ -1,119 +1,118 @@
-# `apply_action_tuple` passes only the remaining actions to each image; re-applying
-# the full tuple would recurse forever.
-
-"""
-    GroupActions(actions::Function...)
-
-Store a bunch of group actions `(f1, f2, f3, ...)`.
-Each action has to return a tuple.
-The actions are applied in the following sense
-1) f1 is applied on the original solution `s`
-2) f2 is applied on `s` and the results of 1
-3) f3 is applied on `s` and the results of 1) and 2)
-and so on
-
-## Example
-```julia-repl
-julia> f1(s) = (s * s,);
-
-julia> f2(s) = (2s, -s, 5s);
-
-julia> f3(s) = (s + 1,);
-
-julia> GroupActions(f1)(3)
-2-element Vector{Int64}: contains 3 and 9
-
-julia> length(GroupActions(f1, f2)(3))
-8
-```
-"""
+# The generators of a symmetry group and the cap on the orbits they generate.
 struct GroupActions{T <: Tuple}
-    actions::T
-end
-GroupActions(actions::GroupActions) = actions
-GroupActions(actions::Function...) = GroupActions(actions)
-GroupActions(actions) = GroupActions(actions...)
-
-function (actions::GroupActions)(s)
-    S = [s]
-    T = typeof(s)
-    apply_actions(actions, s) do sᵢ
-        sⱼ = convert(T, sᵢ)
-        if sⱼ != s
-            push!(S, sⱼ)
-        end
-        false
-    end
-    return S
+    generators::T
+    max_orbit_size::Int
 end
 
-apply_actions(cb, action::GroupActions, s) = apply_action_tuple(action.actions, s, cb)
-@inline function apply_action_tuple(actions::Tuple, x, cb::F) where {F}
-    f, rest = first(actions), Base.tail(actions)
-    y = f(x)
-    if isa(x, AbstractVector{<:Number}) && isa(y, AbstractVector{<:Number})
-        cb(y) && return true
-        if apply_action_tuple(rest, y, cb)
-            return true
-        end
-    else
-        for yᵢ in y
-            cb(yᵢ) && return true
-            if apply_action_tuple(rest, yᵢ, cb)
-                return true
-            end
-        end
-    end
-    return apply_action_tuple(rest, x, cb)
+const DEFAULT_MAX_ORBIT_SIZE = 10_000
+
+function as_group_actions(actions, max_orbit_size::Integer)::GroupActions
+    max_orbit_size >= 1 || throw(
+        ArgumentError("`max_orbit_size` must be at least 1, got $max_orbit_size."),
+    )
+    return GroupActions(generator_tuple(actions), Int(max_orbit_size))
 end
-@inline apply_action_tuple(::Tuple{}, s, cb) = false
 
-apply_actions(cb::G, actions::F, s) where {G, F} = actions(cb, s)
+generator_tuple(actions::Tuple)::Tuple = actions
+generator_tuple(action)::Tuple = (action,)
 
-# A `GroupActions` and 2-arg-protocol callables pass through.
-as_group_actions(actions) =
-    actions isa Function || actions isa Tuple || actions isa AbstractVector ?
-    GroupActions(actions) : actions
+no_group_actions()::GroupActions{Tuple{}} = GroupActions((), DEFAULT_MAX_ORBIT_SIZE)
 
 has_actions(::GroupActions{Tuple{}})::Bool = false
-has_actions(::Any)::Bool = true
+has_actions(::GroupActions)::Bool = true
 
-"""
-    SymmetricGroup(n)
-
-Group action of the symmetric group S(n).
-"""
-struct SymmetricGroup
-    permutations::Vector{Vector{Int}}
+# Recursing over the tuple keeps each generator call statically dispatched.
+@inline foreach_generator(f::F, ::Tuple{}, x) where {F} = nothing
+@inline function foreach_generator(f::F, generators::Tuple, x) where {F}
+    f(first(generators)(x))
+    return foreach_generator(f, Base.tail(generators), x)
 end
-SymmetricGroup(N::Int) = SymmetricGroup(permutations(N))
-function permutations(N::Int)
-    N == 0 && return [Int[]]
-    s = Vector(1:N)
-    perms = [copy(s)]
-    while true
-        i = N - 1
-        while i >= 1 && s[i] >= s[i + 1]
-            i -= 1
-        end
-        if i > 0
-            j = N
-            while j > i && s[i] >= s[j]
-                j -= 1
+
+# Lists the orbit of `x`, `x` first, by closing it under the generators. An image is
+# moved onto `chart` when that is not empty, dropped when it is not finite, and a
+# repeat when it lies within `tol` of a listed point.
+function list_orbit!(
+        out::Vector{Vector{ComplexF64}}, A::GroupActions, x::AbstractVector,
+        chart::Vector{ComplexF64}, distance::D, tol::Float64,
+    )::Vector{Vector{ComplexF64}} where {D}
+    empty!(out)
+    n = length(x)
+    push!(out, Vector{ComplexF64}(x))
+    has_actions(A) || return out
+    # `nextfloat` so that an exact repeat is found with `tol = 0`, which the strict
+    # radius of the tree search would miss.
+    radius = nextfloat(tol)
+    tree = VoronoiTree{ComplexF64}(n; distance)
+    insert!(tree, first(out), 1)
+    i = 1
+    while i <= length(out)
+        foreach_generator(A.generators, out[i]) do image
+            image isa AbstractVector{<:Number} || throw(
+                ArgumentError(
+                    "a function of `group_actions` must map a point to a point, but it " *
+                        "returned a $(typeof(image)); pass one function per generator.",
+                ),
+            )
+            length(image) == n || throw(
+                ArgumentError(
+                    "a function of `group_actions` mapped a point of length $n to one " *
+                        "of length $(length(image)).",
+                ),
+            )
+            w = Vector{ComplexF64}(image)
+            all(isfinite, w) || return
+            # An image orthogonal to the chart has no point on it.
+            if !isempty(chart)
+                iszero(evaluate_chart(chart, w)) && return
+                on_chart!(w, chart)
             end
-            s[i], s[j] = s[j], s[i]
-            reverse!(s, i + 1)
-        else
-            s[1] = N + 1
+            iszero(search_in_radius(tree, w, radius)) || return
+            length(out) < A.max_orbit_size || throw(
+                ArgumentError(
+                    "`group_actions` generate an orbit of more than $(A.max_orbit_size) " *
+                        "points; pass generators of a finite group, or raise " *
+                        "`max_orbit_size`.",
+                ),
+            )
+            push!(out, w)
+            insert!(tree, w, length(out))
         end
-
-        s[1] > N && break
-        push!(perms, copy(s))
+        i += 1
     end
-    return perms
+    return out
 end
 
-Base.eltype(::Type{SymmetricGroup}) = Vector{Int}
-Base.length(p::SymmetricGroup) = length(p.permutations)
-Base.iterate(p::SymmetricGroup) = iterate(p.permutations)
-Base.iterate(p::SymmetricGroup, s) = iterate(p.permutations, s)
+"""
+    orbit(x; group_actions, distance = InfNorm(), max_orbit_size = 10_000,
+          atol = 1e-14, rtol = 1e-8) -> Vector{Vector{ComplexF64}}
+
+The orbit of the point `x` under the group generated by `group_actions`, `x` first.
+`group_actions` is one function or a tuple of functions, each mapping a point to a
+point; the group is their closure under composition, so pass generators (two
+transpositions for a symmetric group), not every element. An image that is not finite
+is dropped, and one within `max(atol, rtol * distance(x, 0))` of a listed point is a
+repeat. An orbit of more than `max_orbit_size` points is an `ArgumentError`.
+
+This lists every solution from the representatives a symmetric run returns:
+
+```julia
+julia> swap(s) = [s[2], s[1]];
+
+julia> orbit([1, 2]; group_actions = swap)
+2-element Vector{Vector{ComplexF64}}:
+ [1.0 + 0.0im, 2.0 + 0.0im]
+ [2.0 + 0.0im, 1.0 + 0.0im]
+```
+"""
+function orbit(
+        x::AbstractVector{<:Number};
+        group_actions,
+        distance = InfNorm(),
+        max_orbit_size::Integer = DEFAULT_MAX_ORBIT_SIZE,
+        atol::Real = DEFAULT_CLUSTER_ATOL,
+        rtol::Real = DEFAULT_CLUSTER_RTOL,
+    )::Vector{Vector{ComplexF64}}
+    A = as_group_actions(group_actions, max_orbit_size)
+    tol = max(Float64(atol), Float64(rtol) * distance(x, zeros(ComplexF64, length(x))))
+    return list_orbit!(Vector{ComplexF64}[], A, x, ComplexF64[], distance, tol)
+end

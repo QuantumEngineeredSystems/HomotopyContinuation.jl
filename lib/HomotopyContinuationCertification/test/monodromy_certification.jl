@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation:
     @polyvar, System, Monodromy, with_monodromy_solver, add_endpoint!, SerialExecutor, ThreadedExecutor,
-    solve, solutions, nsolutions, nresults, results, is_singular,
+    solve, solutions, nsolutions, results, is_singular, Singularity,
     winding_number, slice, base_point, AffineSubspace, PathResult, PathCode,
     SubspaceCoords, statistics,
     return_code, MonodromyCode,
@@ -42,9 +42,9 @@ certified(base...; kwargs...) = Monodromy(
         @test statistics(r).certified_check
         @test nsolutions(r) == 2
         @test length(solutions(r)) == nsolutions(r)
-        @test nresults(r) == length(results(r))
+        @test nsolutions(r; singularity = Singularity.ANY) == length(results(r))
         # Every certified endpoint counts, the duplicates of a solution included.
-        @test nresults(r) + statistics(r).certified_duplicates >= nsolutions(r)
+        @test nsolutions(r; singularity = Singularity.ANY) + statistics(r).certified_duplicates >= nsolutions(r)
         @test statistics(r).discarded_uncertified == 0
         @test nsolutions(cert) == nsolutions(r)
         # Every stored endpoint is the midpoint of a certified interval, and its
@@ -127,7 +127,7 @@ certified(base...; kwargs...) = Monodromy(
         @test return_code(r) == MonodromyCode.SUCCESS
         @test nsolutions(r) == 7
         @test length(solutions(r)) == nsolutions(r)
-        @test nresults(r) + statistics(r).certified_duplicates == 7
+        @test nsolutions(r; singularity = Singularity.ANY) + statistics(r).certified_duplicates == 7
     end
 
     # Both subspace regimes: the solutions are certified in ambient coordinates,
@@ -151,7 +151,7 @@ certified(base...; kwargs...) = Monodromy(
         )
         @test return_code(r) == MonodromyCode.SUCCESS
         @test nsolutions(r) == 2
-        @test nresults(r) + statistics(r).certified_duplicates == 2
+        @test nsolutions(r; singularity = Singularity.ANY) + statistics(r).certified_duplicates == 2
         @test nsolutions(sliced) == 2
     end
 

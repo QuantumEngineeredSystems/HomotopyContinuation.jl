@@ -46,8 +46,8 @@ export coefficients, coeffs_as_dense_poly
 export exponents_coefficients, poly_from_exponents_coefficients
 export to_number, evaluate, jacobian
 export CompileMode
-export solutions, real_solutions, nsolutions, nreal, nsingular, nnonsingular
-export nresults, results, multiplicity, Singularity
+export solutions, real_solutions, nsolutions
+export results, multiplicity, Singularity
 export is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution
 export return_code, PathCode
 export is_failed
@@ -55,7 +55,7 @@ export TotalDegree, Polyhedral, Result, PathResult, mixed_volume
 export Continuation, ParameterSweep, Monodromy
 export excess_residual_tol
 export path_results, npaths, failed, at_infinity
-export recluster, clusters, cluster_of
+export recluster, clusters
 export statistics
 export solution, accuracy, residual, steps, accepted_steps, rejected_steps
 export winding_number, condition_jacobian, last_path_point
@@ -65,7 +65,7 @@ export path_iterator, path_info, PathInfo, PathStep, path_table
 export ParameterHomotopy, Homotopy, expressions, equation_scales
 export nvariables, nparameters, variables, parameters, variable_groups
 export set_solution!, get_solution!
-export GroupActions, SymmetricGroup
+export orbit
 export UniquePoints, search_in_radius, add_point!, multiplicities, unique_points
 export satisfies_triangle_inequality, InfNorm, EuclideanNorm
 export AffineSubspace, ExtrinsicDescription, IntrinsicDescription
@@ -96,7 +96,7 @@ export write_solutions, read_solutions, write_parameters, read_parameters
 @public skeel_row_scaling!, apply_row_scaling!
 @public WeightedNorm
 @public NoProgress, next_progress!, make_progress, make_progress_spinner
-@public TraceTestResult, trace_test_settings, trace_test_on_slice, arrived_points
+@public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, arrived_points
 @public InstructionSequence, Interpreter, execute!, instruction_sequences
 @public init, solve!, foreach_path, replay_ntasks
 @public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode

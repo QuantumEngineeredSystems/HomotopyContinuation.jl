@@ -95,7 +95,7 @@ end
         r = solve(
             CloseRoots(), Continuation([ComplexF64[1], ComplexF64[-1]]); seed = UInt32(1), show_progress = false,
         )
-        @test nnonsingular(r) == 2
+        @test nsolutions(r) == 2
     end
 
     @testset "start-target fixed systems" begin

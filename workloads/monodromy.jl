@@ -29,7 +29,7 @@ function run(::Val{:monodromy_group_action})
     @polyvar x p
     F = System([x^2 - p]; variables = [x], parameters = [p])
     return solve(
-        F, Monodromy([[2.0 + 0.0im]], [4.0 + 0.0im]; group_actions = solution -> ([-solution[1]],)); executor = SerialExecutor(), seed = UInt32(11), show_progress = false,
+        F, Monodromy([[2.0 + 0.0im]], [4.0 + 0.0im]; group_actions = solution -> [-solution[1]]); executor = SerialExecutor(), seed = UInt32(11), show_progress = false,
     )
 end
 

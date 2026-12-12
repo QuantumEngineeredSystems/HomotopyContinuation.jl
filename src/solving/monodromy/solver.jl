@@ -1,15 +1,3 @@
-struct ChartActions{GA <: GroupActions}
-    chart::Vector{ComplexF64}
-    actions::GA
-end
-function (CA::ChartActions)(cb::CB, s) where {CB}
-    return apply_actions(CA.actions, s) do v
-        w = copy(v)
-        on_chart!(w, CA.chart)
-        cb(w)
-    end
-end
-
 # The homotopy in `parameter`, `intrinsic` or `extrinsic` is the instance the
 # tracker captured, so retargeting it retargets the tracker.
 struct MonodromyWorkerState{P}
@@ -169,8 +157,9 @@ function with_chart_actions(
         f::Fn, options::MonodromySettings, chart::Vector{ComplexF64}, use_chart::Bool,
     ) where {Fn}
     actions = options.group_actions
-    (has_actions(actions) && options.equivalence_classes) || return f(GroupActions())
-    return use_chart ? f(ChartActions(chart, actions)) : f(actions)
+    (has_actions(actions) && options.equivalence_classes) ||
+        return f(no_group_actions(), ComplexF64[])
+    return f(actions, use_chart ? chart : ComplexF64[])
 end
 
 function with_monodromy_solver_from_builder(
@@ -181,10 +170,11 @@ function with_monodromy_solver_from_builder(
     ) where {
         Fn, P, B, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
-    return with_chart_actions(options, chart, use_chart) do group_actions
+    return with_chart_actions(options, chart, use_chart) do group_actions, orbit_chart
         f(
             monodromy_solver_from_builder(
-                worker, builder, n, options, group_actions, certified_solutions,
+                worker, builder, n, options, group_actions, orbit_chart,
+                certified_solutions,
             ),
         )
     end
@@ -192,15 +182,12 @@ end
 
 function monodromy_solver_from_builder(
         worker::MonodromyWorkerState{P}, builder::B, n::Int, options::MO,
-        group_actions::GA, certified_solutions::CS,
+        group_actions::GA, orbit_chart::Vector{ComplexF64}, certified_solutions::CS,
     ) where {
-        P, B, GA, MO <: MonodromySettings, CS <: DuplicateCheckStore,
+        P, B, GA <: GroupActions, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
     unique_points = UniquePoints(
-        n;
-        distance = options.distance,
-        group_actions = group_actions,
-        triangle_inequality = options.triangle_inequality,
+        n, options.distance, group_actions, orbit_chart, options.triangle_inequality,
     )
     trace = zeros(ComplexF64, n, 3)
     return MonodromySolver(
@@ -397,7 +384,7 @@ function with_monodromy_solver(
     gamma = random_gamma(rng)
     builder = MonodromyBuilder(
         F, copy(L), chart, n, tracker_options, gamma,
-        use_intrinsic(coords, L) ? SubspaceCoords.INTRINSIC : SubspaceCoords.EXTRINSIC,
+        resolved_coords(coords, L),
     )
     return with_certified_accumulator(F, options.duplicate_check, L, chart) do cs
         with_monodromy_solver_from_builder(

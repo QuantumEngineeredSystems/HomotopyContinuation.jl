@@ -173,8 +173,9 @@ end
 """
     arrived_points(r::Result) -> Vector{Vector{ComplexF64}}
 
-The distinct nonsingular endpoints of `r`, each once: the points a move of witness points
-delivers. A caller compares their number with the number of paths to count the lost ones.
+The distinct nonsingular endpoints of `r`, each once and in the order of the first path
+that reaches it: the points a move of witness points delivers. A caller compares their
+number with the number of paths to count the lost ones.
 """
 function arrived_points(res::Result)::Vector{Vector{ComplexF64}}
     paths = path_results(recluster(res; atol = 0.0, rtol = 0.0))
@@ -189,7 +190,7 @@ end
 The witness-set trace test of `points` on the slice `L` of `F`, with the sums taken on
 `chart` (empty for affine points) and the translates drawn from `rng`. The one
 implementation behind `trace_test(R)` of a subspace monodromy and NumericalAlgebraicGeometry's
-`trace_test(W)`.
+`trace_test(W)`; it sums the [`slice_traces`](@ref) of the points.
 """
 function trace_test_on_slice(
         F::System, L₀::AffineSubspace{ComplexF64},
@@ -201,7 +202,49 @@ function trace_test_on_slice(
     # A slice of codimension zero has no translate, and isolated points are complete
     # on the components through them.
     codim(L₀) == 0 && return trace_test_result(0.0, opts.trace_tol, opts.incomplete_tol, s)
+    T = slice_traces(
+        F, L₀, points, chart, rng, run; opts.tracker_options, opts.endgame_options,
+    )
+    isempty(T.traces) && return trace_test_result(NaN, opts.trace_tol, opts.incomplete_tol, s)
+    scale = sum(T.norms)
+    residual = trace_residual(sum(T.traces), scale)
+    # Below a hundred times the residual the points' own errors can cause, a residual
+    # proves no point missing.
+    bound = 100 * sum(T.errors) / scale
+    threshold = isfinite(bound) ? max(opts.incomplete_tol, bound) : Inf
+    return trace_test_result(residual, opts.trace_tol, threshold, s)
+end
 
+const SliceTraces = @NamedTuple{
+    traces::Vector{Matrix{ComplexF64}}, norms::Vector{Float64}, errors::Vector{Float64},
+}
+
+"""
+    slice_traces(F, L, points, chart, rng, run; tracker_options, endgame_options,
+                 step_scale = 1.0)
+        -> @NamedTuple{traces::Vector{Matrix{ComplexF64}}, norms::Vector{Float64},
+                       errors::Vector{Float64}}
+
+The witness-set trace test of `points` on the slice `L` of `F`, point by point. The slice
+moves by `step_scale` times the median norm of the points, in a direction drawn from
+`rng`, to two parallel translates, and `traces[i] = [x₋ x₀ x₊]` holds `points[i]` on the
+three slices, on `chart` (empty for affine points). `norms[i]` is the sum of their norms,
+and `errors[i] = e₋ + 2e₀ + e₊` bounds the error of their second difference to first
+order, each `e` the norm of one Newton step at the point. For a set `S` of the points,
+`trace_residual(sum(traces[S]), sum(norms[S]))` is its trace residual, which vanishes
+when `S` holds every point of the slice on the components through it, so a subset whose
+residual vanishes is a union of components. All three are empty when a point is lost on
+the way. `L` has positive codimension and `step_scale` is positive and finite.
+"""
+function slice_traces(
+        F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64}, rng::Random.MersenneTwister, run::RunSettings;
+        tracker_options::TrackerOptions = TrackerOptions(),
+        endgame_options::EndgameOptions = EndgameOptions(), step_scale::Float64 = 1.0,
+    )::SliceTraces
+    isempty(points) && throw(ArgumentError("the trace test needs at least one point."))
+    codim(L₀) > 0 || throw(ArgumentError("a slice of codimension zero has no translates."))
+    check_option(0 < step_scale < Inf, :step_scale, step_scale, "positive and finite")
     on_one_chart(X) = isempty(chart) ? X : map(X) do x
             y = ComplexF64.(x)
             on_chart!(y, chart)
@@ -213,20 +256,22 @@ function trace_test_on_slice(
         AffineSubspace(extrinsic(L).A - extrinsic(L).b * transpose(chart), zeros(ComplexF64, codim(L)))
 
     C₀ = on_one_chart(points)
-    v = LA.rmul!(LA.normalize!(randn(rng, ComplexF64, codim(L₀))), trace_step(C₀))
+    v = LA.rmul!(LA.normalize!(randn(rng, ComplexF64, codim(L₀))), step_scale * trace_step(C₀))
     L₁ = on_chart_subspace(translate(L₀, v))
     L₋₁ = on_chart_subspace(translate(L₀, -v))
+    # With every path arrived at a distinct point, the endpoints keep the order of
+    # their start points.
     move(L) = arrived_points(
         solve(
             F,
             Continuation(
-                points, L₀ => L; coords = SubspaceCoords.AUTO,
-                opts.tracker_options, opts.endgame_options,
+                points, L₀ => L; coords = SubspaceCoords.AUTO, tracker_options,
+                endgame_options,
             ),
             with_seed(run, rand(rng, UInt32)),
         ),
     )
-    lost = trace_test_result(NaN, opts.trace_tol, opts.incomplete_tol, s)
+    lost = (; traces = Matrix{ComplexF64}[], norms = Float64[], errors = Float64[])
     R₁ = move(L₁)
     length(R₁) == length(points) || return lost
     R₋₁ = move(L₋₁)
@@ -234,31 +279,24 @@ function trace_test_on_slice(
 
     C₁ = on_one_chart(R₁)
     C₋₁ = on_one_chart(R₋₁)
-    scale = sum(LA.norm, C₋₁) + sum(LA.norm, C₀) + sum(LA.norm, C₁)
-    residual = trace_residual([sum(C₋₁) sum(C₀) sum(C₁)], scale)
-    # First order, the second difference is off by at most E₋ + 2E₀ + E₊, with E the
-    # summed errors of a slice's points; below a hundred times that over `scale` a
-    # residual may come from those errors and proves no point missing.
-    E(L, C) = slice_error(F, on_chart_subspace(L), chart, C)
-    bound = 100 * (E(L₋₁, C₋₁) + 2 * E(L₀, C₀) + E(L₁, C₁)) / scale
-    threshold = isfinite(bound) ? max(opts.incomplete_tol, bound) : Inf
-    return trace_test_result(residual, opts.trace_tol, threshold, s)
+    traces = [hcat(C₋₁[i], C₀[i], C₁[i]) for i in eachindex(C₀)]
+    norms = [LA.norm(C₋₁[i]) + LA.norm(C₀[i]) + LA.norm(C₁[i]) for i in eachindex(C₀)]
+    e(L, C) = point_errors(F, on_chart_subspace(L), chart, C)
+    errors = e(L₋₁, C₋₁) .+ 2 .* e(L₀, C₀) .+ e(L₁, C₁)
+    return (; traces, norms, errors)
 end
 
-# The summed 2-norms of one Newton step at each point of `C` on `V(F) ∩ L`, the error
-# of the points to first order; `Inf` when a step is not finite.
-function slice_error(
+# The 2-norm of one Newton step at each point of `C` on `V(F) ∩ L`, its error to first
+# order; `Inf` for a step that is not finite.
+function point_errors(
         F::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
         C::Vector{Vector{ComplexF64}},
-    )::Float64
+    )::Vector{Float64}
     cache = NewtonCache(SlicedSystem(F, L, chart))
-    total = 0.0
-    for x in C
+    return map(C) do x
         r = newton(cache, x; max_iters = 1)
-        isfinite(accuracy(r)) || return Inf
-        total += LA.norm(x - solution(r))
+        isfinite(accuracy(r)) ? LA.norm(x - solution(r)) : Inf
     end
-    return total
 end
 
 function trace_test(R::MonodromyResult; kwargs...)::TraceTestResult

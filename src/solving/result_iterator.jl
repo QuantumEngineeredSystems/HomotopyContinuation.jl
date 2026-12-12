@@ -35,16 +35,29 @@ end
 # and serve every replay of it and of its `restrict`s.
 
 """
-    replay_ntasks(ri::ResultIterator, exec::Union{SerialExecutor, ThreadedExecutor})
+    replay_ntasks(ri::ResultIterator)
 
-The number of tasks [`foreach_path`](@ref) will use to replay `ri` under `exec`.
-One whatever `exec` asks for when the cache's plan cannot hand out independent
-workers, which is the case for a cache built around a caller's homotopy: the
-alternative is tracking it on several tasks at once. A caller sizing its own
-per-task resources reads it from here rather than from `exec`.
+The number of tasks [`foreach_path`](@ref) will use to replay `ri` on the executor
+`ri` was built with. One whatever the executor asks for when the cache's plan
+cannot hand out independent workers, which is the case for a cache built around a
+caller's homotopy: the alternative is tracking it on several tasks at once. A
+caller sizing its own per-task resources reads it from here. Throws an
+`ArgumentError` for an iterator built with a [`DistributedExecutor`](@ref), as
+[`foreach_path`](@ref) does.
 """
-replay_ntasks(ri::ResultIterator, exec::Union{SerialExecutor, ThreadedExecutor})::Int =
-    builds_independent_workers(ri.cache.plan) ? local_ntasks(exec) : 1
+replay_ntasks(ri::ResultIterator)::Int =
+    builds_independent_workers(ri.cache.plan) ? local_ntasks(replay_executor(ri.cache.executor)) : 1
+
+# A replay hands each path to a caller's closure in this process, so it runs on the
+# local executors only.
+replay_executor(exec::Union{SerialExecutor, ThreadedExecutor}) = exec
+replay_executor(exec::AbstractExecutor) = throw(
+    ArgumentError(
+        "a `ResultIterator` replays its paths in this process, on a `SerialExecutor` " *
+            "or a `ThreadedExecutor`; it was built with a $(nameof(typeof(exec))). " *
+            "Build it with `HC.init(F; executor = ThreadedExecutor())`.",
+    ),
+)
 
 struct ReplayState{W, U}
     worker::W
@@ -69,21 +82,22 @@ end
 
 
 """
-    foreach_path(f, make_state, ri::ResultIterator, exec::Union{SerialExecutor, ThreadedExecutor})
+    foreach_path(f, make_state, ri::ResultIterator)
 
-Track every path `ri` selects and call `f(state, k, path_result)` for each, where
+Track every path `ri` selects, on the executor `ri` was built with, and call
+`f(state, k, path_result)` for each, where
 `k` is the path's position in `ri`'s selection. `state` is what `make_state()`
 returns, once per task.
 
 The paths are tracked concurrently, so `f` must be thread-safe and must not depend
 on the order it is called in. A path result never depends on the task count, which
-is [`replay_ntasks`](@ref) bounded by the number of selected paths. The worker
+is [`replay_ntasks`](@ref) bounded by the number of selected paths. An iterator
+built with a [`DistributedExecutor`](@ref) is an `ArgumentError`. The worker
 states come from the cache's pool and are kept for later replays. Replays and
 iterations of one cache from several tasks run one after the other.
 """
-function foreach_path(
-        f::F, make_state::G, ri::ResultIterator, exec::Union{SerialExecutor, ThreadedExecutor},
-    )::Nothing where {F, G}
+function foreach_path(f::F, make_state::G, ri::ResultIterator)::Nothing where {F, G}
+    exec = replay_executor(ri.cache.executor)
     @lock ri.cache.workers.lock replay_paths(f, make_state, ri, exec)
     return nothing
 end

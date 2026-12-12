@@ -81,8 +81,8 @@ include("../helpers/minors_polys.jl")
         F = System([(x - 1)^2, y - 1, (x - 1) * y])
         result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false)
 
-        @test nresults(result) >= 1
-        @test any(results(result)) do r
+        @test nsolutions(result; singularity = Singularity.ANY) >= 1
+        @test any(results(result; singularity = Singularity.ANY)) do r
             s = solution(r)
             abs(s[1] - 1) < 1.0e-4 && abs(s[2] - 1) < 1.0e-4 &&
                 maximum(abs.(evaluate(F, s))) < 1.0e-6

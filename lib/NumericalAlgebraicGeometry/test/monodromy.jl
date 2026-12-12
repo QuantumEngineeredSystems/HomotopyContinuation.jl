@@ -34,6 +34,7 @@ import MultivariatePolynomials as MP
             executor = SerialExecutor(), seed = 99, show_progress = false,
         )
         @test_throws ArgumentError Witness(; solver = Monodromy())
+        @test_throws ArgumentError Witness()
         @test_throws ArgumentError Witness(; solver = Monodromy(), subspace = rand_subspace(3; codim = 1))
     end
 
@@ -99,7 +100,7 @@ import MultivariatePolynomials as MP
     @testset "an incomplete witness set is never reported complete" begin
         @polyvar z[1:3]
         Q = System([z[1]^4 + 2z[2]^4 + 3z[3]^4 + z[1] * z[2] - 1]; variables = z)
-        W = solve(Q, Witness(); seed = UInt32(5), show_progress = false)
+        W = solve(Q, Witness(; dim = 2); seed = UInt32(5), show_progress = false)
         L = subspace(W)
         P = solutions(W)
         @test degree(W) == length(P) == 4

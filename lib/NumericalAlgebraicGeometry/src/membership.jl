@@ -2,15 +2,18 @@
     MembershipCode
 
 The answer of one membership query, see [`membership`](@ref):
-`MembershipCode.MEMBER` when a moved witness point reaches the query point,
-`MembershipCode.NOT_MEMBER` when the point is off the system or every move ends
-elsewhere, and `MembershipCode.INCONCLUSIVE` when no move reaches it and at least one
-failed (`is_failed`), so the query cannot rule it out.
+* `MembershipCode.MEMBER` when a moved witness point reaches the query point;
+* `MembershipCode.NOT_MEMBER` when the point is off the system, or when every move
+  ends elsewhere and the witness set is `WitnessSetCode.SUCCESS` without
+  [`inconclusive_points`](@ref);
+* `MembershipCode.INCONCLUSIVE` when no move reaches it and a move failed
+  (`is_failed`), or the witness set may miss the witness points whose moves would, so
+  the query cannot rule it out.
 """
 @enumx MembershipCode::Int8 begin
     MEMBER
-    NOT_MEMBER
     INCONCLUSIVE
+    NOT_MEMBER
 end
 
 """
@@ -55,9 +58,11 @@ Test whether the point `x` (resp. each point of `xs`) lies on the algebraic set
 the witness set `W` encodes, by moving the witness points to a subspace through
 the point. Returns a [`MembershipResult`](@ref) (resp. one per point, from one
 run with one seed) whose [`return_code`](@ref) is `MEMBER`, `NOT_MEMBER`, or
-`INCONCLUSIVE` when a witness-point move failed and none reached the point, so the
-query neither confirms nor rules it out. Asking again with another `seed` usually
-decides it. For a projective witness set the query points are projective
+`INCONCLUSIVE` when no witness-point move reached the point and the query cannot rule
+it out: a move failed, and asking again with another `seed` usually decides it, or `W`
+is not `WitnessSetCode.SUCCESS` or holds [`inconclusive_points`](@ref), so a witness
+point it lacks might have reached it. A point off the system is `NOT_MEMBER` in every
+case. For a projective witness set the query points are projective
 representatives (any scaling).
 
 ## Options
@@ -95,7 +100,7 @@ function membership(
         W::WitnessSet, xs::AbstractVector{<:AbstractVector}, opts::MembershipOptions,
         run::RunSettings,
     )::Vector{MembershipResult}
-    codes = membership_codes(xs, W, opts, run)
+    codes = membership_codes(xs, W, opts, run, !may_miss_points(W))
     return [MembershipResult(code, seed(run)) for code in codes]
 end
 
@@ -112,7 +117,7 @@ end
 function membership_query!(
         st::MembershipState, W::WitnessSet, chart::Vector{ComplexF64},
         x0::Vector{ComplexF64}, x::AbstractVector{<:Number},
-        R::Matrix{ComplexF64}, atol::Float64, rtol::Float64,
+        R::Matrix{ComplexF64}, atol::Float64, rtol::Float64, complete::Bool,
     )::MembershipCode.T
     n = length(st.xc)
     length(x) == n || throw(
@@ -152,16 +157,19 @@ function membership_query!(
             return MembershipCode.MEMBER
         end
     end
-    return failed ? MembershipCode.INCONCLUSIVE : MembershipCode.NOT_MEMBER
+    return (failed || !complete) ? MembershipCode.INCONCLUSIVE : MembershipCode.NOT_MEMBER
 end
 
 
+# With `complete = false` the moves ending elsewhere rule nothing out, since a
+# witness point `W` lacks might reach the point.
 function membership_codes(
         P::AbstractVector{<:AbstractVector},
-        W::WitnessSet{S},
+        W::WitnessSet,
         opts::MembershipOptions,
         run::RunSettings,
-    )::Vector{MembershipCode.T} where {S <: System}
+        complete::Bool,
+    )::Vector{MembershipCode.T}
     rng = Random.MersenneTwister(seed(run))
     n = size(W.F)[2]
     # One chart for all queries, so the compared representatives are consistent.
@@ -174,13 +182,13 @@ function membership_codes(
     W.geometry == Geometry.PROJECTIVE || map!(orthonormal_rows, Rs, Rs)
     work = MembershipWork(
         W, collect(P), chart, gamma, x0, Rs, opts.tracker_options, opts.endgame_options,
-        opts.atol, opts.rtol,
+        opts.atol, opts.rtol, complete,
     )
     return run_membership(work, run, show_progress(run))
 end
 
-struct MembershipWork{S <: System, V} <: PathWork{MembershipCode.T}
-    W::WitnessSet{S}
+struct MembershipWork{V} <: PathWork{MembershipCode.T}
+    W::WitnessSet
     points::Vector{V}
     chart::Vector{ComplexF64}
     gamma::ComplexF64
@@ -190,6 +198,7 @@ struct MembershipWork{S <: System, V} <: PathWork{MembershipCode.T}
     endgame_options::EndgameOptions
     atol::Float64
     rtol::Float64
+    complete::Bool
 end
 
 # Each caller draws the randomness of its queries first, in its own order.
@@ -223,7 +232,7 @@ end
 path_worker(w::MembershipWork)::MembershipState = MembershipState(w)
 
 (w::MembershipWork)(st::MembershipState, i::Int)::MembershipCode.T = membership_query!(
-    st, w.W, w.chart, w.x0, w.points[i], w.Rs[i], w.atol, w.rtol,
+    st, w.W, w.chart, w.x0, w.points[i], w.Rs[i], w.atol, w.rtol, w.complete,
 )
 
 # The kernel basis of `M` itself, because the moves are tracked in these intrinsic
@@ -270,6 +279,9 @@ function decide_membership!(query::Q, codes::Vector{MembershipCode.T})::Vector{M
     return codes
 end
 
+# Junk removal takes each set as complete: a point it could not place would count
+# towards no component, and the decomposition verdict already reports a set that may
+# miss points, with every dimension below it.
 function is_contained(
         X::WitnessPoints, Y::WitnessSet, state::RegenerationState,
         run::RunSettings, atol::Float64, rtol::Float64,
@@ -302,7 +314,7 @@ function contained_codes(
     gamma = random_gamma(rng)
     work = MembershipWork(
         Y, P, chart, gamma, x0, Rs, state.tracker_options, state.endgame_options,
-        atol, rtol,
+        atol, rtol, true,
     )
     return run_membership(work, run, false)
 end
@@ -334,6 +346,35 @@ membership_options(atol::Float64, rtol::Float64)::MembershipOptions = (;
     atol, rtol, tracker_options = TrackerOptions(), endgame_options = WITNESS_ENDGAME,
 )
 
+# A singular endpoint on a higher-dimensional set of the stage is junk, and any other
+# is a point of a non-reduced component, which its path could not deliver. The query
+# radius takes the endpoint's own accuracy, which near a singular point is far coarser
+# than `rtol`.
+function place_singular_endpoints!(
+        out::Vector{WitnessPoints}, F::System, geometry::Geometry.T,
+        rng::Random.MersenneTwister, run::RunSettings, atol::Float64, rtol::Float64,
+    )::Nothing
+    for c in eachindex(out)
+        E = out[c].singular
+        isempty(E) && continue
+        higher = [u_transform(out[k], F, geometry) for k in 1:(c - 1) if degree(out[k]) > 0]
+        for e in E
+            x = e.point[1:(end - 1)]
+            opts = membership_options(atol, max(rtol, e.rtol))
+            on_higher = any(higher) do Y
+                query(_) = membership_codes(
+                    [x], Y, opts, nested_run(run, rand(rng, UInt32)), true,
+                )
+                only(decide_membership!(query, query(1))) == MembershipCode.MEMBER
+            end
+            on_higher || (out[c].lost_paths += 1)
+        end
+        empty!(E)
+    end
+    return nothing
+end
+
+# Takes each set as complete, as `is_contained` does.
 function remove_contained_points!(
         out::Vector{<:WitnessSet}, rng::Random.MersenneTwister,
         run::RunSettings, atol::Float64, rtol::Float64,
@@ -351,7 +392,7 @@ function remove_contained_points!(
             isempty(idx) && break
             query(sub) = membership_codes(
                 P[sub], out[j], membership_options(atol, rtol),
-                nested_run(run, rand(rng, UInt32)),
+                nested_run(run, rand(rng, UInt32)), true,
             )
             codes = decide_membership!(query(idx)) do k
                 query(idx[k])

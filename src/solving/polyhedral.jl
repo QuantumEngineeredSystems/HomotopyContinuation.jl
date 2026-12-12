@@ -18,7 +18,8 @@ The number of paths tracked equals the mixed volume, which is at most the Bezout
 # Examples
 ```julia
 @polyvar x y
-result = solve(System([x^2 + y - 1, x*y - 2]), Polyhedral())
+F = System([x^2 + y - 1, x*y - 2])
+result = solve(F, Polyhedral())
 
 # Only the solutions in the torus
 result = solve(F, Polyhedral(; only_torus = true))

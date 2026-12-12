@@ -2,7 +2,7 @@
 # are distinct however close they lie, and `rtol` is far coarser than that.
 function cluster_solutions(
         path_results::Vector{PathResult}, atol::Float64, rtol::Float64, group_actions::GA,
-    )::Tuple{Vector{Vector{Int}}, Vector{Int}} where {GA}
+    )::Tuple{Vector{Vector{Int}}, Vector{Int}} where {GA <: GroupActions}
     n = length(path_results)
     multiplicity = zeros(Int, n)
     clusters = Vector{Int}[]
@@ -107,30 +107,30 @@ function cluster_solutions(
     return (clusters, multiplicity)
 end
 
-# Every representative is indexed before any is queried, so `actions` need only
-# generate the symmetry group rather than enumerate whole orbits.
+# A representative that matches no orbit listed so far lists its own, so every orbit
+# is listed once and each representative is one tree search.
 function orbit_merge!(
         do_union!::F, path_results::Vector{PathResult}, success_idx::Vector{Int},
         prox_root::Vector{Int}, norms::Vector{Float64},
-        atol::Float64, rtol::Float64, actions::GA,
-    )::Nothing where {F, GA}
+        atol::Float64, rtol::Float64, actions::GroupActions,
+    )::Nothing where {F}
     k = length(success_idx)
     d = length(path_results[success_idx[1]].solution)
     d == 0 && return nothing
     tree = VoronoiTree{ComplexF64}(d; distance = InfNorm())
-    reps = Int[j for j in 1:k if prox_root[j] == j]
-    for j in reps
-        insert!(tree, path_results[success_idx[j]].solution, j)
-    end
-    acts = as_group_actions(actions)
-    for j in reps
+    orbit = Vector{ComplexF64}[]
+    for j in 1:k
+        prox_root[j] == j || continue
+        x = path_results[success_idx[j]].solution
         tol = max(atol, rtol * norms[j])
-        apply_actions(acts, path_results[success_idx[j]].solution) do w
-            l = search_in_radius(tree, w, tol)
-            if !iszero(l) && l != j
-                do_union!(j, l)
+        l = search_in_radius(tree, x, nextfloat(tol))
+        if iszero(l)
+            list_orbit!(orbit, actions, x, ComplexF64[], InfNorm(), tol)
+            for w in orbit
+                insert!(tree, w, j)
             end
-            return false
+        else
+            do_union!(j, l)
         end
     end
     return nothing
@@ -147,8 +147,8 @@ abstract type AbstractResult end
     AbstractSolutionResult
 
 Supertype of the results that hold a set of solution points, each backed by a
-[`PathResult`](@ref). `solutions`, `nsolutions`, `results`, `nresults` and
-`real_solutions` are defined once for all of them against `path_results`.
+[`PathResult`](@ref). `solutions`, `nsolutions`, `results` and `real_solutions`
+are defined once for all of them against `path_results`.
 """
 abstract type AbstractSolutionResult <: AbstractResult end
 
@@ -160,8 +160,8 @@ path, [`npaths`](@ref) of them, with the successful endpoints clustered into
 distinct solutions. A cluster of several paths is one singular solution of that
 [`multiplicity`](@ref).
 
-[`nresults`](@ref) and [`results`](@ref) see every distinct solution, singular or
-not; [`nsolutions`](@ref) and [`solutions`](@ref) only the nonsingular ones.
+[`solutions`](@ref), [`nsolutions`](@ref) and [`results`](@ref) see the distinct
+nonsingular solutions unless their `singularity` filter says otherwise.
 [`path_results`](@ref) returns every path, failed and diverging ones included.
 """
 struct Result <: AbstractSolutionResult
@@ -174,25 +174,23 @@ end
 
 function Result(path_results::Vector{PathResult}, tracked_paths::Int, seed::UInt32)
     clusters, multiplicity = cluster_solutions(
-        path_results, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, GroupActions(),
+        path_results, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, no_group_actions(),
     )
     prs = PathResult[with_multiplicity(pr, multiplicity[i]) for (i, pr) in enumerate(path_results)]
     return Result(prs, tracked_paths, seed, clusters, multiplicity)
 end
 
 """
-    recluster(r::Result; group_actions = (), atol = DEFAULT_CLUSTER_ATOL,
-              rtol = DEFAULT_CLUSTER_RTOL)
+    recluster(r::Result; group_actions = (), max_orbit_size = 10_000,
+              atol = DEFAULT_CLUSTER_ATOL, rtol = DEFAULT_CLUSTER_RTOL)
 
 Redo the solution clustering of `r` and return the reclustered [`Result`](@ref).
 
-With `group_actions` (one function or a chain of them, see
-[`GroupActions`](@ref)), solutions in a common orbit are collapsed into one
-cluster, so `nsolutions`, `results` and `solutions` count and return orbits rather
-than individual points, represented by their lowest-numbered path.
-`multiplicity` is unaffected by the collapse. The actions need only generate the
-symmetry group: an orbit is collapsed whole even when each action returns a single
-image, as long as the orbit's points are all present among the solutions.
+With `group_actions` (generators of a symmetry group, see [`orbit`](@ref)),
+solutions in a common orbit are collapsed into one cluster, so `nsolutions`,
+`results` and `solutions` count and return orbits rather than individual points,
+represented by their lowest-numbered path. `multiplicity` is unaffected by the
+collapse.
 
 `atol` and `rtol` set the merge tolerance: points are treated as one when their
 infinity-norm distance is at most `max(atol, rtol * norm(solution))`. A pair is
@@ -209,18 +207,19 @@ julia> r = solve(System([x^2 + y^2 - 5, x * y - 2]));
 julia> nsolutions(r)
 4
 
-julia> nsolutions(recluster(r; group_actions = s -> ([s[2], s[1]],)))
+julia> nsolutions(recluster(r; group_actions = s -> [s[2], s[1]]))
 2
 ```
 """
 function recluster(
         r::Result;
         group_actions = (),
+        max_orbit_size::Integer = DEFAULT_MAX_ORBIT_SIZE,
         atol::Float64 = DEFAULT_CLUSTER_ATOL,
         rtol::Float64 = DEFAULT_CLUSTER_RTOL,
     )::Result
     clusters, multiplicity = cluster_solutions(
-        r.path_results, atol, rtol, as_group_actions(group_actions),
+        r.path_results, atol, rtol, as_group_actions(group_actions, max_orbit_size),
     )
     prs = PathResult[
         with_multiplicity(pr, multiplicity[i]) for (i, pr) in enumerate(r.path_results)
@@ -244,8 +243,9 @@ solution_indices(r::Result) = (first(c) for c in r.clusters)
     Singularity.NONSINGULAR
     Singularity.SINGULAR
 
-Which solutions [`results`](@ref) and [`nresults`](@ref) keep: all of them, only
-the non-singular ones, or only the singular ones.
+Which solutions the `singularity` filter of [`solutions`](@ref),
+[`nsolutions`](@ref), [`results`](@ref) and [`real_solutions`](@ref) keeps: all of
+them, only the non-singular ones (the default), or only the singular ones.
 """
 @enumx Singularity::Int8 begin
     ANY
@@ -316,9 +316,9 @@ function finalize_result(
 end
 
 function Base.show(io::IO, r::Result)
-    n_nonsing = nnonsingular(r)
-    n_real = nreal(r)
-    n_sing = nsingular(r)
+    n_nonsing = nsolutions(r)
+    n_real = nsolutions(r; only_real = true)
+    n_sing = nsolutions(r; singularity = Singularity.SINGULAR)
     print(io, "Result with ", r.tracked_paths, " tracked paths\n")
     print(io, " • ", n_nonsing, " non-singular solutions (", n_real, " real)\n")
     if n_sing > 0
@@ -338,16 +338,17 @@ function Base.show(io::IO, r::Result)
 end
 
 """
-    nresults(r; only_real = false, singularity = Singularity.ANY, real_tol = 1e-6) -> Int
+    nsolutions(r; only_real = false, singularity = Singularity.NONSINGULAR, real_tol = 1e-6) -> Int
 
-The number of distinct solutions of `r`, singular and nonsingular, that pass the
-filters: `singularity` is a [`Singularity`](@ref) value, and `only_real` keeps
-the solutions [`is_real`](@ref) accepts at `real_tol`.
+The number of distinct solutions of `r` that pass the filters, the length of
+[`solutions`](@ref) with the same keywords: `singularity` is a
+[`Singularity`](@ref) value, and `only_real` keeps the solutions [`is_real`](@ref)
+accepts at `real_tol`. Singular solutions are excluded by default.
 """
-function nresults(
+function nsolutions(
         r::AbstractSolutionResult;
         only_real::Bool = false,
-        singularity::Singularity.T = Singularity.ANY,
+        singularity::Singularity.T = Singularity.NONSINGULAR,
         real_tol::Float64 = DEFAULT_REAL_TOL,
     )::Int
     prs = path_results(r)
@@ -382,52 +383,30 @@ multiplicity of the solution even after [`recluster`](@ref) with a group action.
 multiplicity(r::Result, i::Int)::Int = r.multiplicity[path_position(r, i)]
 
 """
-    clusters(r::Result) -> Vector{Vector{PathResult}}
+    clusters(r::Result) -> Vector{Vector{Int}}
 
-The deduplication partition of the successful paths: one group of
-[`PathResult`](@ref)s per unique solution, each led by its representative and in
-the order an unfiltered [`results`](@ref) returns them. After [`recluster`](@ref)
-with a group action each group is one orbit.
-
-[`results`](@ref) returns only the representatives, `results(r;
-multiple_results = true)` every member but ungrouped.
+The deduplication partition of the successful paths, as indices into
+[`path_results`](@ref)`(r)`: one group per distinct solution, representative first,
+in the order `results(r; singularity = Singularity.ANY)` returns the representatives.
+After [`recluster`](@ref) with a group action each group is one orbit. The group of
+path `i` is `only(filter(∋(i), clusters(r)))`.
 """
-clusters(r::Result)::Vector{Vector{PathResult}} =
-    Vector{PathResult}[PathResult[r.path_results[i] for i in cl] for cl in r.clusters]
+clusters(r::Result)::Vector{Vector{Int}} = [copy(c) for c in r.clusters]
 
 """
-    cluster_of(r::Result, i::Int) -> Vector{PathResult}
-
-The group of [`PathResult`](@ref)s that path `i` was deduplicated into, `i`
-included, representative first. Empty when path `i` did not succeed.
-
-After [`recluster`](@ref) with a group action this is the orbit of solution `i`,
-so `cluster_of(r, path_number(pr))` gets the symmetric partners of `pr`.
-"""
-function cluster_of(r::Result, i::Int)::Vector{PathResult}
-    pos = path_position(r, i)
-    for cl in r.clusters
-        if pos in cl
-            return PathResult[r.path_results[j] for j in cl]
-        end
-    end
-    return PathResult[]
-end
-
-"""
-    results(r; only_real = false, singularity = Singularity.ANY,
+    results(r; only_real = false, singularity = Singularity.NONSINGULAR,
             multiple_results = false, real_tol = 1e-6) -> Vector{PathResult}
 
-The [`PathResult`](@ref)s of the distinct solutions of `r` that pass the filters:
-`singularity` is a [`Singularity`](@ref) value, and `only_real` keeps the
-solutions [`is_real`](@ref) accepts at `real_tol`. One representative per
-solution by default; `multiple_results = true` returns every successful path of
-each solution.
+The [`PathResult`](@ref)s of the distinct solutions of `r` that pass the filters,
+singular solutions excluded by default: `singularity` is a [`Singularity`](@ref)
+value, and `only_real` keeps the solutions [`is_real`](@ref) accepts at
+`real_tol`. One representative per solution by default; `multiple_results = true`
+returns every successful path of each solution.
 """
 function results(
         r::AbstractSolutionResult;
         only_real::Bool = false,
-        singularity::Singularity.T = Singularity.ANY,
+        singularity::Singularity.T = Singularity.NONSINGULAR,
         multiple_results::Bool = false,
         real_tol::Float64 = DEFAULT_REAL_TOL,
     )::Vector{PathResult}
@@ -444,79 +423,48 @@ function results(
 end
 
 """
-    solutions(r; only_real = false, real_tol = 1e-6) -> Vector{Vector{ComplexF64}}
+    solutions(r; only_real = false, singularity = Singularity.NONSINGULAR, real_tol = 1e-6)
 
-The distinct nonsingular solutions of `r`; `only_real` keeps those
-[`is_real`](@ref) accepts at `real_tol`. Singular solutions are never included:
-`results(r; singularity = Singularity.SINGULAR)` returns them.
+The distinct solutions of `r`, singular solutions excluded by default, as a
+`Vector{Vector{ComplexF64}}`: `singularity` is a [`Singularity`](@ref) value, and
+`only_real` keeps the solutions [`is_real`](@ref) accepts at `real_tol`.
 """
 function solutions(
         r::AbstractSolutionResult;
-        only_real::Bool = false, real_tol::Float64 = DEFAULT_REAL_TOL,
+        only_real::Bool = false,
+        singularity::Singularity.T = Singularity.NONSINGULAR,
+        real_tol::Float64 = DEFAULT_REAL_TOL,
     )::Vector{Vector{ComplexF64}}
     prs = path_results(r)
     out = Vector{ComplexF64}[]
     for i in solution_indices(r)
         pr = prs[i]
-        counts_as_singular(pr) && continue
-        only_real && !is_real(pr; real_tol = real_tol) && continue
-        push!(out, pr.solution)
+        passes_filter(pr, only_real, singularity, real_tol) && push!(out, pr.solution)
     end
     return out
 end
 
 """
-    real_solutions(r; real_tol = 1e-6) -> Vector{Vector{Float64}}
+    real_solutions(r; singularity = Singularity.NONSINGULAR, real_tol = 1e-6) -> Vector{Vector{Float64}}
 
-The real parts of the distinct nonsingular solutions of `r` that
-[`is_real`](@ref) accepts at `real_tol`.
+The real parts of the distinct solutions of `r` that [`is_real`](@ref) accepts at
+`real_tol` and that pass the `singularity` filter, singular ones excluded by
+default.
 """
 function real_solutions(
-        r::AbstractSolutionResult; real_tol::Float64 = DEFAULT_REAL_TOL,
+        r::AbstractSolutionResult;
+        singularity::Singularity.T = Singularity.NONSINGULAR,
+        real_tol::Float64 = DEFAULT_REAL_TOL,
     )::Vector{Vector{Float64}}
     prs = path_results(r)
     out = Vector{Float64}[]
     for i in solution_indices(r)
         pr = prs[i]
-        counts_as_singular(pr) && continue
-        is_real(pr; real_tol = real_tol) && push!(out, Float64.(real.(pr.solution)))
+        passes_filter(pr, true, singularity, real_tol) &&
+            push!(out, Float64.(real.(pr.solution)))
     end
     return out
 end
-
-"""
-    nsolutions(r) -> Int
-
-The number of distinct nonsingular solutions of `r`, the length of
-[`solutions`](@ref). [`nresults`](@ref) counts the singular ones too.
-"""
-nsolutions(r::AbstractSolutionResult)::Int = nnonsingular(r)
-
-"""
-    nsingular(r) -> Int
-
-The number of distinct singular solutions of `r`, each counted once whatever its
-[`multiplicity`](@ref).
-"""
-nsingular(r::AbstractSolutionResult)::Int = nresults(r; singularity = Singularity.SINGULAR)
-
-"""
-    nnonsingular(r) -> Int
-
-The number of distinct nonsingular solutions of `r`; equal to
-[`nsolutions`](@ref).
-"""
-nnonsingular(r::AbstractSolutionResult)::Int = nresults(r; singularity = Singularity.NONSINGULAR)
-
-
-"""
-    nreal(r; real_tol = 1e-6) -> Int
-
-The number of distinct nonsingular solutions of `r` that [`is_real`](@ref)
-accepts at `real_tol`, the length of [`real_solutions`](@ref).
-"""
-nreal(r::AbstractSolutionResult; real_tol::Float64 = DEFAULT_REAL_TOL)::Int =
-    nresults(r; only_real = true, singularity = Singularity.NONSINGULAR, real_tol = real_tol)
 
 # Points are owned copies, never aliases.
 start_points(

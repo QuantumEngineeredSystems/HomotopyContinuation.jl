@@ -84,11 +84,11 @@ end
     AddSolutionCode
 
 The verdict on a solution offered to an accumulator of certified-distinct solutions:
-`CERTIFIED_DISTINCT` (certified, and distinct from every stored solution), `DUPLICATE`
+`NEW` (certified, and distinct from every stored solution), `DUPLICATE`
 (certified, and the same true solution as a stored one) or `INCONCLUSIVE`.
 """
 @enumx AddSolutionCode::Int8 begin
-    CERTIFIED_DISTINCT
+    NEW
     DUPLICATE
     INCONCLUSIVE
 end
@@ -170,7 +170,7 @@ end
         -> @NamedTuple{solution::Vector{ComplexF64}, accuracy::Float64,
                        residual::Float64, condition::Float64}
 
-The endpoint stored for a candidate that filed as `CERTIFIED_DISTINCT`: the midpoint
+The endpoint stored for a candidate that filed as `NEW`: the midpoint
 of its certified enclosure, with the Newton update norm, the residual and the Jacobian
 condition estimate measured at that point.
 """
@@ -375,11 +375,11 @@ generation.
   [`PathResult`](@ref)s after a loop is exhausted; return `true` to stop.
 
 Symmetry:
-* `group_actions = ()`: a `Function`, `Tuple`, `AbstractVector` or
-  [`GroupActions`](@ref) of functions, each taking a solution and returning other
-  solutions obtainable from it (e.g. by symmetry). Empty means none. A group must
-  map the fiber over the base to itself, so group actions on a subspace base are
-  an `ArgumentError`.
+* `group_actions = ()`: one function or a tuple of functions, each mapping a
+  solution to a solution, that generate a symmetry group, see [`orbit`](@ref).
+  Empty means none. A group must map the fiber over the base to itself, so group
+  actions on a subspace base are an `ArgumentError`.
+* `max_orbit_size = 10_000`: an orbit of more points is an `ArgumentError`.
 * `equivalence_classes = true`: with group actions, consider two solutions
   equivalent when one maps to the other, and track one solution per class.
   Without group actions it is `false`.
@@ -523,6 +523,7 @@ function Monodromy(
         single_loop_per_start_solution::Bool = false,
         loop_finished_callback = always_false,
         group_actions = (),
+        max_orbit_size::Integer = DEFAULT_MAX_ORBIT_SIZE,
         equivalence_classes::Bool = true,
         target_solutions_count::Int = typemax(Int),
         max_loops_no_progress::Int = target_solutions_count == typemax(Int) ? 5 : typemax(Int),
@@ -550,7 +551,7 @@ function Monodromy(
         unique_points_atol >= 0, :unique_points_atol, unique_points_atol, "non-negative",
     )
     endpoint_rtol, rtol = rtol_rule(unique_points_rtol)
-    actions = GroupActions(group_actions)
+    actions = as_group_actions(group_actions, max_orbit_size)
     B = monodromy_base(base)
     check_monodromy_base(typeof(B), coords, actions)
     options = MonodromySettings(

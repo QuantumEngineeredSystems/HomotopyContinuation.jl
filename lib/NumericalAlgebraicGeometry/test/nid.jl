@@ -29,7 +29,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         dec = solve(W, IrreducibleDecomposition(); seed = 0x8a1f2c3d)
         @test dec isa NumericalIrreducibleDecomposition
         @test isempty(unresolved_witness_sets(dec))
-        @test ncomponents(dec) == ncomponents(solve(F, IrreducibleDecomposition(); seed = 0x8a1f2c3d))
+        @test length(irreducible_components(dec)) ==
+            length(irreducible_components(solve(F, IrreducibleDecomposition(); seed = 0x8a1f2c3d)))
 
         # sorting
         W = solve(
@@ -54,7 +55,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         N = solve(F, IrreducibleDecomposition(); seed = s)
         @test statistics(N).seed == s
         @test statistics(N).stopped_fillups == 0
-        @test all(Iterators.flatten(values(witness_sets(N)))) do W
+        @test all([irreducible_components(N); witness_set.(Ref(N), decomposed_dims(N))]) do W
             statistics(W).from_run && statistics(W).seed == s
         end
 
@@ -65,9 +66,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
         # seed roundtrip / stability
         N = solve(F, IrreducibleDecomposition(); seed = 0xc770fa47)
-        degs = degrees(N)
-        @test degs[2] == [2]
-        @test sort(degs[1]) == [4, 4]
+        @test degree.(irreducible_components(N; dims = [2])) == [2]
+        @test sort(degree.(irreducible_components(N; dims = [1]))) == [4, 4]
 
         N = solve(F, IrreducibleDecomposition())
         @test isa(N, NumericalIrreducibleDecomposition)
@@ -80,7 +80,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             solve(F, Regeneration(; endgame_options = EndgameOptions(; max_endgame_steps = 0))),
             IrreducibleDecomposition(),
         )
-        @test isempty(witness_sets(N_fails))
+        @test isempty(irreducible_components(N_fails))
+        @test isempty(unresolved_witness_sets(N_fails))
 
         N2 = solve(
             F,
@@ -97,12 +98,19 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         @test isa(N3, NumericalIrreducibleDecomposition)
 
         # number of components
-        @test ncomponents(N3) == 11
-        @test ncomponents(N3; dims = [1, 2]) == 3
-        @test ncomponents(N3; dims = [1]) == 2
-        @test ncomponents(N3; dims = Int[]) == 0
-        @test isempty(witness_sets(N3; dims = Int[]))
-        @test_throws MethodError witness_sets(N3, 1)
+        C = irreducible_components(N3)
+        @test length(C) == 11
+        @test issorted(dim.(C); rev = true)
+        @test length(irreducible_components(N3; dims = [1, 2])) == 3
+        @test length(irreducible_components(N3; dims = [1])) == 2
+        @test isempty(irreducible_components(N3; dims = Int[]))
+        @test decomposed_dims(N3) == [2, 1, 0]
+        W1 = witness_set(N3, 1)
+        @test dim(W1) == 1
+        @test degree(W1) == sum(degree, irreducible_components(N3; dims = [1]))
+        @test irreducibility(W1) == Irreducibility.UNKNOWN
+        @test irreducibility(witness_set(N3, 2)) == Irreducibility.IRREDUCIBLE
+        @test_throws ArgumentError witness_set(N3, 3)
 
         # max_codim = 1
         N4 = solve(solve(F, Regeneration(; max_codim = 1)), IrreducibleDecomposition())
@@ -113,8 +121,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         @var x y z
         g = System([x^2 + y^2 - z, x / (y - 1) + y + z - 1]; variables = [x, y, z])
         N = solve(g, IrreducibleDecomposition())
-        @test ncomponents(N) == 1
-        W = first(witness_sets(N)[1])
+        W = only(irreducible_components(N))
         @test degree(W) == 4
         @test return_code(membership(W, randn(3))) == MembershipCode.NOT_MEMBER
         @test return_code(membership(W, solutions(W)[1])) == MembershipCode.MEMBER
@@ -162,7 +169,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
         # A hypersurface in variables the witness set does not have is rejected.
         @polyvar a b
-        Wp = solve(System([a^2 + b^2 - 1]), Witness(); show_progress = false)
+        Wp = solve(System([a^2 + b^2 - 1]), Witness(; dim = 1); show_progress = false)
         @test_throws ArgumentError intersect(Wp, System([x + y]; variables = [x, y]))
     end
 
@@ -191,14 +198,50 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         @polyvar x y
         F = System([x^2 + y^2 - 1.0e10]; variables = [x, y])
         N = solve(F, IrreducibleDecomposition(); seed = UInt32(3), show_progress = false)
-        @test degree.(irreducible_components(N)[1]) == [2]
+        @test degree.(irreducible_components(N; dims = [1])) == [2]
+    end
+
+    @testset "a path jump does not join two components" begin
+        @polyvar x y
+        F = System([(x^2 + y^2 - 1) * (x^2 + y^2 - 1.02)]; variables = [x, y])
+        tracker_options = TrackerOptions(; a = 0.9, β_τ = 3.0)
+        for s in UInt32.(1:10)
+            N = solve(
+                F, IrreducibleDecomposition(; tracker_options, warning = false);
+                seed = s, show_progress = false,
+            )
+            @test all(V -> degree(V) == 2, irreducible_components(N; dims = [1]))
+        end
+    end
+
+    @testset "a nearly flat curve is one component" begin
+        @polyvar x y
+        F = System([y - 1.0e-12 * x^3]; variables = [x, y])
+        for s in UInt32.(1:8)
+            N = solve(F, IrreducibleDecomposition(); seed = s, show_progress = false)
+            @test degree.(irreducible_components(N; dims = [1])) == [3]
+        end
+    end
+
+    @testset "a double point is reported, not dropped" begin
+        @polyvar x y
+        F = System([y - x^2, y]; variables = [x, y])
+        N = solve(F, IrreducibleDecomposition(; warning = false); seed = UInt32(3), show_progress = false)
+        @test return_code(N) != DecompositionCode.COMPLETE
+        # A singular junk endpoint on the line `x = 0`, whose accuracy the clamp leaves
+        # unknown, is placed on the line rather than counted lost.
+        G = System([x * (y - x^2), x * (y - 1)]; variables = [x, y])
+        for s in UInt32.(1:5)
+            M = solve(G, IrreducibleDecomposition(); seed = s, show_progress = false)
+            @test return_code(M) == DecompositionCode.COMPLETE
+        end
     end
 
     @testset "intersect with a hypersurface" begin
         # The hypersurface lives in the ambient space of the witness set and may leave
         # variables out. A homogeneous one is sliced affinely like any other.
         @polyvar x1 x2 x3 x4
-        Wp = solve(System([x1^2 + x2^2 + x3^2 - 4]), Witness(); show_progress = false)
+        Wp = solve(System([x1^2 + x2^2 + x3^2 - 4]), Witness(; dim = 2); show_progress = false)
         X = [x1, x2, x3]
         @test degree(only(intersect(Wp, System([x1^2 - x2^2 - 1]; variables = X); show_progress = false))) == 4
         @test degree(only(intersect(Wp, System([x1^2 - x2^2]; variables = X); show_progress = false))) == 4
@@ -206,7 +249,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         @var y1 y2 y3
         We = solve(
             System([y1^2 + y2^2 + y3^2 - 4]; variables = [y1, y2, y3]),
-            Witness(); show_progress = false,
+            Witness(; dim = 2); show_progress = false,
         )
         Y = [y1, y2, y3]
         @test degree(only(intersect(We, System([y1^2 - y2^2 - 1]; variables = Y); show_progress = false))) == 4
@@ -216,9 +259,9 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         @test occursin("same order", message(System([x1^2 - x4^2])))
         @test occursin("same order", message(System([y1^2 - y2^2]; variables = [y2, y1, y3])))
         @test occursin("one equation", message(System([y1, y2]; variables = Y)))
-        line = solve(System([y1, y2]; variables = Y), Witness(); show_progress = false)
+        line = solve(System([y1, y2]; variables = Y), Witness(; dim = 0); show_progress = false)
         @test occursin("one equation", message(line))
-        cone = solve(System([y1^2 + y2^2 - y3^2]; variables = Y), Witness(); show_progress = false)
+        cone = solve(System([y1^2 + y2^2 - y3^2]; variables = Y), Witness(; dim = 1); show_progress = false)
         @test occursin("projective", message(System([y1 - 1]; variables = Y), cone))
     end
 
@@ -228,8 +271,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         Hyp = System([f]; variables = x)
 
         N_Hyp = solve(Hyp, IrreducibleDecomposition())
-        @test degrees(N_Hyp) == Dict(3 => [5])
-        @test ncomponents(N_Hyp) == 1
+        @test degree.(irreducible_components(N_Hyp)) == [5]
+        @test length(irreducible_components(N_Hyp)) == 1
     end
 
     @testset "Curve of degree 6" begin
@@ -239,8 +282,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         Curve = System([f, g]; variables = x)
 
         N_Curve = solve(Curve, IrreducibleDecomposition())
-        @test degrees(N_Curve) == Dict(1 => [6])
-        @test ncomponents(N_Curve) == 1
+        @test degree.(irreducible_components(N_Curve)) == [6]
+        @test length(irreducible_components(N_Curve)) == 1
     end
 
     @testset "Homogeneous systems" begin
@@ -253,11 +296,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # sets are cut by linear (not affine) subspaces.
         G = System([a * c, b * c]; variables = x)
         N = solve(G, IrreducibleDecomposition(); seed = 0x00000078)
-        @test degrees(N) == Dict(2 => [4], 1 => [6])
-        @test ncomponents(N) == 2
-
-        Ws = witness_sets(N)
-        W1, W2 = first(Ws[2]), first(Ws[1])
+        @test degree.(irreducible_components(N)) == [4, 6]
+        W1, W2 = irreducible_components(N)
         @test all(W -> is_linear(subspace(W)), [W1, W2])
         # Every rescaling of a point of a projective component is a member. The
         # slice through a rescaled witness point of the curve shares a plane
@@ -294,8 +334,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             ),
             IrreducibleDecomposition(),
         )
-        @test degrees(N) == Dict(1 => [6])
-        @test ncomponents(N) == 1
+        @test degree.(irreducible_components(N)) == [6]
+        @test length(irreducible_components(N)) == 1
     end
 
     @testset "Overdetermined Test" begin
@@ -304,8 +344,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             System([x * z - y^2, y - z^2, x - y * z, rand_poly(ComplexF64, [x, y, z], 1)])
 
         N_TwistedCubicSphere = solve(TwistedCubicSphere, IrreducibleDecomposition())
-        @test degrees(N_TwistedCubicSphere) == Dict(0 => [1, 1, 1])
-        @test ncomponents(N_TwistedCubicSphere) == 3
+        @test degree.(irreducible_components(N_TwistedCubicSphere)) == [1, 1, 1]
+        @test length(irreducible_components(N_TwistedCubicSphere)) == 3
     end
 
     @testset "Three Lines" begin
@@ -315,7 +355,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         ThreeLines = System([f, g]; variables = [x, y, z])
 
         N_ThreeLines = solve(ThreeLines, IrreducibleDecomposition())
-        @test degrees(N_ThreeLines) == Dict(1 => [1, 1, 1])
-        @test ncomponents(N_ThreeLines) == 3
+        @test degree.(irreducible_components(N_ThreeLines)) == [1, 1, 1]
+        @test length(irreducible_components(N_ThreeLines)) == 3
     end
 end

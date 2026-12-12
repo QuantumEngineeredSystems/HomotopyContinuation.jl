@@ -179,6 +179,15 @@ end
     @test DoubleF64(1.5, RoundDown) == 1.5 && DoubleF64(1.5, RoundUp) == 1.5
 end
 
+@testset "mod and divrem follow Base" begin
+    for (a, b) in ((3.0, 2.0), (-3.0, 2.0), (3.0, -2.0), (-3.0, -2.0), (7.5, 2.0), (-0.5, 3.0))
+        x, y = DoubleF64(a), DoubleF64(b)
+        @test Float64(mod(x, y)) == mod(a, b)
+        q, r = divrem(x, y)
+        @test (Float64(q), Float64(r)) == divrem(a, b)
+    end
+end
+
 @testset "abs clears the sign of zero" begin
     @test !signbit(abs(DoubleF64(-0.0)))
     @test abs(DoubleF64(-2.0)) == 2.0 && abs(DoubleF64(2.0)) == 2.0

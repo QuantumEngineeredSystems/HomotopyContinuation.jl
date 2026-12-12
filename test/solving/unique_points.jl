@@ -1,7 +1,7 @@
 using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
-using HomotopyContinuation: UniquePoints, GroupActions, add_point!, multiplicities,
+using HomotopyContinuation: UniquePoints, add_point!, multiplicities,
     unique_points, InfNorm, EuclideanNorm, satisfies_triangle_inequality
 
 @testset "UniquePoints" begin
@@ -16,9 +16,9 @@ using HomotopyContinuation: UniquePoints, GroupActions, add_point!, multipliciti
 
     # Group actions
     x = randn(ComplexF64, 4)
-    permutation1(x) = ([x[2]; x[1]; x[3]; x[4]],)
-    permutation2(x) = ([x[1]; x[2]; x[4]; x[3]],)
-    X = [v for v in GroupActions(permutation1, permutation2)(x)]
+    permutation1(x) = [x[2]; x[1]; x[3]; x[4]]
+    permutation2(x) = [x[1]; x[2]; x[4]; x[3]]
+    X = orbit(x; group_actions = (permutation1, permutation2))
     @test length(X) == 4
 
     # one group action: the orbit splits into 2 classes
@@ -27,14 +27,14 @@ using HomotopyContinuation: UniquePoints, GroupActions, add_point!, multipliciti
     @test length(up1) == 2
 
     # both group actions: everything is one class
-    up2 = UniquePoints(4; group_actions = GroupActions(permutation1, permutation2))
+    up2 = UniquePoints(4; group_actions = (permutation1, permutation2))
     add_point!.(up2, X, 1:4, 1.0e-5)
     @test length(up2) == 1
 
     # group action identifying scalar multiples by roots of unity
     xr = randn(4)
     Y = [im .* xr, xr, randn(ComplexF64, 4)]
-    up3 = UniquePoints(4; group_actions = x -> (im .* x, (-1) .* x, (-im) .* x))
+    up3 = UniquePoints(4; group_actions = x -> im .* x)
     add_point!.(up3, Y, 1:length(Y), 1.0e-5)
     @test length(up3) == 2
 end
@@ -66,14 +66,14 @@ end
 
     # group actions
     x = randn(ComplexF64, 4)
-    permutation1(x) = ([x[2]; x[1]; x[3]; x[4]],)
-    permutation2(x) = ([x[1]; x[2]; x[4]; x[3]],)
-    X = collect(GroupActions(permutation1, permutation2)(x))
+    permutation1(x) = [x[2]; x[1]; x[3]; x[4]]
+    permutation2(x) = [x[1]; x[2]; x[4]; x[3]]
+    X = orbit(x; group_actions = (permutation1, permutation2))
 
     m1 = sort(multiplicities(X; group_actions = permutation1))
     @test m1 == [[1, 2], [3, 4]]
 
-    m2 = multiplicities(X; group_actions = GroupActions(permutation1, permutation2))
+    m2 = multiplicities(X; group_actions = (permutation1, permutation2))
     @test m2 == [[1, 2, 3, 4]]
 
     # docstring example

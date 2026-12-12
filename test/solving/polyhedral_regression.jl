@@ -47,7 +47,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         r = solve(F, Polyhedral(); seed = UInt32(42), show_progress = false)
         @test npaths(r) == 16
         @test count(is_success, path_results(r)) >= 14
-        @test nresults(r) > 0
+        @test nsolutions(r; singularity = Singularity.ANY) > 0
         for p in path_results(r)
             is_success(p) || continue
             @test maximum(abs.(evaluate(F, solution(p)))) < 1.0e-6
@@ -93,7 +93,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         r = solve(F, Polyhedral(); seed = UInt32(42), show_progress = false)
         @test npaths(r) == 70
         @test nsolutions(r) == 70
-        @test nnonsingular(r) == 70
+        @test nsolutions(r) == 70
         @test statistics(r).failed == 0
         for sol in solutions(r)
             @test max_residual(F, sol) < 1.0e-10
@@ -130,7 +130,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
             r = solve(F, Polyhedral(); executor = SerialExecutor(), seed = s, show_progress = false)
             @test npaths(r) == bkk
             @test nsolutions(r) == bkk
-            @test nnonsingular(r) == bkk
+            @test nsolutions(r) == bkk
             for sol in solutions(r)
                 @test max_residual(F, sol) < 1.0e-10
                 @test minimum(ref -> maximum(abs.(sol .- ref)), reference) < 1.0e-8

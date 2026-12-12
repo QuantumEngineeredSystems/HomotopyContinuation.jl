@@ -139,17 +139,9 @@ end
 # These are the current eval instruction counts. Tests fail if we regress.
 # If you improve the pipeline, lower these numbers.
 #
-# Each number is the largest count over the Julia versions we support, because
-# the count is not the same on all of them. `eadd` and `emul` put a sum or
-# product in canonical order with `sort!(collected; lt = expr_lt)`, and
-# `expr_lt` compares `hash`. `hash(::ComplexF64)` changed between 1.11 and
-# 1.13, so systems with complex coefficients reach CSE with their terms in a
-# different order and come out a few instructions apart: 13 of the 26 below
-# differ across those two versions, in both directions.
-#
-# So lower a number only once the smaller count holds on the oldest supported
-# Julia, not just on the newest. Making `expr_lt` order on something stable
-# across Julia versions would remove the split, and is worth doing separately.
+# `eadd` and `emul` order a sum or product by `expr_lt`, which compares `hash`, so
+# the counts hold for the one supported Julia version and may move with a new one,
+# whose `hash(::ComplexF64)` may differ.
 
 const _MAX_EVAL_INSTRS = Dict(
     # Cyclic (real integer coefficients)

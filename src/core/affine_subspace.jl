@@ -301,9 +301,10 @@ end
 
 # The choice is made against the start subspace, which the algorithm struct does
 # not know, so `AUTO` is resolved here rather than at construction.
-use_intrinsic(coords::SubspaceCoords.T, L::AffineSubspace)::Bool =
-    coords == SubspaceCoords.AUTO ? default_intrinsic(L) :
-    coords == SubspaceCoords.INTRINSIC
+function resolved_coords(coords::SubspaceCoords.T, L::AffineSubspace)::SubspaceCoords.T
+    coords == SubspaceCoords.AUTO || return coords
+    return default_intrinsic(L) ? SubspaceCoords.INTRINSIC : SubspaceCoords.EXTRINSIC
+end
 
 """
     ambient_dim(A::AffineSubspace)
@@ -587,9 +588,10 @@ end
 """
     geodesic_distance(V::AffineSubspace, W::AffineSubspace)
 
-Compute the geodesic distance between `V = {x | Ax = a}` and `W = {x | Bx = b}`
-as `sqrt(d^2 + ||a-b||^2)`, where `d` is the distance from the column span of
-`A` to the column span of `B` in the Grassmannian, following [^LKK19].
+Compute the geodesic distance between `V = {A u + a}` and `W = {B u + b}` in
+intrinsic form, following [^LKK19]: the norm of the principal angles between the
+Stiefel coordinates of `[A a]` and `[B b]`. The offsets enter through these
+coordinates, so a translate of `V` is at a positive distance from it.
 
 [^LKK19]: $LKK19_REFERENCE.
 """
