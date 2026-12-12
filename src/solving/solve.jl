@@ -224,7 +224,15 @@ npaths(System([x * y - 2, x^2 - 4]; variable_groups = [[x], [y]]))  # 2
 ```
 """
 function npaths(
-        problem::Union{CloneableSystem, HomotopyLike}, alg::PathsAlgorithm = TotalDegree();
+        problem::CloneableSystem, alg::PathsAlgorithm = TotalDegree();
+        seed::Integer = random_seed(),
+    )::Int
+    run = RunSettings(; executor = SerialExecutor(), seed, show_progress = false)
+    return length(solve_cache(problem, alg, run).plan.starts)
+end
+
+function npaths(
+        problem::HomotopyLike, alg::Continuation{HomotopyEnds};
         seed::Integer = random_seed(),
     )::Int
     run = RunSettings(; executor = SerialExecutor(), seed, show_progress = false)

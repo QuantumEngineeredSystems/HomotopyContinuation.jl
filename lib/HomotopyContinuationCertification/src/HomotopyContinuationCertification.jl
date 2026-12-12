@@ -26,7 +26,7 @@ using Moshi.Match: @match
 using HomotopyContinuation:
     HomotopyContinuation,
     System, Expression, AffineSubspace, SlicedSystem, chart, system, expressions, variables,
-    subs, has_real_coefficients,
+    subs,
     nparameters, parameters, base_point,
     instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,
@@ -41,7 +41,7 @@ using HomotopyContinuation:
 # The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
 using StraightLinePrograms: InstructionSequence, Interpreter, execute!,
     ExecInstruction, ExecInstructionT, OpType, op_call, generate_execute_arms,
-    compile_exec_instructions
+    compile_exec_instructions, has_real_coefficients
 import StraightLinePrograms: tape_constant
 
 import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions, clusters,
