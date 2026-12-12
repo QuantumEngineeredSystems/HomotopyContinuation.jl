@@ -15,14 +15,15 @@ using EnumX: @enumx
 
 using HomotopyContinuation: HomotopyContinuation,
     System, CompositionSystem, FixedParameterSystem, expressions, nvariables, jacobian,
+    newton,
     AffineSubspace, SubspaceCoords, ExtrinsicDescription, IntrinsicDescription, extrinsic, is_linear,
     ambient_dim, rand_subspace, set_parameters!, slice,
     TotalDegree, Polyhedral, Continuation, Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates, CertifiedDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
     TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate, arrived_points,
-    Result, PathResult, Singularity, solution, results, nsolutions,
-    seed, is_success, is_failed, is_nonsingular, is_singular, path_results,
+    Result, PathResult, Singularity, results, nsolutions,
+    is_success, is_failed, is_nonsingular, is_singular, path_results,
     last_path_point, accuracy, UniquePoints, add_point!, clusters,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
     AbstractHomotopy, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
@@ -33,10 +34,10 @@ using HomotopyContinuation: HomotopyContinuation,
     find_start_pair, rebase, chart, InfNorm, EuclideanNorm
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
     is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable
-import HomotopyContinuation: solve, trace_test, system, subspace, solutions,
+import HomotopyContinuation: solve, trace_test, system, subspace, solutions, solution,
     dim, codim, return_code, statistics, path_worker, algorithm_tracker_options,
-    algorithm_endgame_options, trace_tol, incomplete_tol
-import MultivariatePolynomials: degree
+    algorithm_endgame_options, trace_tol, incomplete_tol, seed
+import MultivariatePolynomials: degree, differentiate
 
 include("utils.jl")
 include("witness_set.jl")
@@ -44,6 +45,7 @@ include("regeneration.jl")
 include("u_homotopy.jl")
 include("membership.jl")
 include("intersection.jl")
+include("deflation.jl")
 include("decomposition.jl")
 
 # The run keywords enter here for the problems this package owns, as in
@@ -55,6 +57,7 @@ end
 
 export Witness, Regeneration, IrreducibleDecomposition, EquationSorting
 export WitnessSet, move_slice, membership, MembershipCode, WitnessSetCode
+export deflate, DeflationResult, deflations, is_regular
 public MembershipResult
 export inconclusive_points
 export irreducibility, Irreducibility
