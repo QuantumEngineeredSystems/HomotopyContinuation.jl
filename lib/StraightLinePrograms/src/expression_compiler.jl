@@ -120,7 +120,7 @@ function monomial_sum_sexpr(g::SGraph, s::MonomialSum, nvars::Int)::Int32
         end
     end
     if length(terms) > 1
-        keyed = Tuple{UInt, Int32}[(node_hash(g, monomial_of(g, t)), t) for t in terms]
+        keyed = Tuple{UInt64, Int32}[(node_hash(g, monomial_of(g, t)), t) for t in terms]
         stable_sort!(keyed, isless)
         for i in eachindex(terms)
             terms[i] = keyed[i][2]

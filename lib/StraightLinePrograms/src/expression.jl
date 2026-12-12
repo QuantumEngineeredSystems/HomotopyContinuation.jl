@@ -76,31 +76,34 @@ Base.:(==)(a::Expression, b::Expression)::Bool = a.node == b.node
 @inline emul_owned(args::Vector{SymExprT})::SymExprT =
     invoke(SymExpr.EMul, Tuple{Any}, args)
 
-function fold_expr_hash(seed, args)::UInt
-    h = hash(seed, zero(UInt))
+function fold_expr_hash(tag::UInt64, args)::UInt64
+    h = mix_u64(STRUCT_HASH_OFFSET, tag)
     for a in args
-        h = hash(a, h)
+        h = expr_struct_hash(a, h)
     end
     return h
 end
 
-function Base.hash(e::SymExprT, h::UInt)::UInt
+function expr_struct_hash(e::SymExprT, h::UInt64)::UInt64
     return @match e begin
-        SymExpr.ENum(val) => hash(val, hash(:ENum, h))
-        SymExpr.EVar(name) => hash(name, hash(:EVar, h))
-        SymExpr.EAdd(args) =>
-            hash(fold_expr_hash(:EAdd, args), h)
-        SymExpr.EMul(args) =>
-            hash(fold_expr_hash(:EMul, args), h)
-        SymExpr.EPow(base, exp) => hash(exp, hash(base, hash(:EPow, h)))
-        SymExpr.ERPow(base, exp) => hash(exp, hash(base, hash(:ERPow, h)))
-        SymExpr.EFn(kind, arg) => hash(arg, hash(Int8(kind), hash(:EFn, h)))
+        SymExpr.ENum(val) => mix_exact_constant(mix_u64(h, UInt64(1)), val)
+        SymExpr.EVar(name) => mix_symbol(mix_u64(h, UInt64(2)), name)
+        SymExpr.EAdd(args) => mix_u64(h, fold_expr_hash(UInt64(3), args))
+        SymExpr.EMul(args) => mix_u64(h, fold_expr_hash(UInt64(4), args))
+        SymExpr.EPow(base, exp) => mix_int(expr_struct_hash(base, mix_u64(h, UInt64(5))), exp)
+        SymExpr.ERPow(base, exp) => mix_exact_constant(
+            expr_struct_hash(base, mix_u64(h, UInt64(6))), exp,
+        )
+        SymExpr.EFn(kind, arg) => expr_struct_hash(arg, mix_int(mix_u64(h, UInt64(7)), Int8(kind)))
     end
 end
 
+expr_struct_hash(e::SymExprT)::UInt64 = finalize_u64(expr_struct_hash(e, STRUCT_HASH_OFFSET))
+
+Base.hash(e::SymExprT, h::UInt)::UInt = hash(expr_struct_hash(e), h)
 Base.hash(e::Expression, h::UInt)::UInt = hash(e.node, h)
 
-expr_lt(a::SymExprT, b::SymExprT)::Bool = hash(a) < hash(b)
+expr_lt(a::SymExprT, b::SymExprT)::Bool = expr_struct_hash(a) < expr_struct_hash(b)
 
 struct ExprNumber
     found::Bool

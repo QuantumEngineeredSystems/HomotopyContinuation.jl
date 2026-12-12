@@ -90,12 +90,20 @@ end
         @test LINE_COPIES[] > 0
     end
 
-    # Roots `1e-9` apart are conditioned near 1e9, below `singular_cond`.
-    @testset "a custom homotopy returning double precision finds close regular roots" begin
+    # Roots `1e-9` apart are conditioned near 1e9, below `singular_cond`, and cannot be
+    # separated in double precision alone: both paths stay nonsingular without double-double
+    # evaluation, and each reports an accuracy no smaller than its true error (κ·eps).
+    @testset "a custom homotopy returning double precision reports an honest accuracy floor" begin
         r = solve(
             CloseRoots(), Continuation([ComplexF64[1], ComplexF64[-1]]); seed = UInt32(1), show_progress = false,
         )
-        @test nsolutions(r) == 2
+        paths = path_results(r)
+        @test count(is_nonsingular, paths) == 2
+        for p in paths
+            err = min(abs(solution(p)[1] - 1.0), abs(solution(p)[1] - (1.0 + 1.0e-9)))
+            @test accuracy(p) >= err
+            @test accuracy(p) >= condition_jacobian(p) * eps()
+        end
     end
 
     @testset "start-target fixed systems" begin

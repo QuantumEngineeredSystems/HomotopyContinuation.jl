@@ -14,12 +14,12 @@ const REFINED_RESIDUAL = 1.0e-28
 # the double-precision endpoint. A step that does not halve the residual ends it.
 function refine_in_double_double!(
         B::PrecisionBuffers, H::HomotopyEvaluator, x::FSVec{ComplexF64},
-        ws::MatrixWorkspace, col_scaling::FSVec{Float64},
+        ws::MatrixWorkspace, col_scaling::FSVec{Float64}, t::ComplexF64,
     )::Bool
     @inbounds for i in eachindex(x)
         B.x[i] = ComplexDF64(x[i])
     end
-    evaluate!(B.r, H, B.x, complex(0.0))
+    evaluate!(B.r, H, B.x, t)
     initial = maximum(abs, B.r)
     previous = initial
     for _ in 1:10
@@ -28,7 +28,7 @@ function refine_in_double_double!(
         @inbounds for i in eachindex(B.x)
             B.x[i] -= B.δ[i]
         end
-        evaluate!(B.r, H, B.x, complex(0.0))
+        evaluate!(B.r, H, B.x, t)
         current = maximum(abs, B.r)
         current <= RESIDUAL_REDUCTION * initial && return true
         max_relative_residual(B.r, ws.A, col_scaling) <= REFINED_RESIDUAL && return true
@@ -41,13 +41,13 @@ end
 # Column `j` of the Jacobian at `B.x`, times `scale`, from the fourth-order central
 # difference of the double-double residual.
 function jacobian_column!(
-        B::PrecisionBuffers, H::HomotopyEvaluator, j::Int, scale::Float64,
+        B::PrecisionBuffers, H::HomotopyEvaluator, j::Int, scale::Float64, t::ComplexF64,
     )::Nothing
     xj = B.x[j]
     h = 1.0e-8 * max(1.0, abs(ComplexF64(xj)))
     @inbounds for (step, weight) in ((h, 8.0), (-h, -8.0), (2h, -1.0), (-2h, 1.0))
         B.y[j] = xj + step
-        evaluate!(B.u, H, B.y, complex(0.0))
+        evaluate!(B.u, H, B.y, t)
         for i in eachindex(B.u)
             B.J[i, j] += weight * B.u[i]
         end
@@ -78,12 +78,13 @@ function classify_in_double_double!(
         state::EndgameState, B::PrecisionBuffers, H::HomotopyEvaluator,
         ws::MatrixWorkspace, norm::WeightedNorm,
     )::Nothing
-    if !refine_in_double_double!(B, H, state.solution, ws, state.col_scaling)
+    t = state.target
+    if !refine_in_double_double!(B, H, state.solution, ws, state.col_scaling, t)
         state.cond = Inf
         return nothing
     end
-    κ = jacobian_cond!(B, H, state.col_scaling)
-    quadratic = isfinite(κ) && converges_quadratically!(B, H, state.col_scaling, norm, κ)
+    κ = jacobian_cond!(B, H, state.col_scaling, t)
+    quadratic = isfinite(κ) && converges_quadratically!(B, H, state.col_scaling, norm, κ, t)
     @inbounds for i in eachindex(state.solution)
         state.solution[i] = ComplexF64(B.x[i])
     end
@@ -97,12 +98,12 @@ end
 # root's.
 function converges_quadratically!(
         B::PrecisionBuffers, H::HomotopyEvaluator, col_scaling::FSVec{Float64},
-        norm::WeightedNorm, κ::Float64,
+        norm::WeightedNorm, κ::Float64, t::ComplexF64,
     )::Bool
-    newton_step!(B, H, col_scaling)
+    newton_step!(B, H, col_scaling, t)
     δ₁ = norm(B.δ)
-    isfinite(jacobian_cond!(B, H, col_scaling)) || return false
-    newton_step!(B, H, col_scaling)
+    isfinite(jacobian_cond!(B, H, col_scaling, t)) || return false
+    newton_step!(B, H, col_scaling, t)
     return δ₁ <= κ * eps()^2 || norm(B.δ) <= QUADRATIC_CONVERGENCE * δ₁
 end
 
@@ -111,7 +112,7 @@ dd_abs(z::ComplexDF64)::Float64 = abs(ComplexF64(z))
 # The condition number `scaled_cond` measures, of the Jacobian at `B.x` with columns
 # scaled by `col_scaling`. Its factorization stays in `B` for `newton_step!`.
 function jacobian_cond!(
-        B::PrecisionBuffers, H::HomotopyEvaluator, col_scaling::FSVec{Float64},
+        B::PrecisionBuffers, H::HomotopyEvaluator, col_scaling::FSVec{Float64}, t::ComplexF64,
     )::Float64
     J = B.J
     m, n = size(J)
@@ -120,7 +121,7 @@ function jacobian_cond!(
     end
     fill!(J, zero(ComplexDF64))
     for j in 1:n
-        jacobian_column!(B, H, j, col_scaling[j])
+        jacobian_column!(B, H, j, col_scaling[j], t)
     end
     κ = if m == n
         norm_J = 0.0
@@ -148,9 +149,9 @@ end
 
 # Newton step in double-double with the factorization `jacobian_cond!` left in `B`.
 function newton_step!(
-        B::PrecisionBuffers, H::HomotopyEvaluator, col_scaling::FSVec{Float64},
+        B::PrecisionBuffers, H::HomotopyEvaluator, col_scaling::FSVec{Float64}, t::ComplexF64,
     )::Nothing
-    evaluate!(B.u, H, B.x, complex(0.0))
+    evaluate!(B.u, H, B.x, t)
     m, n = size(B.J)
     @inbounds for i in 1:m
         B.col[i] = B.u[i]

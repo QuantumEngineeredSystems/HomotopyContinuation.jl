@@ -7,6 +7,7 @@ const MONODROMY = (
     :monodromy_subspace_trace,
     :monodromy_continuation,
     :parameter_trace_test,
+    :pencil_points,
 )
 
 function monodromy_system()
@@ -62,4 +63,15 @@ function run(::Val{:parameter_trace_test})
         executor = SerialExecutor(), seed = 21, show_progress = false,
     )
     return trace_test(R; executor = SerialExecutor(), seed = UInt32(21), show_progress = false)
+end
+
+function run(::Val{:pencil_points})
+    @polyvar x y
+    F = System([x^2 + y^2 - 5]; variables = [x, y])
+    L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
+    P = [ComplexF64[2, -1], ComplexF64[-1, 2]]
+    return HomotopyContinuation.pencil_points(
+        F, L, P, ComplexF64[], ComplexF64[1], [0.0, 1.0, -1.0], Random.MersenneTwister(5),
+        HomotopyContinuation.RunSettings(; executor = SerialExecutor(), seed = UInt32(5), show_progress = false),
+    )
 end

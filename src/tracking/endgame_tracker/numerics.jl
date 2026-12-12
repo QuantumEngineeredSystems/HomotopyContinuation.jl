@@ -109,8 +109,12 @@ function verify_endpoint_residual!(eg::EndgameTracker)::Float64
     ws = tracker.state.jacobian.workspace
     evaluate_and_jacobian!(
         tracker.corrector.r, ws.A, tracker.homotopy,
-        state.solution, complex(0.0),
+        state.solution, state.target,
     )
     updated!(ws)
     return max_relative_residual(tracker.corrector.r, ws.A, state.col_scaling)
 end
+
+# An extrapolated quantity counts as nonzero only beyond this multiple of its error
+# estimate.
+const SIGNIFICANCE = 4.0

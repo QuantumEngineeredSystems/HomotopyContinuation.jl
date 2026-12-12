@@ -167,6 +167,7 @@ end
 
 mutable struct EndgameState
     code::EndgameCode.T
+    target::ComplexF64
     in_endgame::Bool
     in_singular_endgame::Bool
     winding_number::Int
@@ -174,6 +175,9 @@ mutable struct EndgameState
     accuracy::Float64
     cond::Float64
     singular::Bool
+    # Set once Newton from the tracker's point reached a regular root whose γ-theorem
+    # ball does not hold the point: the path is in a cluster of regular roots.
+    cluster::Bool
     steps_eg::Int
     ext_steps_eg_start::Int
     # (prev_prev, prev): whether the tracker proposed a step reaching t = 0, which gates
@@ -182,13 +186,15 @@ mutable struct EndgameState
     const at_inf_starts::FSVec{Float64}
     const at_inf_abs_coords::FSVec{Float64}
     const at_inf_conds::FSVec{Float64}
+    const at_inf_finite_scale::FSVec{Float64}
     const at_inf_active::Vector{Bool}
     const samples::Vector{TaylorVector{2, ComplexF64}}
     const sample_times::FSVec{Float64}
     const sample_conds::FSVec{Float64}
     singular_steps::Int
     const prediction::FSVec{ComplexF64}
-    const prev_prediction::FSVec{ComplexF64}
+    # Per coordinate, whether the prediction's limit is zero.
+    const limit_is_zero::Vector{Bool}
     # Best singular prediction handed back to the tracker, so a later regular
     # endpoint cannot replace it with a worse one.
     const best_singular::FSVec{ComplexF64}
@@ -202,21 +208,23 @@ end
 function EndgameState(n::Int)
     return EndgameState(
         EndgameCode.TRACKING,
+        zero(ComplexF64),
         false, false, 0,
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
-        NaN, 1.0, false,
+        NaN, 1.0, false, false,
         0, typemax(Int),
         (false, false),
         FSVec{Float64}(fill(NaN, n)),
         FSVec{Float64}(fill(NaN, n)),
         FSVec{Float64}(fill(NaN, n)),
+        FSVec{Float64}(zeros(n)),
         fill(false, n),
         [TaylorVector{2, ComplexF64}(n) for _ in 1:3],
         FSVec{Float64}(zeros(3)),
         FSVec{Float64}(zeros(3)),
         0,
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
-        FSVec{ComplexF64}(zeros(ComplexF64, n)),
+        fill(false, n),
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
         Inf, 0,
         FSVec{Float64}(zeros(n)),
@@ -251,6 +259,24 @@ PrecisionBuffers(m::Int, n::Int) = PrecisionBuffers(
     FSVec{DoubleF64}(zeros(DoubleF64, n)),
 )
 
+struct AlphaTestBuffers
+    rounded_residual::FSVec{ComplexF64}
+    root::FSVec{ComplexF64}
+    direction::FSVec{ComplexF64}
+    shifted::FSVec{ComplexF64}
+    shifted_jacobian::FSMat{ComplexF64}
+    previous::FSVec{ComplexF64}
+end
+
+AlphaTestBuffers(m::Int, n::Int) = AlphaTestBuffers(
+    FSVec{ComplexF64}(zeros(ComplexF64, m)),
+    FSVec{ComplexF64}(zeros(ComplexF64, n)),
+    FSVec{ComplexF64}(zeros(ComplexF64, n)),
+    FSVec{ComplexF64}(zeros(ComplexF64, n)),
+    FSMat{ComplexF64}(zeros(ComplexF64, m, n)),
+    FSVec{ComplexF64}(zeros(ComplexF64, n)),
+)
+
 """
     EndgameTracker(H; options = EndgameOptions(), tracker_options = TrackerOptions())
     EndgameTracker(tracker::Tracker; options = EndgameOptions())
@@ -270,6 +296,7 @@ struct EndgameTracker
     val::Valuation
     options::EndgameOptions
     precision::PrecisionBuffers
+    alpha::AlphaTestBuffers
 end
 
 function EndgameTracker(
@@ -278,6 +305,7 @@ function EndgameTracker(
     m, n = size(tracker.state.jacobian.workspace)
     return EndgameTracker(
         tracker, EndgameState(n), Valuation(n), options, PrecisionBuffers(m, n),
+        AlphaTestBuffers(m, n),
     )
 end
 

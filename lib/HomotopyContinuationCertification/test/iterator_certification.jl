@@ -433,3 +433,15 @@ end
     @test sum(leaf -> leaf.nenclosures, ls) == statistics(res).certified
     @test count(leaf -> leaf.unsplittable, ls) == statistics(res).unsplittable_leaves
 end
+
+@testset "iterator certification: refines undecided overlap in a leaf (#284)" begin
+    @var x y
+    # Close roots (1e-10 apart) fall in one leaf; refining separates them like `certify`.
+    F = System([(x - 1) * (x - 1 - 1 // 10^10), y - 1]; variables = [x, y])
+    ri = init(F; seed = UInt32(1), show_progress = false)
+    res_iter = certify(F, ri, quiet(; boundaries = Float64[], leaf_size_bound = 10))
+    res_dir = certify(F, solve(F; seed = UInt32(1), show_progress = false); show_progress = false)
+    @test nsolutions(res_iter) == 2
+    @test nsolutions(res_iter) == nsolutions(res_dir)
+    @test statistics(res_iter).certified == 2
+end

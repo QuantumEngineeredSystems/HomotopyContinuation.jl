@@ -39,6 +39,14 @@ function Predictor(m::Int, n::Int)
     )
 end
 
+function reset_history!(pred::Predictor)::Nothing
+    pred.t = complex(NaN)
+    pred.prev_t = complex(NaN)
+    pred.winding_number = 1
+    pred.local_error = NaN
+    return nothing
+end
+
 function update!(
         pred::Predictor,
         H::HomotopyEvaluator,
@@ -275,25 +283,28 @@ function predict_hermite!(
     return nothing
 end
 
+@inline function cubic_hermite(
+        y0::ComplexF64, dy0::ComplexF64, s0::S,
+        y1::ComplexF64, dy1::ComplexF64, s1::S,
+        s_target::S,
+    )::ComplexF64 where {S <: Union{Float64, ComplexF64}}
+    u = (s_target - s0) / (s1 - s0)
+    return (1 + 2u) * (1 - u)^2 * y0 + (s_target - s0) * (1 - u)^2 * dy0 +
+        u^2 * (3 - 2u) * y1 + (s_target - s0) * u * (u - 1) * dy1
+end
+
 function cubic_hermite!(
         x_hat::FSVec{ComplexF64},
         ty0::TaylorVector{N0, ComplexF64}, s0::S, μ0::M,
         ty1::TaylorVector{N1, ComplexF64}, s1::S, μ1::M,
         s_target::S,
     )::Nothing where {N0, N1, S <: Union{Float64, ComplexF64}, M <: Union{Float64, ComplexF64}}
-    n = length(x_hat)
-    u = (s_target - s0) / (s1 - s0)
-    h00 = (1 + 2u) * (1 - u)^2
-    h10 = (s_target - s0) * (1 - u)^2
-    h01 = u^2 * (3 - 2u)
-    h11 = (s_target - s0) * u * (u - 1)
-
-    @inbounds for i in 1:n
-        y0 = ty0.data[1, i]
-        dy0 = μ0 * ty0.data[2, i]
-        y1 = ty1.data[1, i]
-        dy1 = μ1 * ty1.data[2, i]
-        x_hat[i] = h00 * y0 + h10 * dy0 + h01 * y1 + h11 * dy1
+    @inbounds for i in eachindex(x_hat)
+        x_hat[i] = cubic_hermite(
+            ty0.data[1, i], μ0 * ty0.data[2, i], s0,
+            ty1.data[1, i], μ1 * ty1.data[2, i], s1,
+            s_target,
+        )
     end
     return nothing
 end

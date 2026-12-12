@@ -1,12 +1,19 @@
-# Only singular endpoints may merge by proximity: two regular roots resolved to machine
-# precision are distinct however close they lie, and `rtol` is far coarser than that.
+# Singular endpoints merge by proximity at `atol` and `rtol`. Two regular endpoints
+# merge only when they agree to within their own accuracy, because a root resolved to
+# machine precision is distinct from any other however close it lies, and `rtol` is far
+# coarser than that. An exact Newton step reports accuracy zero, so the radius adds
+# `2 eps()`, the spread measured between refined endpoints of one root; no more, since
+# merging distinct roots is the worse error. A regular endpoint that coincides with one inside a singular cluster joins that
+# cluster, so a root is listed once. A cluster of regular endpoints alone keeps
+# multiplicity 1, which keeps it regular; the paths it absorbed are counted, since they
+# signal path jumping.
 function cluster_solutions(
         path_results::Vector{PathResult}, atol::Float64, rtol::Float64,
         actions::GroupActions,
-    )::Tuple{Vector{Vector{Int}}, Vector{Int}}
+    )::Tuple{Vector{Vector{Int}}, Vector{Int}, Int}
     multiplicity = zeros(Int, length(path_results))
     success_idx = findall(is_success, path_results)
-    isempty(success_idx) && return (Vector{Int}[], multiplicity)
+    isempty(success_idx) && return (Vector{Int}[], multiplicity, 0)
     points = [path_results[i].solution for i in success_idx]
     norms = Float64[InfNorm()(x) for x in points]
     singular = BitVector(path_results[i].singular for i in success_idx)
@@ -14,13 +21,32 @@ function cluster_solutions(
     merge_matching_pairs!(
         P, (j, l) -> singular[j] || singular[l], points, norms, InfNorm(), atol, rtol,
     )
+    alone = falses(length(points))
+    for group in partition_groups(P, eachindex(points))
+        length(group) == 1 && (alone[only(group)] = !singular[only(group)])
+    end
+    accuracy = Float64[path_results[i].accuracy for i in success_idx]
+    function coincide(j, l)
+        (singular[j] || singular[l]) && return false
+        tol = 8 * max(accuracy[j], accuracy[l]) + 2 * eps()
+        return points_match(InfNorm(), points[j], points[l], norms[j], norms[l], tol, tol)
+    end
+    # The per-pair tolerance is at most the largest one, so that one bounds the search.
+    max_tol = 8 * maximum((a for a in accuracy if isfinite(a)); init = 0.0) + 2 * eps()
+    merge_matching_pairs!(P, coincide, points, norms, InfNorm(), max_tol, max_tol)
     # Before the orbit merge, so that the group sizes are the multiplicities.
-    for group in partition_groups(P, eachindex(points)), j in group
-        multiplicity[success_idx[j]] = length(group)
+    groups = partition_groups(P, eachindex(points))
+    coincident_paths = 0
+    for group in groups
+        is_regular = all(j -> alone[j], group)
+        is_regular && (coincident_paths += length(group) - 1)
+        for j in group
+            multiplicity[success_idx[j]] = is_regular ? 1 : length(group)
+        end
     end
     merge_orbits!(P, points, norms, InfNorm(), atol, rtol, actions)
     groups = partition_groups(P, eachindex(points))
-    return ([success_idx[g] for g in groups], multiplicity)
+    return ([success_idx[g] for g in groups], multiplicity, coincident_paths)
 end
 
 """
@@ -44,8 +70,12 @@ abstract type AbstractSolutionResult <: AbstractResult end
 
 What a path-tracking [`solve`](@ref) returns: one [`PathResult`](@ref) per tracked
 path, [`npaths`](@ref) of them, with the successful endpoints clustered into
-distinct solutions. A cluster of several paths is one singular solution of that
-[`multiplicity`](@ref).
+distinct solutions, so that no solution is listed twice. Endpoints within the
+clustering tolerance of a singular endpoint form one singular solution of that
+[`multiplicity`](@ref). Regular endpoints that agree to within their
+[`accuracy`](@ref) form one regular solution of multiplicity 1; as several paths
+reaching one regular root signal path jumping, `statistics(r).coincident_paths`
+counts the paths so absorbed.
 
 [`solutions`](@ref), [`nsolutions`](@ref) and [`results`](@ref) see the distinct
 nonsingular solutions unless their `singularity` filter says otherwise.
@@ -57,14 +87,15 @@ struct Result <: AbstractSolutionResult
     seed::UInt32
     clusters::Vector{Vector{Int}}
     multiplicity::Vector{Int}
+    coincident_paths::Int
 end
 
 function Result(path_results::Vector{PathResult}, tracked_paths::Int, seed::UInt32)
-    clusters, multiplicity = cluster_solutions(
+    clusters, multiplicity, coincident_paths = cluster_solutions(
         path_results, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, no_group_actions(),
     )
     prs = PathResult[with_multiplicity(pr, multiplicity[i]) for (i, pr) in enumerate(path_results)]
-    return Result(prs, tracked_paths, seed, clusters, multiplicity)
+    return Result(prs, tracked_paths, seed, clusters, multiplicity, coincident_paths)
 end
 
 """
@@ -81,10 +112,16 @@ collapse.
 
 `atol` and `rtol` set the merge tolerance, by the rule of [`clusters`](@ref): two
 endpoints match when every coordinate satisfies
-`|xᵢ - yᵢ| ≤ max(atol, rtol * max(|xᵢ|, |yᵢ|))`. A pair is merged by proximity only
-if at least one of the two endpoints is singular; two regular roots are distinct
-solutions however close they lie. Orbit collapse matches a solution against the
-images of another by the same rule, and applies to regular endpoints too.
+`|xᵢ - yᵢ| ≤ max(atol, rtol * max(|xᵢ|, |yᵢ|))`. A pair is merged by this rule only
+if at least one of the two endpoints is singular. Two regular endpoints merge, whatever
+`atol` and `rtol`, only when every coordinate satisfies
+`|xᵢ - yᵢ| ≤ (8 a + 2 eps()) * max(1, |xᵢ|, |yᵢ|)` with `a` the larger of their
+[`accuracy`](@ref) values, so two regular roots resolved apart stay
+distinct however close they lie. A regular endpoint that so matches one inside a
+singular cluster joins that cluster. As a regular endpoint has accuracy at most `singular_accuracy` (see
+[`EndgameOptions`](@ref)), raising that option raises the regular merge radius.
+Orbit collapse matches a solution against the images of another by the
+`atol`/`rtol` rule, and applies to regular endpoints too.
 
 ## Example
 ```julia
@@ -106,13 +143,13 @@ function recluster(
         atol::Float64 = DEFAULT_CLUSTER_ATOL,
         rtol::Float64 = DEFAULT_CLUSTER_RTOL,
     )::Result
-    clusters, multiplicity = cluster_solutions(
+    clusters, multiplicity, coincident_paths = cluster_solutions(
         r.path_results, atol, rtol, as_group_actions(group_actions, max_orbit_size),
     )
     prs = PathResult[
         with_multiplicity(pr, multiplicity[i]) for (i, pr) in enumerate(r.path_results)
     ]
-    return Result(prs, r.tracked_paths, r.seed, clusters, multiplicity)
+    return Result(prs, r.tracked_paths, r.seed, clusters, multiplicity, coincident_paths)
 end
 
 """
@@ -180,18 +217,24 @@ The paths of the run counted by outcome, and its seed:
   [`is_success`](@ref), [`is_at_infinity`](@ref), [`is_excess_solution`](@ref)
   and [`is_failed`](@ref) hold; every path has exactly one of these outcomes, so
   they sum to [`npaths`](@ref);
+* `coincident_paths`: the successful paths whose regular endpoint was merged into
+  that of another path (see [`Result`](@ref)); a positive count signals path
+  jumping, so some regular solutions may be missing;
 * `seed`: the seed of the run, which reproduces it.
 
 Solution counts are [`nsolutions`](@ref) with its filters.
 """
 function statistics(
         r::Result,
-    )::@NamedTuple{success::Int, at_infinity::Int, excess_solution::Int, failed::Int, seed::UInt32}
+    )::@NamedTuple{
+        success::Int, at_infinity::Int, excess_solution::Int, failed::Int,
+        coincident_paths::Int, seed::UInt32,
+    }
     prs = r.path_results
     return (;
         success = count(is_success, prs), at_infinity = count(is_at_infinity, prs),
         excess_solution = count(is_excess_solution, prs), failed = count(is_failed, prs),
-        seed = r.seed,
+        coincident_paths = r.coincident_paths, seed = r.seed,
     )
 end
 
@@ -221,6 +264,9 @@ function Base.show(io::IO, r::Result)
     end
     if s.at_infinity > 0
         print(io, " • ", s.at_infinity, " paths at infinity\n")
+    end
+    if s.coincident_paths > 0
+        print(io, " • ", s.coincident_paths, " paths coincided on regular solutions\n")
     end
     return nothing
 end
@@ -264,7 +310,8 @@ end
 """
     multiplicity(r, i) -> Int
 
-Multiplicity of path `i`: the number of paths that converged to the same point.
+Multiplicity of path `i`: the number of paths that converged to the same singular
+point, 1 for a regular solution however many paths reached it (see [`Result`](@ref)).
 Returns 0 for non-success paths. Unaffected by an orbit merge, so it reports the
 multiplicity of the solution even after [`recluster`](@ref) with a group action.
 """
@@ -289,7 +336,9 @@ The [`PathResult`](@ref)s of the distinct solutions of `r` that pass the filters
 singular solutions excluded by default: `singularity` is a [`Singularity`](@ref)
 value, and `only_real` keeps the solutions [`is_real`](@ref) accepts at
 `real_tol`. One representative per solution by default; `multiple_results = true`
-returns every successful path of each solution.
+returns every successful path of each solution. Each `PathResult` keeps its
+endpoint as tracked, so a real projective point may be stored with a non-real
+scaling; [`real_solutions`](@ref) returns the rescaled real representative.
 """
 function results(
         r::AbstractSolutionResult;
@@ -313,9 +362,12 @@ end
 """
     solutions(r; only_real = false, singularity = Singularity.NONSINGULAR, real_tol = 1e-6)
 
-The distinct solutions of `r`, singular solutions excluded by default, as a
+The distinct solutions of `r`, each listed once however many paths reached it
+(see [`Result`](@ref)), singular solutions excluded by default, as a
 `Vector{Vector{ComplexF64}}`: `singularity` is a [`Singularity`](@ref) value, and
-`only_real` keeps the solutions [`is_real`](@ref) accepts at `real_tol`.
+`only_real` keeps the solutions [`is_real`](@ref) accepts at `real_tol`. A
+solution is returned as tracked, so a real projective point may be stored with a
+non-real scaling; [`real_solutions`](@ref) returns the rescaled real representative.
 """
 function solutions(
         r::AbstractSolutionResult;
@@ -337,7 +389,9 @@ end
 
 The real parts of the distinct solutions of `r` that [`is_real`](@ref) accepts at
 `real_tol` and that pass the `singularity` filter, singular ones excluded by
-default.
+default. A solution that represents a projective point is returned in the
+representative `is_real` tests, with each variable group divided by its
+coordinate of largest modulus.
 """
 function real_solutions(
         r::AbstractSolutionResult;
@@ -349,7 +403,7 @@ function real_solutions(
     for i in solution_indices(r)
         pr = prs[i]
         passes_filter(pr, true, singularity, real_tol) &&
-            push!(out, Float64.(real.(pr.solution)))
+            push!(out, Float64.(real.(real_representative(pr))))
     end
     return out
 end

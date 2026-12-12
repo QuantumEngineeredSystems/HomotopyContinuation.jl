@@ -10,7 +10,7 @@ using ExplicitImports: ExplicitImports,
     # `@enumx` expands to a module, which the checks cannot see into.
     allow_unanalyzable = (
         NAG.Irreducibility, NAG.Geometry, NAG.WitnessSetCode, NAG.DimensionSpec,
-        NAG.EquationSorting, NAG.MembershipCode, NAG.DecompositionCode,
+        NAG.EquationSorting, NAG.MembershipCode, NAG.DecompositionCode, NAG.UOutcome,
     )
     @test check_no_implicit_imports(NAG; allow_unanalyzable) === nothing
     @test check_no_stale_explicit_imports(NAG; allow_unanalyzable) === nothing

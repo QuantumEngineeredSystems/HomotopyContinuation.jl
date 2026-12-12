@@ -63,26 +63,13 @@ end
 worker_pool(::PolyhedralRoute)::WorkerPool{PolyhedralWorkerState} =
     WorkerPool{PolyhedralWorkerState}()
 
-toric_options(o::TrackerOptions)::TrackerOptions = TrackerOptions(;
-    max_steps = o.max_steps,
-    max_step_size = o.max_step_size,
-    max_initial_step_size = min(o.max_initial_step_size, 0.2),
-    extended_precision = o.extended_precision,
-    min_step_size = o.min_step_size,
-    a = o.a,
-    β_a = o.β_a,
-    β_ω = o.β_ω,
-    β_τ = o.β_τ,
-    strict_β_τ = o.strict_β_τ,
-)
-
 # The constructors copy the shared coefficient vectors.
 function path_worker(plan::TrackingPlan{PolyhedralRoute})::PolyhedralWorkerState
     r = plan.route
     toric_eval = SystemEvaluator(r.support_system)
     toric_H = ToricHomotopy(toric_eval, r.start_coeffs)
     toric_tracker = Tracker(
-        HomotopyEvaluator(toric_H); options = toric_options(plan.tracker_options),
+        HomotopyEvaluator(toric_H); options = plan.tracker_options,
     )
     coeff_H = CoefficientHomotopy(
         SystemEvaluator(r.support_system),
@@ -102,7 +89,10 @@ function (plan::TrackingPlan{PolyhedralRoute, PolyhedralStart})(
     )::PathResult
     cell, x₀ = plan.starts[i]
     r = plan.route
-    return track_polyhedral_path!(ws, r.support, r.lifting, cell, x₀, i)
+    return with_projective_groups(
+        track_polyhedral_path!(ws, r.support, r.lifting, cell, x₀, i),
+        plan.projective_groups,
+    )
 end
 
 start_points(starts::Vector{PolyhedralStart})::Vector{Vector{ComplexF64}} =
@@ -263,20 +253,22 @@ end
     error("MixedSubdivisions could not compute fine mixed cells")
 
 # Every preparation happens here, so `npaths` reads the support of the system a
-# solve tracks.
-function with_polyhedral_system(f::F, S::System, alg::Polyhedral, seed::UInt32) where {F}
+# solve tracks. `f` receives the system and the chart it was put on, empty if none.
+function with_polyhedral_system(
+        f::F, S::System, alg::Polyhedral, seed::UInt32,
+        chart::Vector{ComplexF64} = ComplexF64[],
+    ) where {F}
     check_parameter_free(S, "`Polyhedral`")
     check_polynomial(S, "`Polyhedral`")
     if is_homogeneous(S)
         check_single_group(S)
         check_projective_determined(S, "`Polyhedral`")
         L = full_subspace(nvariables(S))
-        return with_polyhedral_system(
-            f, rebuild_sliced(S, L, seeded_chart(S, L, seed)), alg, seed,
-        )
+        drawn = seeded_chart(S, L, seed)
+        return with_polyhedral_system(f, rebuild_sliced(S, L, drawn), alg, seed, drawn)
     end
     check_square_or_overdetermined(S)
-    return f(S)
+    return f(S, chart)
 end
 
 function polyhedral_support(F::System, alg::Polyhedral, seed::UInt32)::Vector{Matrix{Int32}}
@@ -290,16 +282,16 @@ padded_support(A::Matrix{Int32}, only_torus::Bool)::Matrix{Int32} =
     has_zero_column(A) ? A : hcat(A, zeros(Int32, size(A, 1)))
 
 function solve_cache(
-        F::System, alg::Polyhedral,
+        F::CloneableSystem, alg::Polyhedral,
         run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    return with_polyhedral_system(F, alg, run.seed) do G
-        init_polyhedral(G, alg, run)
+    return with_polyhedral_system(as_system(F), alg, run.seed) do G, chart
+        init_polyhedral(G, alg, run, projective_groups(F, chart))
     end
 end
 
 function init_polyhedral(
-        F::System, alg::Polyhedral, run::RunSettings{E},
+        F::System, alg::Polyhedral, run::RunSettings{E}, groups::Vector{Vector{Int}},
     )::SolveCache{E} where {E <: AbstractExecutor}
     seed = run.seed
     n = F.nvars
@@ -354,7 +346,7 @@ function init_polyhedral(
     route = PolyhedralRoute(
         lower(SystemSpec(support), CompileMode.INTERPRETED), support, lifting, start_coeffs, target_coeffs,
     )
-    return SolveCache(run, TrackingPlan(route, all_starts, alg.common, run, excess_checkers), alg)
+    return SolveCache(run, TrackingPlan(route, all_starts, groups, alg.common, run, excess_checkers), alg)
 end
 
 function init_toric!(
@@ -365,7 +357,8 @@ function init_toric!(
     )::TrackerCode.T
     # The start solutions are exact, so empirically tuned ω and μ replace `init_newton`.
     return init!(
-        tracker, x₀, t_start, t_end, 20.0, 1.0e-12, false, 0.2,
+        tracker, x₀, t_start, t_end, 20.0, 1.0e-12, false,
+        min(tracker.options.max_initial_step_size, 0.2),
     )
 end
 

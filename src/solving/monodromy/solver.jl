@@ -81,15 +81,8 @@ function normalize_solution!(
     return nothing
 end
 
-function with_solution(r::PathResult, sol::Vector{ComplexF64})::PathResult
-    return PathResult(
-        r.return_code, sol, r.t, r.accuracy, r.ω, r.μ, r.residual,
-        r.condition_jacobian, r.winding_number, r.singular,
-        r.accepted_steps, r.rejected_steps, r.steps_eg, r.extended_precision_used,
-        r.last_path_point, r.last_path_t, r.path_number, r.start_solution,
-        r.valuation, r.multiplicity,
-    )
-end
+with_solution(r::PathResult, sol::Vector{ComplexF64})::PathResult =
+    with_fields(r, (solution = sol,))
 
 function finalize_result(ws::MonodromyWorkerState, r::PathResult)::PathResult
     tracker_output!(ws, r.solution)

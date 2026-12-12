@@ -139,23 +139,23 @@ end
 # These are the current eval instruction counts. Tests fail if we regress.
 # If you improve the pipeline, lower these numbers.
 #
-# `eadd` and `emul` order a sum or product by `expr_lt`, which compares `hash`, so
-# the counts hold for the one supported Julia version and may move with a new one,
-# whose `hash(::ComplexF64)` may differ.
+# `eadd`, `emul`, and `sort_by_hash!` order terms and factors by StraightLinePrograms'
+# package-owned 64-bit structural hash, so these counts are independent of `Base.hash`
+# and Julia version.
 
 const _MAX_EVAL_INSTRS = Dict(
     # Cyclic (real integer coefficients)
     "cyclic_3" => 6,
     "cyclic_4" => 10,
     "cyclic_5" => 18,
-    "cyclic_6" => 26,
+    "cyclic_6" => 25,
     "cyclic_7" => 37,
     # Chain (real integer coefficients, shared structure)
     "chain_3" => 17,
     "chain_4" => 23,
-    "chain_5" => 27,
-    "chain_6" => 33,
-    "chain_7" => 37,
+    "chain_5" => 28,
+    "chain_6" => 32,
+    "chain_7" => 38,
     # Dense quadratic (complex coefficients)
     "dense_quad_3" => 27,
     "dense_quad_4" => 49,
@@ -163,18 +163,18 @@ const _MAX_EVAL_INSTRS = Dict(
     "dense_quad_6" => 130,
     # Random sparse 6×6 (complex coefficients, degree 2–4)
     "sparse6_1" => 84,
-    "sparse6_2" => 94,
-    "sparse6_3" => 88,
+    "sparse6_2" => 93,
+    "sparse6_3" => 92,
     "sparse6_4" => 78,
-    "sparse6_5" => 84,
+    "sparse6_5" => 87,
     "sparse6_6" => 93,
-    "sparse6_7" => 91,
+    "sparse6_7" => 89,
     "sparse6_8" => 89,
     # Random sparse 8×8 (complex coefficients, degree 2–4)
-    "sparse8_1" => 160,
+    "sparse8_1" => 158,
     "sparse8_2" => 167,
     "sparse8_3" => 166,
-    "sparse8_4" => 163,
+    "sparse8_4" => 162,
 )
 
 # ── Test suite ───────────────────────────────────────────────────────────────

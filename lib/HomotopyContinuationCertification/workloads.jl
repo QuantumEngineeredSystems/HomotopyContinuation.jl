@@ -4,9 +4,10 @@ module CertificationWorkloads
 # API only. Each workload builds and solves its own problem first.
 
 using HomotopyContinuation: @polyvar, @var, System, TotalDegree, Monodromy,
-    SerialExecutor, ThreadedExecutor, solve, solutions, init
+    SerialExecutor, ThreadedExecutor, solve, solutions, init, return_code
+using NumericalAlgebraicGeometry: Witness
 using HomotopyContinuationCertification: Certification, CertifiedDuplicates,
-    IteratorCertification, certify,
+    IteratorCertification, certify, certify_membership,
     certificates, clusters, enclosure, DistinctCertifiedSolutions, add_solution!, add_solutions!,
     write_certificates, nsolutions, statistics, real_solutions, is_real
 
@@ -26,6 +27,7 @@ const WORKLOADS = (
     :certificate_queries,
     :iterator_certification,
     :monodromy_certified_duplicates,
+    :certify_membership,
 )
 
 function run(::Val{:certify_result})
@@ -88,6 +90,13 @@ function run(::Val{:monodromy_certified_duplicates})
     )
     R = solve(F, alg; executor = SerialExecutor(), show_progress = false, seed = SEED)
     return R, certify(R; executor = SerialExecutor(), show_progress = false)
+end
+
+function run(::Val{:certify_membership})
+    @var x y
+    F = System([(y - 1)^2 - (x - 1)^3]; variables = [x, y])
+    W = solve(F, Witness(; dim = 1); executor = SerialExecutor(), seed = SEED, show_progress = false)
+    return return_code.(certify_membership(W, [[1.0, 1.0], [1.0, 2.0]]; seed = SEED))
 end
 
 workloads() = WORKLOADS

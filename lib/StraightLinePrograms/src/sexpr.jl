@@ -71,7 +71,7 @@ struct SNode
     nargs::Int32
     int::Int
     val::ComplexF64
-    hash::UInt
+    hash::UInt64
 end
 
 struct SKey
@@ -124,26 +124,76 @@ end
         k == SKind.S_TMP
 end
 
-function fold_hash(g::SGraph, seed, args::Vector{Int32})::UInt
-    h = hash(seed, zero(UInt))
+# Package-owned 64-bit structural hash (FNV-1a with SplitMix64 finalizer), so canonical
+# ordering and compiled instruction order do not depend on Julia's `Base.hash`.
+const STRUCT_HASH_OFFSET = UInt64(0xcbf29ce484222325)
+const STRUCT_HASH_PRIME = UInt64(0x00000100000001b3)
+
+@inline mix_u64(h::UInt64, x::UInt64)::UInt64 = (h ⊻ x) * STRUCT_HASH_PRIME
+@inline mix_int(h::UInt64, x::Integer)::UInt64 = mix_u64(h, reinterpret(UInt64, Int64(x)))
+
+@inline function mix_f64(h::UInt64, x::Float64)::UInt64
+    bits = isnan(x) ? UInt64(0x7ff8000000000000) : reinterpret(UInt64, x + 0.0)
+    return mix_u64(h, bits)
+end
+
+@inline mix_complex(h::UInt64, z::ComplexF64)::UInt64 =
+    mix_f64(mix_f64(h, real(z)), imag(z))
+
+@inline function mix_bigint(h::UInt64, x::BigInt)::UInt64
+    if typemin(Int64) <= x <= typemax(Int64)
+        v = Int64(x)
+        h = mix_u64(h, v < 0 ? UInt64(1) : UInt64(0))
+        return mix_u64(h, reinterpret(UInt64, v < 0 ? -unsigned(v) : unsigned(v)))
+    end
+    h = mix_u64(h, x < 0 ? UInt64(1) : UInt64(0))
+    n = abs(x)
+    while !iszero(n)
+        h = mix_u64(h, UInt64(n & 0xffffffffffffffff))
+        n >>= 64
+    end
+    return h
+end
+
+@inline mix_rational(h::UInt64, r::Rational{BigInt})::UInt64 =
+    mix_bigint(mix_bigint(h, numerator(r)), denominator(r))
+
+@inline mix_exact_constant(h::UInt64, c::ExactConstant)::UInt64 =
+    mix_rational(mix_rational(h, real(c)), imag(c))
+
+@inline function mix_symbol(h::UInt64, s::Symbol)::UInt64
+    for b in codeunits(String(s))
+        h = mix_u64(h, UInt64(b))
+    end
+    return mix_u64(h, UInt64(0xff))
+end
+
+@inline function finalize_u64(h::UInt64)::UInt64
+    h = (h ⊻ (h >> 30)) * UInt64(0xbf58476d1ce4e5b9)
+    h = (h ⊻ (h >> 27)) * UInt64(0x94d049bb133111eb)
+    return h ⊻ (h >> 31)
+end
+
+function fold_hash(g::SGraph, tag::UInt64, args::Vector{Int32})::UInt64
+    h = mix_u64(STRUCT_HASH_OFFSET, tag)
     for a in args
         h = node_hash(g, a, h)
     end
     return h
 end
 
-function node_hash(g::SGraph, e::Int32, h::UInt)::UInt
+function node_hash(g::SGraph, e::Int32, h::UInt64)::UInt64
     node = g.nodes[e]
     k = node.kind
-    k == SKind.S_CONST && return hash(node.val, hash(:SConst, h))
-    k == SKind.S_VAR && return hash(node.int, hash(:SVar, h))
-    k == SKind.S_PARAM && return hash(node.int, hash(:SParam, h))
-    k == SKind.S_TMP && return hash(node.int, hash(:STmp, h))
-    k == SKind.S_NEG && return node_hash(g, node_arg(g, e, 1), hash(:SNeg, h))
+    k == SKind.S_CONST && return mix_complex(mix_u64(h, UInt64(1)), node.val)
+    k == SKind.S_VAR && return mix_int(mix_u64(h, UInt64(2)), node.int)
+    k == SKind.S_PARAM && return mix_int(mix_u64(h, UInt64(3)), node.int)
+    k == SKind.S_TMP && return mix_int(mix_u64(h, UInt64(4)), node.int)
+    k == SKind.S_NEG && return node_hash(g, node_arg(g, e, 1), mix_u64(h, UInt64(5)))
     k == SKind.S_UNARY && return node_hash(
-        g, node_arg(g, e, 1), hash(node.sub, hash(:SUnary, h)),
+        g, node_arg(g, e, 1), mix_int(mix_u64(h, UInt64(6)), node.sub),
     )
-    return hash(node.hash, h)
+    return mix_u64(h, node.hash)
 end
 
 struct NodeRef
@@ -151,9 +201,9 @@ struct NodeRef
     id::Int32
 end
 
-Base.hash(n::NodeRef, h::UInt) = node_hash(n.graph, n.id, h)
+Base.hash(n::NodeRef, h::UInt) = hash(node_hash(n.graph, n.id), h)
 
-node_hash(g::SGraph, e::Int32)::UInt = hash(NodeRef(g, e))
+node_hash(g::SGraph, e::Int32)::UInt64 = finalize_u64(node_hash(g, e, STRUCT_HASH_OFFSET))
 
 function intern!(
         g::SGraph, kind::SKind.T, sub::Int8, int::Int, val::ComplexF64,
@@ -165,17 +215,17 @@ function intern!(
     first = Int32(length(g.args) + 1)
     append!(g.args, args)
     h = if kind == SKind.S_ADD
-        fold_hash(g, :SAdd, args)
+        fold_hash(g, UInt64(7), args)
     elseif kind == SKind.S_MUL
-        fold_hash(g, :SMul, args)
+        fold_hash(g, UInt64(8), args)
     elseif kind == SKind.S_FUNCSYM
-        fold_hash(g, (:SFuncSym, sub), args)
+        fold_hash(g, mix_int(UInt64(9), sub), args)
     elseif kind == SKind.S_POW
-        hash(int, node_hash(g, args[1], hash(:SPow, zero(UInt))))
+        mix_int(node_hash(g, args[1], mix_u64(STRUCT_HASH_OFFSET, UInt64(10))), int)
     elseif kind == SKind.S_RPOW
-        hash(val, node_hash(g, args[1], hash(:SRPow, zero(UInt))))
+        mix_complex(node_hash(g, args[1], mix_u64(STRUCT_HASH_OFFSET, UInt64(11))), val)
     else
-        zero(UInt)
+        zero(UInt64)
     end
     push!(g.nodes, SNode(kind, sub, first, Int32(length(args)), int, val, h))
     id = Int32(length(g.nodes))
@@ -219,7 +269,7 @@ sfuncsym!(g::SGraph, kind::SFuncKind.T, args::Vector{Int32})::Int32 =
     intern!(g, SKind.S_FUNCSYM, Int8(kind), 0, zero(ComplexF64), args)
 
 function sort_by_hash!(g::SGraph, ids::Vector{Int32})::Vector{Int32}
-    keyed = Tuple{UInt, Int32}[(node_hash(g, e), e) for e in ids]
+    keyed = Tuple{UInt64, Int32}[(node_hash(g, e), e) for e in ids]
     stable_sort!(keyed, isless)
     for i in eachindex(ids)
         ids[i] = keyed[i][2]

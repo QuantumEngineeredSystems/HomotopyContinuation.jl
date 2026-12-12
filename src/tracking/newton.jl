@@ -3,12 +3,12 @@
 
 How [`newton`](@ref) stopped, as [`return_code`](@ref) reports it:
 
-* `SUCCESS`: `F` evaluated to exactly zero at an iterate, which is then returned
+* `SUCCESS`: `F` evaluated to exactly zero at an iterate with every equation active
+  (either its Jacobian row is nonzero or it evaluates nonzero at a unit-scale offset,
+  ruling out coefficients that underflowed to zero everywhere), which is then returned
   without an update; or the last update, taken once updates stop contracting or at
   `max_iters`, met the `atol`/`rtol` criterion; or the `min_contraction_iters`
-  bound accepted the iterate. A system whose coefficients underflow at the given
-  parameters, such as `a*b*(x - 1)` at `a = b = 1e-200`, evaluates to zero everywhere,
-  so for it a zero residual proves nothing.
+  bound accepted the iterate.
 * `REJECTED`: an update failed to contract and to converge, the first
   update exceeded `max_abs_norm_first_update` or `max_rel_norm_first_update`, or
   an update was not finite.
@@ -220,6 +220,67 @@ function newton(
     )
 end
 
+# On a zero residual, verify that no equation row vanished only because its coefficients
+# underflowed (such as `a*b*(x - 1)` at `a = b = 1e-200`): a row with a nonzero Jacobian
+# entry is already active; for any all-zero Jacobian row, evaluate at a deterministic
+# point that shrinks large coordinates (avoiding overflow) and shifts small ones, and
+# require a finite nonzero residual there.
+function is_zero_jacobian_row(J::FSMat{ComplexF64}, row::Int)::Bool
+    @inbounds for col in 1:size(J, 2)
+        iszero(J[row, col]) || return false
+    end
+    return true
+end
+
+function verify_zero_residual!(
+        x_probe::FSVec{ComplexF64}, x_ext::FSVec{ComplexDF64}, r_probe::FSVec{ComplexF64},
+        S::SystemEvaluator, x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
+        J::FSMat{ComplexF64}, extended_precision::Bool,
+    )::Bool
+    m, n = size(J)
+    mask = zero(UInt64)
+    any_zero_row = false
+    for row in 1:m
+        if is_zero_jacobian_row(J, row)
+            any_zero_row = true
+            row <= 64 && (mask |= UInt64(1) << (row - 1))
+        end
+    end
+    any_zero_row || return true
+
+    # Escalating probe offsets: a small relative step avoids `(x_probe - c)^d` overflow
+    # at large exact singular roots (`c ~ 1e160`), while larger steps shrink coordinates
+    # for transcendental equations and clear near-zero cancellation.
+    for η in (1.0e-7, 1.0e-3, 1.0)
+        @inbounds for j in 1:n
+            xj = x[j]
+            phase = cis(Float64(j))
+            x_probe[j] = abs(xj) > 1.0 ?
+                xj * (1.0 - η * (0.5 - 0.25 * phase)) :
+                xj + (0.5 * η) * phase
+        end
+        if extended_precision
+            copy_df64!(x_ext, x_probe)
+            evaluate!(r_probe, S, x_ext, p)
+        else
+            evaluate!(r_probe, S, x_probe, p)
+        end
+        all_verified = true
+        @inbounds for row in 1:m
+            needs_check = row <= 64 ? !iszero(mask & (UInt64(1) << (row - 1))) :
+                is_zero_jacobian_row(J, row)
+            needs_check || continue
+            if isfinite(r_probe[row]) && !iszero(r_probe[row])
+                row <= 64 && (mask &= ~(UInt64(1) << (row - 1)))
+            else
+                all_verified = false
+            end
+        end
+        all_verified && return true
+    end
+    return false
+end
+
 function newton_iterate(
         cache::NewtonCache,
         x₀::AbstractVector,
@@ -260,11 +321,19 @@ function newton_iterate(
             evaluate!(r, S, x_ext, p)
         end
         res = InfNorm()(r)
-        # A zero residual is an exact root, which a singular Jacobian there must not
-        # turn into a rejected non-finite update.
-        iszero(res) && return NewtonResult(
-            NewtonCode.SUCCESS, Vector{ComplexF64}(x), 0.0, res, i, NaN,
-        )
+        # A zero residual is an exact root unless an equation vanished identically from
+        # coefficient underflow, which a singular Jacobian must not mask.
+        if iszero(res)
+            J = wide ? cache.J_wide : WS.A
+            if verify_zero_residual!(Δx, x_ext, r, S, x, p, J, extended_precision)
+                return NewtonResult(
+                    NewtonCode.SUCCESS, Vector{ComplexF64}(x), 0.0, res, i, NaN,
+                )
+            end
+            return NewtonResult(
+                NewtonCode.REJECTED, Vector{ComplexF64}(x), NaN, res, i, NaN,
+            )
+        end
         if wide
             solve_wide!(Δx, cache.J_wide, r)
         else

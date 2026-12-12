@@ -59,16 +59,17 @@ function solve_binomial_core!(X::Matrix{ComplexF64}, BSS::BinomialSystemSolver):
     d_hat = try
         hnf!(BSS.H, BSS.U, BSS.A)
         d = solve_from_hnf!(X, BSS, BSS.H, BSS.U)
-        if !validate_result(X, BSS, d)
-            hnf_big!(BSS.H_big, BSS.U_big, BSS.A)
-            d = solve_from_hnf!(X, BSS, BSS.H_big, BSS.U_big)
-        end
-        d
+        validate_result(X, BSS, d) && return d
+        hnf_big!(BSS.H_big, BSS.U_big, BSS.A)
+        solve_from_hnf!(X, BSS, BSS.H_big, BSS.U_big)
     catch e
         e isa OverflowError || rethrow(e)
         hnf_big!(BSS.H_big, BSS.U_big, BSS.A)
         solve_from_hnf!(X, BSS, BSS.H_big, BSS.U_big)
     end
+    validate_result(X, BSS, d_hat) || error(
+        "Binomial start-system solver failed to validate solutions in BigInt/BigFloat precision.",
+    )
     return d_hat
 end
 
@@ -101,7 +102,7 @@ end
 function d_hat_from_diagonal(H::Union{Matrix{Int64}, Matrix{BigInt}})::Int
     d_hat = 1
     @inbounds for i in 1:size(H, 1)
-        d_hat *= Int(H[i, i])
+        d_hat = Base.checked_mul(d_hat, Int(H[i, i]))
     end
     return d_hat
 end
@@ -370,7 +371,6 @@ function compute_angular_part!(
         d_hat::Int,
     )::Nothing
     b = BSS.b
-    γ = BSS.γ
     unit_roots_table = BSS.unit_roots_table
     n = size(H, 1)
 
@@ -380,18 +380,15 @@ function compute_angular_part!(
     end
     prec = max(32 * cld(p + 53, 32), 64)
 
-    inv_2π = 1.0 / (2.0 * π)
-    @inbounds for i in 1:n
-        γ[i] = angle(b[i]) * inv_2π
-    end
-
     setprecision(BigFloat, prec) do
+        two_π = 2 * BigFloat(π)
+        γ_big = [atan(BigFloat(imag(b[i])), BigFloat(real(b[i]))) / two_π for i in 1:n]
         μ = [BigFloat(0.0) for _ in 1:n]
         αs = [BigFloat(0.0) for _ in 1:n]
         two = BigFloat(2.0)
         @inbounds for j in 1:n
             for i in 1:n
-                μij = BigFloat(γ[i]) * U[i, j]
+                μij = γ_big[i] * U[i, j]
                 if μij < -1 || μij > 1
                     μij = rem(μij, two, RoundNearest)
                 end

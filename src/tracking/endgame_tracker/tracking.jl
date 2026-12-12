@@ -28,23 +28,40 @@ function step!(eg::EndgameTracker)::Nothing
         return nothing
     end
 
-    # m = 1 paths enter the singular endgame only after a step tried to jump to zero; on
-    # a backward segment s′ = 0.0 targets the endpoint.
+    # On a backward segment to t = 0, s′ = 0.0 targets the endpoint.
     seg = tracker.state.segment
-    is_jump_to_zero = !seg.forward && seg.s′ == 0.0
+    is_jump_to_zero = !seg.forward && seg.s′ == 0.0 && iszero(seg.target) &&
+        real(seg.t) > 0.0 && iszero(imag(seg.t)) && seg.s > 0.0
+    t_prev = seg.t
+    is_jump_to_zero && copyto!(eg.alpha.previous, tracker.state.x)
 
     accepted = step!(tracker)
+
+    if is_jump_to_zero && tracker.state.code == TrackerCode.SUCCESS &&
+            !landed_on_path(eg, abs(t_prev))
+        # The full step left the path, so the next one covers at most half the distance.
+        code = restart!(
+            tracker, eg.alpha.previous, t_prev, seg.target, 0.5 * abs(t_prev),
+        )
+        state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], true)
+        code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(code))
+        return nothing
+    end
 
     if tracker.state.code != TrackerCode.TRACKING
         tracking_stopped!(eg)
         return nothing
     end
 
-    t = real(tracker.state.segment.t)
+    seg_now = tracker.state.segment
+    # The Cauchy/Puiseux valuation and singular endgame apply only on a positive real
+    # ray targeting `t = 0`.
+    iszero(seg_now.target) && iszero(imag(seg_now.t)) || return nothing
+    t = real(seg_now.t)
 
     state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], is_jump_to_zero)
 
-    if t > opts.endgame_start
+    if !(0.0 < t <= opts.endgame_start)
         return nothing
     end
 

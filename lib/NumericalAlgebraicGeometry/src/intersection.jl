@@ -25,8 +25,6 @@ hypersurface_geometry(V::WitnessSet, ::Geometry.T)::Geometry.T = V.geometry
 hypersurface_geometry(V::System, geometry::Geometry.T)::Geometry.T =
     geometry == Geometry.PROJECTIVE && !is_homogeneous(V) ? Geometry.AFFINE : geometry
 
-flag_u_value(flag) = extrinsic(flag[1][1]).b[1]
-
 """
     intersect(W::WitnessSet, V; trace_tol, atol, rtol, tracker_options, endgame_options, monodromy_options, run...) -> Vector{WitnessSet}
 
@@ -107,8 +105,8 @@ function Base.intersect(
 
     flagW = get_flag(1:2, subspace(W), rng)
     flagH = get_flag(1:1, subspace(H), rng)
-    cW = flag_u_value(flagW)
-    cH = flag_u_value(flagH)
+    cW = u_value(flagW[1][1])
+    cH = u_value(flagH[1][1])
 
     W₁ = WitnessPoints(
         flagW[1][1], flagW[1][2], [ComplexF64[x; cW] for x in solutions(W)],
@@ -133,22 +131,20 @@ function Base.intersect(
     else
         intersect_with_hypersurface!(W₁, Hᵤ, intersect_state, run, atol, rtol)
     end
-    fill_state = RegenerationState(
-        [eqs; h], vars_u, u, length(eqs) + 1, 2,
-        System([eqs; h]; parameters = empty(vars_u), variables = vars_u),
-        geometry, ℓ, ℓ_coeffs,
-        tracker_options, endgame_options, rng,
-    )
     # The d-th-root tracking can reach one solution twice, so the seeds are deduplicated.
     for Wi in Ws
         isempty(Wi.R) || (Wi.R = Wi.R[first.(clusters(Wi.R; atol, rtol))])
     end
-    fill_up!(Ws, opts, fill_state, run)
     G = System([eqs; h]; parameters = empty(vars), variables = vars)
+    fill_up!(Ws, opts, G, rng, run)
     place_singular_endpoints!(Ws, G, geometry, rng, run, atol, rtol)
     # A point missing from `W` or `H` may be missing from every set of the intersection.
+    inconc_pts = length(W.inconclusive) + length(H.inconclusive)
     for Wi in Ws
         Wi.lost_paths += statistics(W).lost_paths + statistics(H).lost_paths
+        Wi.inconclusive_queries += statistics(W).inconclusive_queries +
+            statistics(H).inconclusive_queries + inconc_pts
+        Wi.monodromy_stopped |= W.monodromy_stopped || H.monodromy_stopped
     end
 
     out = WitnessSet[]

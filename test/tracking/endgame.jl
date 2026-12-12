@@ -238,6 +238,73 @@ include("../helpers/test_systems.jl")
         end
     end
 
+    # The trust region of a path into a double root stays near `t`, so the step never
+    # jumps to `t = 0` and the path must enter the singular endgame without a jump.
+    @testset "both paths into a transversal double root reach it" begin
+        @var x y p
+        F = System([(x - 1)^2 - p^2, (y - 1) - (x - 1) / 2]; variables = [x, y], parameters = [p])
+        rng = MersenneTwister(7)
+        for seed in 1:20
+            c = randn(rng, ComplexF64)
+            result = solve(
+                F, Continuation([[1 + c, 1 + c / 2], [1 - c, 1 - c / 2]], [c] => [0.0]); seed = UInt32(seed), show_progress = false,
+            )
+            @test all(is_success, path_results(result))
+            @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
+        end
+    end
+
+    # On `v = 1` the root `u = 1e-9` sits next to the double root `u = 0`, so its path
+    # enters the singular endgame early, and Newton from its prediction fails.
+    @testset "a regular root next to a double root is reached by its own path" begin
+        @var u v
+        f = (v - 1 - u^2) * (u - 1.0e-9)
+        endgame_options = EndgameOptions(; singular_cond = 1.0e40)
+        L₀ = AffineSubspace(ComplexF64[0 1], ComplexF64[1])
+        for seed in 1:5
+            L₁ = rand_subspace(2; codim = 1, seed)
+            E = extrinsic(L₁)
+            ℓ = E.A[1, 1] * u + E.A[1, 2] * v - E.b[1]
+            starts = solutions(solve(System([f, ℓ]; variables = [u, v]); seed = UInt32(seed), show_progress = false))
+            @test length(starts) == 3
+            result = solve(
+                System([f]; variables = [u, v]), Continuation(starts, L₁ => L₀; endgame_options); seed = UInt32(seed), show_progress = false,
+            )
+            @test all(path -> !is_success(path) || isfinite(accuracy(path)), path_results(result))
+            @test solution(only(results(result))) ≈ [1.0e-9, 1] atol = 1.0e-12
+        end
+    end
+
+    @testset "the singular endgame does not zero a small nonzero coordinate" begin
+        @var x y
+        for seed in UInt32.(1:6)
+            for δ in (5.0e-4, 3.0e-5, 1.0e-5, 1.0e-6)
+                paths = path_results(
+                    solve(System([x - 1.0e5, y^2 * (y - δ)^2]); seed, show_progress = false),
+                )
+                @test all(is_success, paths)
+                @test count(p -> abs(solution(p)[2] - δ) <= 0.01δ, paths) == 2
+                @test count(p -> abs(solution(p)[2]) <= 0.01δ, paths) == 2
+            end
+            δ = 5.0e-4
+            paths = path_results(
+                solve(System([x - 1.0e5, (y^2 - δ^2)^2]); seed, show_progress = false),
+            )
+            @test all(p -> is_success(p) && abs(abs(solution(p)[2]) - δ) <= 0.01δ, paths)
+            # Below the resolution of the endgame, y may be reported as zero, but then
+            # with an accuracy that admits ±δ.
+            for δ in (1.0e-5, 1.0e-8)
+                paths = path_results(
+                    solve(System([x - 1, (y^2 - δ^2)^2]); seed, show_progress = false),
+                )
+                @test all(paths) do p
+                    distance = minimum(r -> maximum(abs, solution(p) - [1, r]), (δ, -δ))
+                    is_success(p) && distance <= 10 * accuracy(p)
+                end
+            end
+        end
+    end
+
     # Roots `2e-5` apart look like a double root to the singular endgame until close to
     # `t = 0`, so it predicts endpoints for them with winding number one.
     @testset "a regular root of a close pair is found by Newton from its prediction" begin
@@ -374,6 +441,134 @@ include("../helpers/test_systems.jl")
         for seed in UInt32.(1:3)
             paths = path_results(solve(F, TotalDegree(); seed = seed, show_progress = false))
             @test count(p -> is_success(p) && is_singular(p) && at_root(p), paths) == 9
+        end
+    end
+
+    @testset "a cluster of regular roots is not a singular endpoint" begin
+        @var x y
+        # Four regular roots, two of them about √ε apart around the double root (0, -√2)
+        # of the system at ε = 0.
+        cluster(ε) = System([x^2 - ε * (1 + y), y^2 - 2 + x * y])
+        cases = [
+            (cluster(1.0e-8), TrackerOptions(; min_step_size = 1.0e-9)),
+            (cluster(1.0e-10), TrackerOptions()),
+        ]
+        singular_at_cluster = 0
+        for (F, options) in cases, seed in UInt32.(1:20)
+            result = solve(
+                F, TotalDegree(; tracker_options = options); seed = seed, show_progress = false,
+            )
+            paths = path_results(result)
+            singular_at_cluster +=
+                count(p -> is_success(p) && is_singular(p) && abs(solution(p)[1]) < 1.0e-3, paths)
+            regular = [p for p in paths if is_success(p) && !is_singular(p)]
+            @test all(p -> residual(p) < 1.0e-10, regular)
+            @test all(
+                norm(solution(p) - solution(q), Inf) > 1.0e-8 for
+                    (k, p) in enumerate(regular) for q in regular[(k + 1):end]
+            )
+        end
+        @test singular_at_cluster == 0
+    end
+
+    @testset "a path into a cluster of regular roots ends at its own root or fails" begin
+        @var x y
+        for m in 2:4, ε in (1.0e-12, 1.0e-13), seed in UInt32.(1:20)
+            F = System([(x - 5)^m - ε, y - x])
+            paths = path_results(solve(F, TotalDegree(); seed = seed, show_progress = false))
+            @test !any(p -> is_success(p) && is_singular(p), paths)
+            regular = [solution(p) for p in paths if is_success(p)]
+            @test all(
+                norm(a - b, Inf) > 1.0e-9 for
+                    (i, a) in enumerate(regular) for b in regular[(i + 1):end]
+            )
+            @test length(regular) + count(is_failed, paths) == m
+        end
+    end
+
+    @testset "the endpoint probe does not depend on the scale of an equation" begin
+        @var x y
+        # Two regular roots 0.02 apart, in an equation whose terms are 1e8.
+        F = System([(x - 1.0e4)^2 - 1.0e-4, y - x])
+        for seed in UInt32.(1:5)
+            paths = path_results(solve(F, TotalDegree(); seed = seed, show_progress = false))
+            @test count(p -> is_success(p) && !is_singular(p), paths) == 2
+        end
+    end
+
+    @testset "a diverging path does not land on another path's root at t = 0" begin
+        @var x y
+        systems = [
+            (System([x * y - 1, y - 1.0e-3]), 1),
+            (System([x * y - 1, y - 1.0e-4]), 1),
+            (System([(x - 1.0e4) * y - 1, y - 2]), 1),
+            (System([(x - 1.0e6) * y - 1, y - 2]), 1),
+            (System([x * y - 1, y^2 - 1.0e-6]), 2),
+        ]
+        for (F, nroots) in systems, seed in UInt32.(1:5)
+            paths = path_results(solve(F, TotalDegree(); seed = seed, show_progress = false))
+            @test count(is_success, paths) == nroots
+            @test count(is_at_infinity, paths) == length(paths) - nroots
+        end
+    end
+
+    @testset "final-jump gate respects complex start times and nonzero targets" begin
+        @var x y t
+        H = Homotopy(
+            [t * (x^2 - 1) + (1 - t) * ((x - 1.0e4) * y - 1), t * (y - 1) + (1 - t) * (y - 2)],
+            t; variables = [x, y],
+        )
+        eg = EndgameTracker(H)
+        # Nonzero target: reaches the root of H(·, 0.5) without the t = 0 gate redirecting to 0.
+        r_mid = track(eg, [1.0, 1.0], 1.0 => 0.5)
+        @test is_success(r_mid)
+        @test maximum(abs, evaluate(H, solution(r_mid), 0.5)) < 1.0e-12
+        # Negative real ray to t = 0: does not enter positive-t log valuation endgame.
+        H_neg = Homotopy([x - (2.0 + t), y - (1.0 - t)], t; variables = [x, y])
+        r_neg = track(EndgameTracker(H_neg), [1.0, 2.0], -1.0 => 0.0)
+        @test is_success(r_neg)
+        @test solution(r_neg) ≈ ComplexF64[2.0, 1.0] atol = 1.0e-12
+        # Complex start time to t = 0: stays on the complex ray on any restart.
+        t1 = 1.0 + 0.5im
+        y1 = 2.0 - t1
+        # Solve t1*(x^2 - 1) + (1 - t1)*((x - 1e4)*y1 - 1) = 0 for x.
+        b = (1.0 - t1) * y1
+        c = -t1 - (1.0 - t1) * (1.0e4 * y1 + 1.0)
+        d = sqrt(b^2 - 4 * t1 * c)
+        x1_a = (-b + d) / (2 * t1)
+        x1_b = (-b - d) / (2 * t1)
+        res = [track(eg, [x1, y1], t1 => 0.0) for x1 in (x1_a, x1_b)]
+        @test count(is_success, res) == 1
+        for r in res
+            is_success(r) && @test maximum(abs, evaluate(H, solution(r), 0.0)) < 1.0e-12
+        end
+    end
+
+    @testset "large finite roots are not classified as at infinity" begin
+        @var x y
+        for c in (1.0e6, 1.0e8, 1.0e10), seed in UInt32.(1:3)
+            r = solve(System([x * y - 1, y - 1 / c]), TotalDegree(); seed = seed, show_progress = false)
+            paths = path_results(r)
+            @test nsolutions(r; singularity = Singularity.ANY) == 1
+            @test count(is_success, paths) == 1
+            @test isapprox(
+                only(solutions(r; singularity = Singularity.ANY)), [c, 1 / c]; rtol = 1.0e-6,
+            )
+        end
+        for c in (1.0e6, 1.0e8, 1.0e10), seed in UInt32.(1:3)
+            r = solve(System([x^2 - c^2, y - 1]), TotalDegree(); seed = seed, show_progress = false)
+            @test nsolutions(r; singularity = Singularity.ANY) == 2
+            @test count(is_success, path_results(r)) == 2
+        end
+        for ε in (1.0e-4, 1.0e-5), seed in UInt32.(1:3)
+            r = solve(System([x * y - 1, y^2 - ε^2]), TotalDegree(); seed = seed, show_progress = false)
+            @test nsolutions(r; singularity = Singularity.ANY) == 2
+            @test count(is_success, path_results(r)) == 2
+        end
+        for ρ in (1.0e-4, 1.0e-5), seed in UInt32.(1:3)
+            r = solve(System([(y^2 + ρ^2) * x^2 - 1, y]), TotalDegree(); seed = seed, show_progress = false)
+            @test nsolutions(r; singularity = Singularity.ANY) == 2
+            @test count(is_success, path_results(r)) == 2
         end
     end
 
