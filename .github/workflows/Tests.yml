@@ -136,3 +136,33 @@ jobs:
           PackageSpec(path="lib/HomotopyContinuationCertification")]); Pkg.instantiate()'
       - name: Run certification suite
         run: julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/runtests.jl
+
+  numerical-algebraic-geometry:
+    name: NumericalAlgebraicGeometry - Julia ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - '1.13'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: julia-actions/setup-julia@v3
+        with:
+          show-versioninfo: true
+          version: ${{ matrix.version }}
+      - uses: julia-actions/cache@v3
+      - name: Set up NumericalAlgebraicGeometry test environment
+        run: >-
+          julia --project=lib/NumericalAlgebraicGeometry/test -e
+          'using Pkg; Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"),
+          PackageSpec(path="."),
+          PackageSpec(path="lib/NumericalAlgebraicGeometry")]); Pkg.instantiate()'
+      - name: Run NumericalAlgebraicGeometry suite
+        run: julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/runtests.jl

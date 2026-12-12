@@ -67,7 +67,7 @@ Measured on `using HomotopyContinuation` after preloading all direct dependencie
 | Total invalidated backedges (incl. Moshi `@data` `variants`) | 3 | `<= 3` |
 | Total root method-table invalidations | 3 | `<= 3` |
 
-### Retargeting, Sweep-Step, and `ResultIterator` Budgets (`test/quality/budgets.jl`)
+### Retargeting, ParameterSweep-Step, and `ResultIterator` Budgets (`test/quality/budgets.jl`)
 
 Each budget is exact zero or a comparison between two measurements of the same run. Measured on Julia `1.13.4` inside typed functions after warmup:
 
@@ -75,7 +75,7 @@ Each budget is exact zero or a comparison between two measurements of the same r
 | --- | ---: | --- |
 | `start_parameters!` / `target_parameters!` / `set_parameters!` (`ParameterHomotopy` & `AffineChartHomotopy`) | 0 | `== 0` |
 | `set_parameters!` + `track!` on `Tracker` and `EndgameTracker` | 0 | `== 0` |
-| `Sweep` extra target vs worker setup (2 paths) | 7,823 vs 17,225 | target `<` setup |
+| `ParameterSweep` extra target vs worker setup (2 paths) | 7,823 vs 17,225 | target `<` setup |
 | `target_parameters!` / `set_subspaces!` on cached subspace homotopy (`gamma = 1`) | 0 | `== 0` |
 | `set_subspaces!` on cached subspace homotopy (non-unit `gamma`) | 0 | `== 0` |
 | `target_parameters!` on uncached subspace homotopy, before vs after 20 more retargets | 72,072 / 75,248 | equal |

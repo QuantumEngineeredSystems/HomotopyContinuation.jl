@@ -23,9 +23,8 @@ bind values with [`fix_parameters`](@ref) before tracking.
 
 [`set_solution!`](@ref) and [`get_solution!`](@ref) are optional coordinate
 transforms and default to copying their input. Parallel solves rebuild custom
-homotopies with `deepcopy`; if that is not appropriate, use the
-`solve(build_homotopy, starts, alg, exec)` form to construct independent worker
-instances explicitly.
+homotopies with `deepcopy`; if that is not appropriate, track with
+`executor = SerialExecutor()`.
 """
 abstract type AbstractHomotopy end
 

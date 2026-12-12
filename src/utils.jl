@@ -50,6 +50,13 @@ end
 
 pluralize(n::Int, word::String)::String = n == 1 ? "$n $word" : "$n $(word)s"
 
+"""
+    random_gamma(rng::Random.AbstractRNG) -> ComplexF64
+    random_gamma(seed::UInt32) -> ComplexF64
+
+A uniformly random point `cis(2πθ)` on the unit circle, the γ of a γ-trick homotopy.
+It draws `θ` with one `rand(rng)`, or from a fresh `MersenneTwister(seed)`.
+"""
 random_gamma(rng::Random.AbstractRNG)::ComplexF64 = cis(2π * rand(rng))
 random_gamma(seed::UInt32)::ComplexF64 = random_gamma(Random.MersenneTwister(seed))
 

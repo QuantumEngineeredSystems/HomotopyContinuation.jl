@@ -28,21 +28,14 @@ end
 
         start = solve(
             fix_parameters(F, pstart),
-            TotalDegree(; seed, show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = seed, show_progress = false,
         )
         target = solve(
             fix_parameters(F, ptarget),
-            TotalDegree(; seed, show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = seed, show_progress = false,
         )
         tracked = solve(
-            F,
-            start,
-            pstart,
-            ptarget,
-            Continuation(; seed, show_progress = false),
-            Serial(),
+            F, Continuation(solutions(start), pstart => ptarget); executor = SerialExecutor(), seed = seed, show_progress = false,
         )
 
         @test nsolutions(start) == nsolutions(target) == nsolutions(tracked) == 2
@@ -56,12 +49,7 @@ end
         @polyvar y q
         F = System([y^2 - q]; variables = [y], parameters = [q])
         result = solve(
-            F,
-            [[1.0 + 0.0im]],
-            [1.0 + 0im],
-            [9.0 + 0im],
-            Continuation(; seed = UInt32(1), show_progress = false),
-            Serial(),
+            F, Continuation([[1.0 + 0.0im]], [1.0 + 0im] => [9.0 + 0im]); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
         @test nsolutions(result) == 1
         path = only(path_results(result))
@@ -69,11 +57,12 @@ end
         @test accepted_steps(path) < 20
     end
 
-    @testset "the same start fiber accepts vectors, Result, and ResultIterator" begin
+    @testset "the same start fiber from a vector, a Result, and a ResultIterator" begin
         @polyvar w z c
         F = System([w^2 - c, z^2 - c]; variables = [w, z], parameters = [c])
         base_system = fix_parameters(F, [1.0])
-        base = solve(base_system, TotalDegree(; show_progress = false), Serial())
+        base = solve(base_system, TotalDegree(); executor = SerialExecutor(), show_progress = false)
+        run = (; executor = SerialExecutor(), show_progress = false)
 
         key(R) = sort(
             [
@@ -81,61 +70,34 @@ end
                     for s in solutions(R)
             ]
         )
-        reference = key(
-            solve(
-                F,
-                solutions(base),
-                [1.0],
-                [4.0],
-                Continuation(; show_progress = false),
-                Serial(),
-            )
-        )
+        reference = key(solve(F, Continuation(solutions(base), [1.0] => [4.0]); run...))
         @test length(reference) == 4
-        @test key(
-            solve(F, base, [1.0], [4.0], Continuation(; show_progress = false), Serial()),
-        ) == reference
-        @test key(
-            solve(
-                F,
-                result_iterator(base_system),
-                [1.0],
-                [4.0],
-                Continuation(; show_progress = false),
-                Serial(),
-            ),
-        ) == reference
+        ri = result_iterator(base_system)
+        nonsingular = [solution(p) for p in ri if is_success(p) && !is_singular(p)]
+        @test key(solve(F, Continuation(nonsingular, [1.0] => [4.0]); run...)) == reference
 
         @test length(
-            solve(F, base, [1.0], [[4.0], [9.0]], Sweep(; show_progress = false), Serial()),
+            solve(F, ParameterSweep(solutions(base), [1.0] => [[4.0], [9.0]]); run...),
         ) == 2
-        @test key(Result(result_iterator(F, base, [1.0], [4.0]))) == reference
+        @test key(
+            Result(result_iterator(F, Continuation(solutions(base), [1.0] => [4.0]))),
+        ) == reference
 
-        @test_throws ArgumentError solve(
-            F, base, [1.0], [4.0],
-            Continuation(; coords = SubspaceCoords.INTRINSIC, show_progress = false),
-            Serial(),
+        @test_throws ArgumentError Continuation(
+            solutions(base), [1.0] => [4.0]; coords = SubspaceCoords.INTRINSIC,
         )
-        @test_throws ArgumentError solve(
-            F, base, [1.0], [[4.0]],
-            Sweep(; coords = SubspaceCoords.EXTRINSIC, show_progress = false), Serial(),
+        @test_throws ArgumentError ParameterSweep(
+            solutions(base), [1.0] => [[4.0]]; coords = SubspaceCoords.EXTRINSIC,
         )
-
-        @test_throws ArgumentError solve(
-            F,
-            "not start solutions",
-            [1.0],
-            [4.0],
-            Continuation(; show_progress = false),
-            Serial(),
-        )
+        @test_throws ArgumentError Continuation(base, [1.0] => [4.0])
+        @test_throws ArgumentError Continuation("not start solutions", [1.0] => [4.0])
     end
 
     @testset "public ParameterHomotopy validates and solves" begin
         @polyvar y q
         F = System([y^2 - q]; variables = [y], parameters = [q])
         H = ParameterHomotopy(F, [1.0], [9.0])
-        result = solve(H, [[1.0]], Continuation(; show_progress = false), Serial())
+        result = solve(H, Continuation([[1.0]]); executor = SerialExecutor(), show_progress = false)
         @test nsolutions(result) == 1
         @test solution(only(path_results(result)))[1] ≈ 3.0 atol = 1.0e-8
 

@@ -48,7 +48,7 @@ import Arblib
         F = System([log(x)]; variables = [x])
         result = certify(
             F, [ComplexF64[1.0]],
-            Certification(; show_progress = false),
+            Certification(); show_progress = false,
         )
         @test ncertified(result) == 1
         @test is_certified(only(certificates(result)))

@@ -9,11 +9,11 @@ include("../helpers/solution_sets.jl")
     @testset "TotalDegree: basic solver semantics" begin
         @polyvar x y
 
-        linear = solve(System([x - 2, y - 3]), TotalDegree(; show_progress = false))
+        linear = solve(System([x - 2, y - 3]), TotalDegree(); show_progress = false)
         @test nsolutions(linear) == 1
         @test solutions(linear)[1] ≈ [2.0, 3.0] atol = 1.0e-8
 
-        complete = solve(System([x^2 - 1, y^2 - 4]), TotalDegree(; show_progress = false))
+        complete = solve(System([x^2 - 1, y^2 - 4]), TotalDegree(); show_progress = false)
         @test nsolutions(complete) == 4
         @test length(real_solutions(complete)) == 4
         for sol in real_solutions(complete)
@@ -22,7 +22,7 @@ include("../helpers/solution_sets.jl")
         end
 
         complex_only =
-            solve(System([x^2 + 1, y - 1]), TotalDegree(; show_progress = false))
+            solve(System([x^2 + 1, y - 1]), TotalDegree(); show_progress = false)
         @test nreal(complex_only) == 0
         @test nsolutions(complex_only) == 2
     end
@@ -31,7 +31,7 @@ include("../helpers/solution_sets.jl")
         @polyvar x y
         F = System([x^2 + y - 1, x * y - 0.5])
 
-        result = solve(F, TotalDegree(; seed = UInt32(42), show_progress = false))
+        result = solve(F, TotalDegree(); seed = UInt32(42), show_progress = false)
         # y = 1 - x² reduces the system to x³ - x + 1/2 = 0: three finite
         # roots, and the fourth total-degree path diverges.
         @test nsolutions(result) == 3
@@ -43,7 +43,7 @@ include("../helpers/solution_sets.jl")
             @test abs(sol[1] * sol[2] - 0.5) < 1.0e-6
         end
 
-        repeated = solve(F, TotalDegree(; seed = UInt32(42), show_progress = false))
+        repeated = solve(F, TotalDegree(); seed = UInt32(42), show_progress = false)
         @test nsolutions(repeated) == 3
         @test same_solution_set(solutions(result), solutions(repeated); atol = 1.0e-10)
     end
@@ -58,7 +58,7 @@ include("../helpers/solution_sets.jl")
                 x1^2 + 2x0 * x2 + 2x1 * x3 - x2,
             ],
         )
-        result = solve(F, TotalDegree(; show_progress = false))
+        result = solve(F, TotalDegree(); show_progress = false)
         # Katsura-3 has 2³ = 8 isolated nonsingular roots, the Bezout number.
         @test nsolutions(result) == 8
         @test nnonsingular(result) == 8
@@ -87,14 +87,14 @@ include("../helpers/solution_sets.jl")
         @test nsolutions(CommonSolve.solve!(poly_cache)) == 4
 
         F = System([x^2 - a, y - 1]; parameters = [a])
-        starts = solutions(solve(System([x^2 - 1, y - 1]), TotalDegree(; show_progress = false)))
-        parameter_cache = CommonSolve.init(F, starts, [1.0], [4.0])
+        starts = solutions(solve(System([x^2 - 1, y - 1]), TotalDegree(); show_progress = false))
+        parameter_cache = CommonSolve.init(F, Continuation(starts, [1.0] => [4.0]))
         @test nsolutions(CommonSolve.solve!(parameter_cache)) == 2
     end
 
     @testset "Result display" begin
         @polyvar x y
-        result = solve(System([x - 1, y - 2]), TotalDegree(; show_progress = false))
+        result = solve(System([x - 1, y - 2]), TotalDegree(); show_progress = false)
         buf = IOBuffer()
         show(buf, result)
         text = String(take!(buf))
@@ -106,10 +106,7 @@ include("../helpers/solution_sets.jl")
         @polyvar x y
         result = solve(
             System([x^2 - 1, y^2 - 1]),
-            TotalDegree(;
-                tracker_options = TrackerOptions(; max_steps = 100),
-                show_progress = false,
-            ),
+            TotalDegree(; tracker_options = TrackerOptions(; max_steps = 100)); show_progress = false,
         )
         @test nsolutions(result) == 4
     end
@@ -117,7 +114,7 @@ include("../helpers/solution_sets.jl")
     @testset "Polyhedral: sparse and dense path geometry" begin
         @polyvar x y
         sparse = System([x^2 + y - 1, x * y - 2])
-        result = solve(sparse, Polyhedral(; show_progress = false))
+        result = solve(sparse, Polyhedral(); show_progress = false)
         # y = 1 - x² reduces the system to x³ - x + 2 = 0.
         @test mixed_volume(sparse) == 3
         @test nsolutions(result) == 3
@@ -126,7 +123,7 @@ include("../helpers/solution_sets.jl")
             @test abs(sol[1] * sol[2] - 2) < 1.0e-6
         end
 
-        td = solve(sparse, TotalDegree(; show_progress = false))
+        td = solve(sparse, TotalDegree(); show_progress = false)
         @test nsolutions(td) == 3
         @test same_solution_set(solutions(td), solutions(result))
 
@@ -149,16 +146,16 @@ include("../helpers/solution_sets.jl")
                 x₁^2 * x₂ * s^5 + x₁ * s^8 + x₂^2,
             ],
         )
-        all_alg = Polyhedral(; seed = UInt32(1), show_progress = false)
+        all_alg = Polyhedral()
         torus_alg =
-            Polyhedral(; only_torus = true, seed = UInt32(1), show_progress = false)
+            Polyhedral(; only_torus = true)
 
-        @test npaths(F, all_alg) == 92
-        @test npaths(F, torus_alg) == 54
+        @test npaths(F, all_alg; seed = UInt32(1)) == 92
+        @test npaths(F, torus_alg; seed = UInt32(1)) == 54
         @test mixed_volume(F) == 54
 
-        all_result = solve(F, all_alg, Serial())
-        torus_result = solve(F, torus_alg, Serial())
+        all_result = solve(F, all_alg; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
+        torus_result = solve(F, torus_alg; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
         @test nsolutions(torus_result) <= nsolutions(all_result)
         @test all(sol -> all(!iszero, sol), solutions(torus_result))
         for sol in solutions(torus_result)
@@ -175,8 +172,8 @@ include("../helpers/solution_sets.jl")
                 System([x^2 - 1, y^2 - 4]),
                 System([x^2 + y^2 - 1, x * y - 0.25]),
             )
-            td = solve(F, TotalDegree(; seed = UInt32(1), show_progress = false))
-            ph = solve(F, Polyhedral(; seed = UInt32(1), show_progress = false))
+            td = solve(F, TotalDegree(); seed = UInt32(1), show_progress = false)
+            ph = solve(F, Polyhedral(); seed = UInt32(1), show_progress = false)
             @test nsolutions(td) == nsolutions(ph) == 4
             @test same_solution_set(solutions(td), solutions(ph))
         end
@@ -194,10 +191,10 @@ include("../helpers/solution_sets.jl")
                 2.3 * x^2 + 1.2 * y^2 + 5x * z + 2y * z - 5 * z^2,
             ],
         )
-        run(alg, exec = Serial()) = solve(F, alg, exec)
+        run(alg, seed, exec = SerialExecutor()) = solve(F, alg; executor = exec, seed)
 
-        reference = run(TotalDegree(; seed = UInt32(0x1234)))
-        for result in (reference, run(Polyhedral(; seed = UInt32(0x1234))))
+        reference = run(TotalDegree(), 0x1234)
+        for result in (reference, run(Polyhedral(), 0x1234))
             @test npaths(result) == 4
             @test count(is_success, path_results(result)) == 4
             @test nsolutions(result) == 4
@@ -218,12 +215,12 @@ include("../helpers/solution_sets.jl")
             solutions(reference),
         ) == 2
 
-        for (alg, exec) in (
-                (TotalDegree(; seed = UInt32(99)), Serial()),
-                (Polyhedral(; seed = UInt32(99)), Serial()),
-                (TotalDegree(; seed = UInt32(0x1234)), Threaded()),
+        for (alg, seed, exec) in (
+                (TotalDegree(), 99, SerialExecutor()),
+                (Polyhedral(), 99, SerialExecutor()),
+                (TotalDegree(), 0x1234, ThreadedExecutor()),
             )
-            @test same_point_set(solutions(run(alg, exec)), solutions(reference))
+            @test same_point_set(solutions(run(alg, seed, exec)), solutions(reference))
         end
     end
 
@@ -236,11 +233,10 @@ include("../helpers/solution_sets.jl")
                 2x + 5y - 3z,
             ],
         )
-        for alg in (
-                TotalDegree(; seed = UInt32(0x1234), show_progress = false),
-                Polyhedral(; seed = UInt32(0x1234), show_progress = false),
+        for alg in (TotalDegree(), Polyhedral())
+            result = solve(
+                F, alg; executor = SerialExecutor(), seed = 0x1234, show_progress = false,
             )
-            result = solve(F, alg, Serial())
             @test npaths(result) == 9
             @test count(is_success, path_results(result)) == 2
             @test nsolutions(result) == 2
@@ -256,8 +252,7 @@ include("../helpers/solution_sets.jl")
         )
         result = solve(
             G,
-            TotalDegree(; seed = UInt32(0x1234), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false,
         )
         @test npaths(result) == 12
         @test count(is_success, path_results(result)) == 2
@@ -265,7 +260,7 @@ include("../helpers/solution_sets.jl")
 
     @testset "projective solve: composition and fixed parameters" begin
         @polyvar u v w a
-        run(F) = solve(F, TotalDegree(; seed = UInt32(5), show_progress = false), Serial())
+        run(F) = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(5), show_progress = false)
         L = System([2u - v + w, u + 3w, v - w]; variables = [u, v, w])
 
         composition =
@@ -299,15 +294,11 @@ include("../helpers/solution_sets.jl")
         starts = solutions(
             solve(
                 System([x^2 + y - 1, x * y - 0.5]),
-                TotalDegree(; show_progress = false),
+                TotalDegree(); show_progress = false,
             ),
         )
         result = solve(
-            F,
-            starts,
-            [1.0, 0.5],
-            [2.0, 1.0],
-            Continuation(; show_progress = false),
+            F, Continuation(starts, [1.0, 0.5] => [2.0, 1.0]); show_progress = false,
         )
         # Both fibers reduce to a cubic in x: x³ - x + 1/2 and x³ - x + 2.
         @test length(starts) == 3
@@ -322,14 +313,10 @@ include("../helpers/solution_sets.jl")
         @polyvar x y a
         F = System([x^2 - a, y^2 - a]; parameters = [a])
         starts = solutions(
-            solve(System([x^2 - 1, y^2 - 1]), TotalDegree(; show_progress = false)),
+            solve(System([x^2 - 1, y^2 - 1]), TotalDegree(); show_progress = false),
         )
         result = solve(
-            F,
-            starts,
-            [1.0],
-            [4.0],
-            Continuation(; show_progress = false),
+            F, Continuation(starts, [1.0] => [4.0]); show_progress = false,
         )
         @test nsolutions(result) == 4
         @test length(real_solutions(result)) == 4
@@ -342,39 +329,39 @@ include("../helpers/solution_sets.jl")
     @testset "start-system routes reject parametric systems without values" begin
         @polyvar x y a
         F = System([x^2 + y^2 - a, x * y - 1]; variables = [x, y], parameters = [a])
-        for alg in (
-                TotalDegree(; show_progress = false),
-                Polyhedral(; show_progress = false),
+        for alg in (TotalDegree(), Polyhedral())
+            @test_throws ArgumentError solve(
+                F, alg; executor = SerialExecutor(), show_progress = false,
             )
-            @test_throws ArgumentError solve(F, alg, Serial())
-            @test_throws ArgumentError CommonSolve.init(F, alg, Serial())
+            @test_throws ArgumentError CommonSolve.init(
+                F, alg; executor = SerialExecutor(), show_progress = false,
+            )
         end
         @test_throws ArgumentError solve(
-            F,
-            rand_subspace(2; codim = 1),
-            TotalDegree(; show_progress = false),
-            Serial(),
+            slice(F, rand_subspace(2; codim = 1)),
+            TotalDegree(); executor = SerialExecutor(), show_progress = false,
         )
 
         nonparametric = System([x^2 + y^2 - 5, x * y - 1]; variables = [x, y])
         @test nsolutions(
-            solve(nonparametric, TotalDegree(; show_progress = false), Serial()),
+            solve(nonparametric, TotalDegree(); executor = SerialExecutor(), show_progress = false),
         ) == 4
     end
 
     @testset "executor validation and parity" begin
-        @test_throws ArgumentError Threaded(Threads.nthreads() + 1)
-        @test_throws ArgumentError Threaded(0)
-        @test_throws ArgumentError Threaded(-1)
+        @test_throws ArgumentError ThreadedExecutor(; ntasks = Threads.nthreads() + 1)
+        @test_throws ArgumentError ThreadedExecutor(; ntasks = 0)
+        @test_throws ArgumentError ThreadedExecutor(; ntasks = -1)
 
         @polyvar x y
         F = System([x^2 + y - 1, x * y - 0.5])
-        for alg in (
-                TotalDegree(; seed = UInt32(99), show_progress = false),
-                Polyhedral(; seed = UInt32(99), show_progress = false),
+        for alg in (TotalDegree(), Polyhedral())
+            serial = solve(
+                F, alg; executor = SerialExecutor(), seed = 99, show_progress = false,
             )
-            serial = solve(F, alg, Serial())
-            threaded = solve(F, alg, Threaded())
+            threaded = solve(
+                F, alg; executor = ThreadedExecutor(), seed = 99, show_progress = false,
+            )
 
             @test nsolutions(serial) == nsolutions(threaded) == 3
             @test nreal(serial) == nreal(threaded)
@@ -390,34 +377,24 @@ include("../helpers/solution_sets.jl")
         end
     end
 
-    @testset "parameter continuation: Serial and Threaded parity" begin
+    @testset "parameter continuation: SerialExecutor and ThreadedExecutor parity" begin
         @polyvar x y a
         F = System([x^2 - a, y^2 - a]; parameters = [a])
         starts = solutions(
-            solve(System([x^2 - 1, y^2 - 1]), TotalDegree(; show_progress = false)),
+            solve(System([x^2 - 1, y^2 - 1]), TotalDegree(); show_progress = false),
         )
 
         serial = solve(
-            F,
-            starts,
-            [1.0],
-            [4.0],
-            Continuation(; show_progress = false),
-            Serial(),
+            F, Continuation(starts, [1.0] => [4.0]); executor = SerialExecutor(), show_progress = false,
         )
         threaded = solve(
-            F,
-            starts,
-            [1.0],
-            [4.0],
-            Continuation(; show_progress = false),
-            Threaded(),
+            F, Continuation(starts, [1.0] => [4.0]); executor = ThreadedExecutor(), show_progress = false,
         )
         @test nsolutions(serial) == nsolutions(threaded) == 4
         @test same_solution_set(solutions(serial), solutions(threaded))
     end
 
-    @testset "Serial and Threaded preserve cluster structure" begin
+    @testset "SerialExecutor and ThreadedExecutor preserve cluster structure" begin
         @polyvar x0 x1 x2 x3
         F = System(
             [
@@ -427,9 +404,9 @@ include("../helpers/solution_sets.jl")
                 x1^2 + 2x0 * x2 + 2x1 * x3 - x2,
             ],
         )
-        serial = solve(F, TotalDegree(; seed = UInt32(7), show_progress = false), Serial())
+        serial = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(7), show_progress = false)
         threaded =
-            solve(F, TotalDegree(; seed = UInt32(7), show_progress = false), Threaded())
+            solve(F, TotalDegree(); executor = ThreadedExecutor(), seed = UInt32(7), show_progress = false)
 
         @test nsolutions(serial) == nsolutions(threaded)
         @test npaths(serial) == npaths(threaded)
@@ -449,8 +426,8 @@ include("../helpers/solution_sets.jl")
                 System([(x^2 - 4) * (x * y - 2), x * y - 2, x^2 - 4]),
                 System([x^2 - y, x + y - 1]) ∘ System([x + y, x - y]),
             )
-            alg = TotalDegree(; seed = UInt32(11), show_progress = false)
-            @test npaths(F, alg) == npaths(solve(F, alg, Serial()))
+            alg = TotalDegree()
+            @test npaths(F, alg; seed = UInt32(11)) == npaths(solve(F, alg; executor = SerialExecutor(), seed = UInt32(11), show_progress = false))
         end
         # 2^32 * 2^32 wraps to 0 in `Int`.
         @test_throws r"overflows" total_degree_start_solutions([2^32, 2^32])
@@ -460,22 +437,19 @@ include("../helpers/solution_sets.jl")
         @polyvar x y
         F = System([x^3 + y^2 - 3, x * y^2 - 2])
 
-        for exec in (Serial(), Threaded(1))
-            full = solve(F, TotalDegree(; seed = UInt32(5), show_progress = false), exec)
+        for exec in (SerialExecutor(), ThreadedExecutor(; ntasks = 1))
+            full = solve(F, TotalDegree(); executor = exec, seed = UInt32(5), show_progress = false)
             @test npaths(full) == 9
 
             hits = Threads.Atomic{Int}(0)
             stopped = solve(
                 F,
                 TotalDegree(;
-                    seed = UInt32(5),
-                    show_progress = false,
                     early_stop_callback = function (pr)
                         Threads.atomic_add!(hits, 1)
                         return true
-                    end,
-                ),
-                exec,
+                    end
+                ); executor = exec, seed = UInt32(5), show_progress = false,
             )
             @test hits[] >= 1
             @test 0 < npaths(stopped) < 9
@@ -484,12 +458,7 @@ include("../helpers/solution_sets.jl")
 
             never = solve(
                 F,
-                TotalDegree(;
-                    seed = UInt32(5),
-                    show_progress = false,
-                    early_stop_callback = _ -> false,
-                ),
-                exec,
+                TotalDegree(; early_stop_callback = _ -> false); executor = exec, seed = UInt32(5), show_progress = false,
             )
             @test npaths(never) == 9
             @test nsolutions(never) == nsolutions(full)
@@ -498,12 +467,7 @@ include("../helpers/solution_sets.jl")
         if Threads.nthreads() > 1
             stopped = solve(
                 F,
-                TotalDegree(;
-                    seed = UInt32(5),
-                    show_progress = false,
-                    early_stop_callback = _ -> true,
-                ),
-                Threaded(min(4, Threads.nthreads())),
+                TotalDegree(; early_stop_callback = _ -> true); executor = ThreadedExecutor(; ntasks = min(4, Threads.nthreads())), seed = UInt32(5), show_progress = false,
             )
             prs = path_results(stopped)
             @test issorted(path_number.(prs))
@@ -523,16 +487,14 @@ include("../helpers/solution_sets.jl")
         F = System([x^3 + y^2 - 3, x * y^2 - 2])
 
         for stop in (_ -> true, pr -> real(solution(pr)[1]) < 0)
-            alg = TotalDegree(;
-                seed = UInt32(5), show_progress = false, early_stop_callback = stop,
-            )
-            serial = path_results(solve(F, alg, Serial()))
+            alg = TotalDegree(; early_stop_callback = stop)
+            serial = path_results(solve(F, alg; executor = SerialExecutor(), seed = UInt32(5), show_progress = false))
             @test path_number.(serial) == 1:length(serial)
             @test is_success(last(serial)) && stop(last(serial))
             @test count(pr -> is_success(pr) && stop(pr), serial) == 1
 
-            for exec in (Threaded(1), Threaded())
-                prs = path_results(solve(F, alg, exec))
+            for exec in (ThreadedExecutor(; ntasks = 1), ThreadedExecutor())
+                prs = path_results(solve(F, alg; executor = exec, seed = UInt32(5), show_progress = false))
                 @test path_number.(prs) == path_number.(serial)
                 @test isequal(solution.(prs), solution.(serial))
             end
@@ -541,31 +503,27 @@ include("../helpers/solution_sets.jl")
         # A callback that throws on a path above the stop position is never
         # reached by the inline loop, so no executor may surface it.
         first_stop = Ref(0)
-        for pr in path_results(solve(F, TotalDegree(; seed = UInt32(5), show_progress = false), Serial()))
+        for pr in path_results(solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(5), show_progress = false))
             is_success(pr) && first_stop[] == 0 && (first_stop[] = path_number(pr))
         end
         throwing = pr -> path_number(pr) == first_stop[] ||
             (path_number(pr) > first_stop[] && error("called above the stop"))
-        alg = TotalDegree(;
-            seed = UInt32(5), show_progress = false, early_stop_callback = throwing,
-        )
-        for exec in (Serial(), Threaded(1), Threaded()), _ in 1:20
-            @test length(path_results(solve(F, alg, exec))) == first_stop[]
+        alg = TotalDegree(; early_stop_callback = throwing)
+        for exec in (SerialExecutor(), ThreadedExecutor(; ntasks = 1), ThreadedExecutor()), _ in 1:20
+            @test length(path_results(solve(F, alg; executor = exec, seed = UInt32(5), show_progress = false))) == first_stop[]
         end
         # One below the stop position is surfaced by all of them.
         failing = pr -> error("called at $(path_number(pr))")
-        alg = TotalDegree(;
-            seed = UInt32(5), show_progress = false, early_stop_callback = failing,
-        )
-        for exec in (Serial(), Threaded(1), Threaded())
-            @test_throws Exception solve(F, alg, exec)
+        alg = TotalDegree(; early_stop_callback = failing)
+        for exec in (SerialExecutor(), ThreadedExecutor(; ntasks = 1), ThreadedExecutor())
+            @test_throws Exception solve(F, alg; executor = exec, seed = UInt32(5), show_progress = false)
         end
     end
 
     @testset "every route takes every kind of system input" begin
         @polyvar x y a
         id = System([x, y])
-        alg = TotalDegree(; seed = UInt32(3), show_progress = false)
+        alg = TotalDegree()
 
         F = System([x^2 + y^2 - 5, x * y - 2])
         for input in (
@@ -573,24 +531,18 @@ include("../helpers/solution_sets.jl")
                 FixedParameterSystem(System([x^2 + y^2 - a, x * y - 2]; parameters = [a]), [5.0]),
             )
             @test npaths(input, Polyhedral()) == npaths(F, Polyhedral())
-            @test nsolutions(solve(input, Polyhedral(; show_progress = false), Serial())) == 4
+            @test nsolutions(solve(input, Polyhedral(); executor = SerialExecutor(), show_progress = false)) == 4
         end
 
         circle = System([x^2 + y^2 - 5])
         L = LinearSubspace(ComplexF64[1 -1], ComplexF64[0])
         P = FixedParameterSystem(System([x^2 + y^2 - a]; parameters = [a]), [5.0])
         for input in (circle, circle ∘ id, P)
-            @test nsolutions(solve(input, L, alg, Serial())) == 2
-            @test length(result_iterator(input, L, alg)) == 2
-        end
-        line = System([x + y - 3])
-        for input in (line, line ∘ System([x, y]))
-            W = solve(input, Witness(; seed = UInt32(4), show_progress = false), Serial())
-            @test degree(W) == 1
+            @test nsolutions(solve(slice(input, L), alg; executor = SerialExecutor(), seed = UInt32(3), show_progress = false)) == 2
+            @test length(result_iterator(slice(input, L), alg; seed = UInt32(3))) == 2
         end
         @test_throws ArgumentError solve(
-            P, [ComplexF64[1, 2]], [5.0], [4.0],
-            Continuation(; show_progress = false), Serial(),
+            P, Continuation([ComplexF64[1, 2]], [5.0] => [4.0]); executor = SerialExecutor(), show_progress = false,
         )
     end
 end

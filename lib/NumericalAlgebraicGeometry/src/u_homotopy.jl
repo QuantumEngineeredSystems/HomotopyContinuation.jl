@@ -62,20 +62,11 @@ const POLE_DISTANCE_TOL = 1.0e-10
 function drop_poles(
         Q::System, R::Vector{Vector{ComplexF64}},
     )::Vector{Vector{ComplexF64}}
-    isempty(R) && return R
-    m, n = size(Q)
-    p_empty = FSVec{ComplexF64}(ComplexF64[])
-    y = FSVec{ComplexF64}(zeros(ComplexF64, m))
-    J = FSMat{ComplexF64}(zeros(ComplexF64, m, n))
-    x = FSVec{ComplexF64}(zeros(ComplexF64, n))
-    ev = clone_system_evaluator(Q)
     out = Vector{Vector{ComplexF64}}()
     for r in R
-        x .= r
-        evaluate_and_jacobian!(y, J, ev, x, p_empty)
-        v = LA.norm(y, Inf)
+        v = LA.norm(evaluate(Q, r), Inf)
         isfinite(v) || continue
-        grad = euclidean_norm(view(J, 1, :))
+        grad = euclidean_norm(view(jacobian(Q, r), 1, :))
         # Without a gradient only an exactly vanishing denominator counts.
         d = grad > 0.0 ? v / grad : (iszero(v) ? 0.0 : Inf)
         d > POLE_DISTANCE_TOL * max(LA.norm(r, Inf), 1.0) && push!(out, r)
@@ -101,7 +92,7 @@ fresh_variable(vars::Vector{Expression})::Expression =
     variable(fresh_variable_name(vars))
 
 function intersect_all!(
-        out, H, state::RegenerationState, exec::AbstractExecutor,
+        out, H, state::RegenerationState, run::RunSettings,
         atol::Float64, rtol::Float64,
     )
     i = state.i
@@ -112,9 +103,9 @@ function intersect_all!(
     for k in length(out):-1:1
         Wₖ = out[k]
         if k < codim && k < i
-            intersect_with_hypersurface!(Wₖ, Hᵢ, out[k + 1], state, exec, atol, rtol)
+            intersect_with_hypersurface!(Wₖ, Hᵢ, out[k + 1], state, run, atol, rtol)
         elseif k < i
-            intersect_with_hypersurface!(Wₖ, Hᵢ, state, exec, atol, rtol)
+            intersect_with_hypersurface!(Wₖ, Hᵢ, state, run, atol, rtol)
         end
     end
     return nothing
@@ -124,9 +115,9 @@ end
 # along `system(H)`: they are not on `V(Fᵢ)`, so `state.Fᵢ` gives false positives.
 function points_off_hypersurface!(
         W::WitnessPoints, H::WitnessSet, state::RegenerationState,
-        exec::AbstractExecutor, atol::Float64, rtol::Float64,
+        run::RunSettings, atol::Float64, rtol::Float64,
     )
-    codes = is_contained(W, H, state, exec, atol, rtol)
+    codes = is_contained(W, H, state, run, atol, rtol)
     P = solutions(W)
     W.undecided_queries += count(==(MembershipCode.UNDECIDED), codes)
     member = codes .== MembershipCode.MEMBER
@@ -138,21 +129,21 @@ end
 # At the largest codimension the points off `H` have nowhere to go and are dropped.
 function intersect_with_hypersurface!(
         W::WitnessPoints, H::WitnessSet, state::RegenerationState,
-        exec::AbstractExecutor, atol::Float64, rtol::Float64,
+        run::RunSettings, atol::Float64, rtol::Float64,
     )
-    points_off_hypersurface!(W, H, state, exec, atol, rtol)
+    points_off_hypersurface!(W, H, state, run, atol, rtol)
     return nothing
 end
 
 function intersect_with_hypersurface!(
         W::WitnessPoints, H::WitnessSet, X::WitnessPoints, state::RegenerationState,
-        exec::AbstractExecutor, atol::Float64, rtol::Float64,
+        run::RunSettings, atol::Float64, rtol::Float64,
     )
     F = state.Fᵢ
     h = state.eqs[state.i]
     u = state.u
     vars = state.vars
-    P_next = points_off_hypersurface!(W, H, state, exec, atol, rtol)
+    P_next = points_off_hypersurface!(W, H, state, run, atol, rtol)
     isempty(P_next) && return nothing
 
     F₀, G₀, d = u_homotopy_systems(W, F, X, h, vars, u, state.ℓ)
@@ -165,11 +156,10 @@ function intersect_with_hypersurface!(
         u_start_point(p, ζ, chart, state.ℓ_coeffs) for p in P_next for ζ in roots
     ]
     work = UWork(
-        StartTargetRoute(F₀, G₀, chart, γ), starts, state.tracker_options,
-        state.endgame_options,
+        F₀, G₀, chart, γ, starts, state.tracker_options, state.endgame_options,
     )
     endpoints = map_paths(
-        exec, WorkerPool{EndgameTracker}(), work, 1:length(starts), NoReport(), NoStop(),
+        executor(run), WorkerPool{UWorker}(), work, 1:length(starts), NoReport(), NoStop(),
     )
     for q in endpoints
         q.lost && (X.lost_paths += 1)
@@ -186,30 +176,51 @@ struct UEndpoint
     lost::Bool
 end
 
-struct UWork{R <: StartTargetRoute} <: PathWork{UEndpoint}
-    route::R
+struct UWork <: PathWork{UEndpoint}
+    start::System
+    target::System
+    chart::Vector{ComplexF64}
+    gamma::ComplexF64
     starts::Vector{Vector{ComplexF64}}
     tracker_options::TrackerOptions
     endgame_options::EndgameOptions
 end
 
-path_worker(w::UWork)::EndgameTracker =
-    route_tracker(w.route, w.tracker_options, w.endgame_options)
+# Both trackers run on one homotopy, one after the other.
+struct UWorker
+    endgame::EndgameTracker
+    tracker::Tracker
+end
 
-(w::UWork)(eg::EndgameTracker, i::Int)::UEndpoint = track_u_root(eg, w.starts[i])
+function path_worker(w::UWork)::UWorker
+    H = StraightLineHomotopy(w.start => w.target; w.gamma)
+    isempty(w.chart) && return u_worker(H, w)
+    return u_worker(AffineChartHomotopy(H, w.chart), w)
+end
 
-function track_u_root(eg::EndgameTracker, q0::Vector{ComplexF64})::UEndpoint
-    track!(eg, FSVec{ComplexF64}(q0))
-    pr = PathResult(eg; path_number = 0, start_solution = q0)
+function u_worker(H::AbstractHomotopy, w::UWork)::UWorker
+    return UWorker(
+        EndgameTracker(H; options = w.endgame_options, w.tracker_options),
+        Tracker(H; options = w.tracker_options),
+    )
+end
+
+(w::UWork)(st::UWorker, i::Int)::UEndpoint =
+    track_u_root(st, w.starts[i], w.endgame_options.endgame_start)
+
+function track_u_root(
+        st::UWorker, q0::Vector{ComplexF64}, endgame_start::Float64,
+    )::UEndpoint
+    pr = track(st.endgame, q0)
     if is_nonsingular(pr)
         q = solution(pr)
         # A valid endpoint is trackable slightly back from t = 0.
-        code = track!(
-            eg.tracker, FSVec{ComplexF64}(q), complex(0.0), complex(0.1),
-        )
+        code = track!(st.tracker, q, 0.0, 0.1)
         code == TrackerCode.TRACKER_SUCCESS && return UEndpoint(q, false)
     end
-    return UEndpoint(ComplexF64[], is_failed(pr) && pr.t >= eg.options.endgame_start)
+    return UEndpoint(
+        ComplexF64[], is_failed(pr) && last(last_path_point(pr)) >= endgame_start,
+    )
 end
 
 # Charting rescales x and u together, which keeps `u^d = ℓ(x)^d` and the linear
@@ -234,7 +245,14 @@ function u_homotopy_systems(
     L = linear_subspace_u(W)
     K = linear_subspace(X)
 
-    F₀ = sliced_system([eqs; h0], collect(vars), L, ComplexF64[], empty(vars), CompileMode.INTERPRETED)
-    G₀ = sliced_system([eqs; h], collect(vars), K, ComplexF64[], empty(vars), CompileMode.INTERPRETED)
+    # Without a chart row, because the homotopy carries the chart.
+    F₀ = System(
+        [eqs; h0; slice_equations(L, vars)];
+        variables = collect(vars), compile = CompileMode.INTERPRETED,
+    )
+    G₀ = System(
+        [eqs; h; slice_equations(K, vars)];
+        variables = collect(vars), compile = CompileMode.INTERPRETED,
+    )
     return F₀, G₀, d
 end

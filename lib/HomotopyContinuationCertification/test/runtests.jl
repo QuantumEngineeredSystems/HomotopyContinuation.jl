@@ -5,7 +5,7 @@ using ParallelTestRunner: ParallelTestRunner, find_tests
 
 testsuite = find_tests(@__DIR__)
 filter!(entry -> !startswith(first(entry), "quality/"), testsuite)
-# Some tests compare serial certification against `Threaded(4)`.
+# Some tests compare serial certification against `ThreadedExecutor(4)`.
 ParallelTestRunner.runtests(
     HomotopyContinuationCertification, ARGS; testsuite, exeflags = ["--threads=4"],
 )

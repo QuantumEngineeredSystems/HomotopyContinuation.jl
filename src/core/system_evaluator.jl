@@ -9,7 +9,7 @@
         sys::AffineChartSystem{SystemBackend}
     end
     struct Sliced
-        sys::SlicedSystem{SystemBackend}
+        sys::LinearRowsSystem{SystemBackend}
     end
     struct Randomized
         sys::RandomizedSystem{SystemBackend}
@@ -34,7 +34,7 @@ SystemEvaluator(F::TotalDegreeStartSystem)::SystemEvaluator =
     SystemBackend.TotalDegreeStart(F)
 SystemEvaluator(F::AffineChartSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.AffineChart(F)
-SystemEvaluator(F::SlicedSystem{SystemEvaluator})::SystemEvaluator =
+SystemEvaluator(F::LinearRowsSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.Sliced(F)
 SystemEvaluator(F::RandomizedSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.Randomized(F)
@@ -47,7 +47,7 @@ SystemEvaluator(F::StartPairSystem{SystemEvaluator})::SystemEvaluator =
 
 sliced_evaluator(
     inner::SystemEvaluator, L::LinearSubspace, chart::Vector{ComplexF64},
-)::SystemEvaluator = SystemEvaluator(SlicedSystem(inner, L, chart))
+)::SystemEvaluator = SystemEvaluator(LinearRowsSystem(inner, L, chart))
 
 randomized_evaluator(
     inner::SystemEvaluator, A::FSMat{ComplexF64}, perm::Vector{Int},

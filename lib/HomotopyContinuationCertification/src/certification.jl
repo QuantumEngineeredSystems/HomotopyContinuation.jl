@@ -2,7 +2,7 @@
 # arithmetic" (arXiv:2011.05000), and Moore's test.
 
 """
-    Certification(; max_precision, refine_solution, extended_certificate, show_progress)
+    Certification(; max_precision, refine_solution, extended_certificate)
 
 Options for [`certify`](@ref).
 
@@ -13,7 +13,6 @@ Options for [`certify`](@ref).
 - `refine_solution = true`: refine each solution with Newton's method before
   certifying it.
 - `extended_certificate = false`: additionally store the Krawczyk operator data.
-- `show_progress = true`: draw a progress bar.
 
 Certification carries no tracker, endgame or seed: it evaluates interval
 arithmetic at given solutions rather than tracking paths.
@@ -22,20 +21,16 @@ struct Certification
     max_precision::Int
     refine_solution::Bool
     extended_certificate::Bool
-    show_progress::Bool
 end
 
 function Certification(;
         max_precision::Int = 256,
         refine_solution::Bool = true,
         extended_certificate::Bool = false,
-        show_progress::Bool = true,
     )
     max_precision >= 53 ||
         throw(ArgumentError("`max_precision` must be at least 53, got $max_precision."))
-    return Certification(
-        max_precision, refine_solution, extended_certificate, show_progress,
-    )
+    return Certification(max_precision, refine_solution, extended_certificate)
 end
 
 abstract type AbstractSolutionCertificate end
@@ -873,11 +868,12 @@ function certify_candidates(
         p::CertificationParameters,
         cache::CertificationCache,
         alg::Certification,
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
+        show_progress::Bool,
     )
     CertT = alg.extended_certificate ? ExtendedSolutionCertificate :
         SolutionCertificate
-    return certify_impl(F, solution_candidates, p, cache, CertT, alg, exec)
+    return certify_impl(F, solution_candidates, p, cache, CertT, alg, exec, show_progress)
 end
 
 function certify_impl(
@@ -887,7 +883,8 @@ function certify_impl(
         cache::CertificationCache,
         ::Type{CertT},
         alg::Certification,
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
+        show_progress::Bool,
     ) where {CertT <: AbstractSolutionCertificate}
     m, n = size(F)
     m == n || throw(ArgumentError("We can only certify solutions to square systems."))
@@ -896,7 +893,7 @@ function certify_impl(
     certs = Vector{CertT}(undef, N)
     # The progress branch is taken once, so each call compiles against one
     # concrete progress type instead of a union.
-    if alg.show_progress
+    if show_progress
         certify_all!(
             certs, F, solution_candidates, p, cache, alg, exec,
             make_progress(N, "Certifying $N solutions... "),
@@ -933,16 +930,16 @@ function certify_all!(
         p::CertificationParameters,
         cache::CertificationCache,
         alg::Certification,
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
         progress::Progress,
     )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
     N = length(solution_candidates)
     is_real_system = is_real(F)
     max_precision = alg.max_precision
     refine_solution = alg.refine_solution
-    if exec isa Threaded && exec.ntasks > 1 && N > 1
+    if ntasks(exec) > 1 && N > 1
         plock = ReentrantLock()
-        nt = min(exec.ntasks, N)
+        nt = min(ntasks(exec), N)
         pool = cache_pool(cache_set(F, cache, nt))
         @tasks for i in 1:N
             @set ntasks = nt
@@ -966,7 +963,7 @@ function certify_all!(
 end
 
 """
-    certify(F, X, [p], alg = Certification(), exec = Threaded(); cache)
+    certify(F, X, [p], alg = Certification(); executor, show_progress, cache)
 
 Attempt to certify that the solution candidates `X` correspond to true solutions
 of the square system `F(x; p)` using interval arithmetic and the Krawczyk method.
@@ -980,15 +977,17 @@ The candidates are
 
 A `MonodromyResult` supplies its own parameters, so `p` is omitted for it. When
 those parameters are a `LinearSubspace` `L`, what is certified is the square
-system `slice(F, L)`, and `cache` has to be built for that system.
+system `System(slice(F, L))`, and `cache` has to be built for that system.
 
 `p` is enclosed to `max_precision` bits, so what is certified is `F` at an
 enclosure of `p`. This is a stronger statement than
 `certify(fix_parameters(F, p), X)`, which certifies the substituted system, whose
 coefficients are already-rounded `ComplexF64` products of `p`.
 
-See [`Certification`](@ref) for the options. `exec` is [`Serial`](@ref) or
-[`Threaded`](@ref); certificates hold Arb data, which does not cross processes.
+See [`Certification`](@ref) for the options. The `executor` is a
+[`SerialExecutor`](@ref) or a [`ThreadedExecutor`](@ref), the default;
+certificates hold Arb data, which does not cross processes.
+`show_progress = true` draws a progress bar.
 `cache` is a [`CertificationCache`](@ref) of the certified system, used by the
 first task.
 
@@ -1003,39 +1002,44 @@ function certify(
         # Not `fix_parameters(F, p)`: substituting would round the coefficients,
         # and the enclosure has to be of `p` itself.
         p::AbstractVector,
-        alg::Certification = Certification(),
-        exec::Union{Serial, Threaded} = Threaded();
+        alg::Certification = Certification();
+        executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(),
+        show_progress::Bool = true,
         cache::CertificationCache = CertificationCache(F),
     )
     cert_params = certification_parameters(F, p; prec = alg.max_precision)
-    return certify_candidates(F, candidate_solutions(X), cert_params, cache, alg, exec)
+    return certify_candidates(
+        F, candidate_solutions(X), cert_params, cache, alg, executor, show_progress,
+    )
 end
 
 # A parameter-free system takes no `p` slot at all, so the algorithm may sit
 # where `p` would.
 certify(
-    F::System, X, alg::Certification = Certification(),
-    exec::Union{Serial, Threaded} = Threaded();
+    F::System, X, alg::Certification = Certification();
+    executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(),
+    show_progress::Bool = true,
     cache::CertificationCache = CertificationCache(F),
-) = certify(F, X, ComplexF64[], alg, exec; cache)
+) = certify(F, X, ComplexF64[], alg; executor, show_progress, cache)
 
 certify(
-    F::System, X::MonodromyResult, alg::Certification = Certification(),
-    exec::Union{Serial, Threaded} = Threaded();
+    F::System, X::MonodromyResult, alg::Certification = Certification();
+    executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(),
+    show_progress::Bool = true,
     cache::CertificationCache = CertificationCache(certified_system(F, base_point(X))),
-) = certify_at(F, solutions(X), base_point(X), alg, exec, cache)
+) = certify_at(F, solutions(X), base_point(X), alg, executor, show_progress, cache)
 
 certified_system(F::System, ::AbstractVector) = F
-certified_system(F::System, L::LinearSubspace) = slice(F, L)
+certified_system(F::System, L::LinearSubspace) = System(slice(F, L))
 
 certify_at(
     F::System, S, p::AbstractVector, alg::Certification,
-    exec::Union{Serial, Threaded}, cache::CertificationCache,
-) = certify(F, S, p, alg, exec; cache)
+    executor::Union{SerialExecutor, ThreadedExecutor}, show_progress::Bool, cache::CertificationCache,
+) = certify(F, S, p, alg; executor, show_progress, cache)
 certify_at(
     F::System, S, L::LinearSubspace, alg::Certification,
-    exec::Union{Serial, Threaded}, cache::CertificationCache,
-) = certify(slice(F, L), S, alg, exec; cache)
+    executor::Union{SerialExecutor, ThreadedExecutor}, show_progress::Bool, cache::CertificationCache,
+) = certify(System(slice(F, L)), S, alg; executor, show_progress, cache)
 
 candidate_solutions(X::AbstractVector{<:AbstractVector{<:Number}}) = X
 candidate_solutions(x::AbstractVector{<:Number}) = [convert(Vector{ComplexF64}, x)]
@@ -1251,20 +1255,24 @@ function Base.merge!(
 end
 
 """
-    add_solutions!(d::DistinctCertifiedSolutions, S, exec = Threaded())
+    add_solutions!(d::DistinctCertifiedSolutions, S; executor, show_progress)
 
 Offer every candidate in `S` to `d` through [`add_solution!`](@ref), under its position in
-`S`, and return `d`. Progress is shown when the algorithm of `d` asks for it.
+`S`, and return `d`. The `executor` is a [`SerialExecutor`](@ref) or a
+[`ThreadedExecutor`](@ref), the default; `show_progress = true` draws a progress bar.
 """
 function add_solutions!(
         d::DistinctCertifiedSolutions,
-        S::AbstractVector{<:AbstractVector{<:Number}},
-        exec::Union{Serial, Threaded} = Threaded(),
+        S::AbstractVector{<:AbstractVector{<:Number}};
+        executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(),
+        show_progress::Bool = true,
     )
-    if d.alg.show_progress
-        add_all!(d, S, exec, make_progress(length(S), "Certifying $(length(S)) solutions... "))
+    if show_progress
+        add_all!(
+            d, S, executor, make_progress(length(S), "Certifying $(length(S)) solutions... "),
+        )
     else
-        add_all!(d, S, exec, NoProgress())
+        add_all!(d, S, executor, NoProgress())
     end
     return d
 end
@@ -1272,10 +1280,10 @@ end
 function add_all!(
         d::DistinctCertifiedSolutions,
         S::AbstractVector{<:AbstractVector{<:Number}},
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
         progress::Progress,
     )::Nothing where {Progress}
-    if exec isa Threaded && exec.ntasks > 1
+    if ntasks(exec) > 1
         plock = ReentrantLock()
         @tasks for i in eachindex(S)
             @local cache = CertificationCache(d.system)

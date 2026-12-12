@@ -107,10 +107,9 @@ end
         seed = UInt32(99)
         r = solve(
             fix_parameters(F, [2, 4]),
-            TotalDegree(; seed = seed, show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = seed, show_progress = false,
         )
-        ref = solve(G, TotalDegree(; seed = seed, show_progress = false), Serial())
+        ref = solve(G, TotalDegree(); executor = SerialExecutor(), seed = seed, show_progress = false)
         @test nsolutions(r) == nsolutions(ref) == 2
         @test _key(r) ≈ _key(ref)
         @test sort(steps.(path_results(r))) == sort(steps.(path_results(ref)))
@@ -120,10 +119,9 @@ end
         seed = UInt32(99)
         r = solve(
             fix_parameters(F, [2, 4]),
-            Polyhedral(; seed = seed, show_progress = false),
-            Serial(),
+            Polyhedral(); executor = SerialExecutor(), seed = seed, show_progress = false,
         )
-        ref = solve(G, Polyhedral(; seed = seed, show_progress = false), Serial())
+        ref = solve(G, Polyhedral(); executor = SerialExecutor(), seed = seed, show_progress = false)
         @test nsolutions(r) == nsolutions(ref) == 2
         @test _key(r) ≈ _key(ref)
     end
@@ -131,24 +129,21 @@ end
     @testset "solutions solve the system at those parameter values" begin
         r = solve(
             fix_parameters(F, [2, 4]),
-            TotalDegree(; seed = UInt32(5), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(5), show_progress = false,
         )
         for s in solutions(r)
             @test maximum(abs, evaluate(F, s, [2, 4])) < 1.0e-10
         end
     end
 
-    @testset "$(nameof(typeof(exec))) executor" for exec in (Serial(), Threaded())
+    @testset "$(nameof(typeof(exec))) executor" for exec in (SerialExecutor(), ThreadedExecutor())
         r = solve(
             fix_parameters(F, [2, 4]),
-            TotalDegree(; seed = UInt32(17), show_progress = false),
-            exec,
+            TotalDegree(); executor = exec, seed = UInt32(17), show_progress = false,
         )
         ref = solve(
             fix_parameters(F, [2, 4]),
-            TotalDegree(; seed = UInt32(17), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(17), show_progress = false,
         )
         @test nsolutions(r) == 2
         @test _key(r) ≈ _key(ref)
@@ -162,8 +157,7 @@ end
         )
         r = solve(
             fix_parameters(Fm, [2, 4]),
-            TotalDegree(; seed = UInt32(23), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(23), show_progress = false,
         )
         @test nsolutions(r) == 2
         @test all(s -> maximum(abs, evaluate(Fm, s, [2, 4])) < 1.0e-10, solutions(r))
@@ -179,12 +173,10 @@ end
             [u^2 + v^2 - 5, u * v - 2, (u^2 + v^2 - 5) * (u - v)];
             variables = [u, v],
         )
-        for alg in (
-                TotalDegree(; seed = UInt32(7), show_progress = false),
-                Polyhedral(; seed = UInt32(7), show_progress = false),
-            )
-            r = solve(fix_parameters(Fo, [5, 2]), alg, Serial())
-            ref = solve(Go, alg, Serial())
+        run = (; executor = SerialExecutor(), seed = 7, show_progress = false)
+        for alg in (TotalDegree(), Polyhedral())
+            r = solve(fix_parameters(Fo, [5, 2]), alg; run...)
+            ref = solve(Go, alg; run...)
             @test nsolutions(r) == nsolutions(ref)
             @test nexcess_solutions(r) == nexcess_solutions(ref)
             @test _key(r) ≈ _key(ref)
@@ -196,17 +188,16 @@ end
         Cref = compose(System([x + y, x - y]; variables = [x, y]), G)
         r = solve(
             fix_parameters(C, [2, 4]),
-            TotalDegree(; seed = UInt32(3), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false,
         )
-        ref = solve(Cref, TotalDegree(; seed = UInt32(3), show_progress = false), Serial())
+        ref = solve(Cref, TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false)
         @test nsolutions(r) == nsolutions(ref)
         @test _key(r) ≈ _key(ref)
     end
 
     @testset "a parametric system is rejected by name" begin
         for alg in (TotalDegree(), Polyhedral())
-            @test_throws ArgumentError solve(F, alg, Serial())
+            @test_throws ArgumentError solve(F, alg; executor = SerialExecutor())
         end
     end
 end

@@ -4,8 +4,8 @@ abstract type HomotopyRoute <: PathRoute end
 
 builds_independent_workers(::PathRoute)::Bool = true
 
-# A `DistributedExecutor` ships `CustomHomotopyRoute`'s factory, so a user type or
-# builder function defined outside `Main` must be loaded on every worker process.
+# A `DistributedExecutor` ships `CustomHomotopyRoute`'s factory, so a user type
+# defined outside `Main` must be loaded on every worker process.
 struct TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
     route::R
     starts::Vector{X}
@@ -16,11 +16,11 @@ struct TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
 end
 
 TrackingPlan(
-    route::PathRoute, starts::Vector, alg::AbstractAlgorithm,
+    route::PathRoute, starts::Vector, options::CommonOptions, run::RunSettings,
     excess_checkers::ExcessCheckers = ExcessCheckers(),
 ) = TrackingPlan(
-    route, starts, algorithm_tracker_options(alg), algorithm_endgame_options(alg),
-    excess_checkers, algorithm_seed(alg),
+    route, starts, options.tracker_options, options.endgame_options,
+    excess_checkers, run.seed,
 )
 
 builds_independent_workers(plan::TrackingPlan)::Bool =
@@ -46,10 +46,10 @@ struct SolveCache{E <: AbstractExecutor, P <: TrackingPlan, S}
 end
 
 SolveCache(
-    exec::E, plan::TrackingPlan{R}, alg::AbstractAlgorithm,
+    run::RunSettings{E}, plan::TrackingPlan{R}, alg::AbstractAlgorithm,
     workers::WorkerPool = worker_pool(plan.route),
 ) where {E <: AbstractExecutor, R <: PathRoute} = SolveCache(
-    exec, plan, workers, algorithm_show_progress(alg), early_stop_callback(alg),
+    run.executor, plan, workers, run.show_progress, early_stop_callback(alg),
 )
 
 # `start` and `target` are prototypes: every worker tracks on its own clone.
@@ -59,7 +59,6 @@ struct TotalDegreeRoute <: HomotopyRoute
     A::FSMat{ComplexF64}
     perm::Vector{Int}
     subspace::LinearSubspace{ComplexF64}
-    chart::Vector{ComplexF64}
     γ::ComplexF64
 end
 
@@ -68,15 +67,13 @@ TotalDegreeRoute(
     A::FSMat{ComplexF64} = FSMat{ComplexF64}(zeros(ComplexF64, 0, 0)),
     perm::Vector{Int} = Int[],
     subspace::LinearSubspace{ComplexF64} = full_subspace(nvariables(target)),
-    chart::Vector{ComplexF64} = ComplexF64[],
 )::TotalDegreeRoute = TotalDegreeRoute(
-    start, clone_system_evaluator(target), A, perm, subspace, chart, γ,
+    start, clone_system_evaluator(target), A, perm, subspace, γ,
 )
 
 function route_homotopy(r::TotalDegreeRoute)::StraightLineHomotopy
     ev = clone_system_evaluator(r.target)
-    sliced = codim(r.subspace) > 0 || !isempty(r.chart)
-    sliced_ev = sliced ? sliced_evaluator(ev, r.subspace, r.chart) : ev
+    sliced_ev = codim(r.subspace) > 0 ? sliced_evaluator(ev, r.subspace, ComplexF64[]) : ev
     target = isempty(r.perm) ? sliced_ev : randomized_evaluator(sliced_ev, r.A, r.perm)
     return StraightLineHomotopy(clone_system_evaluator(r.start), target; γ = r.γ)
 end
@@ -123,22 +120,14 @@ end
 (f::ClonedHomotopyFactory)()::HomotopyEvaluator =
     HomotopyEvaluator(clone_homotopy(f.homotopy))
 
-# `build()` runs per task and must return a fresh homotopy.
-struct BuiltHomotopyFactory{F <: Function}
-    build::F
-end
-
-(f::BuiltHomotopyFactory)()::HomotopyEvaluator =
-    HomotopyEvaluator(f.build()::AbstractHomotopy)
-
-# Erases user homotopy types and builder closures so `TrackingPlan`, `SolveCache`,
+# Erases user homotopy types so `TrackingPlan`, `SolveCache`,
 # and the executor loops compile once regardless of the concrete homotopy.
 struct CustomHomotopyRoute <: HomotopyRoute
     factory::Base.RefValue{Any}
     independent::Bool
 
     CustomHomotopyRoute(factory::SharedHomotopyFactory) = new(Ref{Any}(factory), false)
-    CustomHomotopyRoute(factory::Union{ClonedHomotopyFactory, BuiltHomotopyFactory}) =
+    CustomHomotopyRoute(factory::ClonedHomotopyFactory) =
         new(Ref{Any}(factory), true)
 end
 

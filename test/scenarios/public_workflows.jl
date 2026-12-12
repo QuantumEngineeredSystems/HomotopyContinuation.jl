@@ -7,7 +7,7 @@ include("../helpers/solution_sets.jl")
     @testset "basic solve and result inspection" begin
         @var x y
         F = System([x^2 - 1, y^2 - 4])
-        result = solve(F, TotalDegree(; seed = UInt32(0x44), show_progress = false), Serial())
+        result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x44), show_progress = false)
 
         @test nsolutions(result) == 4
         @test nfailed(result) == 0
@@ -21,8 +21,8 @@ include("../helpers/solution_sets.jl")
     @testset "explicit total-degree and polyhedral routes agree" begin
         @var x y
         F = System([x^2 - 1, y^2 - 4])
-        td = solve(F, TotalDegree(; seed = UInt32(0x45), show_progress = false), Serial())
-        ph = solve(F, Polyhedral(; seed = UInt32(0x45), show_progress = false), Serial())
+        td = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x45), show_progress = false)
+        ph = solve(F, Polyhedral(); executor = SerialExecutor(), seed = UInt32(0x45), show_progress = false)
 
         @test nsolutions(td) == 4
         @test nsolutions(ph) == 4
@@ -36,12 +36,11 @@ include("../helpers/solution_sets.jl")
         starts = solutions(
             solve(
                 fix_parameters(F, p₀),
-                TotalDegree(; seed = UInt32(0x46), show_progress = false),
-                Serial(),
+                TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x46), show_progress = false,
             ),
         )
         targets = [[4.0, 3.0], [9.0, -1.0]]
-        results = solve(F, starts, p₀, targets, Sweep(; show_progress = false), Serial())
+        results = solve(F, ParameterSweep(starts, p₀ => targets); executor = SerialExecutor(), show_progress = false)
 
         @test length(results) == length(targets)
         for ((result, p), target) in zip(results, targets)
@@ -61,11 +60,11 @@ end
 
     interpreted = System(equations; variables = [x, y], compile = CompileMode.INTERPRETED)
     compiled = System(equations; variables = [x, y], compile = CompileMode.COMPILED)
-    algorithm = TotalDegree(; seed = UInt32(0x1234), show_progress = false)
+    algorithm = TotalDegree()
 
-    serial = solve(interpreted, algorithm, Serial())
-    generated = solve(compiled, algorithm, Serial())
-    threaded = solve(interpreted, algorithm, Threaded())
+    serial = solve(interpreted, algorithm; executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
+    generated = solve(compiled, algorithm; executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
+    threaded = solve(interpreted, algorithm; executor = ThreadedExecutor(), seed = UInt32(0x1234), show_progress = false)
 
     @test nfailed(serial) == 0
     @test nsolutions(serial) == nsolutions(generated) == nsolutions(threaded)
@@ -77,7 +76,7 @@ end
     @polyvar x y
     F = System([x^2 - 1, y^2 - 1, x * y - 1]; variables = [x, y])
     result = solve(
-        F, TotalDegree(; seed = UInt32(0x42), show_progress = false), Serial(),
+        F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x42), show_progress = false,
     )
 
     @test nfailed(result) == 0
@@ -88,22 +87,16 @@ end
     )
 end
 
-@testset "public subspace and witness routes" begin
+@testset "public subspace route" begin
     @polyvar x y
     F = System([x^2 + y^2 - 5]; variables = [x, y])
     L = LinearSubspace(reshape([1.0, 0.0], 1, 2), [1.0])
 
     sliced = solve(
-        F, L, TotalDegree(; seed = UInt32(0x1234), show_progress = false), Serial(),
+        slice(F, L), TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false,
     )
     @test nsolutions(sliced) == 2
     @test all(abs(s[1] - 1) < 1.0e-8 for s in solutions(sliced))
-
-    W = solve(F, Witness(; seed = UInt32(0x1234), show_progress = false), Serial())
-    @test dim(W) == 1
-    @test degree(W) == 2
-    @test length(solutions(W)) == 2
-    @test trace_residual(trace_test(W)) < 1.0e-7
 end
 
 @testset "public monodromy and completeness routes" begin
@@ -115,17 +108,12 @@ end
 
     result = solve(
         F,
-        Monodromy(;
-            target_solutions_count = 2,
-            seed = UInt32(21),
-            show_progress = false,
-        ),
-        Serial(),
+        Monodromy(; target_solutions_count = 2); executor = SerialExecutor(), seed = UInt32(21), show_progress = false,
     )
     @test nsolutions(result) == 2
     @test return_code(result) == MonodromyCode.SUCCESS
     @test verify_solution_completeness(
-        F, result, TraceTest(; show_progress = false),
+        F, result, TraceTest(); show_progress = false,
     ) == Completeness.COMPLETE
 end
 
@@ -136,14 +124,14 @@ end
 
     first_result = first(
         result_iterator(
-            F, L, TotalDegree(; seed = UInt32(0x1234), show_progress = false),
+            slice(F, L), TotalDegree(); seed = UInt32(0x1234),
         )
     )
     @test is_success(first_result)
 
     result = Result(
         result_iterator(
-            F, L, TotalDegree(; seed = UInt32(0x1234), show_progress = false),
+            slice(F, L), TotalDegree(); seed = UInt32(0x1234),
         )
     )
     @test nsolutions(result) == 2

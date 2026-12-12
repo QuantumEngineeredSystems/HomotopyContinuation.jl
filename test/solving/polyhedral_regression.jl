@@ -44,7 +44,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
                 c1 * c2 * c3 * c4 - 1,
             ]
         )
-        r = solve(F, Polyhedral(; seed = UInt32(42), show_progress = false))
+        r = solve(F, Polyhedral(); seed = UInt32(42), show_progress = false)
         @test npaths(r) == 16
         @test count(is_success, path_results(r)) >= 14
         @test nresults(r) > 0
@@ -57,7 +57,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
     @testset "combined toric and coefficient phase steps" begin
         @polyvar x y
         F = System([x^2 + y - 1, x * y - 2])
-        r = solve(F, Polyhedral(; seed = UInt32(123), show_progress = false))
+        r = solve(F, Polyhedral(); seed = UInt32(123), show_progress = false)
 
         @test nsolutions(r) > 0
         @test sum(steps, path_results(r)) > 0
@@ -67,7 +67,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
             @test maximum(abs.(evaluate(F, solution(p)))) < 1.0e-6
         end
 
-        r2 = solve(F, Polyhedral(; seed = UInt32(123), show_progress = false))
+        r2 = solve(F, Polyhedral(); seed = UInt32(123), show_progress = false)
         @test nsolutions(r2) == nsolutions(r)
         @test [accepted_steps(p) for p in path_results(r2)] ==
             [accepted_steps(p) for p in path_results(r)]
@@ -76,7 +76,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
     @testset "toric phase contributes materially to reported steps" begin
         @polyvar qx qy
         F = System([qx^2 + qy - 1, qx * qy - 2])
-        r = solve(F, Polyhedral(; seed = UInt32(456), show_progress = false))
+        r = solve(F, Polyhedral(); seed = UInt32(456), show_progress = false)
         for p in path_results(r)
             is_success(p) || continue
             @test accepted_steps(p) >= 10
@@ -90,7 +90,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         F = System(cyclic(z))
         @test mixed_volume(F) == 70
         @test npaths(F, Polyhedral()) == 70
-        r = solve(F, Polyhedral(; seed = UInt32(42), show_progress = false))
+        r = solve(F, Polyhedral(); seed = UInt32(42), show_progress = false)
         @test npaths(r) == 70
         @test nsolutions(r) == 70
         @test nnonsingular(r) == 70
@@ -123,11 +123,11 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         # Generic coefficients attain the BKK bound, and the total-degree solve,
         # which tracks 16 paths through a different start system, finds the same set.
         reference = solutions(
-            solve(F, TotalDegree(; seed = UInt32(0x7d), show_progress = false), Serial()),
+            solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x7d), show_progress = false),
         )
         @test length(reference) == bkk
         for s in UInt32.(1:3)
-            r = solve(F, Polyhedral(; seed = s, show_progress = false), Serial())
+            r = solve(F, Polyhedral(); executor = SerialExecutor(), seed = s, show_progress = false)
             @test npaths(r) == bkk
             @test nsolutions(r) == bkk
             @test nnonsingular(r) == bkk
@@ -144,8 +144,8 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
     @testset "same seed reproduces the solve bit for bit" begin
         @polyvar c1 c2 c3 c4
         F = System(cyclic([c1, c2, c3, c4]))
-        alg = Polyhedral(; seed = UInt32(0xbeef), show_progress = false)
-        r1, r2 = solve(F, alg, Serial()), solve(F, alg, Serial())
+        alg = Polyhedral()
+        r1, r2 = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0xbeef), show_progress = false), solve(F, alg; executor = SerialExecutor(), seed = UInt32(0xbeef), show_progress = false)
         @test isequal(solution.(path_results(r1)), solution.(path_results(r2)))
         @test [return_code(p) for p in path_results(r1)] ==
             [return_code(p) for p in path_results(r2)]

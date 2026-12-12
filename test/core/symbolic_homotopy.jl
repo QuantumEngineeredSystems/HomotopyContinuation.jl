@@ -2,8 +2,8 @@ using Test
 using DynamicPolynomials: @polyvar
 using HomotopyContinuation: Homotopy, Expression, System, ParameterHomotopy,
     @var, solve, solutions, nsolutions, fix_parameters, variables, parameters,
-    nvariables, nparameters, expressions, evaluate, jacobian, Serial, Threaded,
-    CompileMode
+    nvariables, nparameters, expressions, evaluate, jacobian, SerialExecutor, ThreadedExecutor,
+    CompileMode, Continuation
 
 @testset "Homotopy: symbolic surface" begin
     @var x y z t
@@ -90,7 +90,7 @@ end
     starts = [[1.0 + 0im, 1.0], [1.0, -1.0], [-1.0, 1.0], [-1.0, -1.0]]
 
     H = Homotopy(t .* G .+ (1 - t) .* F, t; variables = [x, y])
-    r = solve(H, starts)
+    r = solve(H, Continuation(starts))
     @test nsolutions(r) == 4
     # (±1, ±1) and (±√2, ±1/√2)
     expected = [
@@ -103,14 +103,14 @@ end
     @testset "matches the equivalent ParameterHomotopy" begin
         @var a
         S = System(a .* G .+ (1 - a) .* F; variables = [x, y], parameters = [a])
-        ref = solve(ParameterHomotopy(S, [1.0], [0.0]), starts)
+        ref = solve(ParameterHomotopy(S, [1.0], [0.0]), Continuation(starts))
         @test sort(round.(abs.(reduce(vcat, solutions(r))); digits = 8)) ==
             sort(round.(abs.(reduce(vcat, solutions(ref))); digits = 8))
     end
 
     @testset "executors agree" begin
-        rs = solve(H, starts, Serial())
-        rt = solve(H, starts, Threaded())
+        rs = solve(H, Continuation(starts); executor = SerialExecutor())
+        rt = solve(H, Continuation(starts); executor = ThreadedExecutor())
         @test nsolutions(rs) == nsolutions(rt) == 4
         @test sort(round.(abs.(reduce(vcat, solutions(rs))); digits = 8)) ==
             sort(round.(abs.(reduce(vcat, solutions(rt))); digits = 8))
@@ -122,7 +122,7 @@ end
             t .* G .+ (1 - t) .* [x^2 + 2 * y^2 - c, x * y - 1], t;
             variables = [x, y], parameters = [c]
         )
-        @test_throws ArgumentError solve(P, starts)
-        @test nsolutions(solve(fix_parameters(P, [3.0]), starts)) == 4
+        @test_throws ArgumentError solve(P, Continuation(starts))
+        @test nsolutions(solve(fix_parameters(P, [3.0]), Continuation(starts))) == 4
     end
 end

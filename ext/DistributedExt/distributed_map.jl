@@ -14,13 +14,13 @@ const STOP_TOKEN = 1:0
 
 # `workers()` reports the driver itself when no worker process was started, which
 # would run the whole solve here.
-function resolve_pids(exec::HCN.DistributedExecutor)::Vector{Int}
-    isempty(exec.pids) || return exec.pids
+function HCN.worker_ids(exec::HCN.DistributedExecutor)::Vector{Int}
+    isempty(exec.worker_ids) || return exec.worker_ids
     pids = transport_workers()
     (length(pids) == 1 && only(pids) == transport_myid()) && throw(
         ArgumentError(
             "`DistributedExecutor` found no processes to track on. Start some " *
-                "with `Distributed.addprocs(n)`, or name them with `pids`.",
+                "with `Distributed.addprocs(n)`, or name them with `worker_ids`.",
         ),
     )
     return pids
@@ -44,13 +44,13 @@ end
 
 # A process's thread count is known only there, so it is asked once.
 task_counts(exec::HCN.DistributedExecutor, pids::Vector{Int})::Vector{Int} =
-    [min(exec.ntasks, transport_query(Threads.nthreads, pid)) for pid in pids]
+    [min(HCN.ntasks(exec), transport_query(Threads.nthreads, pid)) for pid in pids]
 
 # Enough batches per process that a run of expensive paths cannot hold up the
 # solve, but never fewer paths than a process has tasks.
-function batch_size(exec::HCN.DistributedExecutor, n::Int, ntasks::Vector{Int})::Int
+function batch_length(exec::HCN.DistributedExecutor, n::Int, ntasks::Vector{Int})::Int
     nprocs = length(ntasks)
-    return min(exec.batch_size, max(cld(n, 8 * nprocs), min(maximum(ntasks), cld(n, nprocs))))
+    return min(HCN.batch_size(exec), max(cld(n, 8 * nprocs), min(maximum(ntasks), cld(n, nprocs))))
 end
 
 # `@sync` wraps a worker failure in nested task/capture layers; report the error
@@ -117,10 +117,10 @@ function HCN.map_paths(
     results = Vector{R}(undef, n)
     n == 0 && return results
 
-    pids = resolve_pids(exec)
+    pids = HCN.worker_ids(exec)
     check_pids(pids)
     ntasks = task_counts(exec, pids)
-    bs = batch_size(exec, n, ntasks)
+    bs = batch_length(exec, n, ntasks)
     n_batches = cld(n, bs)
     # Receiving a work unit rebuilds the system's evaluator, so a process that
     # could only draw a stop token is left out.

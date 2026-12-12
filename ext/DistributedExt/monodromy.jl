@@ -46,7 +46,7 @@ function track_round!(
     n = length(jobs)
     resize!(tracked, n)
     received = falses(n)
-    bs = batch_size(rounds.exec, n, rounds.ntasks)
+    bs = batch_length(rounds.exec, n, rounds.ntasks)
     try
         nbatches = 0
         for lo in 1:bs:n
@@ -93,7 +93,7 @@ end
 function HCN.with_loop_trackers(
         f::F, exec::HCN.DistributedExecutor, work::HCN.PathWork{R}, ::Type{J},
     ) where {F, R, J}
-    pids = resolve_pids(exec)
+    pids = HCN.worker_ids(exec)
     check_pids(pids)
     # The driver needs the exact count to size the rounds.
     ntasks = task_counts(exec, pids)

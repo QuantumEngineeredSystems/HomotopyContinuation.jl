@@ -35,7 +35,7 @@ using HomotopyContinuation:
     ResultIterator, selection, restrict, is_success, npaths,
     foreach_path, replay_ntasks,
     make_progress, make_progress_spinner, NoProgress, next_progress!,
-    Serial, Threaded
+    SerialExecutor, ThreadedExecutor, ntasks
 
 # The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
 using StraightLinePrograms:
@@ -43,7 +43,7 @@ using StraightLinePrograms:
     compile_exec_instructions
 
 import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions,
-    nreal, statistics, ncertified
+    nreal, statistics
 
 include("interval_arithmetic.jl")
 include("interval_arblib.jl")

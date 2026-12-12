@@ -16,14 +16,14 @@ const FANO_SEED = 0x9a8b7c6d
     G = fix_parameters(F, q₀)
 
     @testset "total degree" begin
-        res = solve(G, TotalDegree(; seed = FANO_SEED, show_progress = false))
+        res = solve(G, TotalDegree(); seed = FANO_SEED, show_progress = false)
         @test npaths(res) == 15625
         @test nsolutions(res) == 2875
         @test nsolutions(certify(F, res, q₀)) == 2875
     end
 
     @testset "polyhedral" begin
-        res = solve(G, Polyhedral(; seed = FANO_SEED, show_progress = false))
+        res = solve(G, Polyhedral(); seed = FANO_SEED, show_progress = false)
         @test npaths(res) == 6725
         @test nsolutions(res) == 2875
     end

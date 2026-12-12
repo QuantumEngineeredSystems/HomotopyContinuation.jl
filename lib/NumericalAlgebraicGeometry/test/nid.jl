@@ -1,7 +1,5 @@
 using Test, Random
-using HomotopyContinuation
-using HomotopyContinuation: TrackerOptions, linear_subspace,
-    is_linear, dim, EquationSorting
+using HomotopyContinuation, NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 
@@ -25,83 +23,64 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             ],
         )
 
-        W = solve(F, Regeneration(; seed = 0x8a1f2c3d))
+        W = solve(F, Regeneration(); seed = 0x8a1f2c3d)
         @test sort(degree.(W); rev = true) == [8, 8, 2]
 
-        dec = solve(W, Decomposition(; seed = 0x8a1f2c3d))
+        dec = solve(W, Decomposition(); seed = 0x8a1f2c3d)
         @test dec isa NumericalIrreducibleDecomposition
         @test isempty(unresolved_witness_sets(dec))
-        @test ncomponents(dec) == ncomponents(solve(F, Decomposition(; seed = 0x8a1f2c3d)))
+        @test ncomponents(dec) == ncomponents(solve(F, Decomposition(); seed = 0x8a1f2c3d))
 
         # sorting
         W = solve(
             F,
-            Regeneration(;
-                sorted = EquationSorting.UNSORTED,
-                seed = 0x8a1f2c3d,
-                show_progress = false,
-            ),
+            Regeneration(; sorted = EquationSorting.UNSORTED); seed = 0x8a1f2c3d, show_progress = false,
         )
         @test sort(degree.(W); rev = true) == [8, 8, 2]
 
         # limited codimension
         W = solve(
             F,
-            Regeneration(; max_codim = 2, seed = 0x8a1f2c3d, show_progress = false),
+            Regeneration(; max_codim = 2); seed = 0x8a1f2c3d, show_progress = false,
         )
         @test sort(degree.(W); rev = true) == [8, 2]
 
         # no threading
-        N = solve(F, Decomposition(Regeneration(; show_progress = false)), Serial())
+        N = solve(F, Decomposition(); executor = SerialExecutor())
         @test isa(N, NumericalIrreducibleDecomposition)
 
         # seed
         s = 0x42c9d504
-        N = solve(F, Decomposition(Regeneration(; show_progress = false); seed = s))
+        N = solve(F, Decomposition(); seed = s)
         @test seed(N) == s
 
         # Without an explicit seed a random one is drawn and recorded, so the
         # result always carries a seed that reproduces it.
-        N = solve(F, Decomposition(Regeneration(; show_progress = false)))
+        N = solve(F, Decomposition())
         @test seed(N) isa UInt32
 
         # seed roundtrip / stability
-        N = solve(F, Decomposition(Regeneration(; show_progress = false); seed = 0xc770fa47))
+        N = solve(F, Decomposition(); seed = 0xc770fa47)
         degs = degrees(N)
         @test degs[2] == [2]
         @test sort(degs[1]) == [4, 4]
 
-        N = solve(F, Decomposition(Regeneration(; show_progress = false)))
+        N = solve(F, Decomposition())
         @test isa(N, NumericalIrreducibleDecomposition)
 
-        N = solve(F, Decomposition(Regeneration(; show_progress = false); warning = false))
+        N = solve(F, Decomposition(; warning = false))
         @test isa(N, NumericalIrreducibleDecomposition)
 
         # options
         N_fails = solve(
-            F,
-            Decomposition(
-                Regeneration(;
-                    show_progress = false,
-                    endgame_options = EndgameOptions(; max_endgame_steps = 0),
-                ),
-            ),
+            solve(F, Regeneration(; endgame_options = EndgameOptions(; max_endgame_steps = 0))),
+            Decomposition(),
         )
         @test isempty(witness_sets(N_fails))
 
         N2 = solve(
             F,
-            Decomposition(
-                Regeneration(;
-                    show_progress = false,
-                    tracker_options = TrackerOptions(; extended_precision = false),
-                );
-                monodromy = Monodromy(;
-                    trace_test_tol = 1.0e-10, parameter_sampler = weighted_normal,
-                    tracker_options = TrackerOptions(; extended_precision = false),
-                    show_progress = false, warning = false,
-                ),
-            ),
+            Decomposition(; tracker_options = TrackerOptions(; extended_precision = false)),
         )
         @test isa(N2, NumericalIrreducibleDecomposition)
 
@@ -109,13 +88,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # of the two 1-dimensional components counted below.
         N3 = solve(
             F,
-            Decomposition(
-                Regeneration(; show_progress = false);
-                monodromy = Monodromy(;
-                    trace_test_tol = 1.0e-5, show_progress = false, warning = false,
-                ),
-                seed = UInt32(0x1234),
-            ),
+            Decomposition(; trace_tol = 1.0e-5); seed = UInt32(0x1234),
         )
         @test isa(N3, NumericalIrreducibleDecomposition)
 
@@ -128,17 +101,14 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         @test_throws MethodError witness_sets(N3, 1)
 
         # max_codim = 1
-        N4 = solve(
-            F,
-            Decomposition(Regeneration(; show_progress = false, max_codim = 1)),
-        )
+        N4 = solve(solve(F, Regeneration(; max_codim = 1)), Decomposition())
         @test isa(N4, NumericalIrreducibleDecomposition)
     end
 
     @testset "rational systems" begin
         @var x y z
         g = System([x^2 + y^2 - z, x / (y - 1) + y + z - 1]; variables = [x, y, z])
-        N = solve(g, Decomposition(Regeneration(; show_progress = false)))
+        N = solve(g, Decomposition())
         @test ncomponents(N) == 1
         W = first(witness_sets(N)[1])
         @test degree(W) == 4
@@ -154,7 +124,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # variety, so it must not enter the witness superset.
         @var r s
         H = System([(r^2 - 1) / (r - 1) + s, r * s - 2]; variables = [r, s])
-        R = solve(H, Regeneration(; show_progress = false))
+        R = solve(H, Regeneration(); show_progress = false)
         @test degree.(R) == [2]
         @test all(pt -> abs(pt[1] * pt[2] - 2) < 1.0e-8, solutions(first(R)))
         @test all(pt -> abs(pt[1] + 1 + pt[2]) < 1.0e-8, solutions(first(R)))
@@ -163,13 +133,13 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # `r = ε`, a full `ε` away from the denominator variety.
         for ε in (1.0e-2, 1.0e-4, 1.0e-6, 1.0e-8)
             Hε = System([(r - ε) / r]; variables = [r, s])
-            @test degree.(solve(Hε, Regeneration(; show_progress = false))) == [1]
+            @test degree.(solve(Hε, Regeneration(); show_progress = false)) == [1]
         end
         # A shared zero leaves nothing behind: only `r = -1` survives here.
         @test degree.(
             solve(
                 System([(r^2 - 1) / (r - 1)]; variables = [r, s]),
-                Regeneration(; show_progress = false),
+                Regeneration(); show_progress = false,
             )
         ) == [1]
 
@@ -179,16 +149,16 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             Hk = System(
                 [k * ((r^2 - 1) / (r - 1) + s), r * s - 2]; variables = [r, s]
             )
-            @test degree.(solve(Hk, Regeneration(; show_progress = false))) == [2]
+            @test degree.(solve(Hk, Regeneration(); show_progress = false)) == [2]
             Hd = System(
                 [(r^2 - 1) / (k * (r - 1)) + s, r * s - 2]; variables = [r, s]
             )
-            @test degree.(solve(Hd, Regeneration(; show_progress = false))) == [2]
+            @test degree.(solve(Hd, Regeneration(); show_progress = false)) == [2]
         end
 
         # A hypersurface in variables the witness set does not have is rejected.
         @polyvar a b
-        Wp = solve(System([a^2 + b^2 - 1]), Witness(; show_progress = false))
+        Wp = solve(System([a^2 + b^2 - 1]), Witness(); show_progress = false)
         @test_throws ArgumentError intersect(Wp, x + y)
     end
 
@@ -201,13 +171,13 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             @test degree.(
                 solve(
                     System([k * (u + 1 + v), u * v - 2]),
-                    Regeneration(; show_progress = false),
+                    Regeneration(); show_progress = false,
                 )
             ) == [2]
             @test degree.(
                 solve(
                     System([k * (p + 1 + q), p * q - 2]; variables = [p, q]),
-                    Regeneration(; show_progress = false),
+                    Regeneration(); show_progress = false,
                 )
             ) == [2]
         end
@@ -217,23 +187,23 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # The hypersurface lives in the ambient space of the witness set and may leave
         # variables out. A homogeneous one is sliced affinely like any other.
         @polyvar x1 x2 x3 x4
-        Wp = solve(System([x1^2 + x2^2 + x3^2 - 4]), Witness(; show_progress = false))
-        @test degree(only(intersect(Wp, x1^2 - x2^2 - 1, Intersection(; show_progress = false)))) == 4
-        @test degree(only(intersect(Wp, x1^2 - x2^2, Intersection(; show_progress = false)))) == 4
-        @test_throws ArgumentError intersect(Wp, x1^2 - x4^2, Intersection(; show_progress = false))
+        Wp = solve(System([x1^2 + x2^2 + x3^2 - 4]), Witness(); show_progress = false)
+        @test degree(only(intersect(Wp, x1^2 - x2^2 - 1, Intersection(); show_progress = false))) == 4
+        @test degree(only(intersect(Wp, x1^2 - x2^2, Intersection(); show_progress = false))) == 4
+        @test_throws ArgumentError intersect(Wp, x1^2 - x4^2, Intersection(); show_progress = false)
 
         @var y1 y2 y3
         We = solve(
             System([y1^2 + y2^2 + y3^2 - 4]; variables = [y1, y2, y3]),
-            Witness(; show_progress = false),
+            Witness(); show_progress = false,
         )
-        @test degree(only(intersect(We, y1^2 - y2^2 - 1, Intersection(; show_progress = false)))) == 4
-        @test degree(only(intersect(We, y1^2 - y2^2, Intersection(; show_progress = false)))) == 4
+        @test degree(only(intersect(We, y1^2 - y2^2 - 1, Intersection(); show_progress = false))) == 4
+        @test degree(only(intersect(We, y1^2 - y2^2, Intersection(); show_progress = false))) == 4
         @test degree(
             only(
                 intersect(
                     We, (y1^2 - y2^2) / (y1 - y2),
-                    Intersection(; show_progress = false),
+                    Intersection(); show_progress = false,
                 ),
             ),
         ) == 2
@@ -244,7 +214,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         f = rand_poly(ComplexF64, x, 5)
         Hyp = System([f]; variables = x)
 
-        N_Hyp = solve(Hyp, Decomposition(Regeneration(; show_progress = false)))
+        N_Hyp = solve(Hyp, Decomposition())
         @test degrees(N_Hyp) == Dict(3 => [5])
         @test ncomponents(N_Hyp) == 1
     end
@@ -255,7 +225,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         g = rand_poly(ComplexF64, x, 3)
         Curve = System([f, g]; variables = x)
 
-        N_Curve = solve(Curve, Decomposition(Regeneration(; show_progress = false)))
+        N_Curve = solve(Curve, Decomposition())
         @test degrees(N_Curve) == Dict(1 => [6])
         @test ncomponents(N_Curve) == 1
     end
@@ -269,7 +239,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # in P³. Homogeneous input is regenerated projectively, so the witness
         # sets are cut by linear (not affine) subspaces.
         G = System([a * c, b * c]; variables = x)
-        N = solve(G, Decomposition(Regeneration(; show_progress = false); seed = 0x00000078))
+        N = solve(G, Decomposition(); seed = 0x00000078)
         @test degrees(N) == Dict(2 => [4], 1 => [6])
         @test ncomponents(N) == 2
 
@@ -282,23 +252,21 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # with vanishing principal angles.
         scales = (2.0 + 1.0im, 1.0, 1.0e-8, 1.0e8, 1.0e-8im, -3.7e5 + 2.0e5im)
         for seed in (0x00000002, 0x00000005), W in (W1, W2), q in solutions(W)
-            alg = Membership(; seed, show_progress = false)
-            @test all(==(MembershipCode.MEMBER), membership([s .* q for s in scales], W, alg))
-            @test all(s -> membership(s .* q, W, alg) == MembershipCode.MEMBER, scales)
+            alg = Membership()
+            @test all(==(MembershipCode.MEMBER), membership([s .* q for s in scales], W, alg; seed = seed, show_progress = false))
+            @test all(s -> membership(s .* q, W, alg; seed = seed, show_progress = false) == MembershipCode.MEMBER, scales)
         end
         # A generic point of the quartic surface is not on the sextic curve,
         # at any scale.
         p = first(solutions(W1))
-        alg = Membership(; seed = 0x00000002, show_progress = false)
-        @test !any(==(MembershipCode.MEMBER), membership([s .* p for s in scales], W2, alg))
+        alg = Membership()
+        @test !any(==(MembershipCode.MEMBER), membership([s .* p for s in scales], W2, alg; seed = 0x00000002, show_progress = false))
 
         # `EquationSorting.RANDOMIZED` combines equations of different degrees,
         # which does not stay homogeneous.
         @test_throws ArgumentError solve(
             G,
-            Regeneration(;
-                sorted = EquationSorting.RANDOMIZED, show_progress = false,
-            ),
+            Regeneration(; sorted = EquationSorting.RANDOMIZED); show_progress = false,
         )
     end
 
@@ -309,10 +277,11 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         f = rand_poly(ComplexF64, [x, y, z], 2)
         g = rand_poly(ComplexF64, [x, y, z], 3)
         N = solve(
-            System([f, g]; variables = [x, y, z]),
-            Decomposition(
-                Regeneration(; show_progress = false, sorted = EquationSorting.RANDOMIZED),
+            solve(
+                System([f, g]; variables = [x, y, z]),
+                Regeneration(; sorted = EquationSorting.RANDOMIZED),
             ),
+            Decomposition(),
         )
         @test degrees(N) == Dict(1 => [6])
         @test ncomponents(N) == 1
@@ -334,7 +303,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         g = y * z + x
         ThreeLines = System([f, g]; variables = [x, y, z])
 
-        N_ThreeLines = solve(ThreeLines, Decomposition(Regeneration(; show_progress = false)))
+        N_ThreeLines = solve(ThreeLines, Decomposition())
         @test degrees(N_ThreeLines) == Dict(1 => [1, 1, 1])
         @test ncomponents(N_ThreeLines) == 3
     end

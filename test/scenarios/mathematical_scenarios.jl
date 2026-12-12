@@ -23,8 +23,8 @@ include("../helpers/solution_sets.jl")
         @test all(v -> isapprox(v, first(values); atol = 1.0e-13), values)
         @test all(J -> isapprox(J, first(jacobians); atol = 1.0e-13), jacobians)
 
-        algorithm = TotalDegree(; seed = UInt32(0x5101), show_progress = false)
-        results = [solve(F, algorithm, Serial()) for F in systems]
+        algorithm = TotalDegree()
+        results = [solve(F, algorithm; executor = SerialExecutor(), seed = UInt32(0x5101), show_progress = false) for F in systems]
         @test all(r -> nfailed(r) == 0, results)
         @test all(r -> nsolutions(r) == nsolutions(first(results)), results)
         @test all(r -> same_solution_set(solutions(r), solutions(first(results))), results)
@@ -43,14 +43,13 @@ include("../helpers/solution_sets.jl")
         starts = solutions(
             solve(
                 fix_parameters(F, p0),
-                TotalDegree(; seed = UInt32(0x5102), show_progress = false),
-                Serial(),
+                TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x5102), show_progress = false,
             )
         )
         @test length(starts) == 4
 
         targets = [ComplexF64[10, 3], ComplexF64[13, 6]]
-        tracked = solve(F, starts, p0, targets, Sweep(; show_progress = false), Serial())
+        tracked = solve(F, ParameterSweep(starts, p0 => targets); executor = SerialExecutor(), show_progress = false)
         @test length(tracked) == length(targets)
         for ((result, p), target) in zip(tracked, targets)
             @test p == target

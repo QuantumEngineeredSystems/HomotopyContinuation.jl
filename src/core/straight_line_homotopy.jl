@@ -43,6 +43,34 @@ function StraightLineHomotopy(
     )
 end
 
+"""
+    StraightLineHomotopy(G => F; gamma)
+
+The homotopy ``H(x, t) = γ t G(x) + (1 - t) F(x)`` from the start system `G` (at
+`t = 1`) to the target system `F` (at `t = 0`), evaluated through the compiled
+systems without generating new code. `G` and `F` must be parameter-free, with the same
+variables and the same size. `gamma` is ``γ``, any nonzero finite number; the default
+is the fixed unit constant the subspace homotopies use.
+"""
+function StraightLineHomotopy(
+        GF::Pair{System, System}; gamma::Number = DEFAULT_GAMMA,
+    )::StraightLineHomotopy
+    G, F = GF
+    nparameters(G) == 0 && nparameters(F) == 0 || throw(
+        ArgumentError(
+            "A straight-line homotopy needs parameter-free systems; fix the " *
+                "parameters first with `fix_parameters`.",
+        ),
+    )
+    variables(G) == variables(F) || throw(
+        ArgumentError("The start and target systems have different variables."),
+    )
+    γ = ComplexF64(gamma)
+    (iszero(γ) || !isfinite(γ)) &&
+        throw(ArgumentError("`gamma` must be a nonzero finite number, got $gamma."))
+    return StraightLineHomotopy(clone_system_evaluator(G), clone_system_evaluator(F); γ)
+end
+
 Base.size(H::StraightLineHomotopy) = size(H.target)
 
 clone_homotopy(H::StraightLineHomotopy)::StraightLineHomotopy =

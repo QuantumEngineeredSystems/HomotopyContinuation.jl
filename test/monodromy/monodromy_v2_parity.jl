@@ -2,16 +2,11 @@ using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
 using HomotopyContinuation: find_start_pair, permutations,
-    is_heuristic_stop, verify_solution_completeness,
+    verify_solution_completeness,
     SymmetricGroup, multiplicities, InfNorm
 using DynamicPolynomials: @polyvar, subs, differentiate, monomials, coefficient
 
 include("../helpers/test_systems.jl")
-
-function rand_poly(vars, d::Int; homogeneous::Bool = false)
-    mons = monomials(vars, homogeneous ? (d:d) : 0:d)
-    return sum(randn(ComplexF64) * m for m in mons)
-end
 
 function toric_ed_raw_system()
     A = [3 2 1 0; 0 1 2 3]
@@ -29,17 +24,13 @@ end
     F, uv = toric_ed_system()
 
     # out of the box: heuristic stop after finding all 21 solutions
-    r0 = solve(F, Monodromy(; seed = UInt32(0x008b8683), show_progress = false), Serial())
-    @test is_heuristic_stop(r0)
+    r0 = solve(F, Monodromy(); executor = SerialExecutor(), seed = UInt32(0x008b8683), show_progress = false)
+    @test return_code(r0) == MonodromyCode.HEURISTIC_STOP
     @test nsolutions(r0) == 21
 
     r = solve(
         F,
-        Monodromy(;
-            target_solutions_count = 21, max_loops_no_progress = 50,
-            seed = UInt32(0x008b8684), show_progress = false,
-        ),
-        Serial(),
+        Monodromy(; target_solutions_count = 21, max_loops_no_progress = 50); executor = SerialExecutor(), seed = UInt32(0x008b8684), show_progress = false,
     )
     @test return_code(r) == MonodromyCode.SUCCESS
     @test nsolutions(r) == 21
@@ -49,13 +40,9 @@ end
     # Same seed and serial execution reproduce the public solution sequence.
     r2 = solve(
         F,
-        Monodromy(;
-            target_solutions_count = 21, max_loops_no_progress = 50, seed = seed(r),
-            show_progress = false,
-        ),
-        Serial(),
+        Monodromy(; target_solutions_count = 21, max_loops_no_progress = 50); executor = SerialExecutor(), seed = statistics(r).seed, show_progress = false,
     )
-    @test seed(r2) == seed(r)
+    @test statistics(r2).seed == statistics(r).seed
     @test length(solutions(r2)) == length(solutions(r))
     @test all(zip(solutions(r2), solutions(r))) do (x, y)
         maximum(abs.(x .- y)) < 1.0e-12
@@ -64,11 +51,7 @@ end
     # threading
     rt = solve(
         F,
-        Monodromy(;
-            target_solutions_count = 21, max_loops_no_progress = 50,
-            seed = UInt32(0x008b8685), show_progress = false,
-        ),
-        Threaded(),
+        Monodromy(; target_solutions_count = 21, max_loops_no_progress = 50); executor = ThreadedExecutor(), seed = UInt32(0x008b8685), show_progress = false,
     )
     @test return_code(rt) == MonodromyCode.SUCCESS
     @test nsolutions(rt) == 21
@@ -76,69 +59,41 @@ end
     # timeout stops the run before all solutions are found
     r_timeout = solve(
         F,
-        Monodromy(;
-            target_solutions_count = 21, timeout = 1.0e-12, seed = UInt32(0x008b8686),
-            show_progress = false,
-        ),
-        Serial(),
+        Monodromy(; target_solutions_count = 21, monodromy_options = MonodromyOptions(; timeout = 1.0e-12)); executor = SerialExecutor(), seed = UInt32(0x008b8686), show_progress = false,
     )
     @test nsolutions(r_timeout) < 21
 end
 
 @testset "toric ED: start pairs, distances, dedup options" begin
     F, uv = toric_ed_system()
-    Random.seed!(0x008b8687)
-    start_pair = find_start_pair(F)
+    start_pair = find_start_pair(F; seed = 0x008b8687)
     x₀, p₀ = start_pair.x, start_pair.p
 
     # input of length > 1 (duplicated start solutions)
     r = solve(
         F,
-        [x₀ for _ in 1:30],
-        p₀,
-        Monodromy(;
-            target_solutions_count = 21, max_loops_no_progress = 50,
-            seed = UInt32(0x008b8688), show_progress = false,
-        ),
-        Serial(),
+        Monodromy([x₀ for _ in 1:30], p₀; target_solutions_count = 21, max_loops_no_progress = 50); executor = SerialExecutor(), seed = UInt32(0x008b8688), show_progress = false,
     )
     @test nsolutions(r) == 21
 
     # raw polynomial construction with explicit parameters
     r = solve(
         toric_ed_raw_system(),
-        [x₀],
-        p₀,
-        Monodromy(;
-            target_solutions_count = 21, max_loops_no_progress = 50,
-            seed = UInt32(0x008b8689), show_progress = false,
-        ),
-        Serial(),
+        Monodromy([x₀], p₀; target_solutions_count = 21, max_loops_no_progress = 50); executor = SerialExecutor(), seed = UInt32(0x008b8689), show_progress = false,
     )
     @test nsolutions(r) == 21
 
     # degenerate distance: everything is identified
     r = solve(
         F,
-        [x₀],
-        p₀,
-        Monodromy(;
-            distance = (x, y) -> 0.0, seed = UInt32(0x008b868a), show_progress = false,
-        ),
-        Serial(),
+        Monodromy([x₀], p₀; distance = (x, y) -> 0.0); executor = SerialExecutor(), seed = UInt32(0x008b868a), show_progress = false,
     )
     @test nsolutions(r) == 1
 
     # distance without the triangle inequality (squared Euclidean)
     r = solve(
         F,
-        [x₀],
-        p₀,
-        Monodromy(;
-            distance = (x, y) -> norm(x - y, 2)^2, target_solutions_count = 21,
-            max_loops_no_progress = 50, seed = UInt32(0x008b868b), show_progress = false,
-        ),
-        Serial(),
+        Monodromy([x₀], p₀; distance = (x, y) -> norm(x - y, 2)^2, target_solutions_count = 21, max_loops_no_progress = 50); executor = SerialExecutor(), seed = UInt32(0x008b868b), show_progress = false,
     )
     @test nsolutions(r) == 21
 
@@ -146,14 +101,7 @@ end
     for ti in (false, true)
         r = solve(
             F,
-            [x₀],
-            p₀,
-            Monodromy(;
-                target_solutions_count = 21, max_loops_no_progress = 50,
-                seed = UInt32(0x008b868c), show_progress = false,
-                triangle_inequality = ti,
-            ),
-            Serial(),
+            Monodromy([x₀], p₀; target_solutions_count = 21, max_loops_no_progress = 50, triangle_inequality = ti); executor = SerialExecutor(), seed = UInt32(0x008b868c), show_progress = false,
         )
         @test nsolutions(r) == 21
     end
@@ -161,18 +109,14 @@ end
     # heuristic stop without a target count
     r = solve(
         F,
-        [x₀],
-        p₀,
-        Monodromy(; seed = UInt32(0x008b868d), show_progress = false),
-        Serial(),
+        Monodromy([x₀], p₀); executor = SerialExecutor(), seed = UInt32(0x008b868d), show_progress = false,
     )
-    @test is_heuristic_stop(r)
+    @test return_code(r) == MonodromyCode.HEURISTIC_STOP
 end
 
 @testset "toric ED: group action and reuse_loops" begin
     F, uv = toric_ed_system()
-    Random.seed!(0x008b868e)
-    start_pair = find_start_pair(F)
+    start_pair = find_start_pair(F; seed = 0x008b868e)
     x₀, p₀ = start_pair.x, start_pair.p
 
     roots_of_unity = toric_ed_roots_of_unity
@@ -180,55 +124,28 @@ end
     # group action without equivalence classes still finds all 21
     r = solve(
         F,
-        [x₀],
-        p₀,
-        Monodromy(;
-            target_solutions_count = 21, max_loops_no_progress = 100,
-            equivalence_classes = false, group_actions = roots_of_unity,
-            seed = UInt32(0x008b868f), show_progress = false,
-        ),
-        Serial(),
+        Monodromy([x₀], p₀; target_solutions_count = 21, max_loops_no_progress = 100, equivalence_classes = false, group_actions = roots_of_unity); executor = SerialExecutor(), seed = UInt32(0x008b868f), show_progress = false,
     )
     @test nsolutions(r) == 21
 
     # equivalence classes: 21 solutions collapse into 7 orbits
     r = solve(
         F,
-        [x₀],
-        p₀,
-        Monodromy(;
-            equivalence_classes = true, target_solutions_count = 7,
-            max_loops_no_progress = 50, group_actions = roots_of_unity,
-            seed = UInt32(0x008b8690), show_progress = false,
-        ),
-        Serial(),
+        Monodromy([x₀], p₀; equivalence_classes = true, target_solutions_count = 7, max_loops_no_progress = 50, group_actions = roots_of_unity); executor = SerialExecutor(), seed = UInt32(0x008b8690), show_progress = false,
     )
     @test nresults(r) == 7
 
     # equivalence classes are on by default when a group action is given
     r = solve(
         F,
-        [x₀],
-        p₀,
-        Monodromy(;
-            group_actions = roots_of_unity, max_loops_no_progress = 50,
-            seed = UInt32(0x008b8691), show_progress = false,
-        ),
-        Serial(),
+        Monodromy([x₀], p₀; group_actions = roots_of_unity, max_loops_no_progress = 50); executor = SerialExecutor(), seed = UInt32(0x008b8691), show_progress = false,
     )
     @test nsolutions(r) == 7
 
     for rl in (ReuseLoops.ALL, ReuseLoops.RANDOM, ReuseLoops.NONE)
         r = solve(
             F,
-            [x₀],
-            p₀,
-            Monodromy(;
-                group_actions = roots_of_unity, target_solutions_count = 7, reuse_loops = rl,
-                max_loops_no_progress = 200, seed = UInt32(0x008b8692),
-                show_progress = false,
-            ),
-            Serial(),
+            Monodromy([x₀], p₀; group_actions = roots_of_unity, target_solutions_count = 7, max_loops_no_progress = 200, monodromy_options = MonodromyOptions(; reuse_loops = rl)); executor = SerialExecutor(), seed = UInt32(0x008b8692), show_progress = false,
         )
         @test nresults(r) == 7
     end
@@ -288,23 +205,14 @@ end
 
     R = solve(
         f,
-        Monodromy(;
-            group_actions = relabeling, show_progress = false, max_loops_no_progress = 1,
-            seed = UInt32(0x6d31),
-        ),
-        Serial(),
+        Monodromy(; group_actions = relabeling, max_loops_no_progress = 1); executor = SerialExecutor(), show_progress = false, seed = UInt32(0x6d31),
     )
     @test nsolutions(R) ≤ 225
 
     for threading in (true, false)
         R = solve(
             f,
-            Monodromy(;
-                group_actions = relabeling, show_progress = false,
-                max_loops_no_progress = 20, target_solutions_count = 225,
-                seed = UInt32(0x6d32),
-            ),
-            Threaded(),
+            Monodromy(; group_actions = relabeling, max_loops_no_progress = 20, target_solutions_count = 225); executor = ThreadedExecutor(), show_progress = false, seed = UInt32(0x6d32),
         )
         @test nsolutions(R) == 225
     end
@@ -335,11 +243,7 @@ end
 
     R = solve(
         M2,
-        Monodromy(;
-            group_actions = relabeling, show_progress = false, max_loops_no_progress = 10,
-            seed = UInt32(0x9a01),
-        ),
-        Serial(),
+        Monodromy(; group_actions = relabeling, max_loops_no_progress = 10); executor = SerialExecutor(), show_progress = false, seed = UInt32(0x9a01),
     )
     @test nsolutions(R) == 9
 end
@@ -352,13 +256,7 @@ end
     F = System([c₁ * c₂, a * w[1] + b * w[2] - c]; variables = w, parameters = [a, b, c])
     S = solve(
         F,
-        [[1.0, 0.0]],
-        [1, 1, 1],
-        Monodromy(;
-            permutations = true, max_loops_no_progress = 20, seed = UInt32(0xbe01),
-            show_progress = false,
-        ),
-        Serial(),
+        Monodromy([[1.0, 0.0]], [1, 1, 1]; permutations = true, max_loops_no_progress = 20); executor = SerialExecutor(), seed = UInt32(0xbe01), show_progress = false,
     )
     A = permutations(S)
     B = permutations(S; reduced = false)
@@ -374,70 +272,27 @@ end
         variables = w,
     )
     Random.seed!(0xbe02)
-    start_res = solve(F₁, TotalDegree(; show_progress = false))
+    start_res = solve(F₁, TotalDegree(); show_progress = false)
     @test nsolutions(start_res) == 4
     S4 = solve(
         F,
-        solutions(start_res),
-        [1, 1, 1],
-        Monodromy(; permutations = true, seed = UInt32(0xbe03), show_progress = false),
-        Serial(),
+        Monodromy(solutions(start_res), [1, 1, 1]; permutations = true); executor = SerialExecutor(), seed = UInt32(0xbe03), show_progress = false,
     )
     C = permutations(S4)
     @test size(C, 1) == 4
-end
-
-@testset "linear subspaces (dim/codim, trace test)" begin
-    Random.seed!(0x00011e01)
-    @polyvar x[1:4]
-    f1 = rand_poly(x, 6)
-    F = System([f1]; variables = x)
-    by_monodromy(seed, dimension::NamedTuple; kwargs...) = Witness(
-        Monodromy(; show_progress = false, kwargs...);
-        seed = UInt32(seed), show_progress = false, dimension...,
-    )
-    W = solve(F, by_monodromy(0x00011e02, (; dim = 3)), Serial())
-    @test degree(W) == 6
-    @test trace_residual(trace_test(W)) < 1.0e-6
-
-    # Without a passing trace test the loops stop on the heuristic, which warns.
-    quiet = (; warning = false)
-    W = solve(F, by_monodromy(0x00011e03, (; dim = 3); trace_test = false, quiet...), Serial())
-    @test degree(W) == 6
-    W = solve(
-        F, by_monodromy(0x00011e04, (; dim = 3); trace_test_tol = 1.0e-50, quiet...), Serial(),
-    )
-    @test degree(W) == 6
-    @test_logs (:warn, r"may be incomplete") solve(
-        F, by_monodromy(0x00011e03, (; dim = 3); trace_test = false), Serial(),
-    )
-
-    # homogeneous hypersurface in P^3
-    f1h = rand_poly(x, 6; homogeneous = true)
-    Fh = System([f1h]; variables = x)
-    W = solve(Fh, by_monodromy(0x00011e05, (; dim = 2)), Serial())
-    @test degree(W) == 6
-    @test trace_residual(trace_test(W)) < 1.0e-6
-
-    # curve of degree 6*3*4 = 72 in C^4
-    Fc = System([f1, rand_poly(x, 3), rand_poly(x, 4)]; variables = x)
-    W = solve(Fc, by_monodromy(0x00011e06, (; codim = 3)), Serial())
-    @test degree(W) == 72
-    @test trace_residual(trace_test(W)) < 1.0e-6
 end
 
 @testset "parameter homotopy from a monodromy result" begin
     F, uv = toric_ed_system()
     mres = solve(
         F,
-        Monodromy(;
-            target_solutions_count = 21, max_loops_no_progress = 20, seed = UInt32(0xf001),
-            show_progress = false,
-        ),
-        Serial(),
+        Monodromy(; target_solutions_count = 21, max_loops_no_progress = 20); executor = SerialExecutor(), seed = UInt32(0xf001), show_progress = false,
     )
     Random.seed!(0xf002)
-    r = solve(F, mres, randn(ComplexF64, 4), Continuation(; show_progress = false))
+    r = solve(
+        F, Continuation(solutions(mres), base_point(mres) => randn(ComplexF64, 4));
+        show_progress = false,
+    )
     @test nsolutions(r) == 21
 end
 
@@ -447,36 +302,27 @@ end
     l = a * x + b * y + c
     sys = System([f, l]; variables = [x, y], parameters = [a, b, c])
     res = solve(
-        sys,
-        [[-0.6 - 0.8im, -1.2 + 0.4im]],
-        [1.0 + 0im, 2.0 + 0im, 3.0 + 0im],
-        [1.0 + 0im, 2.0 + 0im, 3.0 + 0im],
-        Continuation(; seed = UInt32(0xce01), show_progress = false),
+        sys, Continuation([[-0.6 - 0.8im, -1.2 + 0.4im]], [1.0 + 0im, 2.0 + 0im, 3.0 + 0im] => [1.0 + 0im, 2.0 + 0im, 3.0 + 0im]); seed = UInt32(0xce01), show_progress = false,
     )
     @test nsolutions(res) == 1
     # complete the witness set by monodromy, then verify
     mres = solve(
         sys,
-        solutions(res),
-        [1.0 + 0im, 2.0 + 0im, 3.0 + 0im],
-        Monodromy(;
-            target_solutions_count = 2, seed = UInt32(0xce02), show_progress = false,
-        ),
-        Serial(),
+        Monodromy(solutions(res), [1.0 + 0im, 2.0 + 0im, 3.0 + 0im]; target_solutions_count = 2); executor = SerialExecutor(), seed = UInt32(0xce02), show_progress = false,
     )
     @test nsolutions(mres) == 2
     sols = solutions(mres)
     p123 = [1.0 + 0im, 2.0 + 0im, 3.0 + 0im]
-    @test verify_solution_completeness(sys, sols, p123, TraceTest(; show_progress = false)) ==
+    @test verify_solution_completeness(sys, sols, p123, TraceTest(); show_progress = false) ==
         Completeness.COMPLETE
-    @test verify_solution_completeness(sys, sols[1:1], p123, TraceTest(; show_progress = false)) !=
+    @test verify_solution_completeness(sys, sols[1:1], p123, TraceTest(); show_progress = false) !=
         Completeness.COMPLETE
     # an impossibly strict trace tolerance rejects even the full set
     @test verify_solution_completeness(
         sys,
         sols,
         p123,
-        TraceTest(; show_progress = false, trace_test_tol = 1.0e-60),
+        TraceTest(; trace_test_tol = 1.0e-60); show_progress = false,
     ) != Completeness.COMPLETE
 end
 
@@ -486,11 +332,7 @@ end
     # an absurdly large rtol identifies the two solutions with each other
     r = solve(
         F,
-        Monodromy(;
-            unique_points_rtol = 10.0, max_loops_no_progress = 3, seed = UInt32(0xd001),
-            show_progress = false,
-        ),
-        Serial(),
+        Monodromy(; unique_points_rtol = 10.0, max_loops_no_progress = 3); executor = SerialExecutor(), seed = UInt32(0xd001), show_progress = false,
     )
     @test nsolutions(r) == 1
 end
@@ -555,14 +397,7 @@ end
 
     points = solve(
         C,
-        [b₁],
-        params,
-        Monodromy(;
-            distance = distance, unique_points_rtol = 1.0e-8, unique_points_atol = 1.0e-14,
-            target_solutions_count = 305, max_loops_no_progress = 20, show_progress = false,
-            seed = UInt32(0x5717),
-        ),
-        Serial(),
+        Monodromy([b₁], params; distance = distance, unique_points_rtol = 1.0e-8, unique_points_atol = 1.0e-14, target_solutions_count = 305, max_loops_no_progress = 20); executor = SerialExecutor(), show_progress = false, seed = UInt32(0x5717),
     )
     @test return_code(points) == MonodromyCode.SUCCESS
     @test nsolutions(points) == 305

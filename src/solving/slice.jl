@@ -25,40 +25,12 @@ function sliced_system(
     return System(eqs; parameters = params, variables = vars, compile = compile)
 end
 
-"""
-    slice(F::System, L::LinearSubspace; chart = ComplexF64[]) -> System
-
-Return the system whose zero set is `V(F) ∩ L`, namely `F` with the linear
-equations `A x − b` of `L` appended. The variables, parameters and compile mode
-of `F` are preserved, so the result is in the same ambient coordinates as `F`.
-
-Pass `chart = c` to additionally append the affine chart equation `c·x − 1`;
-this is required for a homogeneous `F`, which is positive-dimensional in ambient
-coordinates.
-
-# Example
-```julia
-@polyvar x y z
-F = System([x^2 + y^2 + z^2 - 1])
-L = rand_subspace(3; codim = 2)
-G = slice(F, L)   # square system with the two linear equations appended
-```
-"""
-function slice(
-        F::System, L::LinearSubspace;
-        chart::AbstractVector = ComplexF64[],
-    )
-    ambient_dim(L) == nvariables(F) || throw(
-        ArgumentError(
-            "The subspace lives in dimension $(ambient_dim(L)), but the system " *
-                "has $(nvariables(F)) variables.",
-        ),
-    )
-    return sliced_system(
-        expressions(F), collect(variables(F)), L, chart, collect(parameters(F)),
-        compile_mode(F),
-    )
-end
+rebuild_sliced(
+    G::System, L::LinearSubspace, chart::Vector{ComplexF64};
+    compile::CompileMode.T = compile_mode(G),
+)::System = sliced_system(
+    expressions(G), collect(variables(G)), L, chart, collect(parameters(G)), compile,
+)
 
 # Every route that charts a projective system draws it here, so one guard covers all.
 function random_affine_chart(
@@ -68,101 +40,103 @@ function random_affine_chart(
     return randn(rng, ComplexF64, nvariables(F))
 end
 
-function sliced_solve_setup(F::System, L::LinearSubspace, seed::UInt32)
-    check_parameter_free(F, "`solve(F, L)`")
-    chart = if is_linear(L) && is_homogeneous(F)
-        random_affine_chart(Random.MersenneTwister(seed), F)
-    else
-        ComplexF64[]
-    end
-    return F, chart
-end
-
-rebuild_sliced(G::System, L::LinearSubspace, chart::Vector{ComplexF64})::System =
-    isempty(chart) ? slice(G, L) : slice(G, L; chart = chart)
-
-function sliced_solve_system(F::System, L::LinearSubspace, seed::UInt32)::System
-    G, chart = sliced_solve_setup(F, L, seed)
-    return rebuild_sliced(G, L, chart)
-end
-
-# A square slice wraps `G`'s evaluator and skips tape construction; any other shape
-# is rebuilt, so the shape check and the square-up apply.
-function init_sliced_total_degree(
-        G::System, L::LinearSubspace, chart::Vector{ComplexF64},
-        alg::TotalDegree, exec::E,
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    # Before the square branch: a degree of -1 would size the start solutions negatively.
-    check_polynomial(G, "`TotalDegree`")
-    m = size(G)[1]
-    nrows = m + codim(L) + (isempty(chart) ? 0 : 1)
-    nrows == nvariables(G) || return CommonSolve.init(
-        rebuild_sliced(G, L, chart), alg, exec,
-    )
-
-    degs = [G.degrees; ones(Int, nrows - m)]
-    subspace = convert(LinearSubspace{ComplexF64}, L)
-    γ = random_gamma(algorithm_seed(alg))
-    route = TotalDegreeRoute(total_degree_startevaluator(degs), G, γ; subspace, chart)
-    return SolveCache(exec, TrackingPlan(route, total_degree_start_solutions(degs), alg), alg)
-end
-
-function CommonSolve.init(
-        F::CloneableSystem, L::LinearSubspace, alg::TotalDegree = TotalDegree(),
-        exec::E = Threaded(),
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    G, chart = sliced_solve_setup(as_system(F), L, algorithm_seed(alg))
-    return init_sliced_total_degree(G, L, chart, alg, exec)
-end
-
-function CommonSolve.init(
-        F::CloneableSystem, L::LinearSubspace, alg::Polyhedral,
-        exec::E = Threaded(),
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    return CommonSolve.init(
-        sliced_solve_system(as_system(F), L, algorithm_seed(alg)), alg, exec,
-    )
-end
+seeded_chart(F::CloneableSystem, L::LinearSubspace, seed::UInt32)::Vector{ComplexF64} =
+    is_linear(L) && is_homogeneous(F) ?
+    random_affine_chart(Random.MersenneTwister(seed), F) : ComplexF64[]
 
 """
-    solve(F::System, L::LinearSubspace, alg = TotalDegree(), exec = Threaded())
+    slice(F, L::LinearSubspace; seed = 0) -> SlicedSystem
 
-Solve `V(F) ∩ L` for the (affine) linear subspace `L`. The returned solutions
-are ambient points, i.e. in the coordinates of `F`.
+The problem `V(F) ∩ L`, solved in the ambient coordinates of `F`: its solutions
+are points of `F`'s variables that lie on `L`. `F` is a [`System`](@ref), a
+[`CompositionSystem`](@ref) or a [`FixedParameterSystem`](@ref); the slice
+evaluates through `F`'s own evaluator with the equations `A x - b` of `L`
+appended, so no code is generated.
 
-`F` must be parameter-free; for a parametric system fix the values first with
-[`fix_parameters`](@ref).
+A homogeneous `F` sliced by a linear `L` is put on the affine chart `c ⋅ x = 1`,
+with `c` drawn from `seed`. The default seed is a constant, so a slice is fixed
+problem data: solving it under any run seed returns representatives on the same
+chart, read back with [`chart`](@ref).
 
 # Example
 ```julia
-@polyvar x y
-F = System([x^2 + y^2 - 5])
-L = rand_subspace(2; codim = 1)
-result = solve(F, L)
+@polyvar x y z
+F = System([x^2 + y^2 + z^2 - 1])
+L = rand_subspace(3; codim = 2)
+solve(slice(F, L), TotalDegree())
 ```
 """
-function solve(
-        F::CloneableSystem, L::LinearSubspace, alg::TotalDegree = TotalDegree(),
-        exec::E = Threaded(),
-    )::Result where {E <: AbstractExecutor}
-    cache::SolveCache = CommonSolve.init(F, L, alg, exec)
-    return CommonSolve.solve!(cache)
+function slice(
+        F::Union{SystemLike, FixedParameterSystem}, L::LinearSubspace;
+        seed::Integer = 0,
+    )::SlicedSystem
+    return SlicedSystem(F, L, seeded_chart(F, L, RunSettings(; seed).seed))
 end
 
-function solve(
-        F::CloneableSystem, L::LinearSubspace, alg::Polyhedral,
-        exec::E = Threaded(),
-    )::Result where {E <: AbstractExecutor}
-    cache::SolveCache = CommonSolve.init(F, L, alg, exec)
-    return CommonSolve.solve!(cache)
-end
+slice(::SlicedSystem, ::LinearSubspace; seed::Integer = 0) = throw(
+    ArgumentError(
+        "A `SlicedSystem` is sliced once: slice `system(S)` by a subspace of " *
+            "`linear_subspace(S)` instead.",
+    ),
+)
 
-function solve(F::CloneableSystem, L::LinearSubspace, exec::E)::Result where {E <: AbstractExecutor}
-    return solve(F, L, TotalDegree(), exec)
+"""
+    system(S::SlicedSystem)
+
+The system `F` of `slice(F, L)`.
+"""
+system(S::SlicedSystem) = S.system
+
+"""
+    linear_subspace(S::SlicedSystem) -> LinearSubspace{ComplexF64}
+
+The subspace `L` of `slice(F, L)`.
+"""
+linear_subspace(S::SlicedSystem)::LinearSubspace{ComplexF64} = S.subspace
+
+"""
+    chart(S::SlicedSystem) -> Vector{ComplexF64}
+
+The normal `c` of the affine chart `c ⋅ x = 1` of a slice, empty when the slice
+has no chart.
+"""
+chart(S::SlicedSystem)::Vector{ComplexF64} = S.chart
+
+"""
+    System(S::SlicedSystem; compile = CompileMode.INTERPRETED) -> System
+
+The equations of `F`, the linear equations of `L` and the chart equation of
+`S = slice(F, L)` as one symbolic system, e.g. to certify the solutions of `S`. A
+composition is substituted first, as `System(C)` does.
+"""
+System(S::SlicedSystem; compile::CompileMode.T = CompileMode.INTERPRETED)::System =
+    rebuild_sliced(as_system(S.system), S.subspace, S.chart; compile)
+
+as_system(S::SlicedSystem)::System =
+    rebuild_sliced(as_system(S.system), S.subspace, S.chart)
+
+check_polynomial(S::SlicedSystem, route::String)::Nothing =
+    check_polynomial(S.system, route)
+
+function check_parameter_free(S::SlicedSystem, route::String)::Nothing
+    np = nparameters(S)
+    np == 0 || throw(
+        ArgumentError(
+            "$route requires a parameter-free system, but the sliced system has " *
+                "$np parameter(s). A slice cannot be fixed afterwards; slice the " *
+                "fixed system, `slice(fix_parameters(F, p), L)`.",
+        ),
+    )
+    return nothing
 end
 
 function CommonSolve.init(
-        F::CloneableSystem, L::LinearSubspace, exec::E,
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    return CommonSolve.init(F, L, TotalDegree(), exec)
+        ::SlicedSystem, ::Continuation{SubspaceEnds}, ::RunSettings,
+    )
+    throw(
+        ArgumentError(
+            "A `SlicedSystem` fixes its subspace, so it cannot be moved between " *
+                "subspaces; move the solutions of `system(S)` between the subspaces instead.",
+        ),
+    )
 end
