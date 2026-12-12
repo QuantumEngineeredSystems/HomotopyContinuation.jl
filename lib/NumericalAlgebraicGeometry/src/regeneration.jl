@@ -138,9 +138,10 @@ end
 # cannot certify, so its duplicate check is heuristic.
 stage_monodromy(
     starts, L::AffineSubspace, tracker_options::TrackerOptions,
-    monodromy_options::MonodromyOptions, atol::Float64, rtol::Float64; options...,
+    monodromy_options::MonodromyOptions, atol::Float64, rtol::Float64;
+    parameter_sampler = weighted_normal, options...,
 ) = Monodromy(
-    starts, L; tracker_options, monodromy_options, parameter_sampler = weighted_normal,
+    starts, L; tracker_options, monodromy_options, parameter_sampler,
     atol, rtol,
     duplicate_check = HeuristicDuplicates(), options...,
 )

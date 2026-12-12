@@ -59,6 +59,7 @@ struct WitnessSet <: AbstractResult
     F::System
     L::AffineSubspace{ComplexF64}
     R::Vector{Vector{ComplexF64}}
+    ambient_vars::Int
     geometry::Geometry.T
     irreducibility::Irreducibility.T
     inconclusive::Vector{Vector{ComplexF64}}
@@ -73,6 +74,7 @@ function WitnessSet(
         F::System,
         L::AffineSubspace,
         R::Vector{Vector{ComplexF64}};
+        ambient_vars::Int = nvariables(F),
         geometry::Geometry.T = witness_geometry(F, L),
         irreducibility::Irreducibility.T = Irreducibility.UNKNOWN,
         inconclusive::Vector{Vector{ComplexF64}} = Vector{ComplexF64}[],
@@ -105,10 +107,11 @@ function WitnessSet(
             ArgumentError("witness points must have finite coordinates."),
         )
     end
+    check_option(1 <= ambient_vars <= n, :ambient_vars, ambient_vars, "in 1:$n")
     check_option(lost_paths >= 0, :lost_paths, lost_paths, "non-negative")
     check_option(inconclusive_queries >= 0, :inconclusive_queries, inconclusive_queries, "non-negative")
     return WitnessSet(
-        F, convert(AffineSubspace{ComplexF64}, L), R, geometry, irreducibility,
+        F, convert(AffineSubspace{ComplexF64}, L), R, ambient_vars, geometry, irreducibility,
         inconclusive, inconclusive_queries, lost_paths, monodromy_stopped, false, UInt32(0),
     )
 end
@@ -116,8 +119,8 @@ end
 # The run that returns `W` reports its seed on it.
 function as_run_output(W::WitnessSet, s::UInt32)::WitnessSet
     return WitnessSet(
-        W.F, W.L, W.R, W.geometry, W.irreducibility, W.inconclusive, W.inconclusive_queries,
-        W.lost_paths, W.monodromy_stopped, true, s,
+        W.F, W.L, W.R, W.ambient_vars, W.geometry, W.irreducibility, W.inconclusive,
+        W.inconclusive_queries, W.lost_paths, W.monodromy_stopped, true, s,
     )
 end
 
@@ -586,6 +589,7 @@ function move_slice(
     )
     moved = WitnessSet(
         W.F, convert(AffineSubspace{ComplexF64}, L), R;
+        ambient_vars = W.ambient_vars,
         geometry = is_linear(L) ? W.geometry : Geometry.AFFINE, inconclusive = U,
         inconclusive_queries = W.inconclusive_queries, lost_paths = W.lost_paths + lost,
         monodromy_stopped = W.monodromy_stopped,
@@ -612,5 +616,5 @@ function trace_test(W::WitnessSet; kwargs...)::TraceTestResult
     # One chart for the witness points and both translates, so the sums compare.
     chart = W.geometry == Geometry.PROJECTIVE ?
         randn(rng, ComplexF64, nvariables(W.F)) : ComplexF64[]
-    return trace_test_on_slice(W.F, W.L, W.R, chart, rng, opts, run)
+    return trace_test_on_slice(W.F, W.L, W.R, chart, rng, opts, run; trace_vars = W.ambient_vars)
 end

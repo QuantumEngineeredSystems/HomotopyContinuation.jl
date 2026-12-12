@@ -195,15 +195,17 @@ implementation behind `trace_test(R)` of a subspace monodromy and NumericalAlgeb
 function trace_test_on_slice(
         F::System, L₀::AffineSubspace{ComplexF64},
         points::Vector{Vector{ComplexF64}}, chart::Vector{ComplexF64},
-        rng::Random.MersenneTwister, opts::TraceTestOptions, run::RunSettings,
+        rng::Random.MersenneTwister, opts::TraceTestOptions, run::RunSettings;
+        trace_vars::Int = nvariables(F),
     )::TraceTestResult
     isempty(points) && throw(ArgumentError("the trace test needs at least one point."))
+    check_option(1 <= trace_vars <= nvariables(F), :trace_vars, trace_vars, "in 1:$(nvariables(F))")
     s = seed(run)
     # A slice of codimension zero has no translate, and isolated points are complete
     # on the components through them.
     codim(L₀) == 0 && return trace_test_result(0.0, opts.trace_tol, opts.incomplete_tol, s)
     T = slice_traces(
-        F, L₀, points, chart, rng, run; opts.tracker_options, opts.endgame_options,
+        F, L₀, points, chart, rng, run; opts.tracker_options, opts.endgame_options, trace_vars,
     )
     isempty(T.traces) && return trace_test_result(NaN, opts.trace_tol, opts.incomplete_tol, s)
     scale = sum(T.norms)
@@ -241,19 +243,27 @@ function slice_traces(
         chart::Vector{ComplexF64}, rng::Random.MersenneTwister, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(), step_scale::Float64 = 1.0,
+        trace_vars::Int = nvariables(F),
     )::SliceTraces
     isempty(points) && throw(ArgumentError("the trace test needs at least one point."))
     codim(L₀) > 0 || throw(ArgumentError("a slice of codimension zero has no translates."))
     check_option(0 < step_scale < Inf, :step_scale, step_scale, "positive and finite")
+    check_option(1 <= trace_vars <= nvariables(F), :trace_vars, trace_vars, "in 1:$(nvariables(F))")
     direction = LA.normalize!(randn(rng, ComplexF64, codim(L₀)))
     P = pencil_points(
         F, L₀, points, chart, direction, [step_scale, -step_scale, 0.0], rng, run;
-        tracker_options, endgame_options,
+        tracker_options, endgame_options, trace_vars,
     )
     isempty(P) && return (; traces = Matrix{ComplexF64}[], norms = Float64[], errors = Float64[])
     C₁, C₋₁, C₀ = (T.points for T in P)
-    traces = [hcat(C₋₁[i], C₀[i], C₁[i]) for i in eachindex(C₀)]
-    norms = [LA.norm(C₋₁[i]) + LA.norm(C₀[i]) + LA.norm(C₁[i]) for i in eachindex(C₀)]
+    traces = [
+        hcat(view(C₋₁[i], 1:trace_vars), view(C₀[i], 1:trace_vars), view(C₁[i], 1:trace_vars))
+            for i in eachindex(C₀)
+    ]
+    norms = [
+        LA.norm(view(C₋₁[i], 1:trace_vars)) + LA.norm(view(C₀[i], 1:trace_vars)) +
+            LA.norm(view(C₁[i], 1:trace_vars)) for i in eachindex(C₀)
+    ]
     errors = P[2].errors .+ 2 .* P[3].errors .+ P[1].errors
     return (; traces, norms, errors)
 end
@@ -296,6 +306,7 @@ function pencil_points(
         rng::Random.MersenneTwister, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(),
+        trace_vars::Int = nvariables(F),
     )::Vector{PencilTranslate}
     isempty(points) && throw(ArgumentError("a pencil needs at least one point."))
     codim(L₀) > 0 || throw(ArgumentError("a slice of codimension zero has no translates."))
@@ -303,11 +314,13 @@ function pencil_points(
         ArgumentError("the direction has length $(length(direction)), not codim(L) = $(codim(L₀))."),
     )
     all(isfinite, steps) || throw(ArgumentError("the steps $steps are not all finite."))
+    check_option(1 <= trace_vars <= nvariables(F), :trace_vars, trace_vars, "in 1:$(nvariables(F))")
     # On the chart `c·x = 1` a translate `A x = b` is the linear `(A - b cᵀ) x = 0`,
     # which a projective move tracks between linear subspaces.
     on_chart_subspace(L) = isempty(chart) ? L :
         AffineSubspace(extrinsic(L).A - extrinsic(L).b * transpose(chart), zeros(ComplexF64, codim(L)))
-    s = trace_step(on_chart_points(points, chart))
+    charted_points = on_chart_points(points, chart)
+    s = trace_step([view(x, 1:trace_vars) for x in charted_points])
     pencil = PencilTranslate[]
     for t in steps
         L = on_chart_subspace(translate(L₀, (t * s) * direction))
@@ -325,7 +338,7 @@ function pencil_points(
             )
         length(R) == length(points) || return PencilTranslate[]
         C = on_chart_points(R, chart)
-        push!(pencil, (; step = t, points = C, errors = point_errors(F, L, chart, C)))
+        push!(pencil, (; step = t, points = C, errors = point_errors(F, L, chart, C, trace_vars)))
     end
     return pencil
 end
@@ -334,12 +347,12 @@ end
 # order; `Inf` for a step that is not finite.
 function point_errors(
         F::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
-        C::Vector{Vector{ComplexF64}},
+        C::Vector{Vector{ComplexF64}}, trace_vars::Int = nvariables(F),
     )::Vector{Float64}
     cache = NewtonCache(SlicedSystem(F, L, chart))
     return map(C) do x
         r = newton(cache, x; max_iters = 1)
-        isfinite(accuracy(r)) ? LA.norm(x - solution(r)) : Inf
+        isfinite(accuracy(r)) ? LA.norm(view(x, 1:trace_vars) - view(solution(r), 1:trace_vars)) : Inf
     end
 end
 
