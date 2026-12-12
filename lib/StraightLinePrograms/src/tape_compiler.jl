@@ -527,7 +527,7 @@ function finalize_compiler(
     )
 
     instructions_opt = if order == InstructionOrder.OPTIMIZED
-        optimize_instruction_order(core_instructions)
+        schedule_instructions(core_instructions)
     else
         core_instructions
     end

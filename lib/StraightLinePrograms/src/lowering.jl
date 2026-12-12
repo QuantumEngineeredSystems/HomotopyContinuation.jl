@@ -155,8 +155,8 @@ every [`Evaluator`](@ref) built from it.
 struct EvaluatorKernels
     spec::SystemSpec
     mode::CompileMode.T
-    eval_instructions::Vector{ExecInstructionT}
-    jacobian_instructions::Vector{ExecInstructionT}
+    eval_runs::Vector{ExecRunT}
+    jacobian_runs::Vector{ExecRunT}
     evaluate::SysEvalFW
     jacobian::SysEvalJacFW
     taylor::TaylorKernels
@@ -198,8 +198,8 @@ function lower(spec::SystemSpec, mode::CompileMode.T)::EvaluatorKernels
         compiled_taylor_kernels(spec.eval_sequence) : uncompiled_taylor_kernels()
     return EvaluatorKernels(
         spec, mode,
-        compile_exec_instructions(spec.eval_sequence.instructions),
-        compile_exec_instructions(spec.jacobian_sequence.instructions),
+        compile_exec_runs(spec.eval_sequence.instructions),
+        compile_exec_runs(spec.jacobian_sequence.instructions),
         evaluate, jacobian, taylor,
     )
 end
@@ -274,12 +274,12 @@ function evaluate_once!(
     )::Nothing
     if kernels.mode == CompileMode.INTERPRETED
         interp = Interpreter(
-            Vector{ComplexF64}, kernels.spec.eval_sequence, kernels.eval_instructions,
+            Vector{ComplexF64}, kernels.spec.eval_sequence, kernels.eval_runs,
         )
         execute_eval_fw!(u, interp, x, p)
     elseif !kernels.evaluate(u, x, p)
         interp = Interpreter(
-            Vector{ComplexF64}, kernels.spec.eval_sequence, kernels.eval_instructions,
+            Vector{ComplexF64}, kernels.spec.eval_sequence, kernels.eval_runs,
         )
         execute_eval_fw!(u, interp, x, p)
     end
@@ -299,13 +299,13 @@ function evaluate_and_jacobian_once!(
     if kernels.mode == CompileMode.INTERPRETED
         interp = Interpreter(
             Vector{ComplexF64}, kernels.spec.jacobian_sequence,
-            kernels.jacobian_instructions,
+            kernels.jacobian_runs,
         )
         execute_jac_fw!(u, U, interp, x, p)
     elseif !kernels.jacobian(u, U, x, p)
         interp = Interpreter(
             Vector{ComplexF64}, kernels.spec.jacobian_sequence,
-            kernels.jacobian_instructions,
+            kernels.jacobian_runs,
         )
         execute_jac_fw!(u, U, interp, x, p)
     end
@@ -334,15 +334,15 @@ end
 function Evaluator(kernels::EvaluatorKernels)::Evaluator
     spec = kernels.spec
     seq = spec.eval_sequence
-    instrs = kernels.eval_instructions
+    runs = kernels.eval_runs
     return Evaluator(
         kernels,
-        Interpreter(Vector{ComplexF64}, seq, instrs),
-        Interpreter(Vector{ComplexF64}, spec.jacobian_sequence, kernels.jacobian_instructions),
-        Interpreter(Vector{ComplexDF64}, seq, instrs),
-        Interpreter(Vector{TruncatedTaylorSeries{2, ComplexF64}}, seq, instrs),
-        Interpreter(Vector{TruncatedTaylorSeries{3, ComplexF64}}, seq, instrs),
-        Interpreter(Vector{TruncatedTaylorSeries{4, ComplexF64}}, seq, instrs),
+        Interpreter(Vector{ComplexF64}, seq, runs),
+        Interpreter(Vector{ComplexF64}, spec.jacobian_sequence, kernels.jacobian_runs),
+        Interpreter(Vector{ComplexDF64}, seq, runs),
+        Interpreter(Vector{TruncatedTaylorSeries{2, ComplexF64}}, seq, runs),
+        Interpreter(Vector{TruncatedTaylorSeries{3, ComplexF64}}, seq, runs),
+        Interpreter(Vector{TruncatedTaylorSeries{4, ComplexF64}}, seq, runs),
         !iszero(spec.nparameters),
     )
 end

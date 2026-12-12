@@ -1,17 +1,3 @@
-function endgame_budget_failure(eg::EndgameTracker)::EndgameCode.T
-    state = eg.state
-    opts = eg.options
-    state.in_endgame || return EndgameCode.TRACKING
-    if state.steps_eg >= opts.max_endgame_steps
-        return EndgameCode.TERMINATED_MAX_STEPS
-    end
-    eg_ext_steps = ext_steps(eg.tracker.state) - state.ext_steps_eg_start
-    if eg_ext_steps >= opts.max_endgame_extended_steps
-        return EndgameCode.TERMINATED_MAX_EXTENDED_STEPS
-    end
-    return EndgameCode.TRACKING
-end
-
 function step!(eg::EndgameTracker)::Nothing
     state = eg.state
     tracker = eg.tracker

@@ -115,11 +115,11 @@ public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
 
 const MP = MultivariatePolynomials
 
-using StraightLinePrograms: @var, @unique_var, Expression, subs, to_number,
-    expand, num_den, horner, to_dict, is_polynomial,
-    exponents_coefficients, poly_from_exponents_coefficients,
+using StraightLinePrograms: @var, Expression, subs, to_number,
+    expand, is_polynomial,
+    exponents_coefficients,
     dense_poly, rand_poly, coeffs_as_dense_poly,
-    TaylorVector, InstructionSequence, Interpreter, execute!, CompileMode,
+    TaylorVector, InstructionSequence, CompileMode,
     DoubleF64, ComplexDF64, FSVec, FSMat,
     stable_sort!, stable_sortperm, isgreater_than, insertion_sort!,
     is_variable, variable_array,
@@ -168,6 +168,7 @@ include("tracking/newton_corrector.jl")
 include("tracking/newton.jl")
 include("tracking/predictor.jl")
 include("tracking/tracker.jl")
+include("tracking/tracker_stepsize.jl")
 include("tracking/path_info.jl")
 include("tracking/path_info_api.jl")
 include("tracking/valuation.jl")

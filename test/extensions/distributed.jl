@@ -406,6 +406,77 @@ include("../helpers/solution_sets.jl")
             @test occursin("length", err.msg)
         end
 
+        @testset "path-solve remote exception, early stop with failure, and lost process" begin
+            work_def = quote
+                using HomotopyContinuation
+                using HomotopyContinuation: PathWork, path_worker, WorkerPool, map_paths,
+                    NoReport, NoStop, stops_after
+                if !isdefined(Main, :FailingPathWork)
+                    struct FailingPathWork <: PathWork{Int}
+                        fail_at::Int
+                        sleep_s::Float64
+                    end
+                    HomotopyContinuation.path_worker(::FailingPathWork) = nothing
+                    function (w::FailingPathWork)(::Nothing, i::Int)::Int
+                        w.sleep_s > 0 && sleep(w.sleep_s)
+                        i == w.fail_at && error("boom at $i")
+                        return i
+                    end
+                    struct StopAtInt
+                        k::Int
+                    end
+                    HomotopyContinuation.stops_after(s::StopAtInt, r::Int)::Bool = r == s.k
+                end
+            end
+            remotecall_eval(Main, vcat([Distributed.myid()], pids), work_def)
+
+            # Remote exception during a path solve surfaces as an error.
+            work_fail = Base.invokelatest(Main.FailingPathWork, 3, 0.0)
+            pool_fail = Base.invokelatest(HomotopyContinuation.WorkerPool, work_fail)
+            @test_throws Exception Base.invokelatest(
+                HomotopyContinuation.map_paths,
+                DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6,
+                HomotopyContinuation.NoReport(), HomotopyContinuation.NoStop(),
+            )
+
+            # Failure at a later position combined with an early stop before it returns
+            # the stopped prefix without throwing.
+            stopped = Base.invokelatest(
+                HomotopyContinuation.map_paths,
+                DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6,
+                HomotopyContinuation.NoReport(), Base.invokelatest(Main.StopAtInt, 2),
+            )
+            @test stopped == [1, 2]
+
+            # Failure before the early-stop position still throws.
+            @test_throws Exception Base.invokelatest(
+                HomotopyContinuation.map_paths,
+                DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6,
+                HomotopyContinuation.NoReport(), Base.invokelatest(Main.StopAtInt, 4),
+            )
+
+            # A lost process during a path solve ends with ProcessExitedException.
+            lost_solve = addprocs(2; exeflags = ["--project=$(Base.active_project())"])
+            try
+                remotecall_eval(Main, lost_solve, work_def)
+                slow_work = Base.invokelatest(Main.FailingPathWork, 0, 1.0)
+                slow_pool = Base.invokelatest(HomotopyContinuation.WorkerPool, slow_work)
+                task = @async Base.invokelatest(
+                    HomotopyContinuation.map_paths,
+                    DistributedExecutor(lost_solve; batch_size = 1), slow_pool, slow_work, 1:20,
+                    HomotopyContinuation.NoReport(), HomotopyContinuation.NoStop(),
+                )
+                sleep(0.5)
+                @test !istaskdone(task)
+                Distributed.remotecall(exit, last(lost_solve))
+                @test timedwait(() -> istaskdone(task), 30.0) == :ok
+                @test istaskfailed(task)
+                @test task.exception isa Distributed.ProcessExitedException
+            finally
+                rmprocs(filter(in(workers()), lost_solve))
+            end
+        end
+
         @testset "a lost process ends a monodromy run with an error" begin
             lost = addprocs(2; exeflags = ["--project=$(Base.active_project())"])
             try

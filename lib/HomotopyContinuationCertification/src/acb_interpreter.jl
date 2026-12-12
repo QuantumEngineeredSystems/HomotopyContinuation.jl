@@ -140,7 +140,7 @@ end
 
 function set_exact!(x::ArbRef, val::Rational{BigInt})::ArbRef
     Arblib.set!(x, numerator(val))
-    return Arblib.div!(x, x, Arblib.Arb(denominator(val); prec = Arblib.precision(x)))
+    return Arblib.div!(x, x, Arblib.Arb(denominator(val); prec = precision(x)))
 end
 
 function AcbInterpreter(seq::InstructionSequence; prec::Int = 128)

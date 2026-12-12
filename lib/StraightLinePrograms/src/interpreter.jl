@@ -28,6 +28,49 @@ instructions [`compile_exec_instructions`](@ref) returns.
 """
 const ExecInstructionT = typeof(ExecInstruction.OP_STOP(Int32(0)))
 
+# Run-length encoded opcode dispatch: one variant per `OpType`, carrying the inclusive
+# end index `stop` of a contiguous run of instructions with that opcode.
+@eval @data ExecRun begin
+    $(
+        map(instances(OpType.T)) do op
+            Expr(:struct, false, Symbol(op), Expr(:block, :(stop::Int32)))
+        end...
+    )
+end
+
+const ExecRunT = typeof(ExecRun.OP_STOP(Int32(0)))
+
+@eval @inline function make_exec_run(op::OpType.T, stop::Int32)::ExecRunT
+    $(
+        nested_ifs(
+            [
+                (
+                    :(op == $op),
+                    :(return $(Expr(:call, Expr(:., :ExecRun, QuoteNode(Symbol(op))), :stop))),
+                ) for op in instances(OpType.T)
+            ],
+            :(throw(ArgumentError("Unknown instruction op"))),
+        )
+    )
+end
+
+function compile_exec_runs(instructions::Vector{Instruction})::Vector{ExecRunT}
+    runs = ExecRunT[]
+    n = length(instructions)
+    i = 1
+    while i <= n
+        op = instruction_op(instructions[i])
+        op == OpType.OP_STOP && break
+        j = i + 1
+        while j <= n && instruction_op(instructions[j]) == op
+            j += 1
+        end
+        push!(runs, make_exec_run(op, Int32(j - 1)))
+        i = j
+    end
+    return runs
+end
+
 """
     Interpreter(::Type{V}, seq::InstructionSequence) where {V <: AbstractVector}
 
@@ -38,7 +81,7 @@ tape is mutable state: an interpreter belongs to one task.
 """
 struct Interpreter{V <: AbstractVector}
     sequence::InstructionSequence
-    instructions::Vector{ExecInstructionT}
+    runs::Vector{ExecRunT}
     tape::V
 end
 
@@ -69,11 +112,11 @@ function create_tape(::Type{V}, seq::InstructionSequence) where {V <: AbstractVe
 end
 
 Interpreter(::Type{V}, seq::InstructionSequence) where {V <: AbstractVector} =
-    Interpreter(V, seq, compile_exec_instructions(seq.instructions))
+    Interpreter(V, seq, compile_exec_runs(seq.instructions))
 
 Interpreter(
-    ::Type{V}, seq::InstructionSequence, instructions::Vector{ExecInstructionT},
-) where {V <: AbstractVector} = Interpreter{V}(seq, instructions, create_tape(V, seq))
+    ::Type{V}, seq::InstructionSequence, runs::Vector{ExecRunT},
+) where {V <: AbstractVector} = Interpreter{V}(seq, runs, create_tape(V, seq))
 
 function compile_exec_instruction_branches()::Vector{Tuple{Expr, Expr}}
     return [
@@ -135,16 +178,38 @@ function generate_execute_arms(arm_body::Function)::Vector{Expr}
     end
 end
 
-value_arm(fn_name::Symbol, operands::Vector{Any})::Expr =
-    :(@inbounds tape[output] = $(Expr(:call, fn_name, operands...)))
+function generate_run_arms(fn_prefix::String)::Vector{Expr}
+    return map(collect(instances(OpType.T))) do op
+        pattern = Expr(:call, Expr(:., :ExecRun, QuoteNode(Symbol(op))), :stop)
+        if op == OpType.OP_STOP
+            return Expr(:call, :(=>), pattern, :(return nothing))
+        end
+        fn_name = Symbol(fn_prefix, op_call(op))
+        args = Any[
+            should_use_index_not_reference(op, k) ? :(inp[$k]) : :(tape[inp[$k]])
+                for k in 1:arity(op)
+        ]
+        body = quote
+            while i <= stop
+                instr = instructions[i]
+                inp = instr.input
+                tape[instr.output] = $(Expr(:call, fn_name, args...))
+                i += Int32(1)
+            end
+        end
+        return Expr(:call, :(=>), pattern, body)
+    end
+end
 
-let arms = generate_execute_arms((op, operands) -> value_arm(op_call(op), operands))
+let arms = generate_run_arms("")
     @eval Base.@propagate_inbounds function execute_instructions!(
             tape::AbstractVector,
-            instructions::Vector{ExecInstructionT},
+            instructions::Vector{Instruction},
+            runs::Vector{ExecRunT},
         )::Nothing
-        @inbounds for instr in instructions
-            @match instr begin
+        i = Int32(1)
+        @inbounds for run in runs
+            @match run begin
                 $(arms...)
             end
         end
@@ -152,15 +217,15 @@ let arms = generate_execute_arms((op, operands) -> value_arm(op_call(op), operan
     end
 end
 
-let arms = generate_execute_arms(
-        (op, operands) -> value_arm(Symbol(:taylor_, op_call(op)), operands),
-    )
+let arms = generate_run_arms("taylor_")
     @eval @noinline function execute_taylor_instructions!(
             tape::AbstractVector,
-            instructions::Vector{ExecInstructionT},
+            instructions::Vector{Instruction},
+            runs::Vector{ExecRunT},
         )::Nothing
-        @inbounds for instr in instructions
-            @match instr begin
+        i = Int32(1)
+        @inbounds for run in runs
+            @match run begin
                 $(arms...)
             end
         end
@@ -207,7 +272,7 @@ Base.@propagate_inbounds function extract_U!(U::AbstractMatrix, I::Interpreter):
 end
 
 Base.@propagate_inbounds function execute_eval!(u::AbstractVector, I::Interpreter)
-    @inbounds execute_instructions!(I.tape, I.instructions)
+    @inbounds execute_instructions!(I.tape, I.sequence.instructions, I.runs)
     extract_u!(u, I)
     return u
 end
@@ -215,7 +280,7 @@ end
 Base.@propagate_inbounds function execute_jac!(
         u::AbstractVector, U::AbstractMatrix, I::Interpreter,
     )
-    @inbounds execute_instructions!(I.tape, I.instructions)
+    @inbounds execute_instructions!(I.tape, I.sequence.instructions, I.runs)
     extract_U!(U, I)
     extract_u!(u, I)
     return u
@@ -306,7 +371,7 @@ end
     @inbounds for (i, k) in enumerate(vars_range)
         I.tape[k] = tx[i]
     end
-    execute_taylor_instructions!(I.tape, I.instructions)
+    execute_taylor_instructions!(I.tape, I.sequence.instructions, I.runs)
 
     I.sequence.all_u_assigned || fill!(u, zero(eltype(u)))
     @inbounds for (i, k) in I.sequence.u_assignments

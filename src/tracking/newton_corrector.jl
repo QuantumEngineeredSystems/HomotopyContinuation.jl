@@ -24,10 +24,6 @@ struct NewtonCorrector
     x_ext::FSVec{ComplexDF64}
 end
 
-@inline function newton_convergence_h(a::Float64)::Float64
-    return 2a * (sqrt(4a^2 + 1) - 2a)
-end
-
 function NewtonCorrector(a::Float64, n::Int, m::Int)
     h_a = newton_convergence_h(a)
     sqrt_1m2ha = sqrt(1.0 - 2.0 * h_a)

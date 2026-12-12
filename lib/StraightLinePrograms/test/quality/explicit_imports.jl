@@ -8,7 +8,7 @@ using ExplicitImports: check_no_implicit_imports, check_no_stale_explicit_import
     # `@enumx` and `@data` expand to modules, which the checks cannot see into.
     allow_unanalyzable = (
         SLP.OpType, SLP.SFuncKind, SLP.SKind, SLP.SUnaryKind, SLP.SymExpr,
-        SLP.ExecInstruction, SLP.CompileMode,
+        SLP.ExecInstruction, SLP.ExecRun, SLP.CompileMode, SLP.InstructionOrder,
     )
     @test check_no_implicit_imports(SLP; allow_unanalyzable) === nothing
     @test check_no_stale_explicit_imports(SLP; allow_unanalyzable) === nothing

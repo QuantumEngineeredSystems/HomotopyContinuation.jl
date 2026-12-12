@@ -39,6 +39,7 @@ const QUALIFIED_ACCESS_IGNORE = (
         HomotopyContinuation.TrackerCode,
         HomotopyContinuation.PathCode,
         HomotopyContinuation.EndgameCode,
+        HomotopyContinuation.EndpointProbe,
         HomotopyContinuation.MonodromyCode,
         HomotopyContinuation.ReuseLoops,
         HomotopyContinuation.AddSolutionCode,
