@@ -20,12 +20,15 @@ number generator.
 
 An algorithm defined in another package implements
 `solve(problem, alg, run::RunSettings)` and reads the settings with
-[`executor`](@ref), [`seed`](@ref) and [`show_progress`](@ref).
+[`executor`](@ref), [`seed`](@ref), [`show_progress`](@ref) and
+[`is_nested`](@ref), and derives the runs of its stages with [`with_seed`](@ref),
+[`without_progress`](@ref) and [`nested_run`](@ref).
 """
 struct RunSettings{E <: AbstractExecutor}
     executor::E
     seed::UInt32
     show_progress::Bool
+    nested::Bool
 end
 
 function RunSettings(;
@@ -33,7 +36,7 @@ function RunSettings(;
         seed::Integer = random_seed(),
         show_progress::Bool = true,
     )::RunSettings
-    return RunSettings(executor, checked_seed(seed), show_progress)
+    return RunSettings(executor, checked_seed(seed), show_progress, false)
 end
 
 """
@@ -50,15 +53,37 @@ Whether a run shows progress.
 """
 show_progress(run::RunSettings)::Bool = run.show_progress
 
+"""
+    is_nested(run::RunSettings) -> Bool
+
+Whether `run` is a stage of another run. A run warns at the API boundary only when
+it is not nested, so the warnings of a stage are left to the run that called it.
+"""
+is_nested(run::RunSettings)::Bool = run.nested
+
+"""
+    with_seed(run::RunSettings, seed::UInt32) -> RunSettings
+
+`run` with another seed, for a part of the same run.
+"""
 with_seed(run::RunSettings{E}, seed::UInt32) where {E} =
-    RunSettings{E}(run.executor, seed, run.show_progress)
+    RunSettings{E}(run.executor, seed, run.show_progress, run.nested)
 
-# A stage runs on the caller's executor, quietly under the caller's display.
+"""
+    without_progress(run::RunSettings) -> RunSettings
+
+`run` as a stage: on the same executor and seed, without progress or warnings.
+"""
 without_progress(run::RunSettings{E}) where {E} =
-    RunSettings{E}(run.executor, run.seed, false)
+    RunSettings{E}(run.executor, run.seed, false, true)
 
+"""
+    nested_run(run::RunSettings, seed::UInt32) -> RunSettings
+
+A stage of `run` on its own seed, without progress or warnings.
+"""
 nested_run(run::RunSettings{E}, seed::UInt32) where {E} =
-    RunSettings{E}(run.executor, seed, false)
+    RunSettings{E}(run.executor, seed, false, true)
 
 struct CommonOptions
     tracker_options::TrackerOptions

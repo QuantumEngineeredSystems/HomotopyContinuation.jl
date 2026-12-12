@@ -21,7 +21,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
     N = solve(
         W,
-        IrreducibleDecomposition(; max_iters = 0, warning = false); executor = SerialExecutor(), seed = UInt32(0x92),
+        IrreducibleDecomposition(; max_iters = 0); executor = SerialExecutor(), seed = UInt32(0x92),
     )
     @test N isa NumericalIrreducibleDecomposition
     @test isempty(irreducible_components(N))
@@ -38,7 +38,7 @@ end
     W = WitnessSet(F, L, [ComplexF64[1, 0], ComplexF64[0, 1]])
     decompose(max_steps) = solve(
         W,
-        IrreducibleDecomposition(; tracker_options = TrackerOptions(; max_steps), warning = false); executor = SerialExecutor(), seed = UInt32(0x92),
+        IrreducibleDecomposition(; tracker_options = TrackerOptions(; max_steps)); executor = SerialExecutor(), seed = UInt32(0x92),
     )
     @test sum(degree, unresolved_witness_sets(decompose(10_000)); init = 0) == 0
     @test return_code(decompose(10_000)) == DecompositionCode.COMPLETE
@@ -56,7 +56,7 @@ end
     W = solve(F, Witness(; dim = 1); executor = SerialExecutor(), seed = UInt32(0x92), show_progress = false)
     half = WitnessSet(F, subspace(W), solutions(W)[1:1])
     for seed in (UInt32(0x92), UInt32.(1:20)...)
-        N = solve(half, IrreducibleDecomposition(; warning = false); executor = SerialExecutor(), seed = seed)
+        N = solve(half, IrreducibleDecomposition(); executor = SerialExecutor(), seed = seed)
         @test return_code(N) == DecompositionCode.INCOMPLETE
     end
     @test return_code(solve(W, IrreducibleDecomposition(); executor = SerialExecutor(), seed = UInt32(0x92))) ==
@@ -66,7 +66,7 @@ end
 @testset "lost paths keep a decomposition from being complete" begin
     @polyvar x y
     opts = (; seed = UInt32(3), show_progress = false)
-    verdict(F) = return_code(solve(F, IrreducibleDecomposition(; warning = false); opts...))
+    verdict(F) = return_code(solve(F, IrreducibleDecomposition(); opts...))
     # A double line has no witness points, and a double point is no witness point.
     @test verdict(System([(x - 1)^2]; variables = [x, y])) == DecompositionCode.INCONCLUSIVE
     @test verdict(System([(x - 1)^2 * (x - 2), y - 1]; variables = [x, y])) ==

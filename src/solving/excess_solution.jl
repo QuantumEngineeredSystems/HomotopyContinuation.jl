@@ -6,6 +6,7 @@ struct ExcessSolutionChecker
     x::FSVec{ComplexF64}
     x_ext::FSVec{ComplexDF64}
     r::FSVec{ComplexF64}
+    r_ls::FSVec{ComplexF64}
     r_rand::FSVec{ComplexF64}
     Δx::FSVec{ComplexF64}
     p::FSVec{ComplexF64}
@@ -22,6 +23,7 @@ function ExcessSolutionChecker(
         MatrixWorkspace(m, n),
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
+        FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
@@ -52,6 +54,43 @@ end
 
 const EXCESS_NEWTON_MAX_ITERS = 10
 
+# Each row against its own scale, so that one large equation cannot hide the residual
+# of a small one. A NaN fails the comparison.
+function residual_within_rows(r::AbstractVector, A::AbstractMatrix, tol::Float64)::Bool
+    for i in axes(A, 1)
+        row = 0.0
+        for j in axes(A, 2)
+            row += abs(A[i, j])
+        end
+        abs(r[i]) <= row * tol || return false
+    end
+    return true
+end
+
+# When a redundant equation vanishes to order >= 2 at a true root, its Float64 Jacobian
+# row can cancel to 0 while its DoubleF64 residual is O(eps^2). Probing at an O(1) relative
+# offset recovers the equation's scale without accepting scaled inconsistent equations.
+function residual_within_probed_rows!(
+        c::ExcessSolutionChecker, tol::Float64, norm_x::Float64,
+    )::Bool
+    step = 0.05 * max(1.0, norm_x)
+    @inbounds for j in eachindex(c.x)
+        c.x[j] += step * cis(Float64(j))
+    end
+    evaluate!(c.r, c.system, c.x, c.p)
+    A = c.workspace.A
+    for i in axes(A, 1)
+        row = 0.0
+        for j in axes(A, 2)
+            row += abs(A[i, j])
+        end
+        probe_tol = 1.0e4 * eps() * abs(c.r[i])
+        isfinite(probe_tol) || return false
+        abs(c.r_ls[i]) <= max(row * tol, probe_tol) || return false
+    end
+    return true
+end
+
 function newton_refines(
         c::ExcessSolutionChecker, solution::Vector{ComplexF64}, accuracy::Float64,
     )::Bool
@@ -80,7 +119,21 @@ function newton_refines(
         end
 
         k == 1 && norm_Δx > max_norm_first_update && return false
-        norm_Δx <= max(atol, rtol * InfNorm()(c.x)) && return true
+        norm_x = InfNorm()(c.x)
+        tol = max(atol, rtol * norm_x)
+        if norm_Δx <= tol
+            # Gauss-Newton also converges to a least-squares minimiser of an inconsistent
+            # system, where the update vanishes but the residual does not. At a common
+            # zero the step accounts for the residual up to the tolerance it met.
+            residual!(c.r_ls, c.workspace.A, c.Δx, c.r)
+            residual_within_rows(c.r_ls, c.workspace.A, tol) && return true
+            if k < EXCESS_NEWTON_MAX_ITERS && norm_Δx > 16.0 * eps() * max(1.0, norm_x) &&
+                    norm_Δx <= 0.5 * norm_Δx_prev
+                norm_Δx_prev = norm_Δx
+                continue
+            end
+            return residual_within_probed_rows!(c, tol, norm_x)
+        end
         # Newton contracts quadratically on a regular solution, so a stalling update
         # means the least-squares residual does not vanish.
         k > 1 && norm_Δx > 0.5 * norm_Δx_prev && return false

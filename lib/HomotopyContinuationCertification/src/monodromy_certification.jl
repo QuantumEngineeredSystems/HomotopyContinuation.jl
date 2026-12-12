@@ -23,11 +23,13 @@ function certified_diagnostics(
 end
 
 # Holds the cache that produced the certificate, since the midpoint diagnostics are
-# measured on it; only a `NEW` certificate is filed.
+# measured on it; only a `NEW` certificate is filed. Filing may store a certificate
+# refined at a higher precision, which then replaces the one held, so the reported
+# endpoint is the midpoint of the stored enclosure.
 struct MonodromyCandidate{C <: AbstractSolutionCertificate} <: AbstractCertifiedCandidate
     status::AddSolutionCode.T
     representative::Int
-    certificate::C
+    certificate::Base.RefValue{C}
     cache::CertificationCache
 end
 
@@ -36,7 +38,7 @@ function HomotopyContinuation.monodromy_certify_candidate(
     )
     cache = d.cache
     status, representative, cert = certify_candidate!(d, sol, cache, 0)
-    return MonodromyCandidate(status, representative, cert, cache)
+    return MonodromyCandidate(status, representative, Ref(cert), cache)
 end
 
 function HomotopyContinuation.monodromy_file_certified!(
@@ -46,8 +48,9 @@ function HomotopyContinuation.monodromy_file_certified!(
     candidate.status == AddSolutionCode.NEW ||
         return (candidate.status, candidate.representative)
     Threads.atomic_max!(d.tally.largest_index, index)
-    status, representative, _ =
-        file_certificate!(d, candidate.certificate, index)
+    status, representative, stored =
+        file_certificate!(d, candidate.certificate[], index, candidate.cache)
+    candidate.certificate[] = stored
     return (status, representative)
 end
 
@@ -56,6 +59,6 @@ end
 function HomotopyContinuation.monodromy_certified_endpoint(
         d::DistinctCertifiedSolutions{S, C}, candidate::MonodromyCandidate{C},
     ) where {S, C}
-    midpoint = solution(candidate.certificate)::Vector{ComplexF64}
+    midpoint = solution(candidate.certificate[])::Vector{ComplexF64}
     return certified_diagnostics(d, midpoint, candidate.cache)
 end

@@ -3,12 +3,10 @@ using HomotopyContinuation
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
 
-inf_dist(u, v) = maximum(abs.(u .- v))
-inf_nrm(u) = maximum(abs.(u))
-
-# Reference O(k²) clustering of successful endpoints: singular endpoints within
-# max(atol, rtol·max‖·‖∞) are joined, and so are two endpoints related by one of
-# the given actions under the same tolerance. Components by depth-first search.
+# Reference O(k²) clustering of successful endpoints: singular endpoints whose every
+# coordinate differs by at most max(atol, rtol·max(|uᵢ|, |vᵢ|)) are joined, and so are
+# two endpoints related by one of the given actions under the same rule. Components by
+# depth-first search.
 function brute_force_clusters(r, atol, rtol; actions = ())
     prs = path_results(r)
     # With zero tolerance no two distinct endpoints merge, so is_singular reads
@@ -16,7 +14,7 @@ function brute_force_clusters(r, atol, rtol; actions = ())
     flagged = is_singular.(path_results(recluster(r; atol = 0.0, rtol = 0.0)))
     idx = findall(is_success, prs)
     sols = [solution(prs[i]) for i in idx]
-    near(u, v) = inf_dist(u, v) <= max(atol, rtol * max(inf_nrm(u), inf_nrm(v)))
+    near(u, v) = all(abs.(u .- v) .<= max.(atol, rtol .* max.(abs.(u), abs.(v))))
     k = length(idx)
     adj = [Int[] for _ in 1:k]
     for j in 1:k, l in (j + 1):k
@@ -160,7 +158,7 @@ cluster_of(r, i) = only(filter(∋(i), clusters(r)))
         @polyvar x y
         F = System([(x - 2)^2, y - 1])
         r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
-        @test all(p -> inf_dist(solution(p), [2, 1]) < 1.0e-8, path_results(r))
+        @test all(p -> InfNorm()(solution(p), [2, 1]) < 1.0e-8, path_results(r))
         @test count(is_success, path_results(r)) == 2
         @test sort(length.(clusters(r))) == [2]
     end
@@ -216,7 +214,7 @@ cluster_of(r, i) = only(filter(∋(i), clusters(r)))
         )
         reps = solution.(results(r; singularity = Singularity.ANY))
         # Each exact root is represented exactly once.
-        @test all(z -> count(v -> inf_dist(v, z) < 1.0e-6, reps) == 1, exact)
+        @test all(z -> count(v -> InfNorm()(v, z) < 1.0e-6, reps) == 1, exact)
     end
 
     @testset "clusters partition the successful paths by index" begin

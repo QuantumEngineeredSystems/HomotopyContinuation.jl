@@ -1,6 +1,7 @@
 using Test, Random
 using HomotopyContinuation
-using HomotopyContinuation: TaylorVector, ComplexDF64, evaluate!, taylor!
+using StraightLinePrograms: ComplexDF64
+using HomotopyContinuation: TaylorVector, evaluate!, taylor!
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using FixedSizeArrays: FixedSizeVectorDefault, FixedSizeMatrixDefault

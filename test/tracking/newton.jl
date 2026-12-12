@@ -39,6 +39,18 @@ using HomotopyContinuation
         @test return_code(rejected) == NewtonCode.REJECTED
     end
 
+    @testset "an update within the tolerance is success whether or not it contracts" begin
+        # Newton halves the error at the double root of [x^2, y^2]: every step
+        # contracts and the update falls below atol well before max_iters.
+        double = newton(System([x^2, y^2]), [1.0e-3, 1.0e-3])
+        @test return_code(double) == NewtonCode.SUCCESS
+        @test accuracy(double) <= 1.0e-8
+
+        exact = newton(System([x - 1, y - 2]), [1.0, 2.0]; atol = 0.0)
+        @test return_code(exact) == NewtonCode.SUCCESS
+        @test residual(exact) == 0
+    end
+
     @testset "consistent overdetermined problem converges by least squares" begin
         G = System([x^2 + y^2 - 1, x - y, x * y - 0.5])
         result = newton(G, [root + 0.02, root - 0.02])
@@ -69,6 +81,15 @@ using HomotopyContinuation
             @test result.return_code == NewtonCode.REJECTED
             @test solution(result) == ComplexF64[0]
         end
+    end
+
+    @testset "an exact root is a success even where the Jacobian is singular" begin
+        @var u v
+        result = newton(System([u^2, v^2]), [0.0, 0.0])
+        @test is_success(result)
+        @test residual(result) == 0
+        @test accuracy(result) == 0
+        @test solution(result) == ComplexF64[0, 0]
     end
 
     @testset "reusable public NewtonCache preserves independent solves" begin

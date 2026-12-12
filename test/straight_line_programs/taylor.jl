@@ -118,7 +118,7 @@ end
     @test covered(r"\^[2-9]\b")
     @test covered(r"\^-[2-9]\b")
     @test covered(r"\^-?\d+\.\d")
-    @test covered(r"\^-\d+\.\d")
+    @test covered(r"\^\(-\d+\.\d")
     for fname in ("sqrt", "exp", "log", "sin", "cos", "tan", "asin", "acos", "sinh", "cosh", "tanh")
         @test covered(fname * "(")
     end

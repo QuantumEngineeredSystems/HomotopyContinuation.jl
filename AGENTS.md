@@ -44,7 +44,7 @@ Do not over-abstract, move code without value, trade readability for line count,
 
 - **Breaking changes are free for now.** Version 3 has no release. Any change to the public API that improves it is allowed: rename, remove or reshape without deprecation, alias or compatibility layer, and migrate every caller in the same change.
 - **Export only what a user types.** A name is exported when a user needs it to set up, run or read a computation. Abstract types, helpers, planning and compiler types are not exported.
-- **`@public` marks the extension interface.** A non-exported name that users, the certification package or the numerical algebraic geometry package may rely on is declared `@public`. Everything else is internal and may change.
+- **`public` marks the extension interface.** A non-exported name that users, the certification package or the numerical algebraic geometry package may rely on is declared `public`. Everything else is internal and may change.
 - No leading underscore as a substitute for API design.
 - **Names come from the mathematics.** Use the vocabulary of the literature (path, start system, endgame, winding number, witness set, monodromy, certificate). One verb has one meaning across all types, and one concept has one spelling.
 - **Uniform construction.** Types of one kind are built the same way and read the same way. Numbers that tune a call are keywords, not positions. A keyword is declared once.
@@ -71,7 +71,7 @@ Do not over-abstract, move code without value, trade readability for line count,
 
 ## Tests and gates
 
-- The ordinary suite is the one test suite: every numerical and behavioural test lives there and uses the public API alone, exported names plus names declared `@public`, and no field of a package struct. A primitive worth testing directly gets a `@public` declaration rather than a private test.
+- The ordinary suite is the one test suite: every numerical and behavioural test lives there and uses the public API alone, exported names plus names declared `public`, and no field of a package struct. A primitive worth testing directly gets a `public` declaration rather than a private test.
 - Tests run through ParallelTestRunner. Each test file is self-contained, carries no `_test` suffix, and sits in a folder that mirrors `src/`, or in `scenarios/` or `extensions/`. Shared systems live in `test/helpers/`; long reference solves live in `test/extensive/`. A slow file is split along its testsets.
 - Tests do not depend on the Julia version: no hard-coded step counts, and thresholds come from a reference run or a property.
 - A new public feature is added to the shared workloads in `workloads/` (and `lib/HomotopyContinuationCertification/workloads.jl` for certification, `lib/NumericalAlgebraicGeometry/workloads.jl` for witness sets), so that first-use latency, inference, allocation and JET checks cover it without further work.

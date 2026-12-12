@@ -12,7 +12,6 @@ using Random: Random
 using Serialization: Serialization
 using Printf: Printf
 using ProgressMeter: ProgressMeter
-using SciMLPublic: @public
 
 using EnumX: @enumx
 using Moshi.Data: @data
@@ -40,10 +39,9 @@ as well as [`Expression`](@ref)s in [`@var`](@ref) variables.
 export @polyvar, solve, System
 export CompositionSystem, compose
 export FixedParameterSystem, FixedParameterHomotopy, fix_parameters
-export @var, @unique_var, Expression, differentiate, subs, num_den
-export expand, to_dict, horner, monomials, dense_poly, rand_poly, is_polynomial
+export @var, Expression, differentiate, subs
+export expand, monomials, dense_poly, rand_poly
 export coefficients, coeffs_as_dense_poly
-export exponents_coefficients, poly_from_exponents_coefficients
 export to_number, evaluate, jacobian
 export CompileMode
 export solutions, real_solutions, nsolutions
@@ -66,8 +64,8 @@ export ParameterHomotopy, Homotopy, expressions, equation_scales
 export nvariables, nparameters, variables, parameters, variable_groups
 export set_solution!, get_solution!
 export orbit
-export UniquePoints, search_in_radius, add_point!, multiplicities, unique_points
-export satisfies_triangle_inequality, InfNorm, EuclideanNorm
+export UniquePoints, search_in_radius, add_point!
+export InfNorm, EuclideanNorm
 export AffineSubspace, ExtrinsicDescription, IntrinsicDescription
 export intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords
 export rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
@@ -87,31 +85,33 @@ export SerialExecutor, ThreadedExecutor, DistributedExecutor
 export SemialgebraicSetsHCSolver
 export write_solutions, read_solutions, write_parameters, read_parameters
 
-@public TaylorVector, DoubleF64, ComplexDF64
-@public evaluate!, evaluate_and_jacobian!, taylor!, taylor_prefix!
-@public system_evaluator, EMPTY_PARAMS, FSVec, FSMat
-@public StraightLineHomotopy, SubspaceTracker
-@public SlicedSystem, chart
-@public MatrixWorkspace, updated!, factorize!, iterative_refinement!
-@public skeel_row_scaling!, apply_row_scaling!
-@public WeightedNorm
-@public NoProgress, next_progress!, make_progress, make_progress_spinner
-@public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, arrived_points
-@public InstructionSequence, Interpreter, execute!, instruction_sequences
-@public init, solve!, foreach_path, replay_ntasks
-@public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode
-@public AbstractDuplicateCheck, CertifiedDuplicates
-@public monodromy_certified_solutions, monodromy_certify_candidate
-@public monodromy_file_certified!, monodromy_certified_endpoint
-@public TrackerCode, EndgameCode, start_parameters!, target_parameters!
-@public AbstractSolutionResult, AbstractResult, AbstractHomotopy
-@public AbstractExecutor, DEFAULT_REAL_TOL
-@public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
-@public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
-@public map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop
-@public EndpointRtol, find_start_pair, rebase
-@public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
-@public algorithm_tracker_options, algorithm_endgame_options
+public TaylorVector
+public evaluate!, evaluate_and_jacobian!, taylor!, taylor_prefix!
+public system_evaluator, EMPTY_PARAMS, FSVec, FSMat
+public StraightLineHomotopy, SubspaceTracker
+public SlicedSystem, chart
+public MatrixWorkspace, updated!, factorize!, iterative_refinement!
+public skeel_row_scaling!, apply_row_scaling!
+public WeightedNorm, satisfies_triangle_inequality
+public NoProgress, next_progress!, make_progress, make_progress_spinner
+public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, arrived_points
+public instruction_sequences
+public init, solve!, foreach_path, replay_ntasks
+public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode
+public AbstractDuplicateCheck, CertifiedDuplicates
+public monodromy_certified_solutions, monodromy_certify_candidate
+public monodromy_file_certified!, monodromy_certified_endpoint
+public TrackerCode, EndgameCode, start_parameters!, target_parameters!
+public AbstractSolutionResult, AbstractResult, AbstractHomotopy
+public AbstractExecutor, DEFAULT_REAL_TOL
+public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
+public is_nested, with_seed, without_progress, nested_run
+public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
+public map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop
+public EndpointRtol, find_start_pair, rebase
+public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
+public algorithm_tracker_options, algorithm_endgame_options
+public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
 
 const MP = MultivariatePolynomials
 

@@ -260,8 +260,8 @@ function opts_cse_visit!(
             opts_cse_visit!(g, a, adds, muls, opt_subs, seen)
         end
         if !isempty(args) && is_kind(g, args[1], SKind.S_CONST) &&
-                imag(node_val(g, args[1])) == 0 && real(node_val(g, args[1])) < 0
-            pos_coeff = -node_val(g, args[1])
+                isreal(node_exact(g, args[1])) && real(node_exact(g, args[1])) < 0
+            pos_coeff = -node_exact(g, args[1])
             if length(args) == 2 && isone(pos_coeff)
                 neg_expr = args[2]
             else
@@ -276,7 +276,7 @@ function opts_cse_visit!(
             if !is_atom(g, neg_expr)
                 opt_subs[expr] = sfuncsym!(
                     g, SFuncKind.SFUNC_MUL,
-                    Int32[sconst!(g, -one(ComplexF64)), neg_expr],
+                    Int32[sconst!(g, -1), neg_expr],
                 )
                 push!(seen, neg_expr)
                 is_kind(g, neg_expr, SKind.S_MUL) && push!(muls, neg_expr)
@@ -310,9 +310,101 @@ function opt_cse(g::SGraph, exprs::Vector{Int32})::Dict{Int32, Int32}
     end
 
     match_common_args!(g, SFuncKind.SFUNC_ADD, sort_by_hash!(g, collect(Int32, adds)), opt_subs)
-    match_common_args!(g, SFuncKind.SFUNC_MUL, sort_by_hash!(g, collect(Int32, muls)), opt_subs)
+    match_common_pairs!(g, sort!(collect(Int32, muls)), opt_subs)
 
     return opt_subs
+end
+
+ordered_pair(a::Int32, b::Int32)::Tuple{Int32, Int32} = a < b ? (a, b) : (b, a)
+
+# Products share factors by repeatedly extracting the pair of factors that occurs in
+# the most products (Re-Pair). Extracting by frequency shares the cross-equation
+# monomials of a dense support and the parameter-times-partial products of a sparse
+# one, where a first-match extraction locks a product into a pair no other product
+# uses. A pair is extracted only where some product has three or more factors, since
+# the last product of a sum term is fused into its multiply-add for free.
+function match_common_pairs!(
+        g::SGraph, funcs::Vector{Int32}, opt_subs::Dict{Int32, Int32},
+    )::Nothing
+    products = Vector{Int32}[]
+    nodes = Int32[]
+    for e in funcs
+        args = sort!(get_args(g, e))
+        allunique(args) || continue
+        push!(products, args)
+        push!(nodes, e)
+    end
+    products_of = Dict{Int32, Set{Int32}}()
+    counts = Dict{Tuple{Int32, Int32}, Int32}()
+    two_factor = Dict{Tuple{Int32, Int32}, Int32}()
+    for (p, args) in enumerate(products)
+        for x in args
+            push!(get!(Set{Int32}, products_of, x), Int32(p))
+        end
+        for i in eachindex(args), j in (i + 1):lastindex(args)
+            key = (args[i], args[j])
+            counts[key] = get(counts, key, Int32(0)) + Int32(1)
+        end
+        length(args) == 2 && (two_factor[(args[1], args[2])] = nodes[p])
+    end
+    isempty(counts) && return nothing
+
+    # Buckets by count, popped from the end, with stale entries skipped on pop.
+    buckets = [Tuple{Int32, Int32}[] for _ in 1:maximum(values(counts))]
+    for key in sort!(collect(keys(counts)); rev = true)
+        push!(buckets[counts[key]], key)
+    end
+    changed = falses(length(products))
+    c = length(buckets)
+    while c >= 2
+        if isempty(buckets[c])
+            c -= 1
+            continue
+        end
+        key = pop!(buckets[c])
+        counts[key] == c || continue
+        u, v = key
+        with_u = products_of[u]
+        with_v = products_of[v]
+        fewer, more = length(with_u) <= length(with_v) ? (with_u, with_v) : (with_v, with_u)
+        both = sort!(Int32[p for p in fewer if p in more])
+        any(p -> length(products[p]) >= 3, both) || continue
+        w = get(two_factor, key, Int32(0))
+        w == 0 && (w = sfuncsym!(g, SFuncKind.SFUNC_MUL, Int32[u, v]))
+        remaining = Int32(0)
+        for p in both
+            args = products[p]
+            if length(args) == 2
+                remaining += Int32(1)
+                continue
+            end
+            for z in args
+                (z == u || z == v) && continue
+                for y in (u, v)
+                    k = ordered_pair(y, z)
+                    counts[k] -= Int32(1)
+                    counts[k] > 0 && push!(buckets[counts[k]], k)
+                end
+                k = ordered_pair(w, z)
+                n = get(counts, k, Int32(0)) + Int32(1)
+                counts[k] = n
+                push!(buckets[n], k)
+            end
+            filter!(z -> z != u && z != v, args)
+            push!(args, w)
+            sort!(args)
+            delete!(with_u, p)
+            delete!(with_v, p)
+            push!(get!(Set{Int32}, products_of, w), p)
+            changed[p] = true
+            length(args) == 2 && get!(two_factor, (args[1], args[2]), nodes[p])
+        end
+        counts[key] = remaining
+    end
+    for p in eachindex(products)
+        changed[p] && (opt_subs[nodes[p]] = sfuncsym!(g, SFuncKind.SFUNC_MUL, products[p]))
+    end
+    return nothing
 end
 
 function find_repeated!(

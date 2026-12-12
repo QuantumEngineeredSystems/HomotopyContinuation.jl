@@ -1,8 +1,3 @@
-abstract type SystemShape end
-struct UnderdeterminedShape <: SystemShape end
-struct SquareShape <: SystemShape end
-struct OverdeterminedShape <: SystemShape end
-
 const SupportCoefficients = Tuple{Vector{Matrix{Int32}}, Vector{Vector{ComplexF64}}}
 
 """
@@ -168,11 +163,6 @@ function system_variables(
 end
 
 Base.size(F::System)::Tuple{Int, Int} = size(F.kernels)
-@inline function with_system_shape(f::F, S::System) where {F}
-    m, n = size(S)
-    return m < n ? f(UnderdeterminedShape()) :
-        m == n ? f(SquareShape()) : f(OverdeterminedShape())
-end
 degrees(F::System)::Vector{Int} = F.degrees
 compile_mode(F::System)::CompileMode.T = compile_mode(F.kernels)
 
@@ -333,14 +323,16 @@ end
 end
 
 # Dividing an equation by a constant leaves `V(F)` unchanged, so scales outside this band
-# are brought towards unity; a zero or non-finite scale is left alone.
+# are brought towards unity; a zero or non-finite scale is left alone. The scale is a
+# power of two, so that the division is exact barring underflow and the stored system
+# is a multiple of the input, which a certificate is about.
 const MIN_NORM_SCALE = 1.0e-6
 const MAX_NORM_SCALE = 1.0e8
 
 function normalization_scale(nrm::Float64)::Float64
     (iszero(nrm) || !isfinite(nrm)) && return 1.0
     MIN_NORM_SCALE <= nrm <= MAX_NORM_SCALE && return 1.0
-    return nrm
+    return exp2(exponent(nrm))
 end
 
 function normalize_expressions(

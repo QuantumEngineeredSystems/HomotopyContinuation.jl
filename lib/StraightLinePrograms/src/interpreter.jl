@@ -32,7 +32,8 @@ const ExecInstructionT = typeof(ExecInstruction.OP_STOP(Int32(0)))
     Interpreter(::Type{V}, seq::InstructionSequence) where {V <: AbstractVector}
 
 Run the straight-line program `seq` with [`execute!`](@ref) on a tape of type `V`,
-so in the number type `eltype(V)`; the constants of `seq` are converted to it. The
+so in the number type `eltype(V)`; the constants of `seq` are loaded by
+[`tape_constant`](@ref). The
 tape is mutable state: an interpreter belongs to one task.
 """
 struct Interpreter{V <: AbstractVector}
@@ -45,6 +46,16 @@ function Base.show(io::IO, I::Interpreter{V}) where {V}
     return print(io, "Interpreter{", V, "} for ", length(I.sequence), " instructions")
 end
 
+"""
+    tape_constant(::Type{T}, rounded::ComplexF64, exact::Complex{Rational{BigInt}}) -> T
+
+The value an [`Interpreter`](@ref) with number type `T` loads for a constant of its
+program, given as its `ComplexF64` rounding and its exact value. Every number type loads
+the rounding, so that all floating-point evaluations of one system agree; a number type
+whose values are enclosures adds a method that encloses `exact`.
+"""
+tape_constant(::Type{T}, rounded::ComplexF64, ::ExactConstant) where {T} = convert(T, rounded)
+
 function create_tape(::Type{V}, seq::InstructionSequence) where {V <: AbstractVector}
     T = eltype(V)
     tape = V(undef, seq.tape_space_needed)
@@ -52,7 +63,7 @@ function create_tape(::Type{V}, seq::InstructionSequence) where {V <: AbstractVe
         tape[j] = zero(T)
     end
     @inbounds for (i, k) in enumerate(seq.constants_range)
-        tape[k] = convert(T, seq.constants[i])
+        tape[k] = tape_constant(T, seq.constants[i], seq.exact_constants[i])
     end
     return tape
 end

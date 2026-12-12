@@ -1,14 +1,12 @@
 function dedup_tolerances(opts::MonodromySettings, res::PathResult)::Tuple{Float64, Float64}
-    rtol = opts.endpoint_rtol ? uniqueness_rtol(res) : opts.unique_points_rtol
-    return opts.unique_points_atol, rtol
+    rtol = opts.endpoint_rtol ? uniqueness_rtol(res) : opts.rtol
+    return opts.atol, rtol
 end
 
 function orbit_duplicate(MS::MonodromySolver, res::PathResult)::Int
     MS.options.equivalence_classes || return 0
     atol, rtol = dedup_tolerances(MS.options, res)
-    x = solution(res)
-    UP = MS.unique_points
-    return search_in_radius(UP, x, tolerance_radius(UP, x, atol, rtol))
+    return find_match(MS.unique_points, solution(res), atol, rtol)
 end
 
 certify_candidate(::HeuristicMonodromySolver, ::PathResult) = NoCandidate()
@@ -69,8 +67,7 @@ function add_tracked_result!(
     )
     atol, rtol = dedup_tolerances(MS.options, res)
     x = solution(res)
-    UP = MS.unique_points
-    existing = search_in_radius(UP, x, tolerance_radius(UP, x, atol, rtol))
+    existing = find_match(MS.unique_points, x, atol, rtol)
     iszero(existing) || return (existing, false, res)
 
     validated = track_start!(ws, x)

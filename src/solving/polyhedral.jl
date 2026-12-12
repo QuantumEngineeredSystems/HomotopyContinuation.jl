@@ -146,22 +146,10 @@ const PolyhedralSourceData =
     Tuple{Vector{Matrix{Int32}}, Vector{Vector{ComplexF64}}, ExcessCheckers}
 
 function polyhedral_source_data(
-        ::SquareShape, ::Random.MersenneTwister, F::System, ::Float64,
+        rng::Random.MersenneTwister, F::System, excess_residual_tol::Float64,
     )::PolyhedralSourceData
     source_support, source_coeffs = support_coefficients(F)
-    return source_support, source_coeffs, ExcessCheckers()
-end
-
-# Unreachable: `with_polyhedral_system` rejects an underdetermined system first.
-polyhedral_source_data(
-    shape::UnderdeterminedShape, ::Random.MersenneTwister, F::System, ::Float64,
-)::PolyhedralSourceData = check_square_or_overdetermined(shape, F)
-
-function polyhedral_source_data(
-        ::OverdeterminedShape, rng::Random.MersenneTwister, F::System,
-        excess_residual_tol::Float64,
-    )::PolyhedralSourceData
-    source_support, source_coeffs = support_coefficients(F)
+    is_overdetermined(F) || return source_support, source_coeffs, ExcessCheckers()
     A, perm, checker = square_up(rng, F, excess_residual_tol)
     randomized_support, randomized_coeffs =
         randomize_support(source_support, source_coeffs, A, perm)
@@ -293,9 +281,7 @@ end
 
 function polyhedral_support(F::System, alg::Polyhedral, seed::UInt32)::Vector{Matrix{Int32}}
     rng = Random.MersenneTwister(seed)
-    source_support, _, _ = with_system_shape(F) do shape
-        polyhedral_source_data(shape, rng, F, alg.excess_residual_tol)
-    end
+    source_support, _, _ = polyhedral_source_data(rng, F, alg.excess_residual_tol)
     return Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
 end
 
@@ -320,9 +306,8 @@ function init_polyhedral(
 
     rng = Random.MersenneTwister(seed)
 
-    source_support, source_coeffs, excess_checkers = with_system_shape(F) do shape
-        polyhedral_source_data(shape, rng, F, alg.excess_residual_tol)
-    end
+    source_support, source_coeffs, excess_checkers =
+        polyhedral_source_data(rng, F, alg.excess_residual_tol)
 
     # Drawn before the padding so the RNG stream is deterministic.
     start_coeffs_orig = Vector{Vector{ComplexF64}}(undef, length(source_coeffs))

@@ -1,139 +1,26 @@
-# Only singular endpoints may merge: two regular roots resolved to machine precision
-# are distinct however close they lie, and `rtol` is far coarser than that.
+# Only singular endpoints may merge by proximity: two regular roots resolved to machine
+# precision are distinct however close they lie, and `rtol` is far coarser than that.
 function cluster_solutions(
-        path_results::Vector{PathResult}, atol::Float64, rtol::Float64, group_actions::GA,
-    )::Tuple{Vector{Vector{Int}}, Vector{Int}} where {GA <: GroupActions}
-    n = length(path_results)
-    multiplicity = zeros(Int, n)
-    clusters = Vector{Int}[]
-
-    success_idx = Int[i for i in 1:n if is_success(path_results[i])]
-    isempty(success_idx) && return (clusters, multiplicity)
-
-    k = length(success_idx)
-
-    parent = collect(1:k)
-    rank = zeros(Int, k)
-
-    function find_root(x::Int)::Int
-        while parent[x] != x
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        end
-        return x
+        path_results::Vector{PathResult}, atol::Float64, rtol::Float64,
+        actions::GroupActions,
+    )::Tuple{Vector{Vector{Int}}, Vector{Int}}
+    multiplicity = zeros(Int, length(path_results))
+    success_idx = findall(is_success, path_results)
+    isempty(success_idx) && return (Vector{Int}[], multiplicity)
+    points = [path_results[i].solution for i in success_idx]
+    norms = Float64[InfNorm()(x) for x in points]
+    singular = BitVector(path_results[i].singular for i in success_idx)
+    P = LowestIndexPartition(length(points))
+    merge_matching_pairs!(
+        P, (j, l) -> singular[j] || singular[l], points, norms, InfNorm(), atol, rtol,
+    )
+    # Before the orbit merge, so that the group sizes are the multiplicities.
+    for group in partition_groups(P, eachindex(points)), j in group
+        multiplicity[success_idx[j]] = length(group)
     end
-
-    function union_roots!(a::Int, b::Int)::Nothing
-        ra = find_root(a)
-        rb = find_root(b)
-        ra == rb && return nothing
-        if rank[ra] < rank[rb]
-            parent[ra] = rb
-        elseif rank[ra] > rank[rb]
-            parent[rb] = ra
-        else
-            parent[rb] = ra
-            rank[ra] += 1
-        end
-        return nothing
-    end
-
-    # The key is 1-Lipschitz in Re(x₁) and Im(x₁), so InfNorm()(x, y) ≤ tol implies
-    # |Δkey| ≤ 2 tol.
-    norms = Vector{Float64}(undef, k)
-    keys = Vector{Float64}(undef, k)
-    max_norm = 0.0
-    for j in 1:k
-        sol = path_results[success_idx[j]].solution
-        norms[j] = InfNorm()(sol)
-        keys[j] = isempty(sol) ? 0.0 : real(sol[1]) + imag(sol[1])
-        max_norm = max(max_norm, norms[j])
-    end
-    window = 2.0 * max(atol, rtol * max_norm)
-    order = stable_sortperm(keys, isless)
-
-    mergeable = BitVector(path_results[i].singular for i in success_idx)
-    for a in 1:k
-        j = order[a]
-        sol_j = path_results[success_idx[j]].solution
-        norm_j = norms[j]
-        key_j = keys[j]
-        for b in (a + 1):k
-            l = order[b]
-            keys[l] - key_j > window && break
-            (mergeable[j] || mergeable[l]) || continue
-            d = InfNorm()(sol_j, path_results[success_idx[l]].solution)
-            tol = max(atol, rtol * max(norm_j, norms[l]))
-            if d <= tol
-                union_roots!(j, l)
-            end
-        end
-    end
-
-    # Before any orbit merge, so the component sizes are the multiplicities.
-    prox_root = Vector{Int}(undef, k)
-    prox_size = zeros(Int, k)
-    for j in 1:k
-        root = find_root(j)
-        prox_root[j] = root
-        prox_size[root] += 1
-    end
-    for j in 1:k
-        multiplicity[success_idx[j]] = prox_size[prox_root[j]]
-    end
-
-    if has_actions(group_actions)
-        orbit_merge!(
-            union_roots!, path_results, success_idx, prox_root, norms,
-            atol, rtol, group_actions,
-        )
-    end
-
-    comp = Dict{Int, Vector{Int}}()
-    for j in 1:k
-        root = find_root(j)
-        idx = success_idx[j]
-        if haskey(comp, root)
-            push!(comp[root], idx)
-        else
-            comp[root] = Int[idx]
-        end
-    end
-
-    for cluster in values(comp)
-        push!(clusters, cluster)
-    end
-
-    return (clusters, multiplicity)
-end
-
-# A representative that matches no orbit listed so far lists its own, so every orbit
-# is listed once and each representative is one tree search.
-function orbit_merge!(
-        do_union!::F, path_results::Vector{PathResult}, success_idx::Vector{Int},
-        prox_root::Vector{Int}, norms::Vector{Float64},
-        atol::Float64, rtol::Float64, actions::GroupActions,
-    )::Nothing where {F}
-    k = length(success_idx)
-    d = length(path_results[success_idx[1]].solution)
-    d == 0 && return nothing
-    tree = VoronoiTree{ComplexF64}(d; distance = InfNorm())
-    orbit = Vector{ComplexF64}[]
-    for j in 1:k
-        prox_root[j] == j || continue
-        x = path_results[success_idx[j]].solution
-        tol = max(atol, rtol * norms[j])
-        l = search_in_radius(tree, x, nextfloat(tol))
-        if iszero(l)
-            list_orbit!(orbit, actions, x, ComplexF64[], InfNorm(), tol)
-            for w in orbit
-                insert!(tree, w, j)
-            end
-        else
-            do_union!(j, l)
-        end
-    end
-    return nothing
+    merge_orbits!(P, points, norms, InfNorm(), atol, rtol, actions)
+    groups = partition_groups(P, eachindex(points))
+    return ([success_idx[g] for g in groups], multiplicity)
 end
 
 """
@@ -192,11 +79,12 @@ solutions in a common orbit are collapsed into one cluster, so `nsolutions`,
 represented by their lowest-numbered path. `multiplicity` is unaffected by the
 collapse.
 
-`atol` and `rtol` set the merge tolerance: points are treated as one when their
-infinity-norm distance is at most `max(atol, rtol * norm(solution))`. A pair is
-merged by proximity only if at least one of the two endpoints is singular; two
-regular roots are distinct solutions however close they lie. Orbit collapse uses the same tolerance to match
-a solution against the image of another, and applies to regular endpoints too.
+`atol` and `rtol` set the merge tolerance, by the rule of [`clusters`](@ref): two
+endpoints match when every coordinate satisfies
+`|xᵢ - yᵢ| ≤ max(atol, rtol * max(|xᵢ|, |yᵢ|))`. A pair is merged by proximity only
+if at least one of the two endpoints is singular; two regular roots are distinct
+solutions however close they lie. Orbit collapse matches a solution against the
+images of another by the same rule, and applies to regular endpoints too.
 
 ## Example
 ```julia

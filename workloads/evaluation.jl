@@ -14,16 +14,15 @@ function run(::Val{:expression_algebra})
     @var x y a
     f = (x + a * y)^3 + sin(x) / (1 + y^2)
     g = differentiate(f, [x, y])
-    return expand(subs(g, a => 2)), horner(expand((x + y)^4)), num_den(f), to_number(subs(a, a => 1))
+    return expand(subs(g, a => 2)), to_number(subs(a, a => 1))
 end
 
 function run(::Val{:polynomial_coefficients})
     @var x y
     f, c = dense_poly([x, y], 3; coeff_name = :c)
-    M, coeffs = exponents_coefficients(subs(f, c => 1:length(c)), [x, y])
-    g = poly_from_exponents_coefficients(M, coeffs, [x, y])
+    g = subs(f, c => 1:length(c))
     return (
-        to_dict(g, [x, y]), monomials([x, y], 2), coefficients(g, [x, y]),
+        monomials([x, y], 2), coefficients(g, [x, y]),
         coeffs_as_dense_poly(g, [x, y], 3), rand_poly([x, y], 2; seed = 1),
     )
 end
@@ -72,7 +71,7 @@ function run(::Val{:transcendental_evaluate})
     E = HomotopyContinuation.system_evaluator(F)
     FSVec = HomotopyContinuation.FSVec
     p = HomotopyContinuation.EMPTY_PARAMS
-    T = HomotopyContinuation.ComplexDF64
+    T = ComplexDF64
     u = FSVec{T}(zeros(T, 2))
     HomotopyContinuation.evaluate!(u, E, FSVec{T}(T[0.3, 0.7]), p)
     return evaluate(F, ComplexF64[0.3, 0.7]), jacobian(F, ComplexF64[0.3, 0.7]), u

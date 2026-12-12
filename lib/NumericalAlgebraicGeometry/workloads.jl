@@ -1,7 +1,7 @@
 module GeometryWorkloads
 
 # One workload per public feature of NumericalAlgebraicGeometry, written through
-# the exported and `@public` API only. Each workload builds and solves its own
+# the exported and `public` API only. Each workload builds and solves its own
 # problem first.
 
 using HomotopyContinuation

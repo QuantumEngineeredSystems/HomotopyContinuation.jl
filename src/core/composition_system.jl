@@ -135,11 +135,6 @@ parameters(C::CompositionSystem)::Vector{Expression} = C.parameters
 degrees(C::CompositionSystem)::Vector{Int} = C.degrees
 is_homogeneous(C::CompositionSystem)::Bool = C.is_homogeneous
 
-@inline function with_system_shape(f::F, C::CompositionSystem) where {F}
-    m, n = size(C)
-    return m < n ? f(UnderdeterminedShape()) :
-        m == n ? f(SquareShape()) : f(OverdeterminedShape())
-end
 
 system_evaluator(C::CompositionSystem)::SystemEvaluator =
     fold_composition(C.stages)

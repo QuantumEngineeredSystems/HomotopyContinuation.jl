@@ -26,7 +26,8 @@ function run(::Val{:unique_points_group_action})
     for (i, point) in enumerate(cloud)
         add_point!(points, point, i; atol = 1.0e-8)
     end
-    return points
+    return points, clusters(cloud; group_actions = solution -> -solution),
+        orbit(first(cloud); group_actions = solution -> -solution)
 end
 
 function run(::Val{:solution_files})

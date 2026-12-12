@@ -40,6 +40,9 @@ end
         @test Interval(2) == Interval(2.0, 2.0)
         @test eltype(Interval(1.0)) === Float64
         @test convert(Interval{Float64}, Interval(1, 1)) == Interval(1.0, 1.0)
+        big_int = 2^53 + 1
+        itv_big = Interval(big_int, big_int)
+        @test itv_big.lo < big_int < itv_big.hi
     end
 
     @testset "Interval arithmetic (containment)" begin
@@ -257,6 +260,34 @@ end
             )
             @test rad(imag(log(b))) < 1.0e-7
         end
+    end
+
+    @testset "construction encloses values a float does not represent" begin
+        # Above 2^53 the numerator and denominator round, and one ulp of widening
+        # around their quotient missed the value.
+        q = big(2593905940087770319) // big(14580264978406616448)
+        @test q ∈ Interval{Float64}(q)
+        third = big(1) / 3
+        @test third ∈ Interval{Float64}(third)
+        @test π ∈ Interval(π)
+        @test third ∈ real(convert(IComplexF64, Complex(third, big(0))))
+        @test Interval{Float64}(0.5) == Interval(0.5, 0.5)
+        # Converting an interval, or mixing endpoint types, rounded each end to nearest.
+        narrowed = Interval{Float32}(Interval(0.1, 0.1))
+        @test narrowed.lo <= 0.1 <= narrowed.hi
+        @test convert(Interval{Float32}, Interval(0.1, 0.1)) == narrowed
+        @test Interval(1 // 10, 1.0).lo <= 1 // 10
+    end
+
+    @testset "scalar shortcuts propagate indeterminacy" begin
+        @test isempty(0.0 * Interval(NaN))
+        @test isempty(Interval(0.0) / 0.0)
+        @test isempty(Interval(1.0, 2.0) / 0.0)
+        @test isempty(Interval(1.0, 2.0) / Inf)
+        @test isempty(0.0 * Interval(1.0, Inf))
+        @test isempty(Inf * Interval(0.0))
+        @test 0.0 * Interval(1.0, 2.0) == Interval(0.0)
+        @test Interval(2.0, 4.0) / 2.0 == Interval(prevfloat(1.0), nextfloat(2.0))
     end
 
     @testset "enclosure soundness on random boxes" begin

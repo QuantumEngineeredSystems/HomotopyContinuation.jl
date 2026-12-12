@@ -8,7 +8,8 @@ using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
     System, system_evaluator, evaluate!, evaluate_and_jacobian!, taylor!,
     StraightLineHomotopy, HomotopyEvaluator,
-    TaylorVector, Interpreter, execute!, instruction_sequences
+    TaylorVector, instruction_sequences
+using StraightLinePrograms: Interpreter, execute!
 using StraightLinePrograms: TruncatedTaylorSeries
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}

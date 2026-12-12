@@ -4,7 +4,8 @@
 using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using HomotopyContinuation:
-    System, Interpreter, InstructionSequence, execute!, TaylorVector, instruction_sequences
+    System, TaylorVector, instruction_sequences
+using StraightLinePrograms: InstructionSequence, Interpreter, execute!
 using StraightLinePrograms: execute_taylor!, TruncatedTaylorSeries
 
 function benchmark_interpreter!(SUITE::BenchmarkGroup)

@@ -95,8 +95,6 @@ nparameters(::FixedParameterSystem)::Int = 0
 variables(F::FixedParameterSystem)::Vector{Expression} =
     collect(Expression, variables(F.system))
 parameters(::FixedParameterSystem)::Vector{Expression} = Expression[]
-@inline with_system_shape(f::F, S::FixedParameterSystem) where {F} =
-    with_system_shape(f, S.system)
 Base.size(F::FixedParameterSystem)::Tuple{Int, Int} = size(F.system)
 # Conservative: binding values can only create homogeneity, never destroy it.
 is_homogeneous(F::FixedParameterSystem)::Bool = is_homogeneous(F.system)
