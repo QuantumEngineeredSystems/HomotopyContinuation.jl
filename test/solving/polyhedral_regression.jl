@@ -94,7 +94,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         @test npaths(r) == 70
         @test nsolutions(r) == 70
         @test nnonsingular(r) == 70
-        @test nfailed(r) == 0
+        @test statistics(r).failed == 0
         for sol in solutions(r)
             @test max_residual(F, sol) < 1.0e-10
             # z ↦ ζz with ζ⁵ = 1 permutes the roots; every root has ∏zᵢ = 1.

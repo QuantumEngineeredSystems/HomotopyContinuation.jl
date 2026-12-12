@@ -3,7 +3,7 @@
 
 using BenchmarkTools
 using HomotopyContinuation
-using HomotopyContinuation: DoubleF64, MatrixWorkspace, updated!, inf_norm
+using HomotopyContinuation: DoubleF64, MatrixWorkspace, updated!, InfNorm
 using FixedSizeArrays: FixedSizeArray
 using LinearAlgebra: LinearAlgebra
 
@@ -20,7 +20,7 @@ function benchmark_primitives!(SUITE::BenchmarkGroup)
     SUITE["norms"] = BenchmarkGroup()
     for n in [4, 16]
         x = FSVec{ComplexF64}(rand(ComplexF64, n))
-        SUITE["norms"]["inf_norm_$n"] = @benchmarkable inf_norm($x)
+        SUITE["norms"]["inf_norm_$n"] = @benchmarkable InfNorm()($x)
     end
 
     # --- LU + ldiv!: O(n³) scaling across typical system sizes ---

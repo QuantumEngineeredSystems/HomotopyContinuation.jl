@@ -81,18 +81,23 @@ function step!(eg::EndgameTracker)::Nothing
     return nothing
 end
 
-function track!(
+track!(
+    eg::EndgameTracker, x₀::AbstractVector{<:Number},
+    interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
+)::EndgameCode.T = resume_track!(
+    eg, x₀, ComplexF64(first(interval)), ComplexF64(last(interval)), NaN, NaN, false,
+)
+
+function resume_track!(
         eg::EndgameTracker,
         x₀::AbstractVector{<:Number},
-        t₁::Number = 1.0,
-        t₀::Number = 0.0,
-        ω::Float64 = NaN,
-        μ::Float64 = NaN,
-        extended_precision::Bool = false,
+        t₁::ComplexF64,
+        t₀::ComplexF64,
+        ω::Float64,
+        μ::Float64,
+        extended_precision::Bool,
     )::EndgameCode.T
-    code = init!(
-        eg, x₀, ComplexF64(t₁), ComplexF64(t₀), ω, μ, extended_precision,
-    )
+    code = init!(eg, x₀, t₁, t₀, ω, μ, extended_precision)
     if code != EndgameCode.TRACKING
         return code
     end

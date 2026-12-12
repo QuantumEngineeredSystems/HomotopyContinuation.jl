@@ -5,7 +5,7 @@ import HomotopyContinuation as HC
 using StraightLinePrograms: StraightLinePrograms
 using HomotopyContinuation: System, StraightLineHomotopy, HomotopyEvaluator,
     Tracker, TrackerCode, TrackerOptions,
-    NewtonCorrector, NewtonCode, NewtonCorrectorResult,
+    NewtonCorrector, CorrectorCode, NewtonCorrectorResult,
     Predictor, PredictionMethod,
     Jacobian, MatrixWorkspace, WeightedNorm,
     TaylorVector, EndgameTracker, EndgameCode, EndgameOptions,
@@ -110,13 +110,13 @@ end
 @testset "AllocCheck: zero-allocation pure kernels (unfiltered)" begin
 
     @testset "Norms" begin
-        @test isempty(check_allocs(HC.inf_norm, (FSVec{ComplexF64},); ignore_throw = true))
-        @test isempty(check_allocs(HC.inf_norm, (FSVec{Float64},); ignore_throw = true))
-        @test isempty(check_allocs(HC.inf_distance, (FSVec{ComplexF64}, FSVec{ComplexF64}); ignore_throw = true))
-        @test isempty(check_allocs(HC.weighted_norm, (FSVec{ComplexF64}, WeightedNorm); ignore_throw = true))
+        @test isempty(check_allocs(HC.InfNorm(), (FSVec{ComplexF64},); ignore_throw = true))
+        @test isempty(check_allocs(HC.InfNorm(), (FSVec{Float64},); ignore_throw = true))
+        @test isempty(check_allocs(HC.InfNorm(), (FSVec{ComplexF64}, FSVec{ComplexF64}); ignore_throw = true))
+        @test isempty(check_allocs(WeightedNorm(1), (FSVec{ComplexF64},); ignore_throw = true))
         @test isempty(
             check_allocs(
-                HC.weighted_distance, (FSVec{ComplexF64}, FSVec{ComplexF64}, WeightedNorm);
+                WeightedNorm(1), (FSVec{ComplexF64}, FSVec{ComplexF64});
                 ignore_throw = true,
             )
         )
@@ -524,7 +524,7 @@ jacobian_allocations(u, U, H, x, t) = @allocated evaluate_and_jacobian!(u, U, H,
 @testset "zero allocations on the mutating homotopy entry points" begin
     @polyvar x y a
     F = System([x^2 + a * y - 1, x * y - a^2]; parameters = [a])
-    H = ParameterHomotopy(F, [2.0], [1.0])
+    H = ParameterHomotopy(F, [2.0] => [1.0])
     u = buffer(zeros(ComplexF64, 2))
     U = buffer(zeros(ComplexF64, 2, 2))
     xv = buffer(ComplexF64[2.0, 3.0])

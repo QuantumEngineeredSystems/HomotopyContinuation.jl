@@ -41,7 +41,7 @@ function ComposedSystem(
 end
 
 clone_system(C::ComposedSystem)::ComposedSystem = ComposedSystem(
-    clone_system_evaluator(C.g), clone_system_evaluator(C.f), C.f_scale,
+    system_evaluator(C.g), system_evaluator(C.f), C.f_scale,
 )
 
 Base.size(C::ComposedSystem)::Tuple{Int, Int} = (size(C.g)[1], size(C.f)[2])

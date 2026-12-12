@@ -1,13 +1,13 @@
 """
     TrackerCode.T
 
-How [`track!`](@ref) on a [`Tracker`](@ref) stopped: `TRACKER_SUCCESS` when the
+How [`track!`](@ref) on a [`Tracker`](@ref) stopped: `SUCCESS` when the
 path reached `t₀`, `TRACKING` while it is under way, and a `TERMINATED_*` value
 naming the reason of a failure.
 """
 @enumx TrackerCode::Int8 begin
     TRACKING
-    TRACKER_SUCCESS
+    SUCCESS
     TERMINATED_MAX_STEPS
     TERMINATED_ACCURACY_LIMIT
     TERMINATED_INVALID_STARTVALUE
@@ -226,7 +226,7 @@ function update_stepsize!(
     )::Nothing
     p = pred.order
 
-    if result.return_code == NewtonCode.NEWT_CONVERGED
+    if result.return_code == CorrectorCode.NEWT_CONVERGED
         ω = clamp(state.ω + 2 * (state.ω - state.ω_prev), state.ω, 8 * state.ω)
         e = pred.local_error
         τ = state.τ
@@ -264,7 +264,7 @@ function update_stepsize!(
         h_half_a = newton_convergence_h(0.5 * opts.β_a * opts.a)
 
         if !isfinite(h_Θ_j) ||
-                result.return_code == NewtonCode.NEWT_SINGULARITY ||
+                result.return_code == CorrectorCode.NEWT_SINGULARITY ||
                 isnan(result.accuracy) ||
                 result.iters <= 1 ||
                 h_Θ_j < h_half_a
@@ -284,7 +284,7 @@ function check_terminated!(
         state::TrackerState, opts::TrackerOptions, consts::TrackerConstants,
     )::Nothing
     if is_done(state.segment)
-        state.code = TrackerCode.TRACKER_SUCCESS
+        state.code = TrackerCode.SUCCESS
     elseif state.accepted_steps + state.rejected_steps >= opts.max_steps
         state.code = TrackerCode.TERMINATED_MAX_STEPS
     else
@@ -320,7 +320,7 @@ function use_extended_precision!(tracker::Tracker)::Float64
             state.x̄, tracker.corrector, tracker.homotopy, state.x,
             state.segment.t, state.jacobian, state.norm, false,
         )
-        if isfinite(μ̄) && isfinite(inf_norm(state.x̄))
+        if isfinite(μ̄) && isfinite(InfNorm()(state.x̄))
             copyto!(state.x, state.x̄)
             μ = μ̄
         else
@@ -363,7 +363,7 @@ function refine!(
         state.x̄, tracker.corrector, tracker.homotopy, x, t, state.jacobian, state.norm,
         false,
     )
-    if μ̄ < μ && isfinite(inf_norm(state.x̄))
+    if μ̄ < μ && isfinite(InfNorm()(state.x̄))
         copyto!(x, state.x̄)
         μ = μ̄
     end
@@ -374,7 +374,7 @@ function refine!(
             state.x̄, tracker.corrector, tracker.homotopy, x, t, state.jacobian,
             state.norm, true,
         )
-        (μ̄ < μ && isfinite(inf_norm(state.x̄))) || break
+        (μ̄ < μ && isfinite(InfNorm()(state.x̄))) || break
         copyto!(x, state.x̄)
         μ = μ̄
         k += 1
@@ -399,7 +399,7 @@ function step!(tracker::Tracker)::Bool
         state.ω, state.μ, state.accepted_steps == 0, state.extended_prec,
     )
 
-    accepted = result.return_code == NewtonCode.NEWT_CONVERGED
+    accepted = result.return_code == CorrectorCode.NEWT_CONVERGED
 
     if accepted
         state.Δs_prev = abs(state.segment.Δs)
@@ -435,7 +435,7 @@ function step!(tracker::Tracker)::Bool
         # `iters > 1`: the correction stopped contracting, so it is precision-limited and a
         # smaller step will not help.
         if state.last_steps_failed >= 3 && !state.extended_prec &&
-                result.return_code == NewtonCode.NEWT_TERMINATED && result.iters > 1
+                result.return_code == CorrectorCode.NEWT_TERMINATED && result.iters > 1
             use_extended_precision!(tracker)
         end
     end
@@ -574,27 +574,34 @@ resume_from!(tracker::Tracker, t₀::ComplexF64)::TrackerCode.T =
     resume_from!(tracker, tracker.state.segment.t, t₀)
 
 """
-    track!(tracker::Tracker, x₀, t₁ = 1.0, t₀ = 0.0) -> TrackerCode.T
-    track!(tracker::EndgameTracker, x₀, t₁ = 1.0, t₀ = 0.0) -> EndgameCode.T
+    track!(tracker::Tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> TrackerCode.T
+    track!(tracker::EndgameTracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> EndgameCode.T
 
 Track the path of the tracker's homotopy that starts at `x₀` for `t = t₁` until
 `t₀` or until it fails, leaving the endpoint and its diagnostics in `tracker`,
-and return how it stopped. `TrackerCode.TRACKER_SUCCESS` or
+and return how it stopped. `TrackerCode.SUCCESS` or
 `EndgameCode.SUCCESS` means the path reached its target. [`track`](@ref) reads
 the outcome into a [`PathResult`](@ref).
 """
-function track!(
+track!(
+    tracker::Tracker, x₀::AbstractVector{<:Number},
+    interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
+)::TrackerCode.T = resume_track!(
+    tracker, x₀, ComplexF64(first(interval)), ComplexF64(last(interval)), NaN, NaN, false,
+)
+
+# Starts from the step-size state `ω`, `μ`, `extended_precision` of a previous
+# path, as the monodromy loop does across its segments; `NaN` estimates it anew.
+function resume_track!(
         tracker::Tracker,
         x₀::AbstractVector{<:Number},
-        t₁::Number = 1.0,
-        t₀::Number = 0.0,
-        ω::Float64 = NaN,
-        μ::Float64 = NaN,
-        extended_precision::Bool = false,
+        t₁::ComplexF64,
+        t₀::ComplexF64,
+        ω::Float64,
+        μ::Float64,
+        extended_precision::Bool,
     )::TrackerCode.T
-    code = init!(
-        tracker, x₀, ComplexF64(t₁), ComplexF64(t₀), ω, μ, extended_precision,
-    )
+    code = init!(tracker, x₀, t₁, t₀, ω, μ, extended_precision)
     if code != TrackerCode.TRACKING
         return code
     end

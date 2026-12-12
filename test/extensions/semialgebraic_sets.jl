@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuation: SemialgebraicSetsHCSolver, System, TotalDegree,
-    Polyhedral, SerialExecutor, CompileMode, nsolutions, nexcess_solutions, real_solutions,
+    Polyhedral, SerialExecutor, CompileMode, nsolutions, statistics, real_solutions,
     excess_residual_tol
 using HomotopyContinuation: solve as hc_solve
 using SemialgebraicSets: SemialgebraicSets, @set, algebraicset
@@ -134,11 +134,11 @@ _perturbed_set(x, y, ε::Float64, solver) = algebraicset(
             opts = (; executor = SerialExecutor(), seed = UInt32(3), show_progress = false)
             strict = hc_solve(F, alg(); opts...)
             @test nsolutions(strict) == 0
-            @test nexcess_solutions(strict) > 0
+            @test statistics(strict).excess_solution > 0
 
             loose = hc_solve(F, alg(; excess_residual_tol = 1.0e-1); opts...)
             @test nsolutions(loose) == 2
-            @test nexcess_solutions(loose) < nexcess_solutions(strict)
+            @test statistics(loose).excess_solution < statistics(strict).excess_solution
         end
     end
 end

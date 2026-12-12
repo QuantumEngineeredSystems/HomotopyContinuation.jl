@@ -9,30 +9,26 @@ using DynamicPolynomials: @polyvar
         @inferred Monodromy(; max_loops_no_progress = 3)
     end
 
-    @testset "TraceTest" begin
-        @inferred TraceTest()
-        @inferred TraceTest(; trace_test_tol = 1.0e-10)
-    end
 
     @testset "rand_subspace" begin
-        @test @inferred(rand_subspace(3; dim = 1)) isa LinearSubspace{ComplexF64}
+        @test @inferred(rand_subspace(3; dim = 1)) isa AffineSubspace{ComplexF64}
         @test @inferred(rand_subspace(ComplexF64, 3; dim = 1)) isa
-            LinearSubspace{ComplexF64}
-        @test @inferred(rand_subspace(Float64, 3; dim = 1)) isa LinearSubspace{Float64}
+            AffineSubspace{ComplexF64}
+        @test @inferred(rand_subspace(Float64, 3; dim = 1)) isa AffineSubspace{Float64}
         @test @inferred(rand_subspace(Random.default_rng(), 3; codim = 1)) isa
-            LinearSubspace{ComplexF64}
+            AffineSubspace{ComplexF64}
         @test @inferred(rand_subspace(Random.default_rng(), Float64, 3; codim = 1)) isa
-            LinearSubspace{Float64}
+            AffineSubspace{Float64}
 
         @polyvar x y z
-        @test @inferred(rand_subspace([x, y, z]; dim = 1)) isa LinearSubspace{ComplexF64}
+        @test @inferred(rand_subspace([x, y, z]; dim = 1)) isa AffineSubspace{ComplexF64}
         @test @inferred(rand_subspace(Float64, [x, y, z]; dim = 1)) isa
-            LinearSubspace{Float64}
+            AffineSubspace{Float64}
     end
 end
 
 # Every shape of a total-degree solve (square, squared up, projective, variable
-# groups) tracks one route, so `init` returns one concrete cache type.
+# groups) tracks one route, so `init` returns one concrete iterator type.
 @testset "total-degree init infers" begin
     @polyvar x y z
     alg = TotalDegree()

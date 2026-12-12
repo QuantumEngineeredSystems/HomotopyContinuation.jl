@@ -196,6 +196,6 @@ function as_homotopy(H::Homotopy)::ParameterHomotopy
         ),
     )
     return ParameterHomotopy(
-        clone_system_evaluator(H.system), ComplexF64[1], ComplexF64[0],
+        system_evaluator(H.system), ComplexF64[1] => ComplexF64[0],
     )
 end

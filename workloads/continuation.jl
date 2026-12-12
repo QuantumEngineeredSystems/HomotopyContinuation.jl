@@ -50,7 +50,7 @@ end
 function parameter_homotopy()
     @polyvar x y a b
     F = System([x^2 - a, x * y - a + b]; variables = [x, y], parameters = [a, b])
-    return ParameterHomotopy(F, [1.0, 0.0], [2.0, 4.0])
+    return ParameterHomotopy(F, [1.0, 0.0] => [2.0, 4.0])
 end
 
 run(::Val{:parameter_homotopy_solve}) = solve(
@@ -80,7 +80,7 @@ end
 
 function subspace_continuation(coords::SubspaceCoords.T)
     F, starts, L₀ = conic_line_starts()
-    L₁ = rand_subspace(2; codim = 1)
+    L₁ = rand_subspace(2; codim = 1, seed = 22)
     return solve(
         F, Continuation(starts, L₀ => L₁; coords = coords); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
@@ -93,8 +93,7 @@ run(::Val{:subspace_continuation_extrinsic}) =
 
 function subspace_sweep(coords::SubspaceCoords.T)
     F, starts, L₀ = conic_line_starts()
-    Random.seed!(23)
-    targets = [rand_subspace(2; codim = 1) for _ in 1:3]
+    targets = [rand_subspace(2; codim = 1, seed = 23 + k) for k in 1:3]
     return solve(
         F, ParameterSweep(starts, L₀ => targets; coords = coords); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
@@ -104,11 +103,10 @@ run(::Val{:subspace_sweep_intrinsic}) = subspace_sweep(SubspaceCoords.INTRINSIC)
 run(::Val{:subspace_sweep_extrinsic}) = subspace_sweep(SubspaceCoords.EXTRINSIC)
 
 function run(::Val{:projective_subspace_continuation})
-    Random.seed!(14)
     @polyvar w[1:3]
     F = System([w[1]^2 + w[2]^2 - w[3]^2]; variables = w)
-    V = rand_subspace(3; dim = 2, linear = true)
-    W = rand_subspace(3; dim = 2, linear = true)
+    V = rand_subspace(3; dim = 2, linear = true, seed = 14)
+    W = rand_subspace(3; dim = 2, linear = true, seed = 15)
     starts = solutions(solve(slice(F, V), TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false))
     return solve(
         F, Continuation(starts, V => W); executor = SerialExecutor(), seed = SEED, show_progress = false,
@@ -118,10 +116,10 @@ end
 function run(::Val{:subspace_tracker_track})
     @polyvar x y
     F = System([x^2 + y^2 - 5]; variables = [x, y])
-    L₁ = LinearSubspace([1.0 -1.0], [0.0])
-    L₂ = LinearSubspace([1.0 1.0], [1.0])
+    L₁ = AffineSubspace([1.0 -1.0], [0.0])
+    L₂ = AffineSubspace([1.0 1.0], [1.0])
     s = sqrt(2.5)
-    return track(HomotopyContinuation.SubspaceTracker(F, L₁, L₂), [s, s])
+    return track(HomotopyContinuation.SubspaceTracker(F, L₁ => L₂), [s, s])
 end
 
 function run(::Val{:straight_line_homotopy_track})
@@ -142,12 +140,12 @@ function run(::Val{:find_start_pair})
     return HomotopyContinuation.find_start_pair(family ∘ inner; seed = 0x5cc2)
 end
 
-run(::Val{:path_info}) = path_info(parameter_homotopy(), [1.0, 1.0], 1.0, 0.0)
+run(::Val{:path_info}) = path_info(parameter_homotopy(), [1.0, 1.0], 1.0 => 0.0)
 
 function run(::Val{:tracker_track})
     H = parameter_homotopy()
-    set_parameters!(H, [1.0, 0.0], [2.0, 4.0])
-    return track(Tracker(H), [1.0, 1.0], 1.0, 0.5)
+    set_parameters!(H, [1.0, 0.0] => [2.0, 4.0])
+    return track(Tracker(H), [1.0, 1.0], 1.0 => 0.5)
 end
 
 run(::Val{:endgame_tracker_track}) = track(EndgameTracker(parameter_homotopy()), [1.0, 1.0])

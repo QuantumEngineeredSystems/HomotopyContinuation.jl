@@ -5,7 +5,7 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
-    System, clone_system_evaluator, StraightLineHomotopy, HomotopyEvaluator,
+    System, StraightLineHomotopy, HomotopyEvaluator,
     Tracker, TrackerOptions, TrackerCode, track!, step!,
     Predictor, predict!, update!,
     NewtonCorrector, newton!, init_newton!,
@@ -28,10 +28,7 @@ function benchmark_tracking!(SUITE::BenchmarkGroup)
     sys_G = System(G_k3)
     sys_F = System(F_k3)
 
-    H = StraightLineHomotopy(
-        clone_system_evaluator(sys_G), clone_system_evaluator(sys_F);
-        γ = cis(1.0),
-    )
+    H = StraightLineHomotopy(sys_G => sys_F; gamma = cis(1.0))
     heval = HomotopyEvaluator(H)
     tracker = Tracker(heval)
 

@@ -2,7 +2,6 @@ using Test
 using HomotopyContinuation
 using DynamicPolynomials: @polyvar
 using Distributed: Distributed, addprocs, rmprocs, workers, remotecall_eval
-using Random: seed!
 using Serialization: serialize, deserialize
 
 function same_path_semantics(a, b)
@@ -10,9 +9,9 @@ function same_path_semantics(a, b)
     length(pa) == length(pb) || return false
     npaths(a) == npaths(b) || return false
     nsolutions(a) == nsolutions(b) || return false
-    nfailed(a) == nfailed(b) || return false
-    nat_infinity(a) == nat_infinity(b) || return false
-    seed(a) == seed(b) || return false
+    statistics(a).failed == statistics(b).failed || return false
+    statistics(a).at_infinity == statistics(b).at_infinity || return false
+    statistics(a).seed == statistics(b).seed || return false
 
     for (u, v) in zip(pa, pb)
         sprint(show, MIME("text/plain"), u) == sprint(show, MIME("text/plain"), v) ||
@@ -99,7 +98,7 @@ include("../helpers/solution_sets.jl")
                 TotalDegree(; early_stop_callback = _ -> true); executor = DistributedExecutor(; batch_size = 1), seed = UInt32(99), show_progress = false,
             )
             @test 0 < npaths(stopped) < npaths(full)
-            @test nfailed(stopped) == 0
+            @test statistics(stopped).failed == 0
             @test length(path_results(stopped)) == npaths(stopped)
 
             for stop in (_ -> true, pr -> real(solution(pr)[1]) < 0)
@@ -186,7 +185,7 @@ include("../helpers/solution_sets.jl")
                 solve(H, Continuation(starts, G); opts..., executor = DistributedExecutor()),
             )
 
-            hom = ParameterHomotopy(F_param, p₀, q)
+            hom = ParameterHomotopy(F_param, p₀ => q)
             serial_hom = solve(hom, Continuation(starts); opts..., executor = SerialExecutor())
             @test same_path_semantics(
                 serial_hom,
@@ -194,9 +193,8 @@ include("../helpers/solution_sets.jl")
             )
         end
 
-        seed!(0x51ce)
-        V = rand_subspace(3; codim = 1)
-        W = rand_subspace(3; codim = 1)
+        V = rand_subspace(3; codim = 1, seed = 0x51ce)
+        W = rand_subspace(3; codim = 1, seed = 0x51cf)
         starts_V = solutions(
             solve(
                 slice(F_curve, V),
@@ -268,11 +266,11 @@ include("../helpers/solution_sets.jl")
 
             rperm = solve(
                 G,
-                Monodromy(; permutations = true, opts...); run_opts..., executor = DistributedExecutor(),
+                Monodromy(; record_permutations = true, opts...); run_opts..., executor = DistributedExecutor(),
             )
-            perm = permutations(rperm)
-            @test perm == permutations(
-                solve(G, Monodromy(; permutations = true, opts...); run_opts..., executor = SerialExecutor()),
+            perm = monodromy_permutations(rperm)
+            @test perm == monodromy_permutations(
+                solve(G, Monodromy(; record_permutations = true, opts...); run_opts..., executor = SerialExecutor()),
             )
             @test size(perm, 1) == 4
             for k in axes(perm, 2)
@@ -282,8 +280,7 @@ include("../helpers/solution_sets.jl")
             Q = System([x^2 + 2y^2 + 3z^2 + x * y - 1]; variables = [x, y, z])
             # Loops of lines through one point of the quadric.
             q0 = ComplexF64[1, 0, 0]
-            seed!(0x51ab)
-            Lq = rand_subspace(length(q0); dim = 1, through = q0)
+            Lq = rand_subspace(length(q0); dim = 1, through = q0, seed = 0x51ab)
             q_opts = (; seed = UInt32(99), show_progress = false)
             serial_q = solve(Q, Monodromy([q0], Lq); q_opts..., executor = SerialExecutor())
             @test nsolutions(serial_q) == 2 && return_code(serial_q) == MonodromyCode.SUCCESS
@@ -299,12 +296,12 @@ include("../helpers/solution_sets.jl")
             # Two steps cannot complete a loop, so every loop fails: it maps its
             # start to no solution, counts as untracked, and the trace sums no path.
             failing = (;
-                max_loops_no_progress = 2, permutations = true,
+                max_loops_no_progress = 2, record_permutations = true,
                 tracker_options = TrackerOptions(; max_steps = 2),
             )
             serial_failing = solve(Q, Monodromy([q0], Lq; failing...); q_opts..., executor = SerialExecutor())
             @test nsolutions(serial_failing) == 1
-            @test all(iszero, permutations(serial_failing; reduced = false))
+            @test all(iszero, monodromy_permutations(serial_failing; reduced = false))
             @test occursin("• 0 tracked loops", sprint(show, serial_failing))
             for exec in (DistributedExecutor(), lockstep)
                 r = solve(Q, Monodromy([q0], Lq; failing...); q_opts..., executor = exec)
@@ -312,8 +309,8 @@ include("../helpers/solution_sets.jl")
                 @test all(is_success, path_results(r))
                 @test return_code(r) == return_code(serial_failing) ==
                     MonodromyCode.HEURISTIC_STOP
-                @test permutations(r; reduced = false) ==
-                    permutations(serial_failing; reduced = false)
+                @test monodromy_permutations(r; reduced = false) ==
+                    monodromy_permutations(serial_failing; reduced = false)
                 @test occursin("• 0 tracked loops", sprint(show, r))
             end
 
@@ -333,13 +330,12 @@ include("../helpers/solution_sets.jl")
             td = TotalDegree()
             q = ComplexF64[2.3, 0.9]
             F_cone = System([x^2 + y^2 - 2z^2]; variables = [x, y, z])
-            seed!(0x9a7e)
-            V_lin = rand_subspace(3; codim = 1, linear = true)
-            W_lin = rand_subspace(3; codim = 1, linear = true)
-            W_aff = rand_subspace(3; codim = 1)
+            V_lin = rand_subspace(3; codim = 1, linear = true, seed = 0x9a7e)
+            W_lin = rand_subspace(3; codim = 1, linear = true, seed = 0x9a7f)
+            W_aff = rand_subspace(3; codim = 1, seed = 0x9a80)
             starts_cone = solutions(solve(slice(F_cone, V_lin), td; opts..., executor = SerialExecutor()))
             @test length(starts_cone) == 2
-            hom = ParameterHomotopy(F_param, p₀, q)
+            hom = ParameterHomotopy(F_param, p₀ => q)
             routes = [
                 "total degree" => exec -> solve(F, td; opts..., executor = exec),
                 "squared up" => exec -> solve(F_over, td; opts..., executor = exec),

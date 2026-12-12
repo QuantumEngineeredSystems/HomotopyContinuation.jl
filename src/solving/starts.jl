@@ -1,13 +1,10 @@
-# Defined here, before its iteration methods, because `StartsLike` names it.
-
 """
-    ResultIterator(cache[, mask])
+    ResultIterator
 
-Lazily track the paths of a solve cache, yielding one [`PathResult`](@ref) per
-start solution. `mask` selects which start solutions are tracked (all by
-default); see [`restrict`](@ref) and [`select_paths`](@ref).
-
-Build one with [`result_iterator`](@ref) rather than from a cache directly.
+Lazily track the paths of a run, yielding one [`PathResult`](@ref) per selected
+start solution. `HC.init` builds one that selects every start solution;
+[`restrict`](@ref) and [`select_paths`](@ref) narrow the selection, and
+`HC.solve!` tracks every selected path at once.
 """
 struct ResultIterator{C}
     cache::C
@@ -26,21 +23,16 @@ ResultIterator(cache::C, mask::BitVector) where {C} = ResultIterator{C}(cache, m
 ResultIterator(cache::C) where {C} =
     ResultIterator{C}(cache, trues(length(cache.plan.starts)))
 
-# A `Result` drops a regular endpoint its clustering merges with a singular one; a
-# `ResultIterator` never clusters and keeps it.
-const StartsLike = Union{
-    AbstractVector{<:AbstractVector{<:Number}}, Result, ResultIterator,
-}
+# The algorithms whose run is a set of independent paths, which a `ResultIterator`
+# hands out one at a time.
+const PathsAlgorithm = Union{TotalDegree, Polyhedral, Continuation}
 
-# Kept out of `StartsLike` so a flat vector stays an error on the other routes.
-const SolutionsLike = Union{StartsLike, AbstractVector{<:Number}}
-
-@noinline function bad_starts(x)
-    Base.@nospecialize x
+@noinline function unsupported_paths_algorithm(verb::String, alg::AbstractAlgorithm)
+    Base.@nospecialize alg
     throw(
         ArgumentError(
-            "start solutions must be a vector of solution vectors, a `Result`, or a " *
-                "`ResultIterator`, got $(typeof(x)).",
+            "`$verb` takes a `TotalDegree`, `Polyhedral` or `Continuation`, got " *
+                "`$(nameof(typeof(alg)))`; use `solve` for every other algorithm.",
         ),
     )
 end

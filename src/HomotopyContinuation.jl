@@ -24,7 +24,7 @@ using DynamicPolynomials: @polyvar
 using MixedSubdivisions: MixedSubdivisions
 
 import FunctionWrappers: FunctionWrapper
-using CommonSolve: CommonSolve
+using CommonSolve: CommonSolve, init, solve!
 
 using PrecompileTools: @compile_workload
 
@@ -46,18 +46,17 @@ export coefficients, coeffs_as_dense_poly
 export exponents_coefficients, poly_from_exponents_coefficients
 export to_number, evaluate, jacobian
 export CompileMode
-export solutions, real_solutions, nsolutions, nreal, nsingular, nnonsingular, nat_infinity
-export nexcess_solutions, nfailed
+export solutions, real_solutions, nsolutions, nreal, nsingular, nnonsingular
 export nresults, results, multiplicity, Singularity
 export is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution
-export return_code, PathResultCode
+export return_code, PathCode
 export is_failed
 export TotalDegree, Polyhedral, Result, PathResult, mixed_volume
 export Continuation, ParameterSweep, Monodromy
 export excess_residual_tol
-export path_results, seed, npaths, failed, at_infinity
+export path_results, npaths, failed, at_infinity
 export recluster, clusters, cluster_of
-export statistics, ResultStatistics
+export statistics
 export solution, accuracy, residual, steps, accepted_steps, rejected_steps
 export winding_number, condition_jacobian, last_path_point
 export path_number, start_solution, valuation
@@ -69,44 +68,45 @@ export set_solution!, get_solution!
 export GroupActions, SymmetricGroup
 export UniquePoints, search_in_radius, add_point!, multiplicities, unique_points
 export satisfies_triangle_inequality, InfNorm, EuclideanNorm
-export LinearSubspace, ExtrinsicDescription, IntrinsicDescription
+export AffineSubspace, ExtrinsicDescription, IntrinsicDescription
 export intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords
 export rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
-export IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_subspaces!, set_parameters!
+export IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_parameters!
 export AffineChartHomotopy, on_affine_chart
-export verify_solution_completeness, Completeness, TraceTest
-export MonodromyResult, MonodromyCode, permutations, trace
-export trace_residual, has_trace_test, base_point
-export ReuseLoops, DuplicateCheck, MonodromyOptions
+export MonodromyResult, MonodromyCode, monodromy_permutations, trace
+export trace_residual, base_point, trace_tol, incomplete_tol
+export ReuseLoops, HeuristicDuplicates, MonodromyOptions
 export independent_normal, weighted_normal
 export slice
-export ResultIterator, result_iterator, selection, select_paths, restrict, start_solutions
+export ResultIterator, selection, select_paths, restrict, start_solutions
 export total_degree_start_solutions
-export trace_test, TraceTestResult, TraceTestCode
-export system, linear_subspace, degree, degrees
-export newton, NewtonResult, NewtonCache, NewtonReturnCode
+export trace_test, TraceTestCode
+export system, subspace, degree, degrees
+export newton, NewtonResult, NewtonCache, NewtonCode
 export SerialExecutor, ThreadedExecutor, DistributedExecutor
 export SemialgebraicSetsHCSolver
 export write_solutions, read_solutions, write_parameters, read_parameters
 
 @public TaylorVector, DoubleF64, ComplexDF64
-@public evaluate!, evaluate_and_jacobian!, taylor!
+@public evaluate!, evaluate_and_jacobian!, taylor!, taylor_prefix!
+@public system_evaluator, EMPTY_PARAMS, FSVec, FSMat
 @public StraightLineHomotopy, SubspaceTracker
 @public SlicedSystem, chart
 @public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 @public skeel_row_scaling!, apply_row_scaling!
-@public inf_norm, inf_distance, euclidean_norm, euclidean_distance
-@public WeightedNorm, weighted_norm, weighted_distance
+@public WeightedNorm
 @public NoProgress, next_progress!, make_progress, make_progress_spinner
+@public TraceTestResult, trace_test_settings, trace_test_on_slice, arrived_points
 @public InstructionSequence, Interpreter, execute!, instruction_sequences
-@public foreach_path, replay_ntasks
+@public init, solve!, foreach_path, replay_ntasks
 @public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode
+@public AbstractDuplicateCheck, CertifiedDuplicates
 @public monodromy_certified_solutions, monodromy_certify_candidate
 @public monodromy_file_certified!, monodromy_certified_endpoint
 @public TrackerCode, EndgameCode, start_parameters!, target_parameters!
 @public AbstractSolutionResult, AbstractResult, AbstractHomotopy
-@public AbstractExecutor, DEFAULT_REAL_TOL, chart
-@public RunSettings, executor, show_progress, ntasks, worker_ids, batch_size
+@public AbstractExecutor, DEFAULT_REAL_TOL
+@public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
 @public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
 @public map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop
 @public EndpointRtol, find_start_pair, rebase
@@ -140,7 +140,7 @@ include("primitives/linear_algebra.jl")
 
 include("core/abstract_types.jl")
 include("solving/support.jl")
-include("core/linear_subspace.jl")
+include("core/affine_subspace.jl")
 include("core/total_degree_start_system.jl")
 include("core/affine_chart_system.jl")
 include("core/linear_rows_system.jl")

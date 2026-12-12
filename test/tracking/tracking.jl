@@ -17,7 +17,7 @@ using DynamicPolynomials: @polyvar
             TotalDegree(; tracker_options = TrackerOptions(; max_step_size = 0.01)); executor = SerialExecutor(), seed = seed, show_progress = false,
         )
 
-        @test nfailed(baseline) == nfailed(constrained) == 0
+        @test statistics(baseline).failed == statistics(constrained).failed == 0
         @test nsolutions(baseline) == nsolutions(constrained) == 1
         @test only(solutions(baseline)) ≈ only(solutions(constrained)) atol = 1.0e-10
 
@@ -44,12 +44,12 @@ using DynamicPolynomials: @polyvar
         @test is_failed(invalid)
         @test !is_success(invalid)
         @test return_code(invalid) ==
-            PathResultCode.PATH_TERMINATED_INVALID_START_SINGULAR_JACOBIAN
-        @test return_code(valid) == PathResultCode.PATH_SUCCESS
+            PathCode.TERMINATED_INVALID_START_SINGULAR_JACOBIAN
+        @test return_code(valid) == PathCode.SUCCESS
         @test start_solution(invalid) == ComplexF64[0, 0]
         @test is_success(valid)
         @test solution(valid) ≈ ComplexF64[2, 3] atol = 1.0e-10
-        @test nfailed(result) == 1
+        @test statistics(result).failed == 1
         @test nsolutions(result) == 1
         @test only(solutions(result)) ≈ ComplexF64[2, 3] atol = 1.0e-10
     end
@@ -63,10 +63,10 @@ using DynamicPolynomials: @polyvar
         )
         nonfinite, singular_start = path_results(result)
         @test is_failed(nonfinite)
-        @test return_code(nonfinite) == PathResultCode.PATH_TERMINATED_INVALID_START
+        @test return_code(nonfinite) == PathCode.TERMINATED_INVALID_START
         # G's Jacobian diag(2, 0) at (1, 0) has corank 1 and G(1, 0) ≠ 0.
         @test return_code(singular_start) ==
-            PathResultCode.PATH_TERMINATED_INVALID_START_SINGULAR_JACOBIAN
+            PathCode.TERMINATED_INVALID_START_SINGULAR_JACOBIAN
         @test nsolutions(result) == 0
     end
 
@@ -93,7 +93,7 @@ using DynamicPolynomials: @polyvar
         )
         path = only(path_results(result))
         @test is_failed(path)
-        @test return_code(path) == PathResultCode.PATH_TERMINATED_STEP_SIZE
+        @test return_code(path) == PathCode.TERMINATED_STEP_SIZE
         @test steps(path) < 100
     end
 end
@@ -103,8 +103,8 @@ end
     H = Homotopy([x^2 - (1 + 3t)], t)
 
     tracker = Tracker(H; options = TrackerOptions(; max_steps = 500))
-    @test track!(tracker, [2.0], 1.0, 0.5) == HomotopyContinuation.TrackerCode.TRACKER_SUCCESS
-    r = track(tracker, [2.0], 1.0, 0.5)
+    @test track!(tracker, [2.0], 1.0 => 0.5) == HomotopyContinuation.TrackerCode.SUCCESS
+    r = track(tracker, [2.0], 1.0 => 0.5)
     @test is_success(r)
     @test solution(r) ≈ [sqrt(2.5)] atol = 1.0e-10
     @test start_solution(r) == [2.0]

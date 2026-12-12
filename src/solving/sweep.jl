@@ -5,7 +5,7 @@ function retarget!(
     return nothing
 end
 
-function retarget!(ws::SubspaceTracker, q::LinearSubspace)::Nothing
+function retarget!(ws::SubspaceTracker, q::AffineSubspace)::Nothing
     if ws.coords == SubspaceCoords.INTRINSIC
         target_parameters!(ws.intrinsic, q)
     else
@@ -147,14 +147,14 @@ function path_worker(
     )::AmbientWorkerState{ParameterHomotopy}
     r = plan.route
     H = ParameterHomotopy(
-        clone_system_evaluator(r.system), r.start_parameters, r.target_parameters,
+        system_evaluator(r.system), r.start_parameters => r.target_parameters,
     )
     return AmbientWorkerState(
         H, endgame_tracker(H, plan.tracker_options, plan.endgame_options),
     )
 end
 
-function init_parameter_sweep(
+function solve_cache(
         F::CloneableSystem, alg::ParameterSweep{Vector{ComplexF64}}, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
     F isa SlicedSystem && throw(
@@ -181,8 +181,27 @@ function init_parameter_sweep(
             "The ends have $(length(alg.start)) parameter(s), but the system has $np.",
         ),
     )
+    points = tracked_starts(alg)
+    check_start_length(points, nvariables(F))
     route = ParameterRetargetRoute(as_system(F), alg.start, first(alg.targets))
-    return SolveCache(run, TrackingPlan(route, tracked_starts(alg), alg.common, run), alg)
+    return SolveCache(run, TrackingPlan(route, points, alg.common, run), alg)
+end
+
+function solve_cache(
+        F::CloneableSystem, alg::ParameterSweep{AffineSubspace{ComplexF64}},
+        run::RunSettings{E},
+    )::SolveCache{E} where {E <: AbstractExecutor}
+    F isa SlicedSystem && throw(
+        ArgumentError(
+            "A `SlicedSystem` fixes its subspace, so it cannot be moved between " *
+                "subspaces; sweep `system(S)` between the subspaces instead.",
+        ),
+    )
+    G = as_system(F)
+    L₁, L₀ = alg.start, first(alg.targets)
+    points = tracked_starts(alg)
+    chart, gamma = subspace_solve_setup(G, points, L₁, L₀, run.seed)
+    return init_subspace(G, points, L₁, L₀, chart, gamma, run, alg)
 end
 
 """
@@ -193,31 +212,5 @@ single homotopy per target. Unlike a [`Continuation`](@ref), which returns one
 [`Result`](@ref), this returns a `Vector` with one entry per target, built by the
 sweep's `transform_result`. See [`ParameterSweep`](@ref).
 """
-function solve(
-        F::CloneableSystem, alg::ParameterSweep{Vector{ComplexF64}}, run::RunSettings,
-    )
-    return run_sweep(init_parameter_sweep(F, alg, run), alg, run.show_progress)
-end
-
-function solve(
-        ::SlicedSystem, ::ParameterSweep{LinearSubspace{ComplexF64}}, ::RunSettings,
-    )
-    throw(
-        ArgumentError(
-            "A `SlicedSystem` fixes its subspace, so it cannot be moved between " *
-                "subspaces; sweep `system(S)` between the subspaces instead.",
-        ),
-    )
-end
-
-function solve(
-        F::CloneableSystem, alg::ParameterSweep{LinearSubspace{ComplexF64}},
-        run::RunSettings,
-    )
-    G = as_system(F)
-    L₁, L₀ = alg.start, first(alg.targets)
-    points = tracked_starts(alg)
-    chart, gamma = subspace_solve_setup(G, points, L₁, L₀, run.seed)
-    cache = init_subspace(G, points, L₁, L₀, chart, gamma, run, alg)
-    return run_sweep(cache, alg, run.show_progress)
-end
+solve(F::CloneableSystem, alg::ParameterSweep, run::RunSettings) =
+    run_sweep(solve_cache(F, alg, run), alg, run.show_progress)

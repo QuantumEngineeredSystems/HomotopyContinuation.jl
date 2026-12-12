@@ -66,7 +66,7 @@ function drop_poles(
     for r in R
         v = LA.norm(evaluate(Q, r), Inf)
         isfinite(v) || continue
-        grad = euclidean_norm(view(jacobian(Q, r), 1, :))
+        grad = EuclideanNorm()(view(jacobian(Q, r), 1, :))
         # Without a gradient only an exactly vanishing denominator counts.
         d = grad > 0.0 ? v / grad : (iszero(v) ? 0.0 : Inf)
         d > POLE_DISTANCE_TOL * max(LA.norm(r, Inf), 1.0) && push!(out, r)
@@ -111,7 +111,7 @@ function intersect_all!(
     return nothing
 end
 
-# Undecided points go up a codimension and `W` counts them. The test moves H's points
+# Inconclusive points go up a codimension and `W` counts them. The test moves H's points
 # along `system(H)`: they are not on `V(Fᵢ)`, so `state.Fᵢ` gives false positives.
 function points_off_hypersurface!(
         W::WitnessPoints, H::WitnessSet, state::RegenerationState,
@@ -119,7 +119,7 @@ function points_off_hypersurface!(
     )
     codes = is_contained(W, H, state, run, atol, rtol)
     P = solutions(W)
-    W.undecided_queries += count(==(MembershipCode.UNDECIDED), codes)
+    W.inconclusive_queries += count(==(MembershipCode.INCONCLUSIVE), codes)
     member = codes .== MembershipCode.MEMBER
     P_next = P[.!member]
     keepat!(P, member)
@@ -215,8 +215,8 @@ function track_u_root(
     if is_nonsingular(pr)
         q = solution(pr)
         # A valid endpoint is trackable slightly back from t = 0.
-        code = track!(st.tracker, q, 0.0, 0.1)
-        code == TrackerCode.TRACKER_SUCCESS && return UEndpoint(q, false)
+        code = track!(st.tracker, q, 0.0 => 0.1)
+        code == TrackerCode.SUCCESS && return UEndpoint(q, false)
     end
     return UEndpoint(
         ComplexF64[], is_failed(pr) && last(last_path_point(pr)) >= endgame_start,
@@ -242,8 +242,8 @@ function u_homotopy_systems(
     h0 = u_start_equation(h, d, u, ℓ)
     eqs = expressions(F)
 
-    L = linear_subspace_u(W)
-    K = linear_subspace(X)
+    L = subspace_u(W)
+    K = subspace(X)
 
     # Without a chart row, because the homotopy carries the chart.
     F₀ = System(

@@ -74,7 +74,7 @@ _key(R) = sort(
         @test jacobian(C, xvals) ≈ jacobian_at(composed, [x, y], xvals) rtol = 1.0e-12
 
         # Mutating evaluation, in double-double precision and to Taylor order 3.
-        P = ParameterHomotopy(H, ComplexF64[], ComplexF64[])
+        P = ParameterHomotopy(H, ComplexF64[] => ComplexF64[])
         u = buffer(zeros(ComplexF64, 2))
         evaluate!(u, P, buffer(ComplexDF64.(xvals)), complex(0.0))
         @test u .* scales ≈ value_at(substituted, [x, y], xvals) rtol = 1.0e-12
@@ -178,7 +178,7 @@ end
             r = solve(fix_parameters(Fo, [5, 2]), alg; run...)
             ref = solve(Go, alg; run...)
             @test nsolutions(r) == nsolutions(ref)
-            @test nexcess_solutions(r) == nexcess_solutions(ref)
+            @test statistics(r).excess_solution == statistics(ref).excess_solution
             @test _key(r) ≈ _key(ref)
         end
     end

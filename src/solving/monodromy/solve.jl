@@ -30,8 +30,8 @@ function generation_stop(
     opts = MS.options
     n = length(results)
     opts.loop_finished_callback(results) && return MonodromyCode.TERMINATED_CALLBACK
-    opts.trace_test && trace_conclusive(MS, n) &&
-        trace_colinearity(MS.trace) < opts.trace_test_tol && return MonodromyCode.SUCCESS
+    opts.stop_on_trace_test && trace_conclusive(MS, n) &&
+        trace_residual(MS.trace, MS.trace_scale) < opts.trace_tol && return MonodromyCode.SUCCESS
     n >= opts.target_solutions_count && return MonodromyCode.SUCCESS
     n >= opts.min_solutions &&
         loops_no_change(MS.statistics, n) >= opts.max_loops_no_progress &&
@@ -41,8 +41,8 @@ function generation_stop(
 end
 
 collects_trace(::MonodromySolver{Vector{ComplexF64}}, ::Int)::Bool = false
-collects_trace(MS::MonodromySolver{LinearSubspace{ComplexF64}}, loop_id::Int)::Bool =
-    MS.options.trace_test && nloops(MS) == loop_id
+collects_trace(MS::MonodromySolver{AffineSubspace{ComplexF64}}, loop_id::Int)::Bool =
+    MS.options.stop_on_trace_test && nloops(MS) == loop_id
 
 monodromy_job(
     MS::MonodromySolver, id::Int, loop_id::Int, results::Vector{PathResult},
@@ -68,7 +68,7 @@ function admit!(
     res = r.result
     if !is_success(res) || res.singular
         loop_failed!(stats)
-        opts.permutations && add_permutation!(stats, r.loop_id, r.id, 0)
+        opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, 0)
         return nothing
     end
     loop_tracked!(stats)
@@ -81,7 +81,7 @@ function admit!(
             MS, ws, res, length(results) + 1, candidate,
         )
         added && push!(results, accepted)
-        opts.permutations && add_permutation!(stats, r.loop_id, r.id, slot)
+        opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
         added
     end
     got_added || return nothing
@@ -114,7 +114,7 @@ end
 # generation, which its trace test sums over.
 opens_second_loop(MS::MonodromySolver{Vector{ComplexF64}})::Bool =
     nloops(MS) == 1 && !MS.options.single_loop_per_start_solution
-opens_second_loop(::MonodromySolver{LinearSubspace{ComplexF64}})::Bool = false
+opens_second_loop(::MonodromySolver{AffineSubspace{ComplexF64}})::Bool = false
 
 path_worker(work::LoopWork) = work.builder()
 
@@ -150,7 +150,7 @@ function (a::LoopAdmission{P})(
     )
     # With permutations the generation runs to its end, so that every loop
     # records a full permutation.
-    if length(a.results) >= opts.target_solutions_count && !opts.permutations
+    if length(a.results) >= opts.target_solutions_count && !opts.record_permutations
         a.code = MonodromyCode.SUCCESS
     elseif time() - a.t₀ > opts.monodromy_options.timeout
         a.code = MonodromyCode.TIMEOUT
@@ -207,16 +207,17 @@ end
 
 function monodromy_solve!(
         MS::MonodromySolver{P},
+        F::S,
         X::AbstractVector{<:AbstractVector},
         p::P,
         alg::Monodromy,
         run::RunSettings{E},
-    )::MonodromyResult{P, P} where {P, E <: AbstractExecutor}
+    )::MonodromyResult{S, P} where {P, S, E <: AbstractExecutor}
     run.show_progress && return monodromy_with_progress!(
-        MS, X, p, run.seed, run.executor, alg.catch_interrupt, alg.warning,
+        MS, F, X, p, run.seed, run.executor, alg.catch_interrupt, alg.warning,
     )
     return monodromy_without_progress!(
-        MS, X, p, run.seed, run.executor, alg.catch_interrupt, alg.warning,
+        MS, F, X, p, run.seed, run.executor, alg.catch_interrupt, alg.warning,
     )
 end
 
@@ -231,20 +232,20 @@ function make_monodromy_progress(MS::MonodromySolver)::ProgressSpinner
 end
 
 @noinline function monodromy_without_progress!(
-        MS::MonodromySolver{P}, X, p::P, seed::UInt32,
+        MS::MonodromySolver{P}, F::S, X, p::P, seed::UInt32,
         executor::E, catch_interrupt::Bool, warning::Bool,
-    )::MonodromyResult{P, P} where {P, E <: AbstractExecutor}
+    )::MonodromyResult{S, P} where {P, S, E <: AbstractExecutor}
     return monodromy_solve_body!(
-        MS, X, p, seed, NoProgress(), executor, catch_interrupt, warning,
+        MS, F, X, p, seed, NoProgress(), executor, catch_interrupt, warning,
     )
 end
 
 @noinline function monodromy_with_progress!(
-        MS::MonodromySolver{P}, X, p::P, seed::UInt32,
+        MS::MonodromySolver{P}, F::S, X, p::P, seed::UInt32,
         executor::E, catch_interrupt::Bool, warning::Bool,
-    )::MonodromyResult{P, P} where {P, E <: AbstractExecutor}
+    )::MonodromyResult{S, P} where {P, S, E <: AbstractExecutor}
     return monodromy_solve_body!(
-        MS, X, p, seed, make_monodromy_progress(MS), executor,
+        MS, F, X, p, seed, make_monodromy_progress(MS), executor,
         catch_interrupt, warning,
     )
 end
@@ -261,6 +262,7 @@ end
 
 function monodromy_solve_body!(
         MS::MonodromySolver{P},
+        F::S,
         X::AbstractVector{<:AbstractVector},
         p::P,
         seed::UInt32,
@@ -268,7 +270,7 @@ function monodromy_solve_body!(
         executor::E,
         catch_interrupt::Bool,
         warning::Bool,
-    )::MonodromyResult{P, P} where {P, E <: AbstractExecutor}
+    )::MonodromyResult{S, P} where {P, S, E <: AbstractExecutor}
     MS.statistics = MonodromyStatistics()
     empty!(MS.unique_points)
     reset_certified!(MS)
@@ -294,11 +296,12 @@ function monodromy_solve_body!(
         end
     end
 
-    traced = p isa LinearSubspace && trace_conclusive(MS, length(results))
+    traced = p isa AffineSubspace && trace_conclusive(MS, length(results))
     stats = MS.statistics
     return MonodromyResult(
         retcode,
         results,
+        F,
         p,
         copy(MS.work.builder.chart),
         MS.loops,
@@ -315,11 +318,12 @@ function monodromy_solve_body!(
             trace_paths = MS.trace_paths,
             trace_dropped = MS.trace_dropped,
             seed,
-            certified_check = MS.options.duplicate_check == DuplicateCheck.CERTIFIED,
+            certified_check = MS.options.duplicate_check isa CertifiedDuplicates,
         ),
         stats.permutations,
         MS.options.equivalence_classes,
-        traced ? trace_colinearity(MS.trace) : 0.0,
+        traced ? trace_residual(MS.trace, MS.trace_scale) : 0.0,
+        MS.options.trace_tol,
     )
 end
 
@@ -332,9 +336,9 @@ With `Monodromy()`, which has neither, a start pair `(x₀, p₀)` is computed, 
 needs the parameters to occur *linearly* in `F`; [`base_point`](@ref) returns
 the parameters it drew.
 
-With a [`LinearSubspace`](@ref) `L` as the base, the system `[F(x); L(x)] = 0` is
+With an [`AffineSubspace`](@ref) `L` as the base, the system `[F(x); L(x)] = 0` is
 solved instead. To start from neither points nor `L`, compute a witness set with
-`Witness(Monodromy(); dim)` of NumericalAlgebraicGeometry. See also [`Continuation`](@ref) for the `coords`
+`Witness(; solver = Monodromy(), dim)` of NumericalAlgebraicGeometry. See also [`Continuation`](@ref) for the `coords`
 option.
 
 The `executor` is a [`SerialExecutor`](@ref), [`ThreadedExecutor`](@ref) or
@@ -346,69 +350,105 @@ machine, since a loop costs about as much to hand to another process as to track
 See [`Monodromy`](@ref) for the options.
 """
 function solve(
-        F::CloneableSystem,
+        F::S,
         alg::Monodromy{MO, NoBase},
         run::RunSettings{E},
-    )::ParameterMonodromyResult where {MO, E <: AbstractExecutor}
+    )::MonodromyResult{S, Vector{ComplexF64}} where {
+        S <: CloneableSystem, MO, E <: AbstractExecutor,
+    }
     check_monodromy_base(Vector{ComplexF64}, alg.coords, alg.options.group_actions)
     G = monodromy_system(F)
+    nparameters(G) > 0 || throw(
+        ArgumentError(
+            "The system has no parameters, so there is no parameter space to " *
+                "track loops in. To compute a witness set of a component by " *
+                "monodromy, use `Witness(; solver = Monodromy(), dim)` of " *
+                "NumericalAlgebraicGeometry.",
+        ),
+    )
     # A tagged stream, uncorrelated with the loop draws `monodromy_solve!` seeds from
     # `seed`.
     rng = tagged_rng(run.seed, 0x0000_0001)
     start_pair = monodromy_start_pair(G, rng)
-    is_parameterized(start_pair) || throw(
-        ArgumentError(
-            "The system has no parameters, so there is no parameter space to " *
-                "track loops in. To compute a witness set of a component by " *
-                "monodromy, use `Witness(Monodromy(); dim)` of " *
-                "NumericalAlgebraicGeometry.",
-        ),
-    )
-    return monodromy_parameters(G, [start_pair.x], start_pair.p, alg, run, rng)
+    return monodromy_parameters(F, G, [start_pair.x], start_pair.p, alg, run, rng)
 end
 
 function solve(
-        F::CloneableSystem,
+        F::S,
         alg::Monodromy{MO, Vector{ComplexF64}},
         run::RunSettings{E},
-    )::ParameterMonodromyResult where {MO, E <: AbstractExecutor}
+    )::MonodromyResult{S, Vector{ComplexF64}} where {
+        S <: CloneableSystem, MO, E <: AbstractExecutor,
+    }
     return monodromy_parameters(
-        monodromy_system(F), alg.starts, alg.base, alg, run,
+        F, monodromy_system(F), alg.starts, alg.base, alg, run,
         tagged_rng(run.seed, 0x0000_0001),
     )
 end
 
 function solve(
-        F::CloneableSystem,
-        alg::Monodromy{MO, LinearSubspace{ComplexF64}},
+        F::S,
+        alg::Monodromy{MO, AffineSubspace{ComplexF64}},
         run::RunSettings{E},
-    )::SubspaceMonodromyResult where {MO, E <: AbstractExecutor}
+    )::MonodromyResult{S, AffineSubspace{ComplexF64}} where {
+        S <: CloneableSystem, MO, E <: AbstractExecutor,
+    }
     return monodromy_subspace(
-        monodromy_system(F), alg.starts, alg.base, alg, run,
+        F, monodromy_system(F), alg.starts, alg.base, alg, run,
         tagged_rng(run.seed, 0x0000_0001),
     )
 end
 
 
 function monodromy_parameters(
-        F::SystemLike, S::AbstractVector{<:AbstractVector}, p, alg::Monodromy,
+        F::FS, G::SystemLike, S::AbstractVector{<:AbstractVector}, p, alg::Monodromy,
         run::RunSettings{E}, rng::Random.AbstractRNG,
-    )::ParameterMonodromyResult where {E <: AbstractExecutor}
+    )::MonodromyResult{FS, Vector{ComplexF64}} where {
+        FS, E <: AbstractExecutor,
+    }
     cp = convert(Vector{ComplexF64}, p)
+    np = nparameters(G)
+    np > 0 || throw(
+        ArgumentError(
+            "The system has no parameters, so there is no parameter space to " *
+                "track loops in. To compute a witness set of a component by " *
+                "monodromy, use `Witness(; solver = Monodromy(), dim)` of " *
+                "NumericalAlgebraicGeometry.",
+        ),
+    )
+    length(cp) == np || throw(
+        ArgumentError("The base parameter vector has length $(length(cp)), expected $np."),
+    )
+    n = nvariables(G)
+    all(x -> length(x) == n, S) || throw(
+        ArgumentError("Each start solution must have length $n."),
+    )
     return with_monodromy_solver(
-        F, cp, alg.options, algorithm_tracker_options(alg), rng, S,
+        G, cp, alg.options, algorithm_tracker_options(alg), rng, S,
     ) do MS
-        monodromy_solve!(MS, S, cp, alg, run)
+        monodromy_solve!(MS, F, S, cp, alg, run)
     end
 end
 
 function monodromy_subspace(
-        F::SystemLike, S::AbstractVector{<:AbstractVector}, L, alg::Monodromy,
+        F::FS, G::SystemLike, S::AbstractVector{<:AbstractVector}, L, alg::Monodromy,
         run::RunSettings{E}, rng::Random.AbstractRNG,
-    )::SubspaceMonodromyResult where {E <: AbstractExecutor}
-    cp = convert(LinearSubspace{ComplexF64}, L)
+    )::MonodromyResult{FS, AffineSubspace{ComplexF64}} where {
+        FS, E <: AbstractExecutor,
+    }
+    check_parameter_free(F, "`Monodromy` over a subspace")
+    cp = convert(AffineSubspace{ComplexF64}, L)
+    n = nvariables(G)
+    ambient_dim(cp) == n || throw(
+        ArgumentError(
+            "The subspace lives in dimension $(ambient_dim(cp)), expected $n.",
+        ),
+    )
+    all(x -> length(x) == n, S) || throw(
+        ArgumentError("Each start solution must have length $n."),
+    )
     return with_monodromy_solver(
-        F, cp, alg.options, algorithm_tracker_options(alg),
+        G, cp, alg.options, algorithm_tracker_options(alg),
         alg.coords, rng, S,
     ) do MS
         mH, nH = MS.pool.states[1].homotopy_size
@@ -420,6 +460,6 @@ function monodromy_subspace(
                     "overstated for this system.",
             ),
         )
-        monodromy_solve!(MS, S, cp, alg, run)
+        monodromy_solve!(MS, F, S, cp, alg, run)
     end
 end

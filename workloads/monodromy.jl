@@ -6,7 +6,7 @@ const MONODROMY = (
     :monodromy_group_action,
     :monodromy_subspace_trace,
     :monodromy_continuation,
-    :verify_completeness,
+    :parameter_trace_test,
 )
 
 function monodromy_system()
@@ -37,8 +37,7 @@ function run(::Val{:monodromy_subspace_trace})
     @polyvar z[1:3]
     F = System([z[1]^2 + 2z[2]^2 + 3z[3]^2 + z[1] * z[2] - 1]; variables = z)
     x = HomotopyContinuation.find_start_pair(F; seed = UInt32(99)).x
-    Random.seed!(99)
-    L = rand_subspace(3; codim = 2, through = x)
+    L = rand_subspace(3; codim = 2, through = x, seed = 99)
     return solve(
         F, Monodromy([x], L); executor = SerialExecutor(), seed = UInt32(99),
         show_progress = false,
@@ -52,17 +51,15 @@ function run(::Val{:monodromy_continuation})
         executor = SerialExecutor(), seed = 7, show_progress = false,
     )
     return solve(
-        F, Continuation(solutions(R), base_point(R) => ComplexF64[2.0, 1.0]); executor = SerialExecutor(), seed = SEED, show_progress = false,
+        system(R), Continuation(solutions(R), base_point(R) => ComplexF64[2.0, 1.0]); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
 end
 
-function run(::Val{:verify_completeness})
+function run(::Val{:parameter_trace_test})
     F = monodromy_system()
     R = solve(
         F, Monodromy(; target_solutions_count = 2);
         executor = SerialExecutor(), seed = 21, show_progress = false,
     )
-    return verify_solution_completeness(
-        F, R, TraceTest(); executor = SerialExecutor(), seed = UInt32(21), show_progress = false,
-    )
+    return trace_test(R; executor = SerialExecutor(), seed = UInt32(21), show_progress = false)
 end

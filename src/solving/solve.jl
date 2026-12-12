@@ -58,7 +58,7 @@ function init_projective(
     check_single_group(F)
     check_projective_determined(F, route)
     L = full_subspace(nvariables(F))
-    return CommonSolve.init(slice(F, L; seed = run.seed), alg, run)
+    return solve_cache(slice(F, L; seed = run.seed), alg, run)
 end
 
 function check_parameter_free(F::CloneableSystem, route::String)::Nothing
@@ -104,7 +104,7 @@ function check_polynomial(C::CompositionSystem, route::String)::Nothing
     )
 end
 
-function CommonSolve.init(
+function solve_cache(
         F::CloneableSystem, alg::TotalDegree,
         run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
@@ -152,7 +152,7 @@ function init_total_degree(
     )::SolveCache{E} where {E <: AbstractExecutor}
     n = nvariables(F)
     A, perm, excess_checker =
-        square_up(rng, clone_system_evaluator(F), degrees(F), alg.excess_residual_tol)
+        square_up(rng, system_evaluator(F), degrees(F), alg.excess_residual_tol)
     degs = degrees(F)[perm[1:n]]
     route = TotalDegreeRoute(total_degree_startevaluator(degs), F, γ; A, perm)
     plan = TrackingPlan(
@@ -201,25 +201,21 @@ function solve(
         alg::TotalDegree,
         run::RunSettings{E},
     )::Result where {E <: AbstractExecutor}
-    cache::SolveCache = CommonSolve.init(F, alg, run)
-    return CommonSolve.solve!(cache)
+    return CommonSolve.solve!(CommonSolve.init(F, alg, run))
 end
 
 function solve(F::CloneableSystem, run::RunSettings{E})::Result where {E <: AbstractExecutor}
     return solve(F, TotalDegree(), run)
 end
 
-function CommonSolve.init(
-        F::CloneableSystem, run::RunSettings{E},
-    )::SolveCache{E} where {E <: AbstractExecutor}
-    return CommonSolve.init(F, TotalDegree(), run)
-end
-
 """
-    npaths(F::System, alg = TotalDegree(); seed) -> Int
+    npaths(F, alg = TotalDegree(); seed) -> Int
 
 Number of paths [`solve`](@ref) would track for `F` under `alg`, without tracking
-any of them. Throws whatever `solve` would throw for input it cannot handle.
+any of them. `F` and `alg` are what `HC.init` takes: `alg` is a
+[`TotalDegree`](@ref), [`Polyhedral`](@ref) or [`Continuation`](@ref), and any
+other algorithm is an `ArgumentError`. Throws whatever `solve` would throw for
+input it cannot handle.
 `seed` is the run keyword of `solve`: it draws the combination that squares up an
 overdetermined `F` and the chart of a homogeneous one.
 
@@ -234,19 +230,25 @@ npaths(System([x * y - 2, x^2 - 4]; variable_groups = [[x], [y]]))  # 2
 ```
 """
 function npaths(
-        F::CloneableSystem, alg::TotalDegree = TotalDegree();
-        seed::Integer = rand(Random.RandomDevice(), UInt32),
+        problem::Union{CloneableSystem, HomotopyLike}, alg::PathsAlgorithm = TotalDegree();
+        seed::Integer = random_seed(),
     )::Int
     run = RunSettings(; executor = SerialExecutor(), seed, show_progress = false)
-    return length(CommonSolve.init(F, alg, run).plan.starts)
+    return length(solve_cache(problem, alg, run).plan.starts)
+end
+
+function npaths(
+        ::Union{CloneableSystem, HomotopyLike}, alg::AbstractAlgorithm; seed::Integer = 0,
+    )
+    return unsupported_paths_algorithm("npaths", alg)
 end
 
 # The mixed volume rather than a solve, whose start solutions would be discarded.
 function npaths(
         F::CloneableSystem, alg::Polyhedral;
-        seed::Integer = rand(Random.RandomDevice(), UInt32),
+        seed::Integer = random_seed(),
     )::Int
-    s = RunSettings(; seed).seed
+    s = checked_seed(seed)
     return with_polyhedral_system(as_system(F), alg, s) do G
         support_mixed_volume(polyhedral_support(G, alg, s))
     end
@@ -302,15 +304,14 @@ end
 function solve(
         F::CloneableSystem, alg::Polyhedral, run::RunSettings{E},
     )::Result where {E <: AbstractExecutor}
-    cache::SolveCache = CommonSolve.init(F, alg, run)
-    return CommonSolve.solve!(cache)
+    return CommonSolve.solve!(CommonSolve.init(F, alg, run))
 end
 
-function CommonSolve.init(
+function solve_cache(
         F::Union{CompositionSystem, FixedParameterSystem, SlicedSystem}, alg::Polyhedral,
         run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    return CommonSolve.init(as_system(F), alg, run)
+    return solve_cache(as_system(F), alg, run)
 end
 
 """
@@ -333,22 +334,21 @@ or cheaply is tracked with `executor = SerialExecutor()`.
 @polyvar x y a b
 F = System([x^2 - a, x * y - a + b]; variables = [x, y], parameters = [a, b])
 solve(F, Continuation([[1, 1]], [1, 0] => [2, 4]))
-solve(ParameterHomotopy(F, [1, 0], [2, 4]), Continuation([[1, 1]]))
+solve(ParameterHomotopy(F, [1, 0] => [2, 4]), Continuation([[1, 1]]))
 ```
 """
 function solve(
         problem::Union{CloneableSystem, HomotopyLike}, alg::Continuation,
         run::RunSettings{E},
     )::Result where {E <: AbstractExecutor}
-    cache::SolveCache = CommonSolve.init(problem, alg, run)
-    return CommonSolve.solve!(cache)
+    return CommonSolve.solve!(CommonSolve.init(problem, alg, run))
 end
 
 # Charting mutates the points, and the algorithm may be run again.
 tracked_starts(alg::Union{Continuation, ParameterSweep})::Vector{Vector{ComplexF64}} =
     map(copy, alg.starts)
 
-function CommonSolve.init(
+function solve_cache(
         F::CloneableSystem, alg::Continuation{ParameterEnds}, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
     check_square_or_overdetermined(F)
@@ -375,11 +375,13 @@ function CommonSolve.init(
     length(p₁) == np || throw(
         ArgumentError("The ends have $(length(p₁)) parameter(s), but the system has $np."),
     )
+    points = tracked_starts(alg)
+    check_start_length(points, nvariables(F))
     route = ParameterRoute(F, p₁, p₀)
-    return SolveCache(run, TrackingPlan(route, tracked_starts(alg), alg.common, run), alg)
+    return SolveCache(run, TrackingPlan(route, points, alg.common, run), alg)
 end
 
-function CommonSolve.init(::CloneableSystem, ::Continuation{HomotopyEnds}, ::RunSettings)
+function solve_cache(::CloneableSystem, ::Continuation{HomotopyEnds}, ::RunSettings)
     throw(
         ArgumentError(
             "`Continuation(starts)` tracks a homotopy, which carries both ends of " *

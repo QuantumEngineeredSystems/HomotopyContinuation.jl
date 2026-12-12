@@ -1,9 +1,8 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: init
 using HomotopyContinuationCertification:
-    Certification, IteratorCertification, certify, ncertified, nuncertified,
-    ntracked, nleaves, max_leaf_size, oversized_leaves, unsplittable_leaves,
-    ncandidates
+    Certification, IteratorCertification, certify, statistics
 using Random: MersenneTwister
 
 isdefined(@__MODULE__, :steiner_system) || include("../helpers/test_systems.jl")
@@ -17,8 +16,8 @@ isdefined(@__MODULE__, :steiner_system) || include("../helpers/test_systems.jl")
     F = System(polys; variables = vars, parameters = params)
     p = randn(MersenneTwister(2), ComplexF64, 30)
 
-    ri = result_iterator(
-        fix_parameters(F, p), Polyhedral(); seed = 0x9a8b7c6d,
+    ri = init(
+        fix_parameters(F, p), Polyhedral(); seed = 0x9a8b7c6d, show_progress = false,
     )
     res = certify(
         F, ri, p,
@@ -28,22 +27,22 @@ isdefined(@__MODULE__, :steiner_system) || include("../helpers/test_systems.jl")
         ),
     )
 
-    @test ncertified(res) == 3264
+    @test statistics(res).certified == 3264
     @test nsolutions(res) == 3264
     # The polyhedral solve also ends on endpoints that are not solutions; they
     # reach the certifier here, where the eagerly collected route never sees them,
     # and each one is reported uncertified rather than certified or thrown on.
-    @test ncandidates(res) == 3264 + nuncertified(res)
-    @test max_leaf_size(res) <= 200
-    @test oversized_leaves(res) == 0
-    @test unsplittable_leaves(res) == 0
+    @test statistics(res).candidates == 3264 + statistics(res).uncertified
+    @test statistics(res).max_leaf_size <= 200
+    @test statistics(res).oversized_leaves == 0
+    @test statistics(res).unsplittable_leaves == 0
 
     # One pass over the 27072 paths places the solutions, then each terminal leaf
     # is tracked once more, which together cover the certified ones exactly.
     # Refinement adds no pass of its own, so anything approaching a multiple of
     # 27072 here means the partition is being rebuilt by re-tracking.
-    @test ntracked(res) == 27072 + ncertified(res)
+    @test statistics(res).tracked == 27072 + statistics(res).certified
     # Balanced cuts keep the tree shallow: 3264 enclosures at 200 per leaf need
     # tens of leaves, not thousands.
-    @test nleaves(res) <= 100
+    @test statistics(res).leaves <= 100
 end

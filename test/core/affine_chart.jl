@@ -17,7 +17,7 @@ include("../helpers/cauchy_oracle.jl")
             [x[1]^2 + x[2]^2 - p * x[3]^2, x[2] - x[3]];
             variables = x, parameters = [p],
         )
-        A = on_affine_chart(F)
+        A = on_affine_chart(F; seed = 1)
 
         @test size(A) == (3, 3)
         @test nparameters(A) == 1
@@ -35,8 +35,25 @@ include("../helpers/cauchy_oracle.jl")
         @test evaluate(A, other, params)[end] - value[end] ≈
             sum(J[end, :] .* (other .- point)) atol = 1.0e-13
 
-        B = on_affine_chart(F)
+        B = on_affine_chart(F; seed = 2)
         @test jacobian(B, point, params)[end, :] != J[end, :]
+    end
+
+    @testset "on_affine_chart draws its chart from its seed alone" begin
+        @polyvar x[1:2] q
+        F = System([x[1]^2 - q * x[2]^2]; variables = x, parameters = [q])
+        H = ParameterHomotopy(F, [1.0] => [2.0])
+        point = ComplexF64[0.3 - 0.2im, 1.1 + 0.4im]
+        chart_row(A) = jacobian(A, point, [1.0])[end, :]
+        value(A) = (u = buffer(zeros(ComplexF64, 2)); evaluate!(u, A, buffer(point), 0.3 + 0im); Vector(u))
+        Random.seed!(0x5eed)
+        before = copy(Random.default_rng())
+        @test chart_row(on_affine_chart(F; seed = 5)) == chart_row(on_affine_chart(F; seed = 5))
+        @test value(on_affine_chart(H; seed = 5)) == value(on_affine_chart(H; seed = 5))
+        on_affine_chart(F)
+        on_affine_chart(H)
+        @test Random.default_rng() == before
+        @test_throws ArgumentError on_affine_chart(F; seed = -1)
     end
 
     @testset "an affine-chart ParameterHomotopy tracks a known projective branch" begin
@@ -45,7 +62,7 @@ include("../helpers/cauchy_oracle.jl")
             [x[1]^2 - q * x[3]^2, x[2] - x[3]];
             variables = x, parameters = [q],
         )
-        H = ParameterHomotopy(F, [1.0], [4.0])
+        H = ParameterHomotopy(F, [1.0] => [4.0])
         chart = ComplexF64[1, 2, 1]
         A = on_affine_chart(H, chart)
 
@@ -66,7 +83,7 @@ include("../helpers/cauchy_oracle.jl")
         Random.seed!(0x000c4a27)
         @polyvar w[1:3] a λ
         polys = [w[1]^2 + w[2]^2 - a * w[3]^2, w[1] * w[2] - w[3]^2]
-        S = on_affine_chart(System(polys; variables = w, parameters = [a]))
+        S = on_affine_chart(System(polys; variables = w, parameters = [a]); seed = 3)
         xv = randn(ComplexF64, 3)
         pv = ComplexF64[1.7 - 0.4im]
         # The chart row v'x - 1 is linear, so its gradient is the chart v.
@@ -110,7 +127,7 @@ include("../helpers/cauchy_oracle.jl")
         pstart = ComplexF64[0.5 + 0.1im]
         ptarget = ComplexF64[1.3 - 0.7im]
         chart = randn(ComplexF64, 3)
-        H = AffineChartHomotopy(ParameterHomotopy(F, pstart, ptarget), chart)
+        H = AffineChartHomotopy(ParameterHomotopy(F, pstart => ptarget), chart)
         @test size(H) == (3, 3)
 
         value(x, t) = (out = buffer(zeros(ComplexF64, 3)); evaluate!(out, H, buffer(x), t); Vector(out))

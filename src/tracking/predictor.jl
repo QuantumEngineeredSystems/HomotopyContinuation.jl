@@ -65,7 +65,7 @@ function update!(
     @inbounds for i in 1:n
         pred.tx3.data[1, i] = x[i]
     end
-    n0 = weighted_norm(x, norm)
+    n0 = norm(x)
 
     taylor!(u, Val(1), H, x, t)
     @inbounds for i in eachindex(u)
@@ -80,7 +80,7 @@ function update!(
     @inbounds for i in 1:n
         pred.tx3.data[2, i] = xtemp[i]
     end
-    n1 = weighted_norm(xtemp, norm)
+    n1 = norm(xtemp)
 
     if m > 1
         pred.tx_norm = (n0, n1, 0.0, 0.0)
@@ -113,7 +113,7 @@ function update!(
     @inbounds for i in 1:n
         pred.tx3.data[3, i] = xtemp[i]
     end
-    n2 = weighted_norm(xtemp, norm)
+    n2 = norm(xtemp)
 
     # tx3 already has [x0, x1, x2, ?]; row 4 must be zero
     @inbounds for i in 1:n
@@ -130,7 +130,7 @@ function update!(
     @inbounds for i in 1:n
         pred.tx3.data[4, i] = xtemp[i]
     end
-    n3 = weighted_norm(xtemp, norm)
+    n3 = norm(xtemp)
 
     pred.tx_norm = (n0, n1, n2, n3)
 
@@ -195,7 +195,7 @@ function compute_local_error!(
         pred.local_error = NaN
         return nothing
     end
-    err = weighted_distance(x, x_hat, norm)
+    err = norm(x, x_hat)
     pred.local_error = err / ds^pred.order
     return nothing
 end

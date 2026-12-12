@@ -5,7 +5,7 @@ using HomotopyContinuation
     @var x y a
     F = System([x^2 + a * y - 1, y^2 - x]; parameters = [a])
     objects = Any[
-        F, ParameterHomotopy(F, [1.0], [2.0]),
+        F, ParameterHomotopy(F, [1.0] => [2.0]),
         TotalDegree(), Polyhedral(), Monodromy(),
         Continuation([[1.0, 0.0]], [1.0] => [2.0]), Continuation([[1.0, 0.0]]),
         ParameterSweep([[1.0, 0.0]], [1.0] => [[2.0]]),

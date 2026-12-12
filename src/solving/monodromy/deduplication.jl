@@ -50,7 +50,7 @@ function add_endpoint!(
     if status == AddSolutionCode.DUPLICATE
         Threads.atomic_add!(stats.certified_duplicates, 1)
         return (representative, false, res)
-    elseif status == AddSolutionCode.NOT_CERTIFIED
+    elseif status == AddSolutionCode.INCONCLUSIVE
         Threads.atomic_add!(stats.uncertified_discards, 1)
         return (0, false, res)
     end

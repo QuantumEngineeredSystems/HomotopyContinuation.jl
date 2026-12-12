@@ -34,10 +34,10 @@ composition_stages(F::System)::Vector{System} = System[F]
 composition_stages(C::CompositionSystem)::Vector{System} = C.stages
 
 function fold_composition(stages::Vector{System})::SystemEvaluator
-    evaluator = clone_system_evaluator(stages[1])
+    evaluator = system_evaluator(stages[1])
     for k in 2:length(stages)
         evaluator = composition_evaluator(
-            clone_system_evaluator(stages[k]), evaluator,
+            system_evaluator(stages[k]), evaluator,
             equation_scales(stages[k - 1]),
         )
     end
@@ -141,7 +141,7 @@ is_homogeneous(C::CompositionSystem)::Bool = C.is_homogeneous
         m == n ? f(SquareShape()) : f(OverdeterminedShape())
 end
 
-clone_system_evaluator(C::CompositionSystem)::SystemEvaluator =
+system_evaluator(C::CompositionSystem)::SystemEvaluator =
     fold_composition(C.stages)
 
 # The evaluator undoes an inner stage's normalization and leaves the outermost

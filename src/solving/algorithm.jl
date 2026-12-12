@@ -30,11 +30,10 @@ end
 
 function RunSettings(;
         executor::AbstractExecutor = ThreadedExecutor(),
-        seed::Integer = rand(Random.RandomDevice(), UInt32),
+        seed::Integer = random_seed(),
         show_progress::Bool = true,
     )::RunSettings
-    check_option(0 <= seed <= typemax(UInt32), :seed, seed, "in 0:typemax(UInt32)")
-    return RunSettings(executor, UInt32(seed), show_progress)
+    return RunSettings(executor, checked_seed(seed), show_progress)
 end
 
 """
@@ -171,8 +170,8 @@ struct ParameterEnds <: PathEnds
 end
 
 struct SubspaceEnds <: PathEnds
-    start::LinearSubspace{ComplexF64}
-    target::LinearSubspace{ComplexF64}
+    start::AffineSubspace{ComplexF64}
+    target::AffineSubspace{ComplexF64}
 end
 
 struct StartSystemEnd{G <: CloneableSystem} <: PathEnds
@@ -204,7 +203,7 @@ Track the points `starts` along a path from its start at `t = 1` to its target a
   parameters `p₁`, over which `starts` solve `F`, to `p₀`; the equations are left
   untouched.
 * `L₁ => L₀`: moving the slice, from the points `starts` of `V(F) ∩ L₁` to
-  `V(F) ∩ L₀` for [`LinearSubspace`](@ref)s of equal dimension. The points are
+  `V(F) ∩ L₀` for [`AffineSubspace`](@ref)s of equal dimension. The points are
   ambient, i.e. in the coordinates of `F`.
 * `G`: from the solutions `starts` of the start system `G` to the problem `F`
   along `γ·t·G(x) + (1 - t)·F(x)`, with `γ` drawn from the run's `seed`. Both
@@ -287,11 +286,11 @@ function path_ends(
     return ParameterEnds(Vector{ComplexF64}(p₁), Vector{ComplexF64}(p₀))
 end
 
-function path_ends(ends::Pair{<:LinearSubspace, <:LinearSubspace})::SubspaceEnds
+function path_ends(ends::Pair{<:AffineSubspace, <:AffineSubspace})::SubspaceEnds
     L₁, L₀ = ends
     check_subspace_pair(L₁, L₀)
     return SubspaceEnds(
-        convert(LinearSubspace{ComplexF64}, L₁), convert(LinearSubspace{ComplexF64}, L₀),
+        convert(AffineSubspace{ComplexF64}, L₁), convert(AffineSubspace{ComplexF64}, L₀),
     )
 end
 
@@ -309,19 +308,8 @@ path_ends(G::CloneableSystem)::StartSystemEnd = StartSystemEnd(G)
     )
 end
 
-function check_subspace_pair(L₁::LinearSubspace, L₀::LinearSubspace)::Nothing
-    ambient_dim(L₁) == ambient_dim(L₀) && dim(L₁) == dim(L₀) || throw(
-        ArgumentError(
-            "The start subspace has dimension $(dim(L₁)) in ambient dimension " *
-                "$(ambient_dim(L₁)) and the target subspace $(dim(L₀)) in " *
-                "$(ambient_dim(L₀)); a path between subspaces needs both to agree.",
-        ),
-    )
-    return nothing
-end
-
 check_subspace_coords(::SubspaceCoords.T, ::SubspaceEnds)::Nothing = nothing
-check_subspace_coords(::SubspaceCoords.T, ::LinearSubspace)::Nothing = nothing
+check_subspace_coords(::SubspaceCoords.T, ::AffineSubspace)::Nothing = nothing
 
 function check_subspace_coords(coords::SubspaceCoords.T, ::Any)::Nothing
     coords == SubspaceCoords.AUTO || throw(
@@ -339,7 +327,7 @@ end
 
 One [`Continuation`](@ref) per target: track `starts` from the parameters `p₁`
 to every parameter vector in `targets`, or from the subspace `L₁` to every
-[`LinearSubspace`](@ref) in `Ls`, retargeting a single homotopy per target.
+[`AffineSubspace`](@ref) in `Ls`, retargeting a single homotopy per target.
 `solve(F, alg)` returns a `Vector` with one entry per target.
 
 The targets are taken as given (map a transform over them at the call site) and
@@ -365,7 +353,7 @@ targets = [rand(3) for _ in 1:100]
 solve(F, ParameterSweep(S₀, p₀ => targets; transform_result = (r, p) -> real_solutions(r)))
 ```
 """
-struct ParameterSweep{X <: Union{Vector{ComplexF64}, LinearSubspace{ComplexF64}}, TR} <:
+struct ParameterSweep{X <: Union{Vector{ComplexF64}, AffineSubspace{ComplexF64}}, TR} <:
     AbstractAlgorithm
     starts::Vector{Vector{ComplexF64}}
     start::X
@@ -410,10 +398,10 @@ function sweep_ends(
 end
 
 function sweep_ends(
-        ends::Pair{<:LinearSubspace, <:AbstractVector{<:LinearSubspace}},
-    )::Tuple{LinearSubspace{ComplexF64}, Vector{LinearSubspace{ComplexF64}}}
-    L₁ = convert(LinearSubspace{ComplexF64}, first(ends))
-    targets = LinearSubspace{ComplexF64}[path_ends(L₁ => L).target for L in last(ends)]
+        ends::Pair{<:AffineSubspace, <:AbstractVector{<:AffineSubspace}},
+    )::Tuple{AffineSubspace{ComplexF64}, Vector{AffineSubspace{ComplexF64}}}
+    L₁ = convert(AffineSubspace{ComplexF64}, first(ends))
+    targets = AffineSubspace{ComplexF64}[path_ends(L₁ => L).target for L in last(ends)]
     return L₁, targets
 end
 

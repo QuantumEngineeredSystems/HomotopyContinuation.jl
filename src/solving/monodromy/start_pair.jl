@@ -25,15 +25,15 @@ when `max_tries` draws find no pair.
 """
 function find_start_pair(
         F::Union{System, CompositionSystem};
-        seed::Integer = rand(Random.RandomDevice(), UInt32),
+        seed::Integer = random_seed(),
         max_tries::Int = 1_000,
         atol::Float64 = 1.0e-12,
         rtol::Float64 = 1.0e-12,
     )::@NamedTuple{x::Vector{ComplexF64}, p::Vector{ComplexF64}}
-    check_option(0 <= seed <= typemax(UInt32), :seed, seed, "in 0:typemax(UInt32)")
+    s = checked_seed(seed)
     check_option(atol > 0, :atol, atol, "positive")
     pair = monodromy_start_pair(
-        F, Random.MersenneTwister(UInt32(seed)), max_tries, atol, rtol,
+        F, Random.MersenneTwister(s), max_tries, atol, rtol,
     )
     return (; pair.x, pair.p)
 end
@@ -71,7 +71,7 @@ end
     n = nvariables(C)
     np = nparameters(C)
     joint_cache = newton_cache(
-        SystemEvaluator(StartPairSystem(clone_system_evaluator(C))),
+        SystemEvaluator(StartPairSystem(system_evaluator(C))),
     )
     cache = NewtonCache(C)
     for _ in 1:max_tries
@@ -80,13 +80,13 @@ end
             joint_cache, xp₀, EMPTY_PARAMS, 1.0e-8, 1.0e-8, 20, false,
             1.0, typemax(Int), Inf, Inf,
         )
-        if res.return_code == NewtonReturnCode.NEWTON_SUCCESS
+        if res.return_code == NewtonCode.SUCCESS
             x = res.x[1:n]
             p = res.x[(n + 1):end]
             refined = newton(
                 cache, x, p; atol = refine_atol, rtol = rtol,
             )
-            if refined.return_code == NewtonReturnCode.NEWTON_SUCCESS
+            if refined.return_code == NewtonCode.SUCCESS
                 return StartPair(refined.x, p)
             end
         end
@@ -103,11 +103,11 @@ end
     for _ in 1:max_tries
         x₀ = randn(rng, ComplexF64, nvars)
         res = newton(cache, x₀; atol = 1.0e-8)
-        if res.return_code == NewtonReturnCode.NEWTON_SUCCESS
+        if res.return_code == NewtonCode.SUCCESS
             refined = newton(
                 cache, res.x; atol = refine_atol, rtol = rtol,
             )
-            if refined.return_code == NewtonReturnCode.NEWTON_SUCCESS
+            if refined.return_code == NewtonCode.SUCCESS
                 return StartPair(refined.x)
             end
         end
@@ -144,13 +144,13 @@ end
     for _ in 1:max_tries
         xp₀ = randn(rng, ComplexF64, nvars + np)
         res = newton(cache, xp₀; atol = 1.0e-8)
-        if res.return_code == NewtonReturnCode.NEWTON_SUCCESS
+        if res.return_code == NewtonCode.SUCCESS
             x = res.x[1:nvars]
             p = res.x[(nvars + 1):end]
             refined = newton(
                 F_cache, x, p; atol = refine_atol, rtol = rtol,
             )
-            if refined.return_code == NewtonReturnCode.NEWTON_SUCCESS
+            if refined.return_code == NewtonCode.SUCCESS
                 return StartPair(refined.x, p)
             end
         end

@@ -11,8 +11,8 @@ struct GrassmannianGeodesic
     B_target::Matrix{ComplexF64}
 end
 
-# The cache holds copies of the frames because `copy!(::LinearSubspace,
-# ::LinearSubspace)` may overwrite a subspace the caller handed in.
+# The cache holds copies of the frames because `copy!(::AffineSubspace,
+# ::AffineSubspace)` may overwrite a subspace the caller handed in.
 const GEODESIC_CACHE_CAPACITY = 8
 
 mutable struct GeodesicCache
@@ -112,8 +112,7 @@ function GrassmannianGeodesic(
 end
 
 """
-    IntrinsicSubspaceHomotopy(F::System, V::LinearSubspace, W::LinearSubspace;
-                              gamma)
+    IntrinsicSubspaceHomotopy(F::System, V => W; gamma)
 
 The homotopy ``H(v, t) = F(A(t)v + a(t))`` in intrinsic coordinates `v` that
 moves the subspace `V` (at `t = 1`) to `W` (at `t = 0`). At ``t = 1``,
@@ -123,16 +122,16 @@ interpolates linearly.
 
 `gamma`, any nonzero number, is the genericity constant of the γ-trick: the
 extrinsic equations of `V` are multiplied by `gamma / abs(gamma)` before the
-geodesic is formed, and again on every [`set_subspaces!`](@ref). `gamma = 1`
+geodesic is formed, and again on every [`set_parameters!`](@ref). `gamma = 1`
 disables it. The default is a fixed unit complex number, the same for every
 homotopy built without `gamma`.
 """
 mutable struct IntrinsicSubspaceHomotopy <: AbstractHomotopy
     const system::SystemEvaluator
-    start::LinearSubspace{ComplexF64}
+    start::AffineSubspace{ComplexF64}
     # The caller's equations of `start` before the γ rotation.
     rotated_from::ExtrinsicDescription{ComplexF64}
-    target::LinearSubspace{ComplexF64}
+    target::AffineSubspace{ComplexF64}
     path::GrassmannianGeodesic
     const geodesics::GeodesicCache
     const a_minus_b::FSVec{ComplexF64}
@@ -152,10 +151,10 @@ mutable struct IntrinsicSubspaceHomotopy <: AbstractHomotopy
 end
 
 # `start` already carries the perturbation, so undo it and let the constructor
-# reapply; `gamma` keeps its meaning for a later `set_subspaces!`.
+# reapply; `gamma` keeps its meaning for a later `set_parameters!`.
 clone_homotopy(H::IntrinsicSubspaceHomotopy)::IntrinsicSubspaceHomotopy =
     IntrinsicSubspaceHomotopy(
-    clone_system_evaluator(H.system), apply_gamma(inv(H.gamma), H.start), H.target;
+    system_evaluator(H.system), apply_gamma(inv(H.gamma), H.start) => H.target;
     gamma = H.gamma,
 )
 
@@ -166,21 +165,41 @@ function normalize_gamma(gamma::Number)::ComplexF64
     return g / abs(g)
 end
 
-function apply_gamma(g::ComplexF64, L::LinearSubspace{ComplexF64})::LinearSubspace{ComplexF64}
+function apply_gamma(g::ComplexF64, L::AffineSubspace{ComplexF64})::AffineSubspace{ComplexF64}
     isone(g) && return L
-    return LinearSubspace(g .* extrinsic(L).A, g .* extrinsic(L).b)
+    return AffineSubspace(g .* extrinsic(L).A, g .* extrinsic(L).b)
+end
+
+function check_subspace_evaluator(
+        system::SystemEvaluator, V::AffineSubspace, W::AffineSubspace,
+    )::Nothing
+    np = nparameters(system)
+    np == 0 || throw(
+        ArgumentError(
+            "Subspace homotopies require a parameter-free system, got $np parameter(s).",
+        ),
+    )
+    check_subspace_pair(V, W)
+    n = size(system)[2]
+    ambient_dim(V) == n || throw(
+        ArgumentError(
+            "The subspaces live in dimension $(ambient_dim(V)), but the system has " *
+                "$n variables.",
+        ),
+    )
+    return nothing
 end
 
 function IntrinsicSubspaceHomotopy(
         system::SystemEvaluator,
-        start::LinearSubspace,
-        target::LinearSubspace;
+        ends::Pair{<:AffineSubspace, <:AffineSubspace};
         gamma::Number = DEFAULT_GAMMA,
     )
+    check_subspace_evaluator(system, first(ends), last(ends))
     g = normalize_gamma(gamma)
-    start_in = convert(LinearSubspace{ComplexF64}, start)
+    start_in = convert(AffineSubspace{ComplexF64}, first(ends))
     start_c = apply_gamma(g, start_in)
-    target_c = convert(LinearSubspace{ComplexF64}, target)
+    target_c = convert(AffineSubspace{ComplexF64}, last(ends))
     geodesics = GeodesicCache()
     path = cached_geodesic!(geodesics, intrinsic(start_c), intrinsic(target_c))
     Q = path.Q
@@ -213,19 +232,16 @@ function IntrinsicSubspaceHomotopy(
 end
 
 function IntrinsicSubspaceHomotopy(
-        F::System, start::LinearSubspace, target::LinearSubspace;
+        F::System, ends::Pair{<:AffineSubspace, <:AffineSubspace};
         gamma::Number = DEFAULT_GAMMA,
     )
-    return IntrinsicSubspaceHomotopy(
-        clone_system_evaluator(F), start, target; gamma = gamma,
-    )
+    return IntrinsicSubspaceHomotopy(system_evaluator(F), ends; gamma = gamma)
 end
 
 Base.size(H::IntrinsicSubspaceHomotopy) = (size(H.system)[1], dim(H.start))
 
 """
-    ExtrinsicSubspaceHomotopy(F::System, V::LinearSubspace, W::LinearSubspace;
-                              gamma)
+    ExtrinsicSubspaceHomotopy(F::System, V => W; gamma)
 
 The homotopy ``H(x, t) = [F(x); A(t)x - a(t)]`` in the ambient coordinates `x`
 that moves the subspace `V` (at `t = 1`) to `W` (at `t = 0`). At ``t = 1``,
@@ -234,14 +250,14 @@ that moves the subspace `V` (at `t = 1`) to `W` (at `t = 0`). At ``t = 1``,
 interpolates linearly.
 
 `gamma` is the genericity constant, as for [`IntrinsicSubspaceHomotopy`](@ref).
-[`set_subspaces!`](@ref) retargets the homotopy.
+[`set_parameters!`](@ref) retargets the homotopy.
 """
 mutable struct ExtrinsicSubspaceHomotopy <: AbstractHomotopy
     const system::SystemEvaluator
-    start::LinearSubspace{ComplexF64}
+    start::AffineSubspace{ComplexF64}
     # The caller's equations of `start` before the γ rotation.
     rotated_from::ExtrinsicDescription{ComplexF64}
-    target::LinearSubspace{ComplexF64}
+    target::AffineSubspace{ComplexF64}
     path::GrassmannianGeodesic
     const geodesics::GeodesicCache
     # Offsets in the Stiefel bases
@@ -260,20 +276,20 @@ end
 
 clone_homotopy(H::ExtrinsicSubspaceHomotopy)::ExtrinsicSubspaceHomotopy =
     ExtrinsicSubspaceHomotopy(
-    clone_system_evaluator(H.system), apply_gamma(inv(H.gamma), H.start), H.target;
+    system_evaluator(H.system), apply_gamma(inv(H.gamma), H.start) => H.target;
     gamma = H.gamma,
 )
 
 function ExtrinsicSubspaceHomotopy(
         system::SystemEvaluator,
-        start::LinearSubspace,
-        target::LinearSubspace;
+        ends::Pair{<:AffineSubspace, <:AffineSubspace};
         gamma::Number = DEFAULT_GAMMA,
     )
+    check_subspace_evaluator(system, first(ends), last(ends))
     g = normalize_gamma(gamma)
-    start_in = convert(LinearSubspace{ComplexF64}, start)
+    start_in = convert(AffineSubspace{ComplexF64}, first(ends))
     start_c = apply_gamma(g, start_in)
-    target_c = convert(LinearSubspace{ComplexF64}, target)
+    target_c = convert(AffineSubspace{ComplexF64}, last(ends))
 
     geodesics = GeodesicCache()
     path = cached_geodesic!(geodesics, extrinsic(start_c), extrinsic(target_c))
@@ -304,12 +320,10 @@ function ExtrinsicSubspaceHomotopy(
 end
 
 function ExtrinsicSubspaceHomotopy(
-        F::System, start::LinearSubspace, target::LinearSubspace;
+        F::System, ends::Pair{<:AffineSubspace, <:AffineSubspace};
         gamma::Number = DEFAULT_GAMMA,
     )
-    return ExtrinsicSubspaceHomotopy(
-        clone_system_evaluator(F), start, target; gamma = gamma,
-    )
+    return ExtrinsicSubspaceHomotopy(system_evaluator(F), ends; gamma = gamma)
 end
 
 Base.size(H::ExtrinsicSubspaceHomotopy) =
@@ -317,25 +331,37 @@ Base.size(H::ExtrinsicSubspaceHomotopy) =
 
 const SubspaceHomotopy = Union{ExtrinsicSubspaceHomotopy, IntrinsicSubspaceHomotopy}
 
-"""
-    set_subspaces!(H::SubspaceHomotopy, start::LinearSubspace, target::LinearSubspace)
+function check_subspace_homotopy_ends(
+        H::SubspaceHomotopy, V::AffineSubspace, W::AffineSubspace,
+    )::Nothing
+    check_subspace_pair(V, W)
+    (ambient_dim(V) == ambient_dim(H.start) && dim(V) == dim(H.start)) || throw(
+        ArgumentError(
+            "Expected subspaces of dimension $(dim(H.start)) in ambient dimension " *
+                "$(ambient_dim(H.start)), got dimension $(dim(V)) in ambient dimension " *
+                "$(ambient_dim(V)).",
+        ),
+    )
+    return nothing
+end
 
-Update the homotopy `H` to track from the linear subspace `start` to `target`.
-All t-caches are invalidated with `complex(NaN)` (a 0.0 sentinel would serve
-a stale γ if the first query after a retarget is exactly t = 0).
-"""
-set_subspaces!(
-    H::SubspaceHomotopy, start::LinearSubspace, target::LinearSubspace,
-)::Nothing = update_subspaces!(
-    H, rotated_start!(H, convert(LinearSubspace{ComplexF64}, start)), target,
-)
+# All t-caches are invalidated with `complex(NaN)`: a 0.0 sentinel would serve
+# a stale γ if the first query after a retarget is exactly t = 0.
+function set_parameters!(
+        H::SubspaceHomotopy, ends::Pair{<:AffineSubspace, <:AffineSubspace},
+    )::Nothing
+    check_subspace_homotopy_ends(H, first(ends), last(ends))
+    return update_subspaces!(
+        H, rotated_start!(H, convert(AffineSubspace{ComplexF64}, first(ends))), last(ends),
+    )
+end
 
 # `apply_gamma` reads only the extrinsic equations, so equal equations give a
 # bitwise equal rotation and the previous one is reused instead of a new SVD.
 # With `gamma = 1` the caller's subspace is used as is, intrinsic frame included.
 function rotated_start!(
-        H::SubspaceHomotopy, start::LinearSubspace{ComplexF64},
-    )::LinearSubspace{ComplexF64}
+        H::SubspaceHomotopy, start::AffineSubspace{ComplexF64},
+    )::AffineSubspace{ComplexF64}
     isone(H.gamma) && return start
     extrinsic(start) == H.rotated_from && return H.start
     H.rotated_from = copy(extrinsic(start))
@@ -345,11 +371,11 @@ end
 # `start_c` is already γ-rotated: γ belongs to the caller's start subspace, not to
 # each retarget.
 function update_subspaces!(
-        H::IntrinsicSubspaceHomotopy, start_c::LinearSubspace{ComplexF64},
-        target::LinearSubspace,
+        H::IntrinsicSubspaceHomotopy, start_c::AffineSubspace{ComplexF64},
+        target::AffineSubspace,
     )::Nothing
     H.start = start_c
-    H.target = convert(LinearSubspace{ComplexF64}, target)
+    H.target = convert(AffineSubspace{ComplexF64}, target)
     H.path = cached_geodesic!(H.geodesics, intrinsic(H.start), intrinsic(H.target))
     H.a_minus_b .= intrinsic(H.start).b .- intrinsic(H.target).b
     H.offset .= intrinsic(H.target).b
@@ -360,11 +386,11 @@ function update_subspaces!(
 end
 
 function update_subspaces!(
-        H::ExtrinsicSubspaceHomotopy, start_c::LinearSubspace{ComplexF64},
-        target::LinearSubspace,
+        H::ExtrinsicSubspaceHomotopy, start_c::AffineSubspace{ComplexF64},
+        target::AffineSubspace,
     )::Nothing
     H.start = start_c
-    H.target = convert(LinearSubspace{ComplexF64}, target)
+    H.target = convert(AffineSubspace{ComplexF64}, target)
     H.path = cached_geodesic!(H.geodesics, extrinsic(H.start), extrinsic(H.target))
     LA.mul!(H.a0, H.path.B_start, extrinsic(H.start).b)
     LA.mul!(H.b0, H.path.B_target, extrinsic(H.target).b)
@@ -376,10 +402,12 @@ function update_subspaces!(
     return nothing
 end
 
-start_parameters!(H::SubspaceHomotopy, p::LinearSubspace)::Nothing =
-    set_subspaces!(H, convert(LinearSubspace{ComplexF64}, p), H.target)
-target_parameters!(H::SubspaceHomotopy, q::LinearSubspace)::Nothing =
-    update_subspaces!(H, H.start, convert(LinearSubspace{ComplexF64}, q))
+start_parameters!(H::SubspaceHomotopy, p::AffineSubspace)::Nothing =
+    set_parameters!(H, convert(AffineSubspace{ComplexF64}, p) => H.target)
+function target_parameters!(H::SubspaceHomotopy, q::AffineSubspace)::Nothing
+    check_subspace_homotopy_ends(H, H.start, q)
+    return update_subspaces!(H, H.start, convert(AffineSubspace{ComplexF64}, q))
+end
 
 function γ!(H::SubspaceHomotopy, t::ComplexF64)::Matrix{ComplexF64}
     H.t_cache[] != t || return first(H.taylor_γ)

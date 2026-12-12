@@ -8,10 +8,10 @@ struct LinearRowsSystem{S} <: AbstractSystem
 end
 
 function LinearRowsSystem(
-        system::S, L::LinearSubspace,
+        system::S, L::AffineSubspace,
         chart::Vector{ComplexF64} = ComplexF64[],
     )::LinearRowsSystem{S} where {S}
-    E = extrinsic(convert(LinearSubspace{ComplexF64}, L))
+    E = extrinsic(convert(AffineSubspace{ComplexF64}, L))
     n = size(system)[2]
     size(E.A, 2) == n || throw(
         ArgumentError(
@@ -31,7 +31,7 @@ function LinearRowsSystem(
 end
 
 clone_system(S::LinearRowsSystem)::LinearRowsSystem = LinearRowsSystem(
-    clone_system_evaluator(S.system), copy(S.Aᵗ), copy(S.b), copy(S.chart),
+    system_evaluator(S.system), copy(S.Aᵗ), copy(S.b), copy(S.chart),
 )
 
 nlinear(S::LinearRowsSystem)::Int = size(S.Aᵗ, 2)

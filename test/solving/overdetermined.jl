@@ -16,7 +16,7 @@ include("../helpers/minors_polys.jl")
         @test npaths(result) == 4
         @test nsolutions(result) == 2
         @test count(is_success, path_results(result)) == 2
-        @test nexcess_solutions(result) + nat_infinity(result) + nfailed(result) == 2
+        @test statistics(result).excess_solution + statistics(result).at_infinity + statistics(result).failed == 2
 
         for s in solutions(result)
             @test maximum(abs.(evaluate(F, s))) < 1.0e-8
@@ -46,7 +46,7 @@ include("../helpers/minors_polys.jl")
 
         @test sort(map(first, solutions(r1)); by = real) ≈
             sort(map(first, solutions(r2)); by = real)
-        @test nexcess_solutions(r1) == nexcess_solutions(r2)
+        @test statistics(r1).excess_solution == statistics(r2).excess_solution
     end
 
     # x = y, x² + y² = 1, xy = 1/2 has exactly the roots ±(1/√2, 1/√2). The excess
@@ -60,7 +60,7 @@ include("../helpers/minors_polys.jl")
 
         @test npaths(result) == 4
         @test nsolutions(result) == 2
-        @test nexcess_solutions(result) == 2
+        @test statistics(result).excess_solution == 2
         exact = [fill(-1 / sqrt(2), 2), fill(1 / sqrt(2), 2)]
         @test sort(real_solutions(result); by = first) ≈ exact atol = 1.0e-12
         for sol in solutions(result)
@@ -102,8 +102,8 @@ include("../helpers/minors_polys.jl")
         @test npaths(result) == 216
         @test count(is_success, path_results(result)) == 80
         @test nsolutions(result) == 80
-        @test nexcess_solutions(result) == 136
-        @test nfailed(result) == 0
+        @test statistics(result).excess_solution == 136
+        @test statistics(result).failed == 0
     end
 
     @testset "underdetermined affine and projective input is rejected" begin
@@ -146,7 +146,7 @@ include("../helpers/minors_polys.jl")
         F = System([x^2 - 1, y^2 - 4])
         result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(11), show_progress = false)
         @test nsolutions(result) == 4
-        @test nexcess_solutions(result) == 0
-        @test nfailed(result) == 0
+        @test statistics(result).excess_solution == 0
+        @test statistics(result).failed == 0
     end
 end

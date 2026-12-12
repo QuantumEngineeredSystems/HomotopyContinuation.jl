@@ -35,9 +35,9 @@ include("../helpers/solution_sets.jl")
         # y = 1 - x² reduces the system to x³ - x + 1/2 = 0: three finite
         # roots, and the fourth total-degree path diverges.
         @test nsolutions(result) == 3
-        @test nat_infinity(result) == 1
-        @test count(r -> return_code(r) == PathResultCode.PATH_SUCCESS, path_results(result)) == 3
-        @test count(r -> return_code(r) == PathResultCode.PATH_AT_INFINITY, path_results(result)) == 1
+        @test statistics(result).at_infinity == 1
+        @test count(r -> return_code(r) == PathCode.SUCCESS, path_results(result)) == 3
+        @test count(r -> return_code(r) == PathCode.AT_INFINITY, path_results(result)) == 1
         for sol in solutions(result)
             @test abs(sol[1]^2 + sol[2] - 1) < 1.0e-6
             @test abs(sol[1] * sol[2] - 0.5) < 1.0e-6
@@ -240,7 +240,7 @@ include("../helpers/solution_sets.jl")
             @test npaths(result) == 9
             @test count(is_success, path_results(result)) == 2
             @test nsolutions(result) == 2
-            @test nexcess_solutions(result) == 3
+            @test statistics(result).excess_solution == 3
         end
 
         G = System(
@@ -370,7 +370,7 @@ include("../helpers/solution_sets.jl")
             @test nnonsingular(serial) == nnonsingular(threaded) == 3
             # Three finite roots; every further path (one for TotalDegree,
             # none for Polyhedral) diverges.
-            @test nat_infinity(serial) == nat_infinity(threaded) == npaths(serial) - 3
+            @test statistics(serial).at_infinity == statistics(threaded).at_infinity == npaths(serial) - 3
             @test count(is_success, path_results(serial)) ==
                 count(is_success, path_results(threaded))
             @test same_solution_set(solutions(serial), solutions(threaded); atol = 1.0e-6)
@@ -453,7 +453,7 @@ include("../helpers/solution_sets.jl")
             )
             @test hits[] >= 1
             @test 0 < npaths(stopped) < 9
-            @test nfailed(stopped) == 0
+            @test statistics(stopped).failed == 0
             @test length(path_results(stopped)) == npaths(stopped)
 
             never = solve(
@@ -535,11 +535,11 @@ include("../helpers/solution_sets.jl")
         end
 
         circle = System([x^2 + y^2 - 5])
-        L = LinearSubspace(ComplexF64[1 -1], ComplexF64[0])
+        L = AffineSubspace(ComplexF64[1 -1], ComplexF64[0])
         P = FixedParameterSystem(System([x^2 + y^2 - a]; parameters = [a]), [5.0])
         for input in (circle, circle ∘ id, P)
             @test nsolutions(solve(slice(input, L), alg; executor = SerialExecutor(), seed = UInt32(3), show_progress = false)) == 2
-            @test length(result_iterator(slice(input, L), alg; seed = UInt32(3))) == 2
+            @test length(CommonSolve.init(slice(input, L), alg; seed = UInt32(3), show_progress = false)) == 2
         end
         @test_throws ArgumentError solve(
             P, Continuation([ComplexF64[1, 2]], [5.0] => [4.0]); executor = SerialExecutor(), show_progress = false,

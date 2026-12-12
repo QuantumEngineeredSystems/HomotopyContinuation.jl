@@ -87,7 +87,7 @@ end
 
 tolerance_radius(
     UP::UniquePoints, v::AbstractVector, atol::Float64, rtol::Float64,
-)::Float64 = max(atol, rtol * vt_distance(UP.tree.distance, v, UP.zero_vec))
+)::Float64 = max(atol, rtol * UP.tree.distance(v, UP.zero_vec))
 
 function add_point!(
         UP::UniquePoints{T, M, GA}, v::AbstractVector, id::Int;

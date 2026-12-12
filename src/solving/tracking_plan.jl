@@ -58,7 +58,7 @@ struct TotalDegreeRoute <: HomotopyRoute
     target::SystemEvaluator
     A::FSMat{ComplexF64}
     perm::Vector{Int}
-    subspace::LinearSubspace{ComplexF64}
+    subspace::AffineSubspace{ComplexF64}
     γ::ComplexF64
 end
 
@@ -66,16 +66,16 @@ TotalDegreeRoute(
     start::SystemEvaluator, target::CloneableSystem, γ::ComplexF64;
     A::FSMat{ComplexF64} = FSMat{ComplexF64}(zeros(ComplexF64, 0, 0)),
     perm::Vector{Int} = Int[],
-    subspace::LinearSubspace{ComplexF64} = full_subspace(nvariables(target)),
+    subspace::AffineSubspace{ComplexF64} = full_subspace(nvariables(target)),
 )::TotalDegreeRoute = TotalDegreeRoute(
-    start, clone_system_evaluator(target), A, perm, subspace, γ,
+    start, system_evaluator(target), A, perm, subspace, γ,
 )
 
 function route_homotopy(r::TotalDegreeRoute)::StraightLineHomotopy
-    ev = clone_system_evaluator(r.target)
+    ev = system_evaluator(r.target)
     sliced_ev = codim(r.subspace) > 0 ? sliced_evaluator(ev, r.subspace, ComplexF64[]) : ev
     target = isempty(r.perm) ? sliced_ev : randomized_evaluator(sliced_ev, r.A, r.perm)
-    return StraightLineHomotopy(clone_system_evaluator(r.start), target; γ = r.γ)
+    return StraightLineHomotopy(system_evaluator(r.start), target, r.γ)
 end
 
 struct StartTargetRoute{G <: CloneableSystem, S <: CloneableSystem} <: HomotopyRoute
@@ -89,7 +89,7 @@ function route_tracker(
         r::StartTargetRoute, topts::TrackerOptions, eopts::EndgameOptions,
     )::EndgameTracker
     H = StraightLineHomotopy(
-        clone_system_evaluator(r.start), clone_system_evaluator(r.target); γ = r.γ,
+        system_evaluator(r.start), system_evaluator(r.target), r.γ,
     )
     isempty(r.chart) && return endgame_tracker(H, topts, eopts)
     return endgame_tracker(AffineChartHomotopy(H, r.chart), topts, eopts)
@@ -104,7 +104,7 @@ struct ParameterRoute{S <: SystemLike} <: HomotopyRoute
 end
 
 route_homotopy(r::ParameterRoute)::ParameterHomotopy = ParameterHomotopy(
-    clone_system_evaluator(r.system), r.start_parameters, r.target_parameters,
+    system_evaluator(r.system), r.start_parameters => r.target_parameters,
 )
 
 struct SharedHomotopyFactory{H <: AbstractHomotopy}

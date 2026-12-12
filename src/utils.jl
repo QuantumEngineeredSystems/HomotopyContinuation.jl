@@ -30,6 +30,13 @@ end
 check_option(ok::Bool, name::Symbol, value, requirement::String)::Nothing =
     ok ? nothing : invalid_option(name, value, requirement)
 
+random_seed()::UInt32 = rand(Random.RandomDevice(), UInt32)
+
+function checked_seed(seed::Integer)::UInt32
+    check_option(0 <= seed <= typemax(UInt32), :seed, seed, "in 0:typemax(UInt32)")
+    return UInt32(seed)
+end
+
 # The constructor call that rebuilds `x`, listing only the fields that differ from
 # `default`. It is valid input when the field names are the keyword names; the first
 # `npositional` fields are positional arguments.
