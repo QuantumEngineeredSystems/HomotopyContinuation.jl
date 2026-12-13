@@ -207,6 +207,25 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
 end
 
 for (K, N) in ((2, 3), (3, 4))
+    @eval function taylor!(
+            u::FSVec{ComplexF64}, v::Val{$K}, S::SystemEvaluator,
+            tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{2, ComplexF64},
+        )::Nothing
+        @match S begin
+            SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
+            SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
+            SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, tp)
+            SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, tp)
+            SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, tp)
+            SystemBackend.Composed(sys) => taylor!(u, v, sys, tx, tp)
+            SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, tp)
+            SystemBackend.StartPair(sys) => taylor!(u, v, sys, tx, tp)
+        end
+        return nothing
+    end
+end
+
+for (K, N) in ((2, 3), (3, 4))
     @eval begin
         function taylor_pair!(
                 u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{$K},

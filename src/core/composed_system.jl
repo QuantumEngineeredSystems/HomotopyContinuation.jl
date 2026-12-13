@@ -116,6 +116,9 @@ end
     return p
 end
 @inline truncated_parameters(
+    tp::TaylorVector{2, ComplexF64}, ::Val{N},
+) where {N} = tp
+@inline truncated_parameters(
     tp::TaylorVector{M, ComplexF64}, v::Val{N},
 ) where {M, N} = truncate_series(tp, v)
 

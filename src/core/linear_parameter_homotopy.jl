@@ -7,8 +7,6 @@ struct LinearParameterHomotopy{Shortcut} <: AbstractHomotopy
     t_cache::Base.RefValue{ComplexF64}
     tx1::TaylorVector{2, ComplexF64}
     tp1::TaylorVector{2, ComplexF64}
-    tp2::TaylorVector{3, ComplexF64}
-    tp3::TaylorVector{4, ComplexF64}
 end
 
 # The order-1 shortcut `dH/dt = F(x; start - target)` is valid only for a system
@@ -61,8 +59,6 @@ function LinearParameterHomotopy{S}(
         system, sp, tp, p_t, dp, Ref(complex(NaN)),
         TaylorVector{2, ComplexF64}(n),
         TaylorVector{2, ComplexF64}(np),
-        TaylorVector{3, ComplexF64}(np),
-        TaylorVector{4, ComplexF64}(np),
     )
     init_param_taylor_buffers!(H)
     return H
@@ -111,13 +107,7 @@ end
 function init_param_taylor_buffers!(H::LinearParameterHomotopy)::Nothing
     np = length(H.dp)
     @inbounds for i in 1:np
-        dpi = H.dp[i]
-        H.tp1.data[2, i] = dpi
-        H.tp2.data[2, i] = dpi
-        H.tp2.data[3, i] = zero(ComplexF64)
-        H.tp3.data[2, i] = dpi
-        H.tp3.data[3, i] = zero(ComplexF64)
-        H.tp3.data[4, i] = zero(ComplexF64)
+        H.tp1.data[2, i] = H.dp[i]
     end
     return nothing
 end
@@ -168,35 +158,29 @@ function target_parameters!(H::LinearParameterHomotopy, q::AbstractVector{<:Numb
     return retargeted!(H)
 end
 
+# p(t) is affine in t, so `tp1` carries the full parameter series `(p(t), dp)`: row 2
+# stays fixed across steps and row 1 is updated alongside `p_t` whenever `t` changes.
 @inline function update_p!(H::LinearParameterHomotopy, t::ComplexF64)::Nothing
     H.t_cache[] == t && return nothing
+    tp_data = H.tp1.data
     # Use real arithmetic when t is real to avoid complex-multiply roundoff.
     if isreal(t)
         s = real(t)
         s1 = 1.0 - s
         @inbounds for i in eachindex(H.p_t)
-            H.p_t[i] = s * H.start_p[i] + s1 * H.target_p[i]
+            p_i = s * H.start_p[i] + s1 * H.target_p[i]
+            H.p_t[i] = p_i
+            tp_data[1, i] = p_i
         end
     else
         t1 = one(ComplexF64) - t
         @inbounds for i in eachindex(H.p_t)
-            H.p_t[i] = t * H.start_p[i] + t1 * H.target_p[i]
+            p_i = t * H.start_p[i] + t1 * H.target_p[i]
+            H.p_t[i] = p_i
+            tp_data[1, i] = p_i
         end
     end
     H.t_cache[] = t
-    return nothing
-end
-
-# p(t) is linear in t, so rows 2..N of `tp` stay fixed at `(dp, 0, …)` across steps.
-
-@inline function pack_param_taylor!(
-        tp::TaylorVector{N, ComplexF64}, H::LinearParameterHomotopy, t::ComplexF64,
-    )::Nothing where {N}
-    update_p!(H, t)
-    np = length(H.p_t)
-    @inbounds for i in 1:np
-        tp.data[1, i] = H.p_t[i]
-    end
     return nothing
 end
 
@@ -230,7 +214,7 @@ function taylor!(
         u::FSVec{ComplexF64}, ::Val{1}, H::LinearParameterHomotopy{false},
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H.tp1, H, t)
+    update_p!(H, t)
     n = length(x)
     @inbounds for i in 1:n
         H.tx1.data[1, i] = x[i]
@@ -244,8 +228,8 @@ function taylor!(
         u::FSVec{ComplexF64}, ::Val{2}, H::LinearParameterHomotopy,
         tx::TaylorVector{3, ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H.tp2, H, t)
-    taylor!(u, Val(2), H.system, tx, H.tp2)
+    update_p!(H, t)
+    taylor!(u, Val(2), H.system, tx, H.tp1)
     return nothing
 end
 
@@ -253,7 +237,7 @@ function taylor!(
         u::FSVec{ComplexF64}, ::Val{3}, H::LinearParameterHomotopy,
         tx::TaylorVector{4, ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H.tp3, H, t)
-    taylor!(u, Val(3), H.system, tx, H.tp3)
+    update_p!(H, t)
+    taylor!(u, Val(3), H.system, tx, H.tp1)
     return nothing
 end

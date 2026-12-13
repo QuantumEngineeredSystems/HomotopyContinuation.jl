@@ -71,16 +71,20 @@ function build_eval_tape_symbol_map(
     return tape_sym, preamble
 end
 
+const TAYLOR_SLOT_SCALAR = 0x00
+const TAYLOR_SLOT_AFFINE = 0x01
+const TAYLOR_SLOT_FULL = 0x02
+
 function build_taylor_tape_symbol_map(
-        seq::InstructionSequence, param_is_series::Bool,
-    )::Tuple{Vector{Symbol}, BitVector, Vector{Expr}}
+        seq::InstructionSequence, param_kind::UInt8,
+    )::Tuple{Vector{Symbol}, Vector{UInt8}, Vector{Expr}}
     nslots = max_sequence_slot(seq)
     used = used_input_slots(seq, nslots)
     tape_sym = fill(:_, nslots)
-    is_scalar = falses(nslots)
+    slot_kind = fill(TAYLOR_SLOT_FULL, nslots)
     preamble = Expr[]
     for k in seq.constants_range
-        is_scalar[k] = true
+        slot_kind[k] = TAYLOR_SLOT_SCALAR
     end
     for (i, k) in enumerate(seq.variables_range)
         used[k] || continue
@@ -89,17 +93,17 @@ function build_taylor_tape_symbol_map(
         push!(preamble, :($sym = tx[$i]))
     end
     for (i, k) in enumerate(seq.parameters_range)
+        slot_kind[k] = param_kind
         used[k] || continue
         sym = Symbol(:_p, i)
         tape_sym[k] = sym
-        if param_is_series
-            push!(preamble, :($sym = tp[$i]))
-        else
+        if param_kind == TAYLOR_SLOT_SCALAR
             push!(preamble, :($sym = p[$i]))
-            is_scalar[k] = true
+        else
+            push!(preamble, :($sym = tp[$i]))
         end
     end
-    return tape_sym, is_scalar, preamble
+    return tape_sym, slot_kind, preamble
 end
 
 function slot_operand!(
@@ -144,20 +148,103 @@ function emit_eval_instruction_body!(
     return nothing
 end
 
-function supports_mixed_scalar_taylor(op::OpType.T, nscalar::Int)::Bool
-    nscalar >= 1 || return false
-    return op in (
-        OpType.OP_ADD, OpType.OP_SUB, OpType.OP_MUL,
-        OpType.OP_MULADD, OpType.OP_MULSUB, OpType.OP_SUBMUL,
-        OpType.OP_ADD3, OpType.OP_ADD4, OpType.OP_MUL3, OpType.OP_MUL4,
-        OpType.OP_MULMULADD, OpType.OP_MULMULSUB,
-    )
+function promoted_slot_operand(
+        tts_ref::GlobalRef, N::Int, seq::InstructionSequence, tape_sym::Vector{Symbol}, slot::Int,
+    )::Expr
+    if is_constant_slot(seq, slot)
+        c = constant_at_slot(seq, slot)
+        return :($tts_ref{$N, ComplexF64}($c))
+    end
+    ts = tape_sym[slot]
+    return :($tts_ref{$N, ComplexF64}($ts))
+end
+
+function push_taylor_operand!(
+        operands::Vector{Any}, promote_mask::UInt8, k::Int, tts_ref::GlobalRef, N::Int,
+        seq::InstructionSequence, tape_sym::Vector{Symbol}, slot::Int,
+    )::Nothing
+    if !iszero(promote_mask & (0x01 << (k - 1)))
+        push!(operands, promoted_slot_operand(tts_ref, N, seq, tape_sym, slot))
+    else
+        slot_operand!(operands, seq, tape_sym, slot)
+    end
+    return nothing
+end
+
+# Two affine (`TTS{2}`) factors multiplied together have degree 2, so when `N > 2` one
+# factor is widened to `TTS{N}` to keep the `t^2` coefficient exact.
+function taylor_mul_promotions(
+        op::OpType.T, inp::NTuple{4, Int32}, slot_kind::Vector{UInt8}, N::Int,
+    )::Tuple{UInt8, UInt8}
+    k1 = slot_kind[inp[1]]
+    if op == OpType.OP_MUL
+        k2 = slot_kind[inp[2]]
+        if N > 2 && k1 == TAYLOR_SLOT_AFFINE && k2 == TAYLOR_SLOT_AFFINE
+            return 0x01, TAYLOR_SLOT_FULL
+        end
+        return 0x00, max(k1, k2)
+    elseif op in (OpType.OP_MULADD, OpType.OP_MULSUB, OpType.OP_SUBMUL)
+        k2 = slot_kind[inp[2]]
+        k3 = slot_kind[inp[3]]
+        if N > 2 && k1 == TAYLOR_SLOT_AFFINE && k2 == TAYLOR_SLOT_AFFINE
+            return 0x01, TAYLOR_SLOT_FULL
+        end
+        return 0x00, max(k1, k2, k3)
+    elseif op in (OpType.OP_MULMULADD, OpType.OP_MULMULSUB)
+        k2 = slot_kind[inp[2]]
+        k3 = slot_kind[inp[3]]
+        k4 = slot_kind[inp[4]]
+        mask = 0x00
+        if N > 2 && k1 == TAYLOR_SLOT_AFFINE && k2 == TAYLOR_SLOT_AFFINE
+            mask |= 0x01
+            k1 = TAYLOR_SLOT_FULL
+        end
+        if N > 2 && k3 == TAYLOR_SLOT_AFFINE && k4 == TAYLOR_SLOT_AFFINE
+            mask |= 0x04
+            k3 = TAYLOR_SLOT_FULL
+        end
+        return mask, max(k1, k2, k3, k4)
+    elseif op == OpType.OP_MUL3
+        k2 = slot_kind[inp[2]]
+        k3 = slot_kind[inp[3]]
+        mask = 0x00
+        if N > 2
+            if k1 == TAYLOR_SLOT_AFFINE && k2 == TAYLOR_SLOT_AFFINE
+                mask |= 0x01
+                k1 = TAYLOR_SLOT_FULL
+            elseif max(k1, k2) == TAYLOR_SLOT_AFFINE && k3 == TAYLOR_SLOT_AFFINE
+                mask |= 0x04
+                k3 = TAYLOR_SLOT_FULL
+            end
+        end
+        return mask, max(k1, k2, k3)
+    else # OpType.OP_MUL4
+        k2 = slot_kind[inp[2]]
+        k3 = slot_kind[inp[3]]
+        k4 = slot_kind[inp[4]]
+        mask = 0x00
+        if N > 2
+            if k1 == TAYLOR_SLOT_AFFINE && k2 == TAYLOR_SLOT_AFFINE
+                mask |= 0x01
+                k1 = TAYLOR_SLOT_FULL
+            end
+            if k3 == TAYLOR_SLOT_AFFINE && k4 == TAYLOR_SLOT_AFFINE
+                mask |= 0x04
+                k3 = TAYLOR_SLOT_FULL
+            end
+            if max(k1, k2) == TAYLOR_SLOT_AFFINE && max(k3, k4) == TAYLOR_SLOT_AFFINE
+                mask |= k1 == TAYLOR_SLOT_AFFINE ? 0x01 : 0x02
+                k1 = TAYLOR_SLOT_FULL
+            end
+        end
+        return mask, max(k1, k2, k3, k4)
+    end
 end
 
 function emit_taylor_instruction_body!(
         body::Vector{Expr},
         tape_sym::Vector{Symbol},
-        is_scalar::BitVector,
+        slot_kind::Vector{UInt8},
         seq::InstructionSequence,
         N::Int,
     )::Nothing
@@ -171,10 +258,13 @@ function emit_taylor_instruction_body!(
         a = arity(op)
         nref = 0
         nscalar = 0
+        max_kind = TAYLOR_SLOT_SCALAR
         for k in 1:a
             should_use_index_not_reference(op, k) && continue
             nref += 1
-            is_scalar[inp[k]] && (nscalar += 1)
+            sk = slot_kind[inp[k]]
+            sk == TAYLOR_SLOT_SCALAR && (nscalar += 1)
+            sk > max_kind && (max_kind = sk)
         end
         sym = Symbol(:τ, out)
         tape_sym[out] = sym
@@ -188,36 +278,41 @@ function emit_taylor_instruction_body!(
                 end
             end
             push!(body, :($sym = $(Expr(:call, op_globalref(op), operands...))))
-            is_scalar[out] = true
-        elseif nscalar == 0 || supports_mixed_scalar_taylor(op, nscalar)
+            slot_kind[out] = TAYLOR_SLOT_SCALAR
+        elseif op in (
+                OpType.OP_IDENTITY, OpType.OP_NEG,
+                OpType.OP_ADD, OpType.OP_SUB, OpType.OP_ADD3, OpType.OP_ADD4,
+            )
             for k in 1:a
-                if should_use_index_not_reference(op, k)
-                    push!(operands, Int(inp[k]))
-                else
-                    slot_operand!(operands, seq, tape_sym, Int(inp[k]))
-                end
+                slot_operand!(operands, seq, tape_sym, Int(inp[k]))
             end
             push!(body, :($sym = $(Expr(:call, taylor_op_globalref(op), operands...))))
-            is_scalar[out] = false
+            slot_kind[out] = max_kind
+        elseif op in (
+                OpType.OP_MUL, OpType.OP_MULADD, OpType.OP_MULSUB, OpType.OP_SUBMUL,
+                OpType.OP_MUL3, OpType.OP_MUL4, OpType.OP_MULMULADD, OpType.OP_MULMULSUB,
+            )
+            promote_mask, out_kind = taylor_mul_promotions(op, inp, slot_kind, N)
+            for k in 1:a
+                push_taylor_operand!(
+                    operands, promote_mask, k, tts_ref, N, seq, tape_sym, Int(inp[k]),
+                )
+            end
+            push!(body, :($sym = $(Expr(:call, taylor_op_globalref(op), operands...))))
+            slot_kind[out] = out_kind
         else
             for k in 1:a
                 s = Int(inp[k])
                 if should_use_index_not_reference(op, k)
                     push!(operands, s)
-                elseif is_scalar[s]
-                    if is_constant_slot(seq, s)
-                        c = constant_at_slot(seq, s)
-                        push!(operands, :($tts_ref{$N, ComplexF64}($c)))
-                    else
-                        ts = tape_sym[s]
-                        push!(operands, :($tts_ref{$N, ComplexF64}($ts)))
-                    end
+                elseif slot_kind[s] != TAYLOR_SLOT_FULL
+                    push!(operands, promoted_slot_operand(tts_ref, N, seq, tape_sym, s))
                 else
                     push!(operands, tape_sym[s])
                 end
             end
             push!(body, :($sym = $(Expr(:call, taylor_op_globalref(op), operands...))))
-            is_scalar[out] = false
+            slot_kind[out] = TAYLOR_SLOT_FULL
         end
     end
     return nothing
@@ -265,10 +360,15 @@ end
 
 function taylor_store_stmt(
         lhs::Symbol, idx::Int, seq::InstructionSequence, tape_sym::Vector{Symbol},
-        is_scalar::BitVector, slot::Int, order::Int,
+        slot_kind::Vector{UInt8}, slot::Int, order::Int,
     )::Expr
-    if slot == 0 || is_scalar[slot]
-        if order == 0 && slot != 0
+    if slot == 0
+        z = zero(ComplexF64)
+        return :($lhs[$idx] = $z)
+    end
+    sk = slot_kind[slot]
+    if sk == TAYLOR_SLOT_SCALAR
+        if order == 0
             if is_constant_slot(seq, slot)
                 c = constant_at_slot(seq, slot)
                 return :($lhs[$idx] = $c)
@@ -277,6 +377,9 @@ function taylor_store_stmt(
                 return :($lhs[$idx] = $sym)
             end
         end
+        z = zero(ComplexF64)
+        return :($lhs[$idx] = $z)
+    elseif sk == TAYLOR_SLOT_AFFINE && order >= 2
         z = zero(ComplexF64)
         return :($lhs[$idx] = $z)
     end
@@ -288,7 +391,7 @@ end
 function taylor_extract_output!(
         body::Vector{Expr},
         tape_sym::Vector{Symbol},
-        is_scalar::BitVector,
+        slot_kind::Vector{UInt8},
         seq::InstructionSequence,
         K::Int,
     )::Nothing
@@ -299,14 +402,14 @@ function taylor_extract_output!(
             u_slots[i] = k
         end
         for i in 1:m
-            push!(body, taylor_store_stmt(:u, i, seq, tape_sym, is_scalar, u_slots[i], K))
+            push!(body, taylor_store_stmt(:u, i, seq, tape_sym, slot_kind, u_slots[i], K))
         end
     else
         if !seq.all_u_assigned
             push!(body, :(fill!(u, zero(ComplexF64))))
         end
         for (i, k) in seq.u_assignments
-            push!(body, taylor_store_stmt(:u, i, seq, tape_sym, is_scalar, k, K))
+            push!(body, taylor_store_stmt(:u, i, seq, tape_sym, slot_kind, k, K))
         end
     end
     push!(body, :(return nothing))
@@ -316,7 +419,7 @@ end
 function taylor_extract_pair_output!(
         body::Vector{Expr},
         tape_sym::Vector{Symbol},
-        is_scalar::BitVector,
+        slot_kind::Vector{UInt8},
         seq::InstructionSequence,
         K::Int,
     )::Nothing
@@ -328,8 +431,8 @@ function taylor_extract_pair_output!(
         end
         for i in 1:m
             s = u_slots[i]
-            push!(body, taylor_store_stmt(:u_prev, i, seq, tape_sym, is_scalar, s, K - 1))
-            push!(body, taylor_store_stmt(:u_curr, i, seq, tape_sym, is_scalar, s, K))
+            push!(body, taylor_store_stmt(:u_prev, i, seq, tape_sym, slot_kind, s, K - 1))
+            push!(body, taylor_store_stmt(:u_curr, i, seq, tape_sym, slot_kind, s, K))
         end
     else
         if !seq.all_u_assigned
@@ -337,8 +440,8 @@ function taylor_extract_pair_output!(
             push!(body, :(fill!(u_curr, zero(ComplexF64))))
         end
         for (i, k) in seq.u_assignments
-            push!(body, taylor_store_stmt(:u_prev, i, seq, tape_sym, is_scalar, k, K - 1))
-            push!(body, taylor_store_stmt(:u_curr, i, seq, tape_sym, is_scalar, k, K))
+            push!(body, taylor_store_stmt(:u_prev, i, seq, tape_sym, slot_kind, k, K - 1))
+            push!(body, taylor_store_stmt(:u_curr, i, seq, tape_sym, slot_kind, k, K))
         end
     end
     push!(body, :(return nothing))
@@ -348,10 +451,10 @@ end
 function instruction_sequence_to_taylor_expr(
         seq::InstructionSequence, ::Val{K},
     )::Expr where {K}
-    tape_sym, is_scalar, preamble = build_taylor_tape_symbol_map(seq, false)
+    tape_sym, slot_kind, preamble = build_taylor_tape_symbol_map(seq, TAYLOR_SLOT_SCALAR)
     body = copy(preamble)
-    emit_taylor_instruction_body!(body, tape_sym, is_scalar, seq, K + 1)
-    taylor_extract_output!(body, tape_sym, is_scalar, seq, K)
+    emit_taylor_instruction_body!(body, tape_sym, slot_kind, seq, K + 1)
+    taylor_extract_output!(body, tape_sym, slot_kind, seq, K)
     return :(
         (u, tx, p) -> @inbounds begin
             $(body...)
@@ -362,10 +465,24 @@ end
 function instruction_sequence_to_taylor_param_expr(
         seq::InstructionSequence, ::Val{K},
     )::Expr where {K}
-    tape_sym, is_scalar, preamble = build_taylor_tape_symbol_map(seq, true)
+    tape_sym, slot_kind, preamble = build_taylor_tape_symbol_map(seq, TAYLOR_SLOT_FULL)
     body = copy(preamble)
-    emit_taylor_instruction_body!(body, tape_sym, is_scalar, seq, K + 1)
-    taylor_extract_output!(body, tape_sym, is_scalar, seq, K)
+    emit_taylor_instruction_body!(body, tape_sym, slot_kind, seq, K + 1)
+    taylor_extract_output!(body, tape_sym, slot_kind, seq, K)
+    return :(
+        (u, tx, tp) -> @inbounds begin
+            $(body...)
+        end
+    )
+end
+
+function instruction_sequence_to_taylor_affine_param_expr(
+        seq::InstructionSequence, ::Val{K},
+    )::Expr where {K}
+    tape_sym, slot_kind, preamble = build_taylor_tape_symbol_map(seq, TAYLOR_SLOT_AFFINE)
+    body = copy(preamble)
+    emit_taylor_instruction_body!(body, tape_sym, slot_kind, seq, K + 1)
+    taylor_extract_output!(body, tape_sym, slot_kind, seq, K)
     return :(
         (u, tx, tp) -> @inbounds begin
             $(body...)
@@ -376,10 +493,10 @@ end
 function instruction_sequence_to_taylor_pair_expr(
         seq::InstructionSequence, ::Val{K},
     )::Expr where {K}
-    tape_sym, is_scalar, preamble = build_taylor_tape_symbol_map(seq, false)
+    tape_sym, slot_kind, preamble = build_taylor_tape_symbol_map(seq, TAYLOR_SLOT_SCALAR)
     body = copy(preamble)
-    emit_taylor_instruction_body!(body, tape_sym, is_scalar, seq, K + 1)
-    taylor_extract_pair_output!(body, tape_sym, is_scalar, seq, K)
+    emit_taylor_instruction_body!(body, tape_sym, slot_kind, seq, K + 1)
+    taylor_extract_pair_output!(body, tape_sym, slot_kind, seq, K)
     return :(
         (u_prev, u_curr, tx, p) -> @inbounds begin
             $(body...)
@@ -390,10 +507,10 @@ end
 function instruction_sequence_to_taylor_pair_param_expr(
         seq::InstructionSequence, ::Val{K},
     )::Expr where {K}
-    tape_sym, is_scalar, preamble = build_taylor_tape_symbol_map(seq, true)
+    tape_sym, slot_kind, preamble = build_taylor_tape_symbol_map(seq, TAYLOR_SLOT_FULL)
     body = copy(preamble)
-    emit_taylor_instruction_body!(body, tape_sym, is_scalar, seq, K + 1)
-    taylor_extract_pair_output!(body, tape_sym, is_scalar, seq, K)
+    emit_taylor_instruction_body!(body, tape_sym, slot_kind, seq, K + 1)
+    taylor_extract_pair_output!(body, tape_sym, slot_kind, seq, K)
     return :(
         (u_prev, u_curr, tx, tp) -> @inbounds begin
             $(body...)

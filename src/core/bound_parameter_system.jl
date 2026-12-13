@@ -41,7 +41,7 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
 
     @eval function taylor!(
             u::FSVec{ComplexF64}, v::Val{$K}, F::BoundParameterSystem,
-            tx::TaylorVector{$N, ComplexF64}, ::TaylorVector{$N, ComplexF64},
+            tx::TaylorVector{$N, ComplexF64}, ::TaylorVector{<:Any, ComplexF64},
         )::Nothing
         taylor!(u, v, F.system, tx, F.p)
         return nothing

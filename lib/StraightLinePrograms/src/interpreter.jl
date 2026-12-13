@@ -444,6 +444,7 @@ end
         tape::Vector{TTS{4, ComplexF64}},
         seq::InstructionSequence,
         prev_order::Int,
+        ::Bool,
         tx::TaylorVector{N, ComplexF64},
         p::FSVec{ComplexF64},
     )::Int where {K, N}
@@ -484,11 +485,81 @@ end
     return max_match
 end
 
+# Orders 2 and 3 of an affine parameter series `tp::TaylorVector{2}` are identically zero,
+# so when the previous call on this tape also loaded affine parameters and `(p₀, p₁)` did
+# not change, neither `max_match` nor the 64-byte tape slot needs updating.
 @inline function load_taylor_inputs!(
         vK::Val{K},
         tape::Vector{TTS{4, ComplexF64}},
         seq::InstructionSequence,
         prev_order::Int,
+        affine_params::Bool,
+        tx::TaylorVector{N, ComplexF64},
+        tp::TaylorVector{2, ComplexF64},
+    )::Int where {K, N}
+    tref = tape.ref
+    vr = seq.variables_range
+    voff = first(vr) - 1
+    nv = length(vr)
+    pr = seq.parameters_range
+    poff = first(pr) - 1
+    np = length(pr)
+    max_match = min(prev_order, K)
+    if max_match < 0
+        @inbounds for i in 1:nv
+            memref_set!(tref, pad_taylor4(tx[i]), voff + i)
+        end
+        @inbounds for i in 1:np
+            memref_set!(tref, pad_taylor4(tp[i]), poff + i)
+        end
+        return -1
+    end
+    @inbounds for i in 1:nv
+        k = voff + i
+        new_v = pad_taylor4(tx[i])
+        if max_match >= 0
+            max_match = shrink_match_order(memref_get(tref, k), new_v, max_match, vK)
+        end
+        memref_set!(tref, new_v, k)
+    end
+    if max_match < 0
+        @inbounds for i in 1:np
+            memref_set!(tref, pad_taylor4(tp[i]), poff + i)
+        end
+        return -1
+    end
+    if affine_params
+        z = zero(ComplexF64)
+        @inbounds for i in 1:np
+            k = poff + i
+            p0, p1 = tp[i].val
+            old = memref_get(tref, k)
+            c0 = old.val[1] !== p0
+            c1 = old.val[2] !== p1
+            if c0 | c1
+                max_match = ifelse(c0, -1, min(max_match, 0))
+                memref_set!(tref, TTS{4, ComplexF64}((p0, p1, z, z)), k)
+            end
+        end
+    else
+        @inbounds for i in 1:np
+            k = poff + i
+            new_p = pad_taylor4(tp[i])
+            if max_match >= 0
+                max_match = shrink_match_order(memref_get(tref, k), new_p, max_match, vK)
+            end
+            memref_set!(tref, new_p, k)
+        end
+    end
+    return max_match
+end
+
+@inline function load_taylor_inputs!(
+        vK::Val{K},
+        tape::Vector{TTS{4, ComplexF64}},
+        seq::InstructionSequence,
+        prev_order::Int,
+        ::Bool,
         tx::TaylorVector{N, ComplexF64},
         tp::TaylorVector{M, ComplexF64},
     )::Int where {K, N, M}
@@ -572,11 +643,12 @@ end
         vK::Val{K},
         I::Interpreter{Vector{TTS{4, ComplexF64}}},
         prev_order::Int,
+        affine_params::Bool,
         tx::TaylorVector{N, ComplexF64},
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
     )::Int where {K, N}
     seq = I.sequence
-    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, tx, p)
+    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
     seq.all_u_assigned || fill!(u, zero(ComplexF64))
     umem = u.mem
@@ -596,11 +668,12 @@ end
         vK::Val{K},
         I::Interpreter{Vector{TTS{4, ComplexF64}}},
         prev_order::Int,
+        affine_params::Bool,
         tx::TaylorVector{N, ComplexF64},
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
     )::Int where {K, N}
     seq = I.sequence
-    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, tx, p)
+    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
     if !seq.all_u_assigned
         fill!(u_prev, zero(ComplexF64))

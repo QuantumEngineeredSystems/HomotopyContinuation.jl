@@ -250,26 +250,53 @@ function map_paths(
     return @lock pool.lock map_locked!(results, ntasks, pool, work, idxs, report, stop)
 end
 
+function compact_states!(states::Vector{S}, have::Int)::Nothing where {S}
+    n = length(states)
+    @inbounds for i in (have + 1):n
+        isassigned(states, i) || @goto compact
+    end
+    return nothing
+    @label compact
+    w = have
+    @inbounds for i in (have + 1):n
+        if isassigned(states, i)
+            w += 1
+            w != i && (states[w] = states[i])
+        end
+    end
+    resize!(states, w)
+    return nothing
+end
+
 function map_locked!(
         results::Vector{R}, ntasks::Int, pool::WorkerPool, work::W, idxs::UnitRange{Int},
         report::P, stop::S,
     )::Vector{R} where {R, W, P, S}
     n = length(idxs)
     nt = pool_ntasks(ntasks, work, n)
-    grow!(pool, work, nt)
-    nt == 1 && return map_inline!(results, pool.states[1], work, idxs, report, stop)
+    if nt == 1
+        grow!(pool, work, 1)
+        return map_inline!(results, pool.states[1], work, idxs, report, stop)
+    end
 
+    have = length(pool.states)
+    have < nt && resize!(pool.states, nt)
     counter = Threads.Atomic{Int}(0)
     stop_at = Threads.Atomic{Int}(n + 1)
     ledger = PathLedger(n)
     tasks = Task[
         Threads.@spawn(
             claim_paths!(
-                results, pool.states[t], work, idxs, report, stop, counter, stop_at, ledger,
+                results, pool, t, t > have, work, idxs, report, stop, counter, stop_at,
+                ledger,
             )
         ) for t in 1:nt
     ]
-    wait_all(() -> Threads.atomic_xchg!(stop_at, 0), tasks)
+    try
+        wait_all(() -> Threads.atomic_xchg!(stop_at, 0), tasks)
+    finally
+        have < nt && compact_states!(pool.states, have)
+    end
     # A failure above the stop position is one the inline loop never reaches.
     ledger.failed_at <= min(stop_at[], n) && throw(TaskFailedException(only(ledger.failed)))
     return resize!(results, min(stop_at[], n))
@@ -288,13 +315,22 @@ function map_inline!(
 end
 
 # `stop_at` only decreases, so a position claimed below its final value is computed.
-# A failing position lowers `stop_at` to itself and the positions below still run.
+# A failing position lowers `stop_at` to itself and the positions below still run; a
+# failed worker build fails at position `0` and leaves its slot for `compact_states!`.
 function claim_paths!(
-        results::Vector{R}, state::T, work::W, idxs::UnitRange{Int}, report::P, stop::S,
+        results::Vector{R}, pool::WorkerPool{T}, t::Int, build::Bool, work::W,
+        idxs::UnitRange{Int}, report::P, stop::S,
         counter::Threads.Atomic{Int}, stop_at::Threads.Atomic{Int}, ledger::PathLedger,
     )::Nothing where {R, T, W, P, S}
     k = 0
     try
+        state = if build
+            st = path_worker(work)::T
+            pool.states[t] = st
+            st
+        else
+            pool.states[t]
+        end
         while true
             k = Threads.atomic_add!(counter, 1) + 1
             k >= stop_at[] && break

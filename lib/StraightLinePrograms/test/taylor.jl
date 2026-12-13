@@ -134,4 +134,93 @@ using StraightLinePrograms: FSVec, FSMat
     taylor!(ui, Val(2), eval_i, tx2_nan, p_vec)
     @test isnan(ui[1])
     @test iszero(ui[4])
+
+    # 5. Affine parameter fast path (`tp::TaylorVector{2}`) at orders 1, 2, 3 across modes,
+    #    including nonlinear parameter combinations, pure-parameter equations, and mixed reuse
+    exprs_aff = Expression[
+        exprs...;
+        a + 2b - 1;
+        a^2 * b - (a * b) * (a - b);
+        (a * x) * (b * y) + (2a) * (3b) * z;
+    ]
+    spec_aff = SystemSpec(exprs_aff, vars, params)
+    ev_i = Evaluator(lower(spec_aff, CompileMode.INTERPRETED))
+    ev_c = Evaluator(lower(spec_aff, CompileMode.COMPILED))
+    ev_ca = Evaluator(lower(spec_aff, CompileMode.COMPILED_ALL))
+
+    tp2_zero = TaylorVector{3, ComplexF64}(2)
+    tp3_zero = TaylorVector{4, ComplexF64}(2)
+    for i in 1:2
+        tp2_zero[i] = (p0[i], p1[i], zero(ComplexF64))
+        tp3_zero[i] = (p0[i], p1[i], zero(ComplexF64), zero(ComplexF64))
+    end
+    ma = length(exprs_aff)
+    u_ref = FSVec{ComplexF64}(zeros(ComplexF64, ma))
+    u_i = FSVec{ComplexF64}(zeros(ComplexF64, ma))
+    u_c = FSVec{ComplexF64}(zeros(ComplexF64, ma))
+    u_ca = FSVec{ComplexF64}(zeros(ComplexF64, ma))
+
+    for (vK, tx, tp_pad) in (
+            (Val(1), tx1_zero, tp1),
+            (Val(2), tx2_zero, tp2_zero),
+            (Val(3), tx3_zero, tp3_zero),
+            (Val(2), tx2, tp2_zero),
+            (Val(3), tx3, tp3_zero),
+        )
+        fresh_ref = Evaluator(lower(spec_aff, CompileMode.INTERPRETED))
+        taylor!(u_ref, vK, fresh_ref, tx, tp_pad)
+        taylor!(u_i, vK, ev_i, tx, tp1)
+        taylor!(u_c, vK, ev_c, tx, tp1)
+        taylor!(u_ca, vK, ev_ca, tx, tp1)
+        @test u_i == u_ref
+        @test u_c == u_ref
+        @test u_ca ≈ u_ref rtol = 1.0e-13 atol = 1.0e-14
+    end
+
+    # Changing only parameter 2 while parameter 1 and `tx` stay fixed must still invalidate
+    tp1_mod = TaylorVector{2, ComplexF64}(2)
+    tp1_mod[1] = (p0[1], p1[1])
+    tp1_mod[2] = (p0[2], p1[2] + (0.5 - 0.25im))
+    tp3_mod = TaylorVector{4, ComplexF64}(2)
+    tp3_mod[1] = (p0[1], p1[1], zero(ComplexF64), zero(ComplexF64))
+    tp3_mod[2] = (p0[2], p1[2] + (0.5 - 0.25im), zero(ComplexF64), zero(ComplexF64))
+    taylor!(u_i, Val(3), ev_i, tx3, tp1_mod)
+    taylor!(u_ca, Val(3), ev_ca, tx3, tp1_mod)
+    taylor!(u_ref, Val(3), Evaluator(lower(spec_aff, CompileMode.INTERPRETED)), tx3, tp3_mod)
+    @test u_i == u_ref
+    @test u_ca ≈ u_ref rtol = 1.0e-13 atol = 1.0e-14
+
+    # Switching from non-affine `tp3` back to affine `tp1` with identical `(p0, p1)`
+    tp3_nonaff = TaylorVector{4, ComplexF64}(2)
+    for i in 1:2
+        tp3_nonaff[i] = (p0[i], p1[i], p2[i], p3[i])
+    end
+    taylor!(u_i, Val(3), ev_i, tx3, tp3_nonaff)
+    taylor!(u_i, Val(3), ev_i, tx3, tp1)
+    taylor!(u_ref, Val(3), Evaluator(lower(spec_aff, CompileMode.INTERPRETED)), tx3, tp3_zero)
+    @test u_i == u_ref
+
+    # 6. Parameter-free `COMPILED_ALL` skips parametric RGFs and handles 0-length `tp`
+    exprs_np = Expression[x^3 * y - x * y^2 + z^2 - 1, sin(x * z) + exp(y) - 2]
+    spec_np = SystemSpec(exprs_np, vars, Expression[])
+    ev_np_i = Evaluator(lower(spec_np, CompileMode.INTERPRETED))
+    ev_np_ca = Evaluator(lower(spec_np, CompileMode.COMPILED_ALL))
+    unp_i = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    unp_ca = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    tp_empty2 = TaylorVector{2, ComplexF64}(0)
+    tp_empty3 = TaylorVector{3, ComplexF64}(0)
+    tp_empty4 = TaylorVector{4, ComplexF64}(0)
+    for (vK, tx, tp_e) in (
+            (Val(1), tx1, tp_empty2),
+            (Val(2), tx2, tp_empty3),
+            (Val(3), tx3, tp_empty4),
+            (Val(2), tx2, tp_empty2),
+            (Val(3), tx3, tp_empty2),
+        )
+        taylor!(unp_i, vK, ev_np_i, tx, EMPTY_PARAMS)
+        taylor!(unp_ca, vK, ev_np_ca, tx, EMPTY_PARAMS)
+        @test unp_ca ≈ unp_i rtol = 1.0e-13 atol = 1.0e-14
+        taylor!(unp_ca, vK, ev_np_ca, tx, tp_e)
+        @test unp_ca ≈ unp_i rtol = 1.0e-13 atol = 1.0e-14
+    end
 end
