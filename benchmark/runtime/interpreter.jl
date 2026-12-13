@@ -5,8 +5,8 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using HomotopyContinuation:
     System, TaylorVector, instruction_sequences
-using StraightLinePrograms: InstructionSequence, Interpreter, execute!
-using StraightLinePrograms: execute_taylor!, TruncatedTaylorSeries
+using StraightLinePrograms: InstructionSequence, Interpreter, execute!, FSVec, EMPTY_PARAMS
+using StraightLinePrograms: execute_taylor!, unaliased_taylor_sequence, TruncatedTaylorSeries
 
 function benchmark_interpreter!(SUITE::BenchmarkGroup)
     SUITE["interpreter"] = BenchmarkGroup()
@@ -51,15 +51,16 @@ function benchmark_interpreter!(SUITE::BenchmarkGroup)
 
     # --- Taylor ---
     I_taylor = Interpreter(
-        Vector{TruncatedTaylorSeries{4, ComplexF64}}, instruction_sequences(sys_katsura).evaluate,
+        Vector{TruncatedTaylorSeries{4, ComplexF64}},
+        unaliased_taylor_sequence(instruction_sequences(sys_katsura).evaluate),
     )
     tx = TaylorVector{4, ComplexF64}(4)
     for i in 1:4
         tx[i] = ntuple(k -> randn(ComplexF64), Val(4))
     end
-    u_taylor = zeros(ComplexF64, 4)
-    p_empty = ComplexF64[]
-    SUITE["interpreter"]["taylor_katsura3"] = @benchmarkable execute_taylor!($u_taylor, Val(3), $I_taylor, $tx, $p_empty)
+    u_taylor = FSVec{ComplexF64}(zeros(ComplexF64, 4))
+    SUITE["interpreter"]["taylor_katsura3"] =
+        @benchmarkable execute_taylor!($u_taylor, Val(3), $I_taylor, -1, false, $tx, $EMPTY_PARAMS)
 
     # --- Build time (System construction includes full interpreter pipeline) ---
     SUITE["interpreter"]["build_jac_katsura3"] = @benchmarkable System($F_katsura)

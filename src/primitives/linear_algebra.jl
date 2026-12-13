@@ -683,6 +683,8 @@ function apply_row_scaling!(W::MatrixWorkspace)
     return W
 end
 
+# `A * x` is summed from its first column before `b` is subtracted so cancelling
+# columns of `A * x` do not absorb the low bits of `b` during iterative refinement.
 function residual!(
         r::FSVec{ComplexF64},
         A::FSMat{ComplexF64},
@@ -695,14 +697,26 @@ function residual!(
     Amem = A.mem
     xmem = x.mem
     bmem = b.mem
-    @inbounds @simd for i in 1:m
-        rmem[i] = -bmem[i]
+    if n == 0
+        @inbounds @simd for i in 1:m
+            rmem[i] = -bmem[i]
+        end
+        return r
     end
-    @inbounds for j in 1:n
-        xj = xmem[j]
-        col_j = (j - 1) * m
+    @inbounds begin
+        x1 = xmem[1]
         @simd for i in 1:m
-            rmem[i] += Amem[col_j + i] * xj
+            rmem[i] = Amem[i] * x1
+        end
+        for j in 2:n
+            xj = xmem[j]
+            col_j = (j - 1) * m
+            @simd for i in 1:m
+                rmem[i] += Amem[col_j + i] * xj
+            end
+        end
+        @simd for i in 1:m
+            rmem[i] -= bmem[i]
         end
     end
     return r
@@ -716,13 +730,26 @@ function residual!(
         b::AbstractVector{S},
     ) where {R, S}
     m, n = size(A)
-    @inbounds for i in 1:m
-        r[i] = -convert(R, b[i])
+    (length(r) == m && length(b) == m && length(x) == n) || throw_linalg_dim_mismatch()
+    if n == 0
+        @inbounds for i in 1:m
+            r[i] = -convert(R, b[i])
+        end
+        return r
     end
-    @inbounds for j in 1:n
-        xj = x[j]
+    @inbounds begin
+        x1 = x[1]
         for i in 1:m
-            r[i] += convert(R, A[i, j]) * xj
+            r[i] = convert(R, A[i, 1]) * x1
+        end
+        for j in 2:n
+            xj = x[j]
+            for i in 1:m
+                r[i] += convert(R, A[i, j]) * xj
+            end
+        end
+        for i in 1:m
+            r[i] -= convert(R, b[i])
         end
     end
     return r

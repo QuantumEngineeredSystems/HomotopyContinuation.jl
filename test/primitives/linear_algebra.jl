@@ -242,4 +242,20 @@ end
         @test !result.diverged
         @test all(iszero, x)
     end
+
+    @testset "cancelling columns do not round away a small right-hand side" begin
+        A = ComplexF64[
+            1.0e18 1.0e18 1.0
+            1.0 1.0 0.0
+            0.0 1.0 0.0
+        ]
+        b = cvec(ComplexF64[1.0e-16, 0.0, 1.0])
+        WS = workspace(A)
+        x = cvec(ComplexF64[-1.0, 1.0, 0.0])
+        result = iterative_refinement!(x, WS, b)
+        @test !result.diverged
+        @test x[1] == -1.0 + 0.0im
+        @test x[2] == 1.0 + 0.0im
+        @test x[3] ≈ 1.0e-16 + 0.0im rtol = 4 * eps()
+    end
 end

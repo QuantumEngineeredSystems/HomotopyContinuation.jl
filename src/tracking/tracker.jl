@@ -379,7 +379,7 @@ function refine!(
     return μ
 end
 
-function step!(tracker::Tracker)::Bool
+function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
     state = tracker.state
     pred = tracker.predictor
     H = tracker.homotopy
@@ -416,10 +416,12 @@ function step!(tracker::Tracker)::Bool
             state.μ = max(state.accuracy, eps())
         end
 
-        compute_local_error!(pred, state.x̂, state.x, state.norm, state.Δs_prev)
+        if !(skip_done_predictor && is_done(state.segment))
+            compute_local_error!(pred, state.x̂, state.x, state.norm, state.Δs_prev)
 
-        update!(pred, H, state.x, state.segment.t, state.jacobian, state.norm)
-        state.τ = pred.trust_region
+            update!(pred, H, state.x, state.segment.t, state.jacobian, state.norm)
+            state.τ = pred.trust_region
+        end
 
         state.accepted_steps += 1
         state.ext_accepted_steps += Int(state.extended_prec)
@@ -634,7 +636,7 @@ function resume_track!(
     end
 
     while tracker.state.code == TrackerCode.TRACKING
-        step!(tracker)
+        step!(tracker, true)
     end
 
     return tracker.state.code

@@ -381,7 +381,7 @@ function track_toric_phase!(
             return code
         end
         while tracker.state.code == TrackerCode.TRACKING
-            step!(tracker)
+            step!(tracker, true)
         end
         return tracker.state.code
     end
@@ -392,7 +392,7 @@ function track_toric_phase!(
         return code
     end
     while tracker.state.code == TrackerCode.TRACKING
-        step!(tracker)
+        step!(tracker, true)
     end
     if tracker.state.code != TrackerCode.SUCCESS
         return tracker.state.code
@@ -414,7 +414,7 @@ function track_toric_phase!(
         return code
     end
     while tracker.state.code == TrackerCode.TRACKING
-        step!(tracker)
+        step!(tracker, true)
     end
     return tracker.state.code
 end

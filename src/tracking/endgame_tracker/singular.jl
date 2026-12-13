@@ -34,8 +34,8 @@ end
 # that the accuracy reported for the root is the one Newton reaches there; at `4 * eps()`,
 # `x` is already at double-precision rounding where a step on non-dyadic coordinates cannot
 # shrink by a sixteenth, so `x` and the already-factorized workspace at `x` are kept intact.
-# Returns `(Inf, false, false)` if Newton does not get there.
-function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool, Bool}
+# Returns `(Inf, false)` if Newton does not get there.
+function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool}
     tracker = eg.tracker
     ws = tracker.state.jacobian.workspace
     x = eg.alpha.root
@@ -55,16 +55,16 @@ function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool, Bool}
             xi_new = x[i] - Δx[i]
             δ = max(δ, fast_abs(Δx[i]) / max(1.0, fast_abs(xi_new)))
         end
-        isfinite(δ) || return (Inf, false, false)
-        δ <= 4 * eps() && return (δ, true, k == 1)
+        isfinite(δ) || return (Inf, false)
+        δ <= 4 * eps() && return (δ, true)
         for i in eachindex(x, Δx)
             x[i] -= Δx[i]
         end
-        converged && return (δ, false, false)
+        converged && return (δ, false)
         converged = k >= 2 && δ <= REGULAR_ROOT_STEP && δ <= previous / 16
         previous = δ
     end
-    return (Inf, false, false)
+    return (Inf, false)
 end
 
 # Smale's β and γ at the root, in the 2-norm of the unscaled coordinates. β is the Newton
@@ -148,28 +148,23 @@ function locate_root!(
         eg::EndgameTracker, x₀::FSVec{ComplexF64}, t₀::Float64,
     )::Tuple{EndpointProbe.T, Float64, Float64}
     ensure_endgame_scaling!(eg.state, eg.tracker)
-    δ, already_linearized, at_tracker_x = newton_to_regular_root!(eg)
+    δ, already_linearized = newton_to_regular_root!(eg)
     isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
     β, γ = smale_beta_gamma!(eg, already_linearized)
     β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
     tracker = eg.tracker
     root = eg.alpha.root
     distance = EuclideanNorm()(root, x₀)
-    drift = if t₀ > 0.0
-        if at_tracker_x && iszero(tracker.predictor.t)
-            t₀ * EuclideanNorm()(view(tracker.predictor.tx3.data, 2, :))
-        else
-            u = tracker.corrector.r
-            ẋ = tracker.corrector.Δx
-            taylor!(u, Val(1), tracker.homotopy, root, complex(0.0))
-            LA.ldiv!(ẋ, tracker.state.jacobian.workspace, u)
-            t₀ * EuclideanNorm()(ẋ)
-        end
-    else
-        0.0
+    drift = 0.0
+    if t₀ > 0.0
+        u = tracker.corrector.r
+        ẋ = tracker.corrector.Δx
+        taylor!(u, Val(1), tracker.homotopy, root, complex(0.0))
+        LA.ldiv!(ẋ, tracker.state.jacobian.workspace, u)
+        drift = t₀ * EuclideanNorm()(ẋ)
     end
     total = distance + drift
-    if !isfinite(total) || (γ > 0.0 && !((distance + drift) * γ <= GAMMA_THEOREM_RADIUS))
+    if !isfinite(total) || (γ > 0.0 && !(total * γ <= GAMMA_THEOREM_RADIUS))
         return (EndpointProbe.CLUSTER, δ, γ)
     end
     return (EndpointProbe.REGULAR_ROOT, δ, γ)
@@ -307,12 +302,10 @@ function give_up!(eg::EndgameTracker, failure_code::EndgameCode.T)::Nothing
     state = eg.state
     opts = eg.options
     ts = eg.tracker.state
-    ws_clobbered = false
 
     if !state.cluster && state.in_singular_endgame && state.singular_steps >= 2
         if state.accuracy < opts.singular_max_accuracy
             accept_singular!(eg, false) && return nothing
-            ws_clobbered = true
         end
     end
 
@@ -323,20 +316,19 @@ function give_up!(eg::EndgameTracker, failure_code::EndgameCode.T)::Nothing
         state.winding_number = state.best_singular_winding
         accept_singular!(eg, false) && return nothing
         state.winding_number = prev_winding
-        ws_clobbered = true
     end
 
     # A standing at-infinity candidate is what stopped a path out of steps; without this the
     # same divergent path is at-infinity on one seed and out-of-steps on another.
+    # Re-evaluate the Jacobian at `(ts.x, ts.segment.t)` because singular endpoint checks,
+    # rejected steps, or a rewound jump-to-zero probe may have overwritten `ws`.
     if opts.at_infinity_check && eg.val.samples >= 2
-        if ws_clobbered
-            ws = ts.jacobian.workspace
-            evaluate_and_jacobian!(
-                eg.tracker.corrector.r, ws.A, eg.tracker.homotopy,
-                ts.x, ts.segment.t,
-            )
-            updated!(ws)
-        end
+        ws = ts.jacobian.workspace
+        evaluate_and_jacobian!(
+            eg.tracker.corrector.r, ws.A, eg.tracker.homotopy,
+            ts.x, ts.segment.t,
+        )
+        updated!(ws)
         check_at_infinity!(eg, true) && return nothing
     end
 

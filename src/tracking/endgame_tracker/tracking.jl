@@ -15,22 +15,65 @@ function step!(eg::EndgameTracker)::Nothing
     end
 
     # On a backward segment to t = 0, s′ = 0.0 targets the endpoint.
-    seg = tracker.state.segment
+    ts = tracker.state
+    seg = ts.segment
     is_jump_to_zero = !seg.forward && seg.s′ == 0.0 && iszero(seg.target) &&
         real(seg.t) > 0.0 && iszero(imag(seg.t)) && seg.s > 0.0
     t_prev = seg.t
-    is_jump_to_zero && copyto!(eg.alpha.previous, tracker.state.x)
+    seg_target = seg.target
+    prev_acc = ts.accuracy
+    prev_ω = ts.ω
+    prev_ω_prev = ts.ω_prev
+    prev_μ = ts.μ
+    prev_τ = ts.τ
+    prev_ext = ts.extended_prec
+    prev_used_ext = ts.used_extended_prec
+    prev_cond = ts.cond_J_ẋ
+    is_jump_to_zero && copyto!(eg.alpha.previous, ts.x)
 
-    accepted = step!(tracker)
+    accepted = step!(tracker, true)
 
-    if is_jump_to_zero && tracker.state.code == TrackerCode.SUCCESS &&
+    if is_jump_to_zero && ts.code == TrackerCode.SUCCESS &&
             !landed_on_path(eg, abs(t_prev))
-        # The full step left the path, so the next one covers at most half the distance.
-        code = restart!(
-            tracker, eg.alpha.previous, t_prev, seg.target, 0.5 * abs(t_prev),
+        # The full step left the path, so rewind to the already-expanded accepted point
+        # at `t_prev` (`step!(tracker, true)` left `tracker.predictor` at `t_prev` intact)
+        # and cover at most half the distance. If the predictor was still in Hermite mode
+        # from a singular-endgame exit, `restart!` re-expands Padé at `t_prev`.
+        pred = tracker.predictor
+        if pred.method == PredictionMethod.HERMITE
+            code = restart!(
+                tracker, eg.alpha.previous, t_prev, seg_target, 0.5 * abs(t_prev),
+            )
+            state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], true)
+            code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(code))
+            return nothing
+        end
+        reinit!(ts.segment, t_prev, seg_target)
+        copyto!(ts.x, eg.alpha.previous)
+        ts.Δs_prev = 0.0
+        ts.accuracy = prev_acc
+        ts.ω = prev_ω
+        ts.ω_prev = prev_ω_prev
+        ts.μ = prev_μ
+        ts.τ = prev_τ
+        ts.norm_Δx₀ = NaN
+        ts.extended_prec = prev_ext
+        ts.used_extended_prec = prev_used_ext
+        ts.cond_J_ẋ = prev_cond
+        ts.code = TrackerCode.TRACKING
+        ts.last_steps_failed = 0
+        pred.prev_t = complex(NaN)
+        inv_tau = inv(pred.trust_region)
+        pred.local_error = (inv_tau * inv_tau)^2
+        init!(ts.norm, ts.x)
+        Δs = min(
+            compute_initial_stepsize(ts, pred, tracker.options, tracker.constants),
+            0.5 * abs(t_prev),
         )
+        propose_step!(ts.segment, Δs)
+        check_terminated!(ts, tracker.options, tracker.constants)
         state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], true)
-        code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(code))
+        ts.code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(ts.code))
         return nothing
     end
 
