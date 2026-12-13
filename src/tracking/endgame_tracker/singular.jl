@@ -33,9 +33,9 @@ end
 # before, it takes one more step and returns that step's size relative to the point, so
 # that the accuracy reported for the root is the one Newton reaches there; at `4 * eps()`,
 # `x` is already at double-precision rounding where a step on non-dyadic coordinates cannot
-# shrink by a sixteenth, and `smale_beta_gamma!` still separates a regular root from a
-# multiple one. Returns Inf if Newton does not get there.
-function newton_to_regular_root!(eg::EndgameTracker)::Float64
+# shrink by a sixteenth, so `x` and the already-factorized workspace at `x` are kept intact.
+# Returns `(Inf, false, false)` if Newton does not get there.
+function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool, Bool}
     tracker = eg.tracker
     ws = tracker.state.jacobian.workspace
     x = eg.alpha.root
@@ -52,15 +52,19 @@ function newton_to_regular_root!(eg::EndgameTracker)::Float64
         LA.ldiv!(Δx, ws, r)
         δ = 0.0
         for i in eachindex(x, Δx)
-            x[i] -= Δx[i]
-            δ = max(δ, fast_abs(Δx[i]) / max(1.0, fast_abs(x[i])))
+            xi_new = x[i] - Δx[i]
+            δ = max(δ, fast_abs(Δx[i]) / max(1.0, fast_abs(xi_new)))
         end
-        isfinite(δ) || return Inf
-        (converged || δ <= 4 * eps()) && return δ
+        isfinite(δ) || return (Inf, false, false)
+        δ <= 4 * eps() && return (δ, true, k == 1)
+        for i in eachindex(x, Δx)
+            x[i] -= Δx[i]
+        end
+        converged && return (δ, false, false)
         converged = k >= 2 && δ <= REGULAR_ROOT_STEP && δ <= previous / 16
         previous = δ
     end
-    return Inf
+    return (Inf, false, false)
 end
 
 # Smale's β and γ at the root, in the 2-norm of the unscaled coordinates. β is the Newton
@@ -73,7 +77,9 @@ end
 # Frobenius norm of J⁻¹ D²F(v, ·), from a finite difference of the Jacobian along the
 # near-null direction v = J⁻¹D⁻¹w, which one inverse iteration finds. As ‖D J‖_F is at
 # most √m and ‖w‖ = √m, ‖v‖ estimates κ.
-function smale_beta_gamma!(eg::EndgameTracker)::Tuple{Float64, Float64}
+function smale_beta_gamma!(
+        eg::EndgameTracker, already_linearized::Bool = false,
+    )::Tuple{Float64, Float64}
     tracker = eg.tracker
     ws = tracker.state.jacobian.workspace
     H = tracker.homotopy
@@ -83,18 +89,22 @@ function smale_beta_gamma!(eg::EndgameTracker)::Tuple{Float64, Float64}
     r = tracker.corrector.r
     Δx = tracker.corrector.Δx
 
-    linearize!(
-        tracker.corrector, H, x, complex(0.0), tracker.state.jacobian,
-        tracker.options.extended_precision,
-    )
-    LA.ldiv!(Δx, ws, r)
-    β = LA.norm(Δx)
-    evaluate!(B.rounded_residual, H, x, complex(0.0))
-    for i in eachindex(r)
-        B.rounded_residual[i] -= r[i]
+    if !already_linearized
+        linearize!(
+            tracker.corrector, H, x, complex(0.0), tracker.state.jacobian,
+            tracker.options.extended_precision,
+        )
+        LA.ldiv!(Δx, ws, r)
     end
-    LA.ldiv!(Δx, ws, B.rounded_residual)
-    β = max(β, LA.norm(Δx))
+    β = LA.norm(Δx)
+    if tracker.options.extended_precision
+        evaluate!(B.rounded_residual, H, x, complex(0.0))
+        for i in eachindex(r)
+            B.rounded_residual[i] -= r[i]
+        end
+        LA.ldiv!(Δx, ws, B.rounded_residual)
+        β = max(β, LA.norm(Δx))
+    end
 
     for i in eachindex(r)
         row² = 0.0
@@ -106,53 +116,60 @@ function smale_beta_gamma!(eg::EndgameTracker)::Tuple{Float64, Float64}
     LA.ldiv!(v, ws, r)
     norm_v = LA.norm(v)
     (isfinite(norm_v) && norm_v > 0) || return (β, Inf)
-    β = max(β, eps() * norm_v * LA.norm(x))
-    h = 1.0e-7 * max(1.0, LA.norm(x))
+    norm_x = LA.norm(x)
+    β = max(β, eps() * norm_v * norm_x)
+    h = 1.0e-7 * max(1.0, norm_x)
+    inv_norm_v = inv(norm_v)
     for i in eachindex(v)
-        v[i] /= norm_v
-        B.shifted[i] = x[i] + h * v[i]
+        vi = v[i] * inv_norm_v
+        v[i] = vi
+        B.shifted[i] = x[i] + h * vi
     end
     evaluate_and_jacobian!(r, B.shifted_jacobian, H, B.shifted, complex(0.0))
 
+    inv_h = inv(h)
     γ² = 0.0
     for j in axes(ws.A, 2)
         for i in axes(ws.A, 1)
-            r[i] = (B.shifted_jacobian[i, j] - ws.A[i, j]) / h
+            r[i] = (B.shifted_jacobian[i, j] - ws.A[i, j]) * inv_h
         end
         LA.ldiv!(Δx, ws, r)
         γ² += sum(abs2, Δx)
     end
-    return (β, sqrt(γ²) / 2)
+    return (β, 0.5 * sqrt(γ²))
 end
 
 # Classifies the regular root Newton reaches from the tracker's point against the path
 # through `x₀` at `t₀`, and returns the classification with the accuracy Newton reached.
-# The path ends at the root when `x₀` lies in its γ-theorem ball for every t in [0, t₀]:
-# the ball about the root of H(·, t) moves by about t‖ẋ(0)‖ with ẋ(0) = -J⁻¹∂ₜH, so `x₀`
-# must lie within the radius less that drift. Then each H(·, t) has a unique root in the
-# ball, which depends continuously on t, and the tracked path is that root. Also returns
-# γ, Inf when the probe is inconclusive.
+# Whether `x₀` lies in the root's γ-theorem ball is checked after shifting by a bound
+# `t₀‖ẋ(0)‖` on how far the path can have moved since `t₀`, where `ẋ(0) = -J⁻¹ ∂ₜH` is
+# the root's velocity at t = 0. Also returns γ, Inf when the probe is inconclusive.
 function locate_root!(
         eg::EndgameTracker, x₀::FSVec{ComplexF64}, t₀::Float64,
     )::Tuple{EndpointProbe.T, Float64, Float64}
     ensure_endgame_scaling!(eg.state, eg.tracker)
-    δ = newton_to_regular_root!(eg)
+    δ, already_linearized, at_tracker_x = newton_to_regular_root!(eg)
     isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
-    β, γ = smale_beta_gamma!(eg)
+    β, γ = smale_beta_gamma!(eg, already_linearized)
     β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
     tracker = eg.tracker
     root = eg.alpha.root
     distance = EuclideanNorm()(root, x₀)
-    drift = 0.0
-    if t₀ > 0.0
-        u = tracker.corrector.r
-        ẋ = tracker.corrector.Δx
-        taylor!(u, Val(1), tracker.homotopy, root, complex(0.0))
-        LA.ldiv!(ẋ, tracker.state.jacobian.workspace, u)
-        drift = t₀ * LA.norm(ẋ)
+    drift = if t₀ > 0.0
+        if at_tracker_x && iszero(tracker.predictor.t)
+            t₀ * EuclideanNorm()(view(tracker.predictor.tx3.data, 2, :))
+        else
+            u = tracker.corrector.r
+            ẋ = tracker.corrector.Δx
+            taylor!(u, Val(1), tracker.homotopy, root, complex(0.0))
+            LA.ldiv!(ẋ, tracker.state.jacobian.workspace, u)
+            t₀ * EuclideanNorm()(ẋ)
+        end
+    else
+        0.0
     end
-    if !(isfinite(distance) && isfinite(drift)) ||
-            (γ > 0.0 && !((distance + drift) * γ <= GAMMA_THEOREM_RADIUS))
+    total = distance + drift
+    if !isfinite(total) || (γ > 0.0 && !((distance + drift) * γ <= GAMMA_THEOREM_RADIUS))
         return (EndpointProbe.CLUSTER, δ, γ)
     end
     return (EndpointProbe.REGULAR_ROOT, δ, γ)

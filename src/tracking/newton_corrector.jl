@@ -159,7 +159,7 @@ function newton!(
         @inbounds for i in eachindex(x̄, Δx)
             old = x̄[i]
             new = old - Δx[i]
-            unchanged &= isequal(old, new)
+            unchanged &= (old == new)
             x̄[i] = new
         end
 

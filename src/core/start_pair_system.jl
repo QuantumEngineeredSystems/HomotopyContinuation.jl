@@ -161,3 +161,16 @@ function taylor!(
     )
     return nothing
 end
+
+function taylor_pair!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
+        S::StartPairSystem, txp::TaylorVector{N, ComplexF64}, ::FSVec{ComplexF64},
+    )::Nothing where {K, N}
+    split_start_pair_series!(S, v, txp)
+    taylor_pair!(
+        u_prev, u_curr, v, S.F,
+        TaylorVector{K + 1, ComplexF64}(S.tx.data),
+        TaylorVector{K + 1, ComplexF64}(S.tp.data),
+    )
+    return nothing
+end

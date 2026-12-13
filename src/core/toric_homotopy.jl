@@ -37,6 +37,14 @@ function ToricHomotopy(
         append!(flat_coeffs, c)
     end
 
+    tp2 = TaylorVector{3, ComplexF64}(nparams)
+    tp3 = TaylorVector{4, ComplexF64}(nparams)
+    @inbounds for i in 1:nparams
+        ci = flat_coeffs[i]
+        tp2.data[1, i] = ci
+        tp3.data[1, i] = ci
+    end
+
     return ToricHomotopy(
         system,
         FSVec{ComplexF64}(flat_coeffs),
@@ -45,7 +53,7 @@ function ToricHomotopy(
         FSVec{Float64}(zeros(nparams)),
         FSVec{Int}(zeros(Int, nparams)),
         Ref(0),
-        FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
+        FSVec{ComplexF64}(copy(flat_coeffs)),
         FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
         FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
         FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
@@ -53,8 +61,8 @@ function ToricHomotopy(
         Ref(complex(NaN)),
         Ref(complex(NaN)),
         Ref(complex(NaN)),
-        TaylorVector{3, ComplexF64}(nparams),
-        TaylorVector{4, ComplexF64}(nparams),
+        tp2,
+        tp3,
     )
 end
 
@@ -115,12 +123,20 @@ function update_weights!(
     @inbounds for i in eachindex(H.weights)
         w = H.weights[i]
         if iszero(w)
+            c = H.system_coeffs[i]
             H.d2_weights[i] = 0.0
             H.d3_weights[i] = 0.0
-            H.coeffs[i] = H.system_coeffs[i]
+            H.coeffs[i] = c
             H.dt_coeffs[i] = zero(ComplexF64)
             H.d2t_coeffs[i] = zero(ComplexF64)
             H.d3t_coeffs[i] = zero(ComplexF64)
+            H.tp2.data[1, i] = c
+            H.tp2.data[2, i] = zero(ComplexF64)
+            H.tp2.data[3, i] = zero(ComplexF64)
+            H.tp3.data[1, i] = c
+            H.tp3.data[2, i] = zero(ComplexF64)
+            H.tp3.data[3, i] = zero(ComplexF64)
+            H.tp3.data[4, i] = zero(ComplexF64)
         else
             nnz += 1
             H.nonzero_indices[nnz] = i
@@ -145,11 +161,12 @@ function update_toric_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     nnz = H.n_nonzero[]
     tr = real(t)
     if tr > 0 && isreal(t)
+        log_tr = log(tr)
         tr2 = tr * tr
         @inbounds for k in 1:nnz
             i = H.nonzero_indices[k]
             w = H.weights[i]
-            tw = isone(w) ? tr : (w == 2.0 ? tr2 : tr^w)
+            tw = isone(w) ? tr : (w == 2.0 ? tr2 : exp(w * log_tr))
             H.coeffs[i] = H.system_coeffs[i] * tw
         end
     elseif tr == 0.0 && isreal(t)
@@ -176,10 +193,32 @@ function update_toric_dt_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     nnz = H.n_nonzero[]
     tr = real(t)
     if tr > 0 && isreal(t)
-        @fastmath t_inv = inv(tr)
-        @inbounds for k in 1:nnz
-            i = H.nonzero_indices[k]
-            H.dt_coeffs[i] = (H.weights[i] * t_inv) * H.coeffs[i]
+        t_inv = op_inv(tr)
+        if isfinite(t_inv)
+            log_tr = NaN
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                w = H.weights[i]
+                if isone(w)
+                    H.dt_coeffs[i] = H.system_coeffs[i]
+                else
+                    ci = H.coeffs[i]
+                    if iszero(ci) && !iszero(H.system_coeffs[i])
+                        isnan(log_tr) && (log_tr = log(tr))
+                        H.dt_coeffs[i] = H.system_coeffs[i] * (w * exp((w - 1.0) * log_tr))
+                    else
+                        H.dt_coeffs[i] = (w * t_inv) * ci
+                    end
+                end
+            end
+        else
+            log_tr = log(tr)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                w = H.weights[i]
+                H.dt_coeffs[i] = isone(w) ? H.system_coeffs[i] :
+                    H.system_coeffs[i] * (w * exp((w - 1.0) * log_tr))
+            end
         end
     elseif tr == 0.0 && isreal(t)
         # At t=0 only w=1 terms contribute, since t^{w-1} -> 0 for w>1.
@@ -189,10 +228,32 @@ function update_toric_dt_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
             H.dt_coeffs[i] = isone(w) ? H.system_coeffs[i] : zero(ComplexF64)
         end
     else
-        @fastmath t_inv = inv(t)
-        @inbounds for k in 1:nnz
-            i = H.nonzero_indices[k]
-            H.dt_coeffs[i] = H.weights[i] * H.coeffs[i] * t_inv
+        t_inv = op_inv(t)
+        if isfinite(t_inv)
+            log_t = complex(NaN, NaN)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                w = H.weights[i]
+                if isone(w)
+                    H.dt_coeffs[i] = H.system_coeffs[i]
+                else
+                    ci = H.coeffs[i]
+                    if iszero(ci) && !iszero(H.system_coeffs[i])
+                        isnan(real(log_t)) && (log_t = log(t))
+                        H.dt_coeffs[i] = H.system_coeffs[i] * (w * exp((w - 1.0) * log_t))
+                    else
+                        H.dt_coeffs[i] = (w * ci) * t_inv
+                    end
+                end
+            end
+        else
+            log_t = log(t)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                w = H.weights[i]
+                H.dt_coeffs[i] = isone(w) ? H.system_coeffs[i] :
+                    H.system_coeffs[i] * (w * exp((w - 1.0) * log_t))
+            end
         end
     end
     H.dt_cache[] = t
@@ -207,12 +268,37 @@ function update_toric_d2t_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     nnz = H.n_nonzero[]
     tr = real(t)
     if tr > 0 && isreal(t)
-        @fastmath t_inv = inv(tr)
+        t_inv = op_inv(tr)
         t_inv2 = t_inv * t_inv
-        @inbounds for k in 1:nnz
-            i = H.nonzero_indices[k]
-            d2 = H.d2_weights[i]
-            H.d2t_coeffs[i] = iszero(d2) ? zero(ComplexF64) : (d2 * t_inv2) * H.coeffs[i]
+        if isfinite(t_inv2)
+            log_tr = NaN
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d2 = H.d2_weights[i]
+                w = H.weights[i]
+                if iszero(d2)
+                    H.d2t_coeffs[i] = zero(ComplexF64)
+                elseif w == 2.0
+                    H.d2t_coeffs[i] = H.system_coeffs[i]
+                else
+                    ci = H.coeffs[i]
+                    if iszero(ci) && !iszero(H.system_coeffs[i])
+                        isnan(log_tr) && (log_tr = log(tr))
+                        H.d2t_coeffs[i] = H.system_coeffs[i] * (d2 * exp((w - 2.0) * log_tr))
+                    else
+                        H.d2t_coeffs[i] = (d2 * t_inv2) * ci
+                    end
+                end
+            end
+        else
+            log_tr = log(tr)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d2 = H.d2_weights[i]
+                w = H.weights[i]
+                H.d2t_coeffs[i] = iszero(d2) ? zero(ComplexF64) :
+                    (w == 2.0 ? H.system_coeffs[i] : H.system_coeffs[i] * (d2 * exp((w - 2.0) * log_tr)))
+            end
         end
     elseif tr == 0.0 && isreal(t)
         # At t=0: only w=2 gives finite nonzero (t^0 = 1)
@@ -221,12 +307,37 @@ function update_toric_d2t_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
             H.d2t_coeffs[i] = (H.weights[i] == 2.0) ? H.system_coeffs[i] : zero(ComplexF64)
         end
     else
-        @fastmath t_inv = inv(t)
+        t_inv = op_inv(t)
         t_inv2 = t_inv * t_inv
-        @inbounds for k in 1:nnz
-            i = H.nonzero_indices[k]
-            d2 = H.d2_weights[i]
-            H.d2t_coeffs[i] = iszero(d2) ? zero(ComplexF64) : d2 * H.coeffs[i] * t_inv2
+        if isfinite(t_inv2)
+            log_t = complex(NaN, NaN)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d2 = H.d2_weights[i]
+                w = H.weights[i]
+                if iszero(d2)
+                    H.d2t_coeffs[i] = zero(ComplexF64)
+                elseif w == 2.0
+                    H.d2t_coeffs[i] = H.system_coeffs[i]
+                else
+                    ci = H.coeffs[i]
+                    if iszero(ci) && !iszero(H.system_coeffs[i])
+                        isnan(real(log_t)) && (log_t = log(t))
+                        H.d2t_coeffs[i] = H.system_coeffs[i] * (d2 * exp((w - 2.0) * log_t))
+                    else
+                        H.d2t_coeffs[i] = (d2 * ci) * t_inv2
+                    end
+                end
+            end
+        else
+            log_t = log(t)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d2 = H.d2_weights[i]
+                w = H.weights[i]
+                H.d2t_coeffs[i] = iszero(d2) ? zero(ComplexF64) :
+                    (w == 2.0 ? H.system_coeffs[i] : H.system_coeffs[i] * (d2 * exp((w - 2.0) * log_t)))
+            end
         end
     end
     H.d2t_cache[] = t
@@ -241,12 +352,37 @@ function update_toric_d3t_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     nnz = H.n_nonzero[]
     tr = real(t)
     if tr > 0 && isreal(t)
-        @fastmath t_inv = inv(tr)
-        t_inv3 = t_inv * t_inv * t_inv
-        @inbounds for k in 1:nnz
-            i = H.nonzero_indices[k]
-            d3 = H.d3_weights[i]
-            H.d3t_coeffs[i] = iszero(d3) ? zero(ComplexF64) : (d3 * t_inv3) * H.coeffs[i]
+        t_inv = op_inv(tr)
+        t_inv3 = (t_inv * t_inv) * t_inv
+        if isfinite(t_inv3)
+            log_tr = NaN
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d3 = H.d3_weights[i]
+                w = H.weights[i]
+                if iszero(d3)
+                    H.d3t_coeffs[i] = zero(ComplexF64)
+                elseif w == 3.0
+                    H.d3t_coeffs[i] = H.system_coeffs[i]
+                else
+                    ci = H.coeffs[i]
+                    if iszero(ci) && !iszero(H.system_coeffs[i])
+                        isnan(log_tr) && (log_tr = log(tr))
+                        H.d3t_coeffs[i] = H.system_coeffs[i] * (d3 * exp((w - 3.0) * log_tr))
+                    else
+                        H.d3t_coeffs[i] = (d3 * t_inv3) * ci
+                    end
+                end
+            end
+        else
+            log_tr = log(tr)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d3 = H.d3_weights[i]
+                w = H.weights[i]
+                H.d3t_coeffs[i] = iszero(d3) ? zero(ComplexF64) :
+                    (w == 3.0 ? H.system_coeffs[i] : H.system_coeffs[i] * (d3 * exp((w - 3.0) * log_tr)))
+            end
         end
     elseif tr == 0.0 && isreal(t)
         # At t=0: only w=3 gives finite nonzero (t^0 = 1)
@@ -255,12 +391,37 @@ function update_toric_d3t_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
             H.d3t_coeffs[i] = (H.weights[i] == 3.0) ? H.system_coeffs[i] : zero(ComplexF64)
         end
     else
-        @fastmath t_inv = inv(t)
-        t_inv3 = t_inv * t_inv * t_inv
-        @inbounds for k in 1:nnz
-            i = H.nonzero_indices[k]
-            d3 = H.d3_weights[i]
-            H.d3t_coeffs[i] = iszero(d3) ? zero(ComplexF64) : d3 * H.coeffs[i] * t_inv3
+        t_inv = op_inv(t)
+        t_inv3 = (t_inv * t_inv) * t_inv
+        if isfinite(t_inv3)
+            log_t = complex(NaN, NaN)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d3 = H.d3_weights[i]
+                w = H.weights[i]
+                if iszero(d3)
+                    H.d3t_coeffs[i] = zero(ComplexF64)
+                elseif w == 3.0
+                    H.d3t_coeffs[i] = H.system_coeffs[i]
+                else
+                    ci = H.coeffs[i]
+                    if iszero(ci) && !iszero(H.system_coeffs[i])
+                        isnan(real(log_t)) && (log_t = log(t))
+                        H.d3t_coeffs[i] = H.system_coeffs[i] * (d3 * exp((w - 3.0) * log_t))
+                    else
+                        H.d3t_coeffs[i] = (d3 * ci) * t_inv3
+                    end
+                end
+            end
+        else
+            log_t = log(t)
+            @inbounds for k in 1:nnz
+                i = H.nonzero_indices[k]
+                d3 = H.d3_weights[i]
+                w = H.weights[i]
+                H.d3t_coeffs[i] = iszero(d3) ? zero(ComplexF64) :
+                    (w == 3.0 ? H.system_coeffs[i] : H.system_coeffs[i] * (d3 * exp((w - 3.0) * log_t)))
+            end
         end
     end
     H.d3t_cache[] = t
@@ -301,8 +462,9 @@ end
     update_toric_coeffs!(H, t)
     update_toric_dt_coeffs!(H, t)
     update_toric_d2t_coeffs!(H, t)
-    np = length(H.coeffs)
-    @inbounds for i in 1:np
+    nnz = H.n_nonzero[]
+    @inbounds for k in 1:nnz
+        i = H.nonzero_indices[k]
         H.tp2.data[1, i] = H.coeffs[i]
         H.tp2.data[2, i] = H.dt_coeffs[i]
         H.tp2.data[3, i] = H.d2t_coeffs[i]
@@ -317,8 +479,9 @@ end
     update_toric_dt_coeffs!(H, t)
     update_toric_d2t_coeffs!(H, t)
     update_toric_d3t_coeffs!(H, t)
-    np = length(H.coeffs)
-    @inbounds for i in 1:np
+    nnz = H.n_nonzero[]
+    @inbounds for k in 1:nnz
+        i = H.nonzero_indices[k]
         H.tp3.data[1, i] = H.coeffs[i]
         H.tp3.data[2, i] = H.dt_coeffs[i]
         H.tp3.data[3, i] = H.d2t_coeffs[i]

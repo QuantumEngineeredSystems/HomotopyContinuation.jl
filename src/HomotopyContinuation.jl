@@ -130,7 +130,8 @@ using StraightLinePrograms: @var, Expression, subs, to_number,
     vectors, taylor_op_pow_int, op_inv,
     SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
 # The systems and homotopies of the core add their own methods.
-import StraightLinePrograms: evaluate, variables, evaluate!, evaluate_and_jacobian!, taylor!,
+import StraightLinePrograms: evaluate, variables, evaluate!, evaluate_and_jacobian!,
+    taylor!, taylor_pair!,
     nparameters, compile_mode, instruction_sequences,
     evaluate_once!, evaluate_and_jacobian_once!, support_coefficients
 

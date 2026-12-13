@@ -13,8 +13,6 @@ struct StraightLineHomotopy <: AbstractHomotopy
     ū_target::FSVec{ComplexDF64}
     U_start::FSMat{ComplexF64}
     U_target::FSMat{ComplexF64}
-    tx1::TaylorVector{2, ComplexF64}
-    tx2::TaylorVector{3, ComplexF64}
 end
 
 function StraightLineHomotopy(
@@ -37,8 +35,6 @@ function StraightLineHomotopy(
         FSVec{ComplexDF64}(zeros(ComplexDF64, m)),
         FSMat{ComplexF64}(zeros(ComplexF64, m, n)),
         FSMat{ComplexF64}(zeros(ComplexF64, m, n)),
-        TaylorVector{2, ComplexF64}(n),
-        TaylorVector{3, ComplexF64}(n),
     )
 end
 
@@ -131,15 +127,35 @@ end
         u_target::FSVec{ComplexF64}, U_target::FSMat{ComplexF64},
         x::FSVec{ComplexF64}, γt::ComplexF64, t1::T,
     )::Nothing where {T <: Union{Float64, ComplexF64}}
-    @inbounds for j in axes(U_target, 2), i in axes(U_target, 1)
-        U[i, j] = t1 * U_target[i, j]
+    Umem = U.mem
+    Utmem = U_target.mem
+    m, n = size(U_target)
+    strideU = size(U, 1)
+    if strideU == m
+        lenU = length(Utmem)
+        @inbounds @simd for idx in 1:lenU
+            Umem[idx] = t1 * Utmem[idx]
+        end
+    else
+        @inbounds for j in 1:n
+            colU = (j - 1) * strideU
+            colT = (j - 1) * m
+            @simd for i in 1:m
+                Umem[colU + i] = t1 * Utmem[colT + i]
+            end
+        end
     end
-    @inbounds for i in eachindex(u_target)
-        deg = start_sys.degrees[i]
-        s_i = start_sys.scales[i]
-        x_i = x[i]
-        u[i] = γt * (s_i * total_degree_value(x_i, deg)) + t1 * u_target[i]
-        U[i, i] += γt * (s_i * total_degree_jacobian_entry(x_i, deg))
+    umem = u.mem
+    utmem = u_target.mem
+    xmem = x.mem
+    smem = start_sys.scales.mem
+    degs = start_sys.degrees
+    @inbounds for i in 1:m
+        deg = degs[i]
+        s_i = smem[i]
+        x_i = xmem[i]
+        umem[i] = γt * (s_i * total_degree_value(x_i, deg)) + t1 * utmem[i]
+        Umem[(i - 1) * strideU + i] += γt * (s_i * total_degree_jacobian_entry(x_i, deg))
     end
     return nothing
 end
@@ -150,11 +166,30 @@ end
         u_target::FSVec{ComplexF64}, U_target::FSMat{ComplexF64},
         γt::ComplexF64, t1::T,
     )::Nothing where {T <: Union{Float64, ComplexF64}}
-    @inbounds for i in eachindex(u_start)
-        u[i] = γt * u_start[i] + t1 * u_target[i]
+    umem = u.mem
+    usmem = u_start.mem
+    utmem = u_target.mem
+    m, n = size(U_start)
+    @inbounds @simd for i in 1:m
+        umem[i] = γt * usmem[i] + t1 * utmem[i]
     end
-    @inbounds for j in axes(U_start, 2), i in axes(U_start, 1)
-        U[i, j] = γt * U_start[i, j] + t1 * U_target[i, j]
+    Umem = U.mem
+    Usmem = U_start.mem
+    Utmem = U_target.mem
+    strideU = size(U, 1)
+    if strideU == m
+        lenU = length(Usmem)
+        @inbounds @simd for idx in 1:lenU
+            Umem[idx] = γt * Usmem[idx] + t1 * Utmem[idx]
+        end
+    else
+        @inbounds for j in 1:n
+            colU = (j - 1) * strideU
+            colS = (j - 1) * m
+            @simd for i in 1:m
+                Umem[colU + i] = γt * Usmem[colS + i] + t1 * Utmem[colS + i]
+            end
+        end
     end
     return nothing
 end
@@ -226,11 +261,8 @@ function taylor!(
         u::FSVec{ComplexF64}, ::Val{2}, H::StraightLineHomotopy,
         tx::TaylorVector{3, ComplexF64}, t::ComplexF64,
     )::Nothing
-    taylor_prefix!(H.tx1, tx)
-    taylor!(H.u_cross_start, Val(1), H.start, H.tx1, EMPTY_PARAMS)
-    taylor!(H.u_cross_target, Val(1), H.target, H.tx1, EMPTY_PARAMS)
-    taylor!(H.u_start, Val(2), H.start, tx, EMPTY_PARAMS)
-    taylor!(H.u_target, Val(2), H.target, tx, EMPTY_PARAMS)
+    taylor_pair!(H.u_cross_start, H.u_start, Val(2), H.start, tx, EMPTY_PARAMS)
+    taylor_pair!(H.u_cross_target, H.u_target, Val(2), H.target, tx, EMPTY_PARAMS)
     if isreal(t)
         tr = real(t)
         t1 = 1.0 - tr
@@ -252,11 +284,8 @@ function taylor!(
         u::FSVec{ComplexF64}, ::Val{3}, H::StraightLineHomotopy,
         tx::TaylorVector{4, ComplexF64}, t::ComplexF64,
     )::Nothing
-    taylor_prefix!(H.tx2, tx)
-    taylor!(H.u_cross_start, Val(2), H.start, H.tx2, EMPTY_PARAMS)
-    taylor!(H.u_cross_target, Val(2), H.target, H.tx2, EMPTY_PARAMS)
-    taylor!(H.u_start, Val(3), H.start, tx, EMPTY_PARAMS)
-    taylor!(H.u_target, Val(3), H.target, tx, EMPTY_PARAMS)
+    taylor_pair!(H.u_cross_start, H.u_start, Val(3), H.start, tx, EMPTY_PARAMS)
+    taylor_pair!(H.u_cross_target, H.u_target, Val(3), H.target, tx, EMPTY_PARAMS)
     if isreal(t)
         tr = real(t)
         t1 = 1.0 - tr

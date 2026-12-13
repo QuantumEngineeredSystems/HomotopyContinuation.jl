@@ -133,15 +133,16 @@ end
         tol::Float64,
         tol2::Float64,
     )::ComplexF64
-    λ2 = λ * λ
-    λ3 = λ2 * λ
     c0 = fast_abs(x0)
-    c1 = fast_abs(x1) * λ
-    c2 = fast_abs(x2) * λ2
-    c3 = fast_abs(x3) * λ3
+    a1 = fast_abs(x1)
+    a2 = fast_abs(x2)
+    a3 = fast_abs(x3)
+    isnan(c0 + a1 + a2 + a3) && return complex(NaN, NaN)
+    c1 = a1 * λ
+    c2 = (a2 * λ) * λ
+    c3 = ((a3 * λ) * λ) * λ
     scale = max(c0, c1, c2, c3)
-    isnan(scale) && return complex(NaN, NaN)
-    if iszero(scale) || isinf(scale)
+    if !isfinite(scale) || iszero(scale)
         return x0 + dt * (x1 + dt * x2)
     end
     inv_s = inv(scale)
@@ -149,8 +150,8 @@ end
     if c3 <= τ || c2 <= τ
         return x0 + dt * (x1 + dt * x2)
     end
-    delta = 1.0 - dt * (x3 * op_inv(x2))
-    if abs2(delta) < tol2
+    delta = 1.0 - (dt * x3) * op_inv(x2)
+    if !(isfinite(delta) && abs2(delta) >= tol2)
         return x0 + dt * (x1 + dt * x2)
     end
     return x0 + dt * (x1 + dt * (x2 * op_inv(delta)))
@@ -165,11 +166,19 @@ function predict_pade21!(
     data = pred.tx3.data
     λ = pred.trust_region
     λ = isfinite(λ) && λ > 0 ? λ : 1.0
+    tol = 1.0e-12
+    tol2 = tol * tol
+    if !(1.0e-45 <= λ <= 1.0e45)
+        @inbounds for i in 1:n
+            x_hat[i] = predict_pade21_scaled(
+                data[1, i], data[2, i], data[3, i], data[4, i], dt, λ, tol, tol2,
+            )
+        end
+        return nothing
+    end
     λ2 = λ * λ
     λ4 = λ2 * λ2
     λ6 = λ4 * λ2
-    tol = 1.0e-12
-    tol2 = tol * tol
 
     @inbounds for i in 1:n
         x0 = data[1, i]
@@ -190,8 +199,8 @@ function predict_pade21!(
             if c3_sq <= τ_sq || c2_sq <= τ_sq
                 x_hat[i] = x0 + dt * (x1 + dt * x2)
             else
-                delta = 1.0 - dt * (x3 * op_inv(x2))
-                if abs2(delta) < tol2
+                delta = 1.0 - (dt * x3) * op_inv(x2)
+                if !(isfinite(delta) && abs2(delta) >= tol2)
                     x_hat[i] = x0 + dt * (x1 + dt * x2)
                 else
                     x_hat[i] = x0 + dt * (x1 + dt * (x2 * op_inv(delta)))

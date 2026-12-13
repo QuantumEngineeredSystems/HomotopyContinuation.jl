@@ -103,15 +103,20 @@ function factorize!(WS::MatrixWorkspace)
     WS.factorized && return WS
     m, n = size(WS)
     if m == n
+        Amem = WS.A.mem
+        Lmem = WS.lu.factors.mem
         if WS.scaled
-            d = WS.row_scaling
-            @inbounds for j in 1:n, i in 1:m
-                WS.lu.factors[i, j] = WS.A[i, j] * d[i]
+            d = WS.row_scaling.mem
+            @inbounds for j in 1:n
+                col = (j - 1) * m
+                @simd for i in 1:m
+                    Lmem[col + i] = Amem[col + i] * d[i]
+                end
             end
         else
-            @inbounds copyto!(WS.lu.factors, WS.A)
+            @inbounds copyto!(Lmem, Amem)
         end
-        lu!(WS.lu.factors, WS.lu.ipiv, WS.inv_diag)
+        lu_mem!(Lmem, m, n, WS.lu.ipiv, WS.inv_diag.mem)
     else
         # Explicit element copy to avoid unaliascopy in Matrix←FSMat copyto!
         @inbounds for j in 1:n, i in 1:m
@@ -125,6 +130,66 @@ end
 
 # Pivots on `abs2` and scales column entries by `op_inv(Akk)`,
 # which uses the windowed reciprocal inside `[2^-996, 2^996)` and `Base.inv` outside it.
+function lu_mem!(
+        A::Memory{ComplexF64},
+        m::Int,
+        n::Int,
+        ipiv::Vector{Int64},
+        inv_diag::Memory{ComplexF64},
+    )
+    minmn = min(m, n)
+    @inbounds for k in 1:minmn
+        col_k = (k - 1) * m
+        kp = k
+        amax = abs2(A[col_k + k])
+        for i in (k + 1):m
+            absi = abs2(A[col_k + i])
+            if absi > amax
+                kp = i
+                amax = absi
+            end
+        end
+        ipiv[k] = kp
+
+        if !iszero(amax)
+            if k != kp
+                col = 0
+                for _ in 1:n
+                    tmp = A[col + k]
+                    A[col + k] = A[col + kp]
+                    A[col + kp] = tmp
+                    col += m
+                end
+            end
+            inv_Akk = op_inv(A[col_k + k])
+            inv_diag[k] = inv_Akk
+            @simd for i in (k + 1):m
+                A[col_k + i] *= inv_Akk
+            end
+            for j in (k + 1):n
+                col_j = (j - 1) * m
+                A_kj = A[col_j + k]
+                @simd for i in (k + 1):m
+                    A[col_j + i] -= A[col_k + i] * A_kj
+                end
+            end
+        else
+            inv_diag[k] = op_inv(A[col_k + k])
+        end
+    end
+    return A
+end
+
+function lu!(
+        A::FSMat{ComplexF64},
+        ipiv::Vector{Int64},
+        inv_diag::FSVec{ComplexF64},
+    )
+    m, n = size(A)
+    lu_mem!(A.mem, m, n, ipiv, inv_diag.mem)
+    return A
+end
+
 function lu!(
         A::AbstractMatrix{ComplexF64},
         ipiv::Vector{Int64},
@@ -234,18 +299,25 @@ end
 end
 
 @inline function forward_ipiv!(LU::LA.LU, b::AbstractVector)
-    return apply_ipiv!(b, 1:length(LU.ipiv), LU.ipiv)
+    ipiv = LU.ipiv
+    @inbounds for i in 1:length(ipiv)
+        p = ipiv[i]
+        if i != p
+            b[i], b[p] = b[p], b[i]
+        end
+    end
+    return b
 end
 
 @inline function inverse_ipiv!(LU::LA.LU, b::AbstractVector)
-    return apply_ipiv!(b, length(LU.ipiv):-1:1, LU.ipiv)
-end
-
-@inline function apply_ipiv!(b::AbstractVector, range::OrdinalRange, ipiv::Vector{Int64})
-    @inbounds for i in range
-        if i != ipiv[i]
-            b[i], b[ipiv[i]] = b[ipiv[i]], b[i]
+    ipiv = LU.ipiv
+    i = length(ipiv)
+    @inbounds while i >= 1
+        p = ipiv[i]
+        if i != p
+            b[i], b[p] = b[p], b[i]
         end
+        i -= 1
     end
     return b
 end
@@ -254,12 +326,13 @@ end
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
     )
-    n = length(x)
-    @inbounds for j in n:-1:1
+    j = length(x)
+    @inbounds while j >= 1
         xj = x[j] = b[j] * op_inv(A[j, j])
         for i in 1:(j - 1)
             b[i] -= A[i, j] * xj
         end
+        j -= 1
     end
     return b
 end
@@ -269,12 +342,13 @@ end
         inv_diag::FSVec{ComplexF64},
         b::AbstractVector{ComplexF64},
     )
-    n = length(b)
-    @inbounds for j in n:-1:1
+    j = length(b)
+    @inbounds while j >= 1
         xj = b[j] = b[j] * inv_diag[j]
         for i in 1:(j - 1)
             b[i] -= A[i, j] * xj
         end
+        j -= 1
     end
     return b
 end
@@ -289,6 +363,40 @@ end
         for i in (j + 1):n
             b[i] -= A[i, j] * xj
         end
+    end
+    return x
+end
+
+@inline function lu_ldiv_mem!(
+        x::Memory{ComplexF64},
+        L::Memory{ComplexF64},
+        ipiv::Vector{Int64},
+        inv_diag::Memory{ComplexF64},
+        b::Memory{ComplexF64},
+        n::Int,
+    )
+    x === b || @inbounds copyto!(x, 1, b, 1, n)
+    @inbounds for i in 1:n
+        p = ipiv[i]
+        if i != p
+            x[i], x[p] = x[p], x[i]
+        end
+    end
+    @inbounds for j in 1:n
+        xj = x[j]
+        col_j = (j - 1) * n
+        @simd for i in (j + 1):n
+            x[i] -= L[col_j + i] * xj
+        end
+    end
+    j = n
+    @inbounds while j >= 1
+        col_j = (j - 1) * n
+        xj = x[j] = x[j] * inv_diag[j]
+        @simd for i in 1:(j - 1)
+            x[i] -= L[col_j + i] * xj
+        end
+        j -= 1
     end
     return x
 end
@@ -345,6 +453,39 @@ end
         x[i] = b[i]
     end
     ldiv_upper!(QR.factors, x)
+    return x
+end
+
+@noinline throw_linalg_dim_mismatch() =
+    throw(DimensionMismatch("workspace and vector dimensions do not match"))
+
+function LA.ldiv!(
+        x::FSVec{ComplexF64}, WS::MatrixWorkspace, b::FSVec{ComplexF64},
+    )
+    m, n = size(WS)
+    (length(x) == n && length(b) == m) || throw_linalg_dim_mismatch()
+    if (m, n) == (1, 1)
+        @inbounds x.mem[1] = b.mem[1] / WS.A.mem[1]
+        return x
+    end
+    WS.factorized || factorize!(WS)
+    if m == n
+        xmem = x.mem
+        bmem = b.mem
+        if WS.scaled
+            d = WS.row_scaling.mem
+            @inbounds @simd for i in 1:n
+                xmem[i] = d[i] * bmem[i]
+            end
+            lu_ldiv_mem!(xmem, WS.lu.factors.mem, WS.lu.ipiv, WS.inv_diag.mem, xmem, n)
+        else
+            lu_ldiv_mem!(xmem, WS.lu.factors.mem, WS.lu.ipiv, WS.inv_diag.mem, bmem, n)
+        end
+    else
+        copyto!(WS.r, b)
+        qr_ldiv!(WS.qr_x, WS.qr, WS.r)
+        @inbounds copyto!(x.mem, 1, WS.qr_x.mem, 1, n)
+    end
     return x
 end
 
@@ -442,6 +583,48 @@ near-zero row is never amplified. The result depends only on the ratios between
 the row sums, not on the overall magnitude of `A`.
 """
 function skeel_row_scaling!(
+        d::FSVec{Float64},
+        A::FSMat{ComplexF64},
+        c::FSVec{Float64},
+        scaling_threshold::Float64 = -30.0,
+    )
+    n = length(c)
+    (length(d) == n && size(A) == (n, n)) || throw_linalg_dim_mismatch()
+    dmem = d.mem
+    Amem = A.mem
+    cmem = c.mem
+    @inbounds for i in 1:n
+        dmem[i] = 0.0
+    end
+    @inbounds for j in 1:n
+        cj = cmem[j]
+        col_j = (j - 1) * n
+        @simd for i in 1:n
+            dmem[i] += fast_abs(Amem[col_j + i]) * cj
+        end
+    end
+
+    dmax = n > 0 ? @inbounds(dmem[1]) : 0.0
+    @inbounds for i in 2:n
+        dmax = max(dmax, dmem[i])
+    end
+    if isfinite(dmax) && isinteger(scaling_threshold) &&
+            typemin(Int) ÷ 2 < scaling_threshold < typemax(Int) ÷ 2
+        s_int = Int(scaling_threshold) + fast_frexp_exp(dmax)
+        @inbounds for i in 1:n
+            di = dmem[i]
+            dmem[i] = isfinite(di) ? fast_exp2_int(-max(fast_frexp_exp(di), s_int)) : exp2(-max(Float64(last(frexp(di))), Float64(s_int)))
+        end
+    else
+        s = scaling_threshold + last(frexp(dmax))
+        @inbounds for i in 1:n
+            dmem[i] = exp2(-max(Float64(last(frexp(dmem[i]))), s))
+        end
+    end
+    return d
+end
+
+function skeel_row_scaling!(
         d::AbstractVector{Float64},
         A::AbstractMatrix{ComplexF64},
         c::AbstractVector{Float64},
@@ -500,6 +683,31 @@ function apply_row_scaling!(W::MatrixWorkspace)
     return W
 end
 
+function residual!(
+        r::FSVec{ComplexF64},
+        A::FSMat{ComplexF64},
+        x::FSVec{ComplexF64},
+        b::FSVec{ComplexF64},
+    )
+    m, n = size(A)
+    (length(r) == m && length(b) == m && length(x) == n) || throw_linalg_dim_mismatch()
+    rmem = r.mem
+    Amem = A.mem
+    xmem = x.mem
+    bmem = b.mem
+    @inbounds @simd for i in 1:m
+        rmem[i] = -bmem[i]
+    end
+    @inbounds for j in 1:n
+        xj = xmem[j]
+        col_j = (j - 1) * m
+        @simd for i in 1:m
+            rmem[i] += Amem[col_j + i] * xj
+        end
+    end
+    return r
+end
+
 # `A` and `b` are converted entrywise, so the residual has the precision of `r`.
 function residual!(
         r::AbstractVector{R},
@@ -508,15 +716,14 @@ function residual!(
         b::AbstractVector{S},
     ) where {R, S}
     m, n = size(A)
-    r .= zero(R)
+    @inbounds for i in 1:m
+        r[i] = -convert(R, b[i])
+    end
     @inbounds for j in 1:n
         xj = x[j]
         for i in 1:m
             r[i] += convert(R, A[i, j]) * xj
         end
-    end
-    @inbounds for i in 1:m
-        r[i] -= convert(R, b[i])
     end
     return r
 end

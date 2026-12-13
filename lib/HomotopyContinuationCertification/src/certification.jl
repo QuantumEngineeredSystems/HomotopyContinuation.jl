@@ -1212,6 +1212,8 @@ function parameter_base_point(R::MonodromyResult)::Vector{ComplexF64}
     )
 end
 
+struct DefaultCertificationCache end
+
 """
     certify(R::MonodromyResult, alg = Certification(); executor, show_progress, cache)
 
@@ -1225,8 +1227,6 @@ be a `System`.
 The keywords are those of `certify(F, X)`, and `cache` is a
 [`CertificationCache`](@ref) of the certified system, which it determines.
 """
-struct DefaultCertificationCache end
-
 function certify(
         R::MonodromyResult, alg::Certification = Certification();
         executor::AbstractExecutor = ThreadedExecutor(),

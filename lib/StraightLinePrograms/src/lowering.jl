@@ -163,10 +163,14 @@ end
 
 # The coefficients of the support monomials are the parameters, one per column.
 function SystemSpec(support::Vector{Matrix{Int32}})::SystemSpec
+    nvars = isempty(support) ? 0 : size(first(support), 1)
+    all(A -> size(A, 1) == nvars, support) || throw(
+        ArgumentError("all support matrices must have the same number of rows (variables)"),
+    )
     return SystemSpec(
         build_support_instruction_sequence(support, false),
         build_support_instruction_sequence(support, true),
-        (length(support), size(first(support), 1)),
+        (length(support), nvars),
         support_parameter_count(support),
     )
 end

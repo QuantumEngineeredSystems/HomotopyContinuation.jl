@@ -88,6 +88,9 @@ end
 WeightedNorm(n::Integer) = WeightedNorm(
     FSVec{Float64}(ones(n)), FSVec{Float64}(ones(n)), WeightedNormOptions(),
 )
+@inline valid_inv_weight(inv_w::Float64)::Bool =
+    inv_w >= floatmin(Float64) && isfinite(inv_w)
+
 function WeightedNorm(weights::AbstractVector{<:Real})
     all(w -> isfinite(w) && w > 0, weights) ||
         throw(ArgumentError("the weights of a `WeightedNorm` must be positive and finite"))
@@ -97,7 +100,7 @@ function WeightedNorm(weights::AbstractVector{<:Real})
     @inbounds for i in eachindex(w_vec)
         inv_wi = inv(w_vec[i])
         inv_w_vec[i] = inv_wi
-        all_inv_finite &= isfinite(inv_wi)
+        all_inv_finite &= valid_inv_weight(inv_wi)
     end
     if !all_inv_finite && !isempty(inv_w_vec)
         @inbounds inv_w_vec[1] = Inf
@@ -217,7 +220,7 @@ function init!(w::WeightedNorm, x::AbstractVector)
         inv_w = inv(w_new)
         @inbounds weights[i] = w_new
         @inbounds inv_weights[i] = inv_w
-        all_inv_finite &= isfinite(inv_w)
+        all_inv_finite &= valid_inv_weight(inv_w)
     end
     if !all_inv_finite && !isempty(inv_weights)
         @inbounds inv_weights[1] = Inf
@@ -243,9 +246,9 @@ function update!(w::WeightedNorm, x::AbstractVector)
             inv_w = inv(w_new)
             @inbounds weights[i] = w_new
             @inbounds inv_weights[i] = inv_w
-            all_inv_finite &= isfinite(inv_w)
+            all_inv_finite &= valid_inv_weight(inv_w)
         else
-            all_inv_finite &= isfinite(@inbounds(inv_weights[i]))
+            all_inv_finite &= valid_inv_weight(@inbounds(inv_weights[i]))
         end
     end
     if !all_inv_finite && !isempty(inv_weights)

@@ -168,3 +168,12 @@ function taylor!(
     taylor!(u, v, C.g, truncate_series(C.tu, Val(K + 1)), p)
     return nothing
 end
+
+function taylor_pair!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
+        C::ComposedSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing where {K, N}
+    inner_series!(C, v, tx, p)
+    taylor_pair!(u_prev, u_curr, v, C.g, truncate_series(C.tu, Val(K + 1)), p)
+    return nothing
+end

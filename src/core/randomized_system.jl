@@ -142,3 +142,14 @@ function taylor!(
     randomize_values!(u, R.A, R.perm, R.u_full)
     return nothing
 end
+
+function taylor_pair!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
+        R::RandomizedSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing where {K, N}
+    taylor!(R.u_full, Val(K - 1), R.system, TaylorVector{K, ComplexF64}(tx.data), p)
+    randomize_values!(u_prev, R.A, R.perm, R.u_full)
+    taylor!(R.u_full, v, R.system, tx, p)
+    randomize_values!(u_curr, R.A, R.perm, R.u_full)
+    return nothing
+end

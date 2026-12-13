@@ -113,9 +113,11 @@ end
 @generated function Base.getindex(tv::TaylorVector{N, T}, i::Integer) where {N, T}
     return quote
         Base.@_propagate_inbounds_meta
+        @boundscheck checkbounds(tv, i)
         x = tv.data
+        mem = x.mem
         base = (i - 1) * size(x, 1)
-        TTS($(Expr(:tuple, (:(x[base + $k]) for k in 1:N)...)))
+        TTS($(Expr(:tuple, (:(mem[base + $k]) for k in 1:N)...)))
     end
 end
 
@@ -130,9 +132,11 @@ end
     ) where {N, T}
     return quote
         Base.@_propagate_inbounds_meta
+        @boundscheck checkbounds(tv, i)
         d = tv.data
+        mem = d.mem
         base = (i - 1) * size(d, 1)
-        $((:(d[base + $k] = x.val[$k]) for k in 1:N)...)
+        $((:(mem[base + $k] = x.val[$k]) for k in 1:N)...)
         x
     end
 end
@@ -661,40 +665,90 @@ end
     end
 end
 
-@generated function taylor_op_add3(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}) where {N, T}
+@inline taylor_op_add(a::T, b::T) where {T <: Number} = a + b
+@inline taylor_op_sub(a::T, b::T) where {T <: Number} = a - b
+@inline taylor_op_mul(a::T, b::T) where {T <: Number} = a * b
+
+@inline taylor_op_muladd(a::T, b::T, c::TTS{N, T}) where {N, T <: Number} =
+    taylor_op_add(a * b, c)
+@inline taylor_op_muladd(a::T, b::TTS{N, T}, c::T) where {N, T <: Number} =
+    taylor_op_add(taylor_op_mul(a, b), c)
+@inline taylor_op_muladd(a::TTS{N, T}, b::T, c::T) where {N, T <: Number} =
+    taylor_op_add(taylor_op_mul(a, b), c)
+
+@inline taylor_op_mulsub(a::T, b::T, c::TTS{N, T}) where {N, T <: Number} =
+    taylor_op_sub(a * b, c)
+@inline taylor_op_mulsub(a::T, b::TTS{N, T}, c::T) where {N, T <: Number} =
+    taylor_op_sub(taylor_op_mul(a, b), c)
+@inline taylor_op_mulsub(a::TTS{N, T}, b::T, c::T) where {N, T <: Number} =
+    taylor_op_sub(taylor_op_mul(a, b), c)
+
+@inline taylor_op_submul(a::T, b::T, c::TTS{N, T}) where {N, T <: Number} =
+    taylor_op_sub(c, a * b)
+@inline taylor_op_submul(a::T, b::TTS{N, T}, c::T) where {N, T <: Number} =
+    taylor_op_sub(c, taylor_op_mul(a, b))
+@inline taylor_op_submul(a::TTS{N, T}, b::T, c::T) where {N, T <: Number} =
+    taylor_op_sub(c, taylor_op_mul(a, b))
+
+const ScalarOrTTS{N, T} = Union{T, TTS{N, T}}
+
+@generated function taylor_op_add3(
+        a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T},
+    ) where {N, T <: Number}
     exprs = Expr[:((a.val[$k] + b.val[$k]) + c.val[$k]) for k in 1:N]
     return quote
         Base.@_inline_meta
         TTS($(Expr(:tuple, exprs...)))
     end
 end
+@inline taylor_op_add3(
+    a::ScalarOrTTS{N, T}, b::ScalarOrTTS{N, T}, c::ScalarOrTTS{N, T},
+) where {N, T <: Number} = taylor_op_add(taylor_op_add(a, b), c)
 
 @generated function taylor_op_add4(
         a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T},
-    ) where {N, T}
+    ) where {N, T <: Number}
     exprs = Expr[:((a.val[$k] + b.val[$k]) + (c.val[$k] + d.val[$k])) for k in 1:N]
     return quote
         Base.@_inline_meta
         TTS($(Expr(:tuple, exprs...)))
     end
 end
+@inline taylor_op_add4(
+    a::ScalarOrTTS{N, T}, b::ScalarOrTTS{N, T}, c::ScalarOrTTS{N, T}, d::ScalarOrTTS{N, T},
+) where {N, T <: Number} = taylor_op_add(taylor_op_add(a, b), taylor_op_add(c, d))
 
-@inline taylor_op_mul3(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}) where {N, T} =
-    taylor_op_mul(taylor_op_mul(a, b), c)
-@inline taylor_op_mul4(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T}) where {N, T} =
-    taylor_op_mul(taylor_op_mul(a, b), taylor_op_mul(c, d))
+@inline taylor_op_mul3(
+    a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T},
+) where {N, T <: Number} = taylor_op_mul(taylor_op_mul(a, b), c)
+@inline taylor_op_mul3(
+    a::ScalarOrTTS{N, T}, b::ScalarOrTTS{N, T}, c::ScalarOrTTS{N, T},
+) where {N, T <: Number} = taylor_op_mul(taylor_op_mul(a, b), c)
+
+@inline taylor_op_mul4(
+    a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T},
+) where {N, T <: Number} = taylor_op_mul(taylor_op_mul(a, b), taylor_op_mul(c, d))
+@inline taylor_op_mul4(
+    a::ScalarOrTTS{N, T}, b::ScalarOrTTS{N, T}, c::ScalarOrTTS{N, T}, d::ScalarOrTTS{N, T},
+) where {N, T <: Number} = taylor_op_mul(taylor_op_mul(a, b), taylor_op_mul(c, d))
 
 @generated function taylor_op_mulmuladd(
         a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T},
-    ) where {N, T}
+    ) where {N, T <: Number}
     return taylor_mulmul_body(N, :+)
 end
+@inline taylor_op_mulmuladd(
+    a::ScalarOrTTS{N, T}, b::ScalarOrTTS{N, T}, c::ScalarOrTTS{N, T}, d::ScalarOrTTS{N, T},
+) where {N, T <: Number} = taylor_op_add(taylor_op_mul(a, b), taylor_op_mul(c, d))
 
 @generated function taylor_op_mulmulsub(
         a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T},
-    ) where {N, T}
+    ) where {N, T <: Number}
     return taylor_mulmul_body(N, :-)
 end
+@inline taylor_op_mulmulsub(
+    a::ScalarOrTTS{N, T}, b::ScalarOrTTS{N, T}, c::ScalarOrTTS{N, T}, d::ScalarOrTTS{N, T},
+) where {N, T <: Number} = taylor_op_sub(taylor_op_mul(a, b), taylor_op_mul(c, d))
 
 # ── Incremental partial-order Taylor operations (orders L..K on TTS{4, T}) ──────────
 

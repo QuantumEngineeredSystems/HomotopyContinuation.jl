@@ -57,13 +57,15 @@ function LinearParameterHomotopy{S}(
         dp[i] = sp[i] - tp[i]
     end
 
-    return LinearParameterHomotopy{S}(
+    H = LinearParameterHomotopy{S}(
         system, sp, tp, p_t, dp, Ref(complex(NaN)),
         TaylorVector{2, ComplexF64}(n),
         TaylorVector{2, ComplexF64}(np),
         TaylorVector{3, ComplexF64}(np),
         TaylorVector{4, ComplexF64}(np),
     )
+    init_param_taylor_buffers!(H)
+    return H
 end
 
 ParameterHomotopy(
@@ -106,10 +108,25 @@ function check_parameter_length(
     return nothing
 end
 
+function init_param_taylor_buffers!(H::LinearParameterHomotopy)::Nothing
+    np = length(H.dp)
+    @inbounds for i in 1:np
+        dpi = H.dp[i]
+        H.tp1.data[2, i] = dpi
+        H.tp2.data[2, i] = dpi
+        H.tp2.data[3, i] = zero(ComplexF64)
+        H.tp3.data[2, i] = dpi
+        H.tp3.data[3, i] = zero(ComplexF64)
+        H.tp3.data[4, i] = zero(ComplexF64)
+    end
+    return nothing
+end
+
 function retargeted!(H::LinearParameterHomotopy)::Nothing
     @inbounds for i in eachindex(H.dp)
         H.dp[i] = H.start_p[i] - H.target_p[i]
     end
+    init_param_taylor_buffers!(H)
     H.t_cache[] = complex(NaN)  # NaN never == t, so the p(t) cache invalidates
     return nothing
 end
@@ -170,7 +187,7 @@ end
     return nothing
 end
 
-# p(t) is linear in t, so its Taylor orders above 1 vanish.
+# p(t) is linear in t, so rows 2..N of `tp` stay fixed at `(dp, 0, …)` across steps.
 
 @inline function pack_param_taylor!(
         tp::TaylorVector{N, ComplexF64}, H::LinearParameterHomotopy, t::ComplexF64,
@@ -179,10 +196,6 @@ end
     np = length(H.p_t)
     @inbounds for i in 1:np
         tp.data[1, i] = H.p_t[i]
-        tp.data[2, i] = H.dp[i]
-        for k in 3:N
-            tp.data[k, i] = zero(ComplexF64)
-        end
     end
     return nothing
 end

@@ -113,3 +113,14 @@ function taylor!(
     u[size(F.system)[1] + 1] = chart_taylor_row(F.chart, tx, v)
     return nothing
 end
+
+function taylor_pair!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
+        F::AffineChartSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing where {K, N}
+    taylor_pair!(u_prev, u_curr, v, F.system, tx, p)
+    m = size(F.system)[1]
+    u_prev[m + 1] = chart_taylor_row(F.chart, tx, Val(K - 1))
+    u_curr[m + 1] = chart_taylor_row(F.chart, tx, v)
+    return nothing
+end

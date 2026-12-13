@@ -394,10 +394,11 @@ include("../helpers/test_systems.jl")
         result = solve(
             System([(x - 10)^6]),
             TotalDegree(;
+                tracker_options = TrackerOptions(; max_steps = 100_000),
                 endgame_options = EndgameOptions(;
                     singular_max_accuracy = 1.0e-9,
                     max_endgame_steps = 100_000, max_endgame_extended_steps = 100_000,
-                )
+                ),
             ); executor = SerialExecutor(), seed = UInt32(0x6006), show_progress = false,
         )
         @test all(

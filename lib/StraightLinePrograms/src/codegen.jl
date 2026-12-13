@@ -145,12 +145,13 @@ function emit_eval_instruction_body!(
 end
 
 function supports_mixed_scalar_taylor(op::OpType.T, nscalar::Int)::Bool
-    if op == OpType.OP_ADD || op == OpType.OP_SUB || op == OpType.OP_MUL
-        return nscalar == 1
-    elseif op == OpType.OP_MULADD || op == OpType.OP_MULSUB || op == OpType.OP_SUBMUL
-        return nscalar == 1
-    end
-    return false
+    nscalar >= 1 || return false
+    return op in (
+        OpType.OP_ADD, OpType.OP_SUB, OpType.OP_MUL,
+        OpType.OP_MULADD, OpType.OP_MULSUB, OpType.OP_SUBMUL,
+        OpType.OP_ADD3, OpType.OP_ADD4, OpType.OP_MUL3, OpType.OP_MUL4,
+        OpType.OP_MULMULADD, OpType.OP_MULMULSUB,
+    )
 end
 
 function emit_taylor_instruction_body!(

@@ -194,6 +194,10 @@ Base.empty!(::AbstractCertifiedSolutions) = certification_required()
 
 always_false(args...) = false
 
+as_complex_subspace(L::AffineSubspace{ComplexF64})::AffineSubspace{ComplexF64} = L
+as_complex_subspace(L::AffineSubspace)::AffineSubspace{ComplexF64} =
+    convert(AffineSubspace{ComplexF64}, L)
+
 """
     independent_normal(rng, p::AbstractVector)
 
@@ -207,10 +211,6 @@ Creates a random linear subspace by calling [`rand_subspace`](@ref).
 Usable as the `parameter_sampler` of [`Monodromy`](@ref), whose contract
 is `sampler(rng, p)`.
 """
-as_complex_subspace(L::AffineSubspace{ComplexF64})::AffineSubspace{ComplexF64} = L
-as_complex_subspace(L::AffineSubspace)::AffineSubspace{ComplexF64} =
-    convert(AffineSubspace{ComplexF64}, L)
-
 independent_normal(rng::Random.AbstractRNG, p::AbstractVector)::Vector{ComplexF64} =
     p .+ randn(rng, ComplexF64, length(p))
 independent_normal(

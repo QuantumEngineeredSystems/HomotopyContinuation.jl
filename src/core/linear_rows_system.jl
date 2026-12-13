@@ -127,3 +127,13 @@ function taylor!(
     sliced_taylor_rows!(u, S, tx, v)
     return nothing
 end
+
+function taylor_pair!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
+        S::LinearRowsSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing where {K, N}
+    taylor_pair!(u_prev, u_curr, v, S.system, tx, p)
+    sliced_taylor_rows!(u_prev, S, tx, Val(K - 1))
+    sliced_taylor_rows!(u_curr, S, tx, v)
+    return nothing
+end

@@ -170,13 +170,6 @@ end
 # judged on its own endgame: at zero tolerance only an identical singular endpoint
 # merges with it. Two regular paths on one point mean a path jumped: one copy is
 # kept and the caller counts the other.
-"""
-    arrived_points(r::Result) -> Vector{Vector{ComplexF64}}
-
-The distinct nonsingular endpoints of `r`, each once and in the order of the first path
-that reaches it: the points a move of witness points delivers. A caller compares their
-number with the number of paths to count the lost ones.
-"""
 function all_distinct_default_cluster(R::Vector{Vector{ComplexF64}})::Bool
     m = length(R)
     @inbounds for j in 2:m, i in 1:(j - 1)
@@ -186,6 +179,13 @@ function all_distinct_default_cluster(R::Vector{Vector{ComplexF64}})::Bool
     return true
 end
 
+"""
+    arrived_points(r::Result) -> Vector{Vector{ComplexF64}}
+
+The distinct nonsingular endpoints of `r`, each once and in the order of the first path
+that reaches it: the points a move of witness points delivers. A caller compares their
+number with the number of paths to count the lost ones.
+"""
 function arrived_points(res::Result)::Vector{Vector{ComplexF64}}
     paths = any(pr -> pr.singular, path_results(res)) ?
         path_results(recluster(res; atol = 0.0, rtol = 0.0)) : path_results(res)
@@ -299,20 +299,6 @@ const PencilTranslate = @NamedTuple{
     step::Float64, points::Vector{Vector{ComplexF64}}, errors::Vector{Float64},
 }
 
-"""
-    pencil_points(F, L, points, chart, direction, steps, rng, run; tracker_options,
-                  endgame_options) -> Vector{PencilTranslate}
-
-The `points` of `V(F) ∩ L` moved along a pencil of parallel translates of `L`, one
-translate `L + t·s·direction` for each `t` in `steps`, where `s` is the median norm of the
-points on `chart` (empty for affine points), the step of [`slice_traces`](@ref). Entry `k`
-holds `steps[k]`, the points on its translate in the order of `points` and on `chart`, and
-at each the norm of one Newton step, which bounds its error to first order, or `Inf` where
-that step is not finite. Each move starts at `L`, in the order of `steps`, on a seed drawn
-from `rng`, and a step of zero moves nothing: with an empty `chart` its entry holds
-`points` itself, not a copy. Empty when a move loses a point or arrives with two on one. `L` has
-positive codimension, `direction` length `codim(L)`, and the steps are finite.
-"""
 mutable struct PencilIntrinsicState
     const homotopy::IntrinsicSubspaceHomotopy
     const tracker::EndgameTracker
@@ -514,6 +500,20 @@ function point_errors!(
     return errs
 end
 
+"""
+    pencil_points(F, L, points, chart, direction, steps, rng, run; tracker_options,
+                  endgame_options) -> Vector{PencilTranslate}
+
+The `points` of `V(F) ∩ L` moved along a pencil of parallel translates of `L`, one
+translate `L + t·s·direction` for each `t` in `steps`, where `s` is the median norm of the
+points on `chart` (empty for affine points), the step of [`slice_traces`](@ref). Entry `k`
+holds `steps[k]`, the points on its translate in the order of `points` and on `chart`, and
+at each the norm of one Newton step, which bounds its error to first order, or `Inf` where
+that step is not finite. Each move starts at `L`, in the order of `steps`, on a seed drawn
+from `rng`, and a step of zero moves nothing: with an empty `chart` its entry holds
+`points` itself, not a copy. Empty when a move loses a point or arrives with two on one. `L` has
+positive codimension, `direction` length `codim(L)`, and the steps are finite.
+"""
 function pencil_points(
         F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
         chart::Vector{ComplexF64}, direction::Vector{ComplexF64}, steps::Vector{Float64},

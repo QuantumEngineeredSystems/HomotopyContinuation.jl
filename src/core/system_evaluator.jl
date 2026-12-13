@@ -205,3 +205,59 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
         end
     end
 end
+
+for (K, N) in ((2, 3), (3, 4))
+    @eval begin
+        function taylor_pair!(
+                u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{$K},
+                S::SystemEvaluator, tx::TaylorVector{$N, ComplexF64}, p::FSVec{ComplexF64},
+            )::Nothing
+            @match S begin
+                SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.AffineChart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.Sliced(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.Randomized(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.Composed(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.BoundParameter(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.StartPair(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+            end
+            return nothing
+        end
+
+        function taylor_pair!(
+                u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{$K},
+                S::SystemEvaluator, tx::TaylorVector{$N, ComplexF64},
+                tp::TaylorVector{$N, ComplexF64},
+            )::Nothing
+            @match S begin
+                SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, tp)
+                SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, EMPTY_PARAMS)
+                SystemBackend.AffineChart(sys) => begin
+                    taylor_pair!(u_prev, u_curr, v, sys.system, tx, tp)
+                    m = size(sys.system)[1]
+                    u_prev[m + 1] = chart_taylor_row(sys.chart, tx, Val($(K - 1)))
+                    u_curr[m + 1] = chart_taylor_row(sys.chart, tx, v)
+                end
+                SystemBackend.Sliced(sys) => begin
+                    taylor_pair!(u_prev, u_curr, v, sys.system, tx, tp)
+                    sliced_taylor_rows!(u_prev, sys, tx, Val($(K - 1)))
+                    sliced_taylor_rows!(u_curr, sys, tx, v)
+                end
+                SystemBackend.Randomized(sys) => begin
+                    taylor!(sys.u_full, Val($(K - 1)), sys.system, TaylorVector{$K, ComplexF64}(tx.data), TaylorVector{$K, ComplexF64}(tp.data))
+                    randomize_values!(u_prev, sys.A, sys.perm, sys.u_full)
+                    taylor!(sys.u_full, v, sys.system, tx, tp)
+                    randomize_values!(u_curr, sys.A, sys.perm, sys.u_full)
+                end
+                SystemBackend.Composed(sys) => begin
+                    inner_series!(sys, v, tx, tp)
+                    taylor_pair!(u_prev, u_curr, v, sys.g, truncate_series(sys.tu, Val($(K + 1))), tp)
+                end
+                SystemBackend.BoundParameter(sys) => taylor_pair!(u_prev, u_curr, v, sys.system, tx, sys.p)
+                SystemBackend.StartPair(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, EMPTY_PARAMS)
+            end
+            return nothing
+        end
+    end
+end
