@@ -6,15 +6,17 @@ SHELL := /bin/bash
 
 CERT := lib/HomotopyContinuationCertification
 NAG := lib/NumericalAlgebraicGeometry
+SAGBI := lib/SagbiHomotopy
 SLP := lib/StraightLinePrograms
 
 TEST_LOG ?= test-run.log
 CERT_LOG ?= test-cert.log
 NAG_LOG ?= test-nag.log
+SAGBI_LOG ?= test-sagbi.log
 SLP_LOG ?= test-slp.log
 EXTENSIVE_LOG ?= test-extensive.log
 
-.PHONY: test test-serial test-slp test-cert test-nag test-extensive jet invalidations budgets benchmark ttfx format deps update help
+.PHONY: test test-serial test-slp test-cert test-nag test-sagbi test-extensive jet invalidations budgets benchmark ttfx format deps update help
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-24s\033[0m %s\n", $$1, $$2}'
@@ -26,6 +28,7 @@ test: ## Run all tests in parallel + the subpackages (full log: test-run.log)
 	$(MAKE) test-slp
 	$(MAKE) test-cert
 	$(MAKE) test-nag
+	$(MAKE) test-sagbi
 
 test-slp: ## Run the StraightLinePrograms subpackage test suite (log: test-slp.log)
 	set -o pipefail; $(JULIA) --project=$(SLP)/test $(SLP)/test/runtests.jl --jobs=$(JOBS) 2>&1 | tee $(SLP_LOG)
@@ -36,6 +39,9 @@ test-cert: ## Run the certification subpackage test suite (log: test-cert.log)
 test-nag: ## Run the NumericalAlgebraicGeometry subpackage test suite (log: test-nag.log)
 	set -o pipefail; $(JULIA) --project=$(NAG)/test $(NAG)/test/runtests.jl --jobs=$(JOBS) 2>&1 | tee $(NAG_LOG)
 
+test-sagbi: ## Run the SagbiHomotopy subpackage test suite (log: test-sagbi.log)
+	set -o pipefail; $(JULIA) --project=$(SAGBI)/test $(SAGBI)/test/runtests.jl --jobs=$(JOBS) 2>&1 | tee $(SAGBI_LOG)
+
 test-extensive: ## Run long reference solves outside the default suite (log: test-extensive.log)
 	set -o pipefail; $(JULIA) --project=test/extensive -t auto test/extensive/runtests.jl 2>&1 | tee $(EXTENSIVE_LOG)
 
@@ -44,6 +50,7 @@ test-serial: ## Run core + certification suites serially for debugging
 	set -o pipefail; $(JULIA) --project=$(SLP)/test $(SLP)/test/runtests.jl --jobs=1 2>&1 | tee $(SLP_LOG)
 	set -o pipefail; $(JULIA) --project=$(CERT)/test $(CERT)/test/runtests.jl --jobs=1 2>&1 | tee $(CERT_LOG)
 	set -o pipefail; $(JULIA) --project=$(NAG)/test $(NAG)/test/runtests.jl --jobs=1 2>&1 | tee $(NAG_LOG)
+	set -o pipefail; $(JULIA) --project=$(SAGBI)/test $(SAGBI)/test/runtests.jl --jobs=1 2>&1 | tee $(SAGBI_LOG)
 
 jet: ## Run JET package and workload analysis in the test environment
 	$(JULIA) --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=".")); Pkg.instantiate()'
@@ -62,7 +69,7 @@ ttfx: ## Measure first-call latency per workload in fresh Julia sessions
 	$(JULIA) --project=benchmark benchmark/ttfx/runttfx.jl $(WORKLOADS)
 
 format: ## Format Julia sources, tests, benchmarks, and quality scripts with Runic
-	runic --inplace src/ ext/ test/ benchmark/ workloads/ $(SLP)/src/ $(SLP)/test/ $(CERT)/src/ $(CERT)/ext/ $(CERT)/test/ $(CERT)/workloads.jl $(NAG)/src/ $(NAG)/test/ $(NAG)/workloads.jl
+	runic --inplace src/ ext/ test/ benchmark/ workloads/ $(SLP)/src/ $(SLP)/test/ $(CERT)/src/ $(CERT)/ext/ $(CERT)/test/ $(CERT)/workloads.jl $(NAG)/src/ $(NAG)/test/ $(NAG)/workloads.jl $(SAGBI)/src/ $(SAGBI)/test/ $(SAGBI)/workloads.jl
 
 deps: ## Instantiate all development environments
 	$(JULIA) --project -e 'using Pkg; Pkg.instantiate()'
@@ -74,6 +81,8 @@ deps: ## Instantiate all development environments
 	$(JULIA) --project=$(CERT)/test/quality/strict_mode -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(NAG)"), Pkg.PackageSpec(path="$(CERT)")]); Pkg.instantiate()'
 	$(JULIA) --project=$(NAG)/test -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(NAG)")]); Pkg.instantiate()'
 	$(JULIA) --project=$(NAG)/test/quality/strict_mode -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(NAG)")]); Pkg.instantiate()'
+	$(JULIA) --project=$(SAGBI)/test -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(SAGBI)")]); Pkg.instantiate()'
+	$(JULIA) --project=$(SAGBI)/test/quality/strict_mode -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(SAGBI)")]); Pkg.instantiate()'
 	$(JULIA) --project=test/extensive -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(CERT)")]); Pkg.instantiate()'
 	$(JULIA) --project=benchmark -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
 
@@ -87,5 +96,7 @@ update: ## Update all development environments
 	$(JULIA) --project=$(CERT)/test/quality/strict_mode -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=$(NAG)/test -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=$(NAG)/test/quality/strict_mode -e 'using Pkg; Pkg.update()'
+	$(JULIA) --project=$(SAGBI)/test -e 'using Pkg; Pkg.update()'
+	$(JULIA) --project=$(SAGBI)/test/quality/strict_mode -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=test/extensive -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=benchmark -e 'using Pkg; Pkg.update()'
