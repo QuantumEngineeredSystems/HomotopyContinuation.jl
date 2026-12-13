@@ -759,13 +759,20 @@ end
             end
             unsafe_store!(tptr, new_v, k)
         end
+        if max_match < 0
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+            end
+            return -1
+        end
         @inbounds for i in 1:np
             k = poff + i
             new_p = pad_taylor4(tp[i])
-            if max_match >= 0
-                max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
+            old_p = unsafe_load(tptr, k)
+            if old_p !== new_p
+                max_match = shrink_match_order(old_p, new_p, max_match, vK)
+                unsafe_store!(tptr, new_p, k)
             end
-            unsafe_store!(tptr, new_p, k)
         end
     end
     return max_match

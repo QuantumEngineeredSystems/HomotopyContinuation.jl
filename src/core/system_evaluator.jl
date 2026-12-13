@@ -100,6 +100,16 @@ function nparameters(S::SystemEvaluator)::Int
     end
 end
 
+function constant_param_derivative(S::SystemEvaluator)::Bool
+    return @match S begin
+        SystemBackend.Kernels(sys) => constant_param_derivative(sys)
+        SystemBackend.AffineChart(sys) => constant_param_derivative(sys.system)
+        SystemBackend.Sliced(sys) => constant_param_derivative(sys.system)
+        SystemBackend.Randomized(sys) => constant_param_derivative(sys.system)
+        _ => false
+    end
+end
+
 # The wrapper variants hold inline buffer fields; outlining them keeps their GC roots
 # out of the leaf `Kernels` / `TotalDegreeStart` frame.
 @noinline function evaluate_wrapped!(

@@ -132,7 +132,7 @@ using StraightLinePrograms: @var, Expression, subs, to_number,
 # The systems and homotopies of the core add their own methods.
 import StraightLinePrograms: evaluate, variables, evaluate!, evaluate_and_jacobian!,
     taylor!, taylor_pair!,
-    nparameters, compile_mode, instruction_sequences,
+    nparameters, compile_mode, instruction_sequences, constant_param_derivative,
     evaluate_once!, evaluate_and_jacobian_once!, support_coefficients
 
 include("utils.jl")

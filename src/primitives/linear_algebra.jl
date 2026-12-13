@@ -21,7 +21,7 @@ Outside that band, rescale the system or apply [`skeel_row_scaling!`](@ref) and
 mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const A::FSMat{ComplexF64}
     factorized::Bool
-    lu::LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}
+    const lu::LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}
     const lu_re::Memory{Float64}
     const lu_im::Memory{Float64}
     const x_re::Memory{Float64}
@@ -342,7 +342,179 @@ end
 
 # Separate real and imaginary arrays keep column updates contiguous for packed
 # Float64 FMA vectorization without interleaved ComplexF64 register shuffles.
+@generated function split_lu_small_mem!(
+        ::Val{N},
+        R::Memory{Float64},
+        I::Memory{Float64},
+        Amem::Memory{ComplexF64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        row_scaling::Memory{Float64},
+        scaled::Bool,
+    )::Bool where {N}
+    r = [Symbol(:r_, i) for i in 1:N]
+    m = [Symbol(:m_, i) for i in 1:N]
+    d = [Symbol(:d_, i) for i in 1:N]
+    p = [Symbol(:p_, k) for k in 1:(N - 1)]
+
+    stmts = Expr[]
+    for i in 1:N
+        push!(stmts, :($(d[i]) = ifelse(scaled, row_scaling[$i], 1.0)))
+    end
+
+    for j in 1:N
+        col_j = (j - 1) * N
+        for i in 1:N
+            z = Symbol(:z_, j, :_, i)
+            push!(stmts, :($z = Amem[$(col_j + i)]))
+            push!(stmts, :($(r[i]) = ifelse(scaled, real($z) * $(d[i]), real($z))))
+            push!(stmts, :($(m[i]) = ifelse(scaled, imag($z) * $(d[i]), imag($z))))
+        end
+
+        for k in 1:(j - 1)
+            pk = p[k]
+            for cand in (k + 1):N
+                sw = Symbol(:sw_, j, :_, k, :_, cand)
+                rk_old = Symbol(:rko_, j, :_, k, :_, cand)
+                rc_old = Symbol(:rco_, j, :_, k, :_, cand)
+                mk_old = Symbol(:mko_, j, :_, k, :_, cand)
+                mc_old = Symbol(:mco_, j, :_, k, :_, cand)
+                push!(stmts, :($sw = $pk == $cand))
+                push!(stmts, :($rk_old = $(r[k]); $rc_old = $(r[cand])))
+                push!(stmts, :($(r[k]) = ifelse($sw, $rc_old, $rk_old)))
+                push!(stmts, :($(r[cand]) = ifelse($sw, $rk_old, $rc_old)))
+                push!(stmts, :($mk_old = $(m[k]); $mc_old = $(m[cand])))
+                push!(stmts, :($(m[k]) = ifelse($sw, $mc_old, $mk_old)))
+                push!(stmts, :($(m[cand]) = ifelse($sw, $mk_old, $mc_old)))
+            end
+        end
+
+        for k in 1:(j - 1)
+            col_k = (k - 1) * N
+            rk = r[k]
+            mk = m[k]
+            for i in (k + 1):N
+                lr = Symbol(:lr_, j, :_, k, :_, i)
+                li = Symbol(:li_, j, :_, k, :_, i)
+                push!(stmts, :($lr = R[$(col_k + i)]))
+                push!(stmts, :($li = I[$(col_k + i)]))
+                push!(stmts, :($(r[i]) = muladd(-$lr, $rk, muladd($li, $mk, $(r[i])))))
+                push!(stmts, :($(m[i]) = muladd(-$lr, $mk, muladd(-$li, $rk, $(m[i])))))
+            end
+        end
+
+        kp = Symbol(:kp_, j)
+        amax = Symbol(:amax_, j)
+        push!(stmts, :($kp = $j))
+        push!(stmts, :($amax = muladd($(r[j]), $(r[j]), $(m[j]) * $(m[j]))))
+        for i in (j + 1):N
+            a = Symbol(:a_, j, :_, i)
+            gt = Symbol(:gt_, j, :_, i)
+            push!(stmts, :($a = muladd($(r[i]), $(r[i]), $(m[i]) * $(m[i]))))
+            push!(stmts, :($gt = $a > $amax))
+            push!(stmts, :($kp = ifelse($gt, $i, $kp)))
+            push!(stmts, :($amax = ifelse($gt, $a, $amax)))
+        end
+        push!(stmts, :(in_lu_fast_window($amax) || return false))
+        push!(stmts, :(ipiv[$j] = $kp))
+        if j < N
+            push!(stmts, :($(p[j]) = $kp))
+            for cand in (j + 1):N
+                sw = Symbol(:psw_, j, :_, cand)
+                rj_old = Symbol(:rjo_, j, :_, cand)
+                rc_old = Symbol(:prco_, j, :_, cand)
+                mj_old = Symbol(:mjo_, j, :_, cand)
+                mc_old = Symbol(:pmco_, j, :_, cand)
+                push!(stmts, :($sw = $kp == $cand))
+                push!(stmts, :($rj_old = $(r[j]); $rc_old = $(r[cand])))
+                push!(stmts, :($(r[j]) = ifelse($sw, $rc_old, $rj_old)))
+                push!(stmts, :($(r[cand]) = ifelse($sw, $rj_old, $rc_old)))
+                push!(stmts, :($mj_old = $(m[j]); $mc_old = $(m[cand])))
+                push!(stmts, :($(m[j]) = ifelse($sw, $mc_old, $mj_old)))
+                push!(stmts, :($(m[cand]) = ifelse($sw, $mj_old, $mc_old)))
+            end
+            if j > 1
+                mem_swaps = Expr[]
+                for c in 1:(j - 1)
+                    col_c = (c - 1) * N
+                    push!(
+                        mem_swaps,
+                        quote
+                            _sr = R[$(col_c + j)]
+                            R[$(col_c + j)] = R[$col_c + $kp]
+                            R[$col_c + $kp] = _sr
+                            _si = I[$(col_c + j)]
+                            I[$(col_c + j)] = I[$col_c + $kp]
+                            I[$col_c + $kp] = _si
+                        end,
+                    )
+                end
+                push!(
+                    stmts, :(
+                        if $kp != $j
+                            $(mem_swaps...)
+                        end
+                    )
+                )
+            end
+        end
+
+        inv_d = Symbol(:inv_d_, j)
+        ir = Symbol(:ir_, j)
+        ii = Symbol(:ii_, j)
+        push!(stmts, :($inv_d = inv($amax)))
+        push!(stmts, :($ir = $(r[j]) * $inv_d))
+        push!(stmts, :($ii = -$(m[j]) * $inv_d))
+        push!(stmts, :(inv_re[$j] = $ir))
+        push!(stmts, :(inv_im[$j] = $ii))
+        for i in (j + 1):N
+            tr = Symbol(:tr_, j, :_, i)
+            ti = Symbol(:ti_, j, :_, i)
+            push!(stmts, :($tr = muladd($(r[i]), $ir, -($(m[i]) * $ii))))
+            push!(stmts, :($ti = muladd($(r[i]), $ii, $(m[i]) * $ir)))
+            push!(stmts, :($(r[i]) = $tr))
+            push!(stmts, :($(m[i]) = $ti))
+        end
+        for i in 1:N
+            push!(stmts, :(R[$(col_j + i)] = $(r[i])))
+            push!(stmts, :(I[$(col_j + i)] = $(m[i])))
+        end
+    end
+
+    return quote
+        $(Expr(:meta, :noinline))
+        @inbounds begin
+            $(stmts...)
+            return true
+        end
+    end
+end
+
+@inline function try_split_lu_small_mem!(WS::MatrixWorkspace, n::Int)::Bool
+    R = WS.lu_re
+    I = WS.lu_im
+    Amem = WS.A.mem
+    ipiv = WS.lu.ipiv
+    inv_re = WS.inv_re
+    inv_im = WS.inv_im
+    d = WS.row_scaling.mem
+    sc = WS.scaled
+    n == 2 && return split_lu_small_mem!(Val(2), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
+    n == 3 && return split_lu_small_mem!(Val(3), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
+    n == 4 && return split_lu_small_mem!(Val(4), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
+    n == 5 && return split_lu_small_mem!(Val(5), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
+    n == 6 && return split_lu_small_mem!(Val(6), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
+    n == 7 && return split_lu_small_mem!(Val(7), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
+    return split_lu_small_mem!(Val(8), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
+end
+
 function split_lu_mem!(WS::MatrixWorkspace, n::Int)
+    if 2 <= n <= 8 && try_split_lu_small_mem!(WS, n)
+        WS.all_inv_valid = true
+        WS.lu_synced = false
+        return WS
+    end
     Amem = WS.A.mem
     R = WS.lu_re
     I = WS.lu_im
@@ -682,6 +854,97 @@ end
     return nothing
 end
 
+@generated function split_lu_ldiv_small_mem!(
+        ::Val{N},
+        x::Memory{ComplexF64},
+        R::Memory{Float64},
+        I::Memory{Float64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        b::Memory{ComplexF64},
+        row_scaling::Memory{Float64},
+        scaled::Bool,
+    ) where {N}
+    r = [Symbol(:r_, i) for i in 1:N]
+    m = [Symbol(:m_, i) for i in 1:N]
+    stmts = Expr[]
+    for i in 1:N
+        bi = Symbol(:b_, i)
+        di = Symbol(:d_, i)
+        push!(stmts, :($bi = b[$i]))
+        push!(stmts, :($di = ifelse(scaled, row_scaling[$i], 1.0)))
+        push!(stmts, :($(r[i]) = ifelse(scaled, real($bi) * $di, real($bi))))
+        push!(stmts, :($(m[i]) = ifelse(scaled, imag($bi) * $di, imag($bi))))
+    end
+
+    for k in 1:(N - 1)
+        pk = Symbol(:p_, k)
+        push!(stmts, :($pk = ipiv[$k]))
+        for cand in (k + 1):N
+            sw = Symbol(:sw_, k, :_, cand)
+            rk_old = Symbol(:rko_, k, :_, cand)
+            rc_old = Symbol(:rco_, k, :_, cand)
+            mk_old = Symbol(:mko_, k, :_, cand)
+            mc_old = Symbol(:mco_, k, :_, cand)
+            push!(stmts, :($sw = $pk == $cand))
+            push!(stmts, :($rk_old = $(r[k]); $rc_old = $(r[cand])))
+            push!(stmts, :($(r[k]) = ifelse($sw, $rc_old, $rk_old)))
+            push!(stmts, :($(r[cand]) = ifelse($sw, $rk_old, $rc_old)))
+            push!(stmts, :($mk_old = $(m[k]); $mc_old = $(m[cand])))
+            push!(stmts, :($(m[k]) = ifelse($sw, $mc_old, $mk_old)))
+            push!(stmts, :($(m[cand]) = ifelse($sw, $mk_old, $mc_old)))
+        end
+    end
+
+    for j in 1:(N - 1)
+        col_j = (j - 1) * N
+        rj = r[j]
+        mj = m[j]
+        for i in (j + 1):N
+            lr = Symbol(:lr_, j, :_, i)
+            li = Symbol(:li_, j, :_, i)
+            push!(stmts, :($lr = R[$(col_j + i)]))
+            push!(stmts, :($li = I[$(col_j + i)]))
+            push!(stmts, :($(r[i]) = muladd(-$lr, $rj, muladd($li, $mj, $(r[i])))))
+            push!(stmts, :($(m[i]) = muladd(-$lr, $mj, muladd(-$li, $rj, $(m[i])))))
+        end
+    end
+
+    for j in N:-1:1
+        col_j = (j - 1) * N
+        ir = Symbol(:ir_, j)
+        ii = Symbol(:ii_, j)
+        yr = Symbol(:yr_, j)
+        yi = Symbol(:yi_, j)
+        push!(stmts, :($ir = inv_re[$j]))
+        push!(stmts, :($ii = inv_im[$j]))
+        push!(stmts, :($yr = muladd($(r[j]), $ir, -($(m[j]) * $ii))))
+        push!(stmts, :($yi = muladd($(r[j]), $ii, $(m[j]) * $ir)))
+        push!(stmts, :($(r[j]) = $yr))
+        push!(stmts, :($(m[j]) = $yi))
+        for i in 1:(j - 1)
+            ur = Symbol(:ur_, j, :_, i)
+            ui = Symbol(:ui_, j, :_, i)
+            push!(stmts, :($ur = R[$(col_j + i)]))
+            push!(stmts, :($ui = I[$(col_j + i)]))
+            push!(stmts, :($(r[i]) = muladd(-$ur, $yr, muladd($ui, $yi, $(r[i])))))
+            push!(stmts, :($(m[i]) = muladd(-$ur, $yi, muladd(-$ui, $yr, $(m[i])))))
+        end
+    end
+
+    for i in 1:N
+        push!(stmts, :(x[$i] = complex($(r[i]), $(m[i]))))
+    end
+    return quote
+        $(Expr(:meta, :noinline))
+        @inbounds begin
+            $(stmts...)
+            return x
+        end
+    end
+end
+
 @inline function split_lu_ldiv_mem!(
         x::Memory{ComplexF64},
         R::Memory{Float64},
@@ -697,6 +960,15 @@ end
         scaled::Bool,
         n::Int,
     )
+    if all_inv_valid && 2 <= n <= 8
+        n == 2 && return split_lu_ldiv_small_mem!(Val(2), x, R, I, ipiv, inv_re, inv_im, b, row_scaling, scaled)
+        n == 3 && return split_lu_ldiv_small_mem!(Val(3), x, R, I, ipiv, inv_re, inv_im, b, row_scaling, scaled)
+        n == 4 && return split_lu_ldiv_small_mem!(Val(4), x, R, I, ipiv, inv_re, inv_im, b, row_scaling, scaled)
+        n == 5 && return split_lu_ldiv_small_mem!(Val(5), x, R, I, ipiv, inv_re, inv_im, b, row_scaling, scaled)
+        n == 6 && return split_lu_ldiv_small_mem!(Val(6), x, R, I, ipiv, inv_re, inv_im, b, row_scaling, scaled)
+        n == 7 && return split_lu_ldiv_small_mem!(Val(7), x, R, I, ipiv, inv_re, inv_im, b, row_scaling, scaled)
+        return split_lu_ldiv_small_mem!(Val(8), x, R, I, ipiv, inv_re, inv_im, b, row_scaling, scaled)
+    end
     @inbounds begin
         if scaled
             @simd ivdep for i in 1:n
@@ -1207,6 +1479,45 @@ end
     return e > 1023 ? Inf : 0.0
 end
 
+@generated function skeel_small_accum!(
+        ::Val{N},
+        dmem::Memory{Float64},
+        Amem::Memory{ComplexF64},
+        cmem::Memory{Float64},
+    )::Float64 where {N}
+    stmts = Expr[]
+    for j in 1:N
+        push!(stmts, :($(Symbol(:c_, j)) = cmem[$j]))
+    end
+    for j in 1:N
+        col = (j - 1) * N
+        cj = Symbol(:c_, j)
+        for i in 1:N
+            a = Symbol(:a_, i, :_, j)
+            si = Symbol(:s_, i)
+            push!(stmts, :($a = fast_abs(Amem[$(col + i)])))
+            if j == 1
+                push!(stmts, :($si = $a * $cj))
+            else
+                push!(stmts, :($si = muladd($a, $cj, $si)))
+            end
+        end
+    end
+    push!(stmts, :(dmax = s_1))
+    for i in 1:N
+        si = Symbol(:s_, i)
+        push!(stmts, :(dmem[$i] = $si))
+        i > 1 && push!(stmts, :(dmax = max(dmax, $si)))
+    end
+    return quote
+        $(Expr(:meta, :noinline))
+        @inbounds begin
+            $(stmts...)
+            return dmax
+        end
+    end
+end
+
 """
     skeel_row_scaling!(d, A, c, scaling_threshold = -30.0)
 
@@ -1229,20 +1540,30 @@ function skeel_row_scaling!(
     dmem = d.mem
     Amem = A.mem
     cmem = c.mem
-    @inbounds for i in 1:n
-        dmem[i] = 0.0
-    end
-    @inbounds for j in 1:n
-        cj = cmem[j]
-        col_j = (j - 1) * n
-        @simd for i in 1:n
-            dmem[i] += fast_abs(Amem[col_j + i]) * cj
+    dmax = if 2 <= n <= 8
+        n == 2 ? skeel_small_accum!(Val(2), dmem, Amem, cmem) :
+            n == 3 ? skeel_small_accum!(Val(3), dmem, Amem, cmem) :
+            n == 4 ? skeel_small_accum!(Val(4), dmem, Amem, cmem) :
+            n == 5 ? skeel_small_accum!(Val(5), dmem, Amem, cmem) :
+            n == 6 ? skeel_small_accum!(Val(6), dmem, Amem, cmem) :
+            n == 7 ? skeel_small_accum!(Val(7), dmem, Amem, cmem) :
+            skeel_small_accum!(Val(8), dmem, Amem, cmem)
+    else
+        @inbounds for i in 1:n
+            dmem[i] = 0.0
         end
-    end
-
-    dmax = n > 0 ? @inbounds(dmem[1]) : 0.0
-    @inbounds for i in 2:n
-        dmax = max(dmax, dmem[i])
+        @inbounds for j in 1:n
+            cj = cmem[j]
+            col_j = (j - 1) * n
+            @simd ivdep for i in 1:n
+                dmem[i] += fast_abs(Amem[col_j + i]) * cj
+            end
+        end
+        m0 = n > 0 ? @inbounds(dmem[1]) : 0.0
+        @inbounds for i in 2:n
+            m0 = max(m0, dmem[i])
+        end
+        m0
     end
     if isfinite(dmax) && isinteger(scaling_threshold) &&
             typemin(Int) ÷ 2 < scaling_threshold < typemax(Int) ÷ 2
@@ -1320,6 +1641,50 @@ function apply_row_scaling!(W::MatrixWorkspace)
     return W
 end
 
+@generated function residual_small_mem!(
+        ::Val{N},
+        rmem::Memory{ComplexF64},
+        Amem::Memory{ComplexF64},
+        xmem::Memory{ComplexF64},
+        bmem::Memory{ComplexF64},
+    )::Nothing where {N}
+    sr = [Symbol(:sr_, i) for i in 1:N]
+    si = [Symbol(:si_, i) for i in 1:N]
+    stmts = Expr[]
+    for j in 1:N
+        col = (j - 1) * N
+        xj = Symbol(:xj_, j)
+        xjr = Symbol(:xjr_, j)
+        xji = Symbol(:xji_, j)
+        push!(stmts, :($xj = xmem[$j]; $xjr = real($xj); $xji = imag($xj)))
+        for i in 1:N
+            a = Symbol(:a_, i, :_, j)
+            ar = Symbol(:ar_, i, :_, j)
+            ai = Symbol(:ai_, i, :_, j)
+            push!(stmts, :($a = Amem[$(col + i)]; $ar = real($a); $ai = imag($a)))
+            if j == 1
+                push!(stmts, :($(sr[i]) = muladd($ar, $xjr, -($ai * $xji))))
+                push!(stmts, :($(si[i]) = muladd($ar, $xji, $ai * $xjr)))
+            else
+                push!(stmts, :($(sr[i]) = muladd($ar, $xjr, muladd(-$ai, $xji, $(sr[i])))))
+                push!(stmts, :($(si[i]) = muladd($ar, $xji, muladd($ai, $xjr, $(si[i])))))
+            end
+        end
+    end
+    for i in 1:N
+        bi = Symbol(:b_, i)
+        push!(stmts, :($bi = bmem[$i]))
+        push!(stmts, :(rmem[$i] = complex($(sr[i]) - real($bi), $(si[i]) - imag($bi))))
+    end
+    return quote
+        $(Expr(:meta, :noinline))
+        @inbounds begin
+            $(stmts...)
+            return nothing
+        end
+    end
+end
+
 # `A * x` is summed from its first column before `b` is subtracted so cancelling
 # columns of `A * x` do not absorb the low bits of `b` during iterative refinement.
 function residual!(
@@ -1334,6 +1699,15 @@ function residual!(
     Amem = A.mem
     xmem = x.mem
     bmem = b.mem
+    if m == n && 3 <= n <= 8
+        n == 3 ? residual_small_mem!(Val(3), rmem, Amem, xmem, bmem) :
+            n == 4 ? residual_small_mem!(Val(4), rmem, Amem, xmem, bmem) :
+            n == 5 ? residual_small_mem!(Val(5), rmem, Amem, xmem, bmem) :
+            n == 6 ? residual_small_mem!(Val(6), rmem, Amem, xmem, bmem) :
+            n == 7 ? residual_small_mem!(Val(7), rmem, Amem, xmem, bmem) :
+            residual_small_mem!(Val(8), rmem, Amem, xmem, bmem)
+        return r
+    end
     if n == 0
         @inbounds @simd for i in 1:m
             rmem[i] = -bmem[i]

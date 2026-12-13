@@ -10,12 +10,9 @@ mutable struct ToricHomotopy <: AbstractHomotopy
     n_nonzero::Int
     const coeffs::FSVec{ComplexF64}            # p₀ = c_j * t^{w_j}
     const dt_coeffs::FSVec{ComplexF64}         # p₁ = w_j * c_j * t^{w_j-1}
-    const d2t_coeffs::FSVec{ComplexF64}        # p₂ = w(w-1)/2 * c_j * t^{w_j-2}
-    const d3t_coeffs::FSVec{ComplexF64}        # p₃ = w(w-1)(w-2)/6 * c_j * t^{w_j-3}
     t_cache::ComplexF64
     dt_cache::ComplexF64
-    d2t_cache::ComplexF64
-    d3t_cache::ComplexF64
+    tp_cache::ComplexF64
     const tp2::TaylorVector{3, ComplexF64}
     const tp3::TaylorVector{4, ComplexF64}
 end
@@ -37,12 +34,10 @@ function ToricHomotopy(
         append!(flat_coeffs, c)
     end
 
-    tp2 = TaylorVector{3, ComplexF64}(nparams)
     tp3 = TaylorVector{4, ComplexF64}(nparams)
+    tp2 = TaylorVector{3, ComplexF64}(tp3.data)
     @inbounds for i in 1:nparams
-        ci = flat_coeffs[i]
-        tp2.data[1, i] = ci
-        tp3.data[1, i] = ci
+        tp3.data[1, i] = flat_coeffs[i]
     end
 
     nan_c = complex(NaN, NaN)
@@ -56,9 +51,6 @@ function ToricHomotopy(
         0,
         FSVec{ComplexF64}(copy(flat_coeffs)),
         FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
-        FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
-        FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
-        nan_c,
         nan_c,
         nan_c,
         nan_c,
@@ -129,11 +121,6 @@ function update_weights!(
             H.d3_weights[i] = 0.0
             H.coeffs[i] = c
             H.dt_coeffs[i] = zero(ComplexF64)
-            H.d2t_coeffs[i] = zero(ComplexF64)
-            H.d3t_coeffs[i] = zero(ComplexF64)
-            H.tp2.data[1, i] = c
-            H.tp2.data[2, i] = zero(ComplexF64)
-            H.tp2.data[3, i] = zero(ComplexF64)
             H.tp3.data[1, i] = c
             H.tp3.data[2, i] = zero(ComplexF64)
             H.tp3.data[3, i] = zero(ComplexF64)
@@ -150,16 +137,12 @@ function update_weights!(
     nan_c = complex(NaN, NaN)
     H.t_cache = nan_c
     H.dt_cache = nan_c
-    H.d2t_cache = nan_c
-    H.d3t_cache = nan_c
+    H.tp_cache = nan_c
 
     return s_min, s_max
 end
 
-function update_toric_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
-    if H.t_cache == t
-        return nothing
-    end
+@noinline function compute_toric_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     nnz = H.n_nonzero
     nzmem = H.nonzero_indices.mem
     wmem = H.weights.mem
@@ -191,10 +174,12 @@ function update_toric_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     return nothing
 end
 
-function update_toric_dt_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
-    if H.dt_cache == t
-        return nothing
-    end
+@inline function update_toric_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
+    H.t_cache == t || compute_toric_coeffs!(H, t)
+    return nothing
+end
+
+@noinline function compute_toric_dt_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     update_toric_coeffs!(H, t)
     nnz = H.n_nonzero
     nzmem = H.nonzero_indices.mem
@@ -271,183 +256,186 @@ function update_toric_dt_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     return nothing
 end
 
-function update_toric_d2t_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
-    if H.d2t_cache == t
-        return nothing
-    end
+@inline function update_toric_dt_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
+    H.dt_cache == t || compute_toric_dt_coeffs!(H, t)
+    return nothing
+end
+
+@noinline function compute_toric_taylor!(H::ToricHomotopy, t::ComplexF64)::Nothing
     update_toric_coeffs!(H, t)
+    update_toric_dt_coeffs!(H, t)
     nnz = H.n_nonzero
     nzmem = H.nonzero_indices.mem
     wmem = H.weights.mem
     d2wmem = H.d2_weights.mem
-    scmem = H.system_coeffs.mem
-    cmem = H.coeffs.mem
-    d2tmem = H.d2t_coeffs.mem
-    tr = real(t)
-    if tr > 0 && isreal(t)
-        t_inv = op_inv(tr)
-        t_inv2 = t_inv * t_inv
-        if isfinite(t_inv2)
-            log_tr = NaN
-            @inbounds for k in 1:nnz
-                i = nzmem[k]
-                d2 = d2wmem[i]
-                w = wmem[i]
-                if iszero(d2)
-                    d2tmem[i] = zero(ComplexF64)
-                elseif w == 2.0
-                    d2tmem[i] = scmem[i]
-                else
-                    ci = cmem[i]
-                    if iszero(ci) && !iszero(scmem[i])
-                        isnan(log_tr) && (log_tr = log(tr))
-                        d2tmem[i] = scmem[i] * (d2 * exp((w - 2.0) * log_tr))
-                    else
-                        d2tmem[i] = (d2 * t_inv2) * ci
-                    end
-                end
-            end
-        else
-            log_tr = log(tr)
-            @inbounds for k in 1:nnz
-                i = nzmem[k]
-                d2 = d2wmem[i]
-                w = wmem[i]
-                d2tmem[i] = iszero(d2) ? zero(ComplexF64) :
-                    (w == 2.0 ? scmem[i] : scmem[i] * (d2 * exp((w - 2.0) * log_tr)))
-            end
-        end
-    elseif tr == 0.0 && isreal(t)
-        # At t=0: only w=2 gives finite nonzero (t^0 = 1)
-        @inbounds for k in 1:nnz
-            i = nzmem[k]
-            d2tmem[i] = (wmem[i] == 2.0) ? scmem[i] : zero(ComplexF64)
-        end
-    else
-        t_inv = op_inv(t)
-        t_inv2 = t_inv * t_inv
-        if isfinite(t_inv2)
-            log_t = complex(NaN, NaN)
-            @inbounds for k in 1:nnz
-                i = nzmem[k]
-                d2 = d2wmem[i]
-                w = wmem[i]
-                if iszero(d2)
-                    d2tmem[i] = zero(ComplexF64)
-                elseif w == 2.0
-                    d2tmem[i] = scmem[i]
-                else
-                    ci = cmem[i]
-                    if iszero(ci) && !iszero(scmem[i])
-                        isnan(real(log_t)) && (log_t = log(t))
-                        d2tmem[i] = scmem[i] * (d2 * exp((w - 2.0) * log_t))
-                    else
-                        d2tmem[i] = (d2 * ci) * t_inv2
-                    end
-                end
-            end
-        else
-            log_t = log(t)
-            @inbounds for k in 1:nnz
-                i = nzmem[k]
-                d2 = d2wmem[i]
-                w = wmem[i]
-                d2tmem[i] = iszero(d2) ? zero(ComplexF64) :
-                    (w == 2.0 ? scmem[i] : scmem[i] * (d2 * exp((w - 2.0) * log_t)))
-            end
-        end
-    end
-    H.d2t_cache = t
-    return nothing
-end
-
-function update_toric_d3t_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
-    if H.d3t_cache == t
-        return nothing
-    end
-    update_toric_coeffs!(H, t)
-    nnz = H.n_nonzero
-    nzmem = H.nonzero_indices.mem
-    wmem = H.weights.mem
     d3wmem = H.d3_weights.mem
     scmem = H.system_coeffs.mem
     cmem = H.coeffs.mem
-    d3tmem = H.d3t_coeffs.mem
+    dtmem = H.dt_coeffs.mem
+    tp3mem = H.tp3.data.mem
     tr = real(t)
     if tr > 0 && isreal(t)
         t_inv = op_inv(tr)
-        t_inv3 = (t_inv * t_inv) * t_inv
+        t_inv2 = t_inv * t_inv
+        t_inv3 = t_inv2 * t_inv
         if isfinite(t_inv3)
             log_tr = NaN
             @inbounds for k in 1:nnz
                 i = nzmem[k]
-                d3 = d3wmem[i]
+                ci = cmem[i]
+                dti = dtmem[i]
+                d2 = d2wmem[i]
                 w = wmem[i]
-                if iszero(d3)
-                    d3tmem[i] = zero(ComplexF64)
-                elseif w == 3.0
-                    d3tmem[i] = scmem[i]
+                if iszero(d2)
+                    d2ti = zero(ComplexF64)
+                    d3ti = zero(ComplexF64)
+                elseif w == 2.0
+                    d2ti = scmem[i]
+                    d3ti = zero(ComplexF64)
                 else
-                    ci = cmem[i]
-                    if iszero(ci) && !iszero(scmem[i])
+                    sci = scmem[i]
+                    underflow = iszero(ci) && !iszero(sci)
+                    if underflow
                         isnan(log_tr) && (log_tr = log(tr))
-                        d3tmem[i] = scmem[i] * (d3 * exp((w - 3.0) * log_tr))
+                        d2ti = sci * (d2 * exp((w - 2.0) * log_tr))
                     else
-                        d3tmem[i] = (d3 * t_inv3) * ci
+                        d2ti = (d2 * t_inv2) * ci
+                    end
+                    d3 = d3wmem[i]
+                    if iszero(d3)
+                        d3ti = zero(ComplexF64)
+                    elseif w == 3.0
+                        d3ti = sci
+                    elseif underflow
+                        d3ti = sci * (d3 * exp((w - 3.0) * log_tr))
+                    else
+                        d3ti = (d3 * t_inv3) * ci
                     end
                 end
+                base = (i - 1) * 4
+                tp3mem[base + 1] = ci
+                tp3mem[base + 2] = dti
+                tp3mem[base + 3] = d2ti
+                tp3mem[base + 4] = d3ti
             end
         else
             log_tr = log(tr)
             @inbounds for k in 1:nnz
                 i = nzmem[k]
+                ci = cmem[i]
+                dti = dtmem[i]
+                d2 = d2wmem[i]
                 d3 = d3wmem[i]
                 w = wmem[i]
-                d3tmem[i] = iszero(d3) ? zero(ComplexF64) :
-                    (w == 3.0 ? scmem[i] : scmem[i] * (d3 * exp((w - 3.0) * log_tr)))
+                sci = scmem[i]
+                if iszero(d2)
+                    d2ti = zero(ComplexF64)
+                elseif w == 2.0
+                    d2ti = sci
+                elseif isfinite(t_inv2) && !(iszero(ci) && !iszero(sci))
+                    d2ti = (d2 * t_inv2) * ci
+                else
+                    d2ti = sci * (d2 * exp((w - 2.0) * log_tr))
+                end
+                d3ti = iszero(d3) ? zero(ComplexF64) :
+                    (w == 3.0 ? sci : sci * (d3 * exp((w - 3.0) * log_tr)))
+                base = (i - 1) * 4
+                tp3mem[base + 1] = ci
+                tp3mem[base + 2] = dti
+                tp3mem[base + 3] = d2ti
+                tp3mem[base + 4] = d3ti
             end
         end
     elseif tr == 0.0 && isreal(t)
-        # At t=0: only w=3 gives finite nonzero (t^0 = 1)
         @inbounds for k in 1:nnz
             i = nzmem[k]
-            d3tmem[i] = (wmem[i] == 3.0) ? scmem[i] : zero(ComplexF64)
+            w = wmem[i]
+            sci = scmem[i]
+            base = (i - 1) * 4
+            tp3mem[base + 1] = cmem[i]
+            tp3mem[base + 2] = dtmem[i]
+            tp3mem[base + 3] = (w == 2.0) ? sci : zero(ComplexF64)
+            tp3mem[base + 4] = (w == 3.0) ? sci : zero(ComplexF64)
         end
     else
         t_inv = op_inv(t)
-        t_inv3 = (t_inv * t_inv) * t_inv
+        t_inv2 = t_inv * t_inv
+        t_inv3 = t_inv2 * t_inv
         if isfinite(t_inv3)
             log_t = complex(NaN, NaN)
             @inbounds for k in 1:nnz
                 i = nzmem[k]
-                d3 = d3wmem[i]
+                ci = cmem[i]
+                dti = dtmem[i]
+                d2 = d2wmem[i]
                 w = wmem[i]
-                if iszero(d3)
-                    d3tmem[i] = zero(ComplexF64)
-                elseif w == 3.0
-                    d3tmem[i] = scmem[i]
+                if iszero(d2)
+                    d2ti = zero(ComplexF64)
+                    d3ti = zero(ComplexF64)
+                elseif w == 2.0
+                    d2ti = scmem[i]
+                    d3ti = zero(ComplexF64)
                 else
-                    ci = cmem[i]
-                    if iszero(ci) && !iszero(scmem[i])
+                    sci = scmem[i]
+                    underflow = iszero(ci) && !iszero(sci)
+                    if underflow
                         isnan(real(log_t)) && (log_t = log(t))
-                        d3tmem[i] = scmem[i] * (d3 * exp((w - 3.0) * log_t))
+                        d2ti = sci * (d2 * exp((w - 2.0) * log_t))
                     else
-                        d3tmem[i] = (d3 * ci) * t_inv3
+                        d2ti = (d2 * ci) * t_inv2
+                    end
+                    d3 = d3wmem[i]
+                    if iszero(d3)
+                        d3ti = zero(ComplexF64)
+                    elseif w == 3.0
+                        d3ti = sci
+                    elseif underflow
+                        d3ti = sci * (d3 * exp((w - 3.0) * log_t))
+                    else
+                        d3ti = (d3 * ci) * t_inv3
                     end
                 end
+                base = (i - 1) * 4
+                tp3mem[base + 1] = ci
+                tp3mem[base + 2] = dti
+                tp3mem[base + 3] = d2ti
+                tp3mem[base + 4] = d3ti
             end
         else
             log_t = log(t)
             @inbounds for k in 1:nnz
                 i = nzmem[k]
+                ci = cmem[i]
+                dti = dtmem[i]
+                d2 = d2wmem[i]
                 d3 = d3wmem[i]
                 w = wmem[i]
-                d3tmem[i] = iszero(d3) ? zero(ComplexF64) :
-                    (w == 3.0 ? scmem[i] : scmem[i] * (d3 * exp((w - 3.0) * log_t)))
+                sci = scmem[i]
+                if iszero(d2)
+                    d2ti = zero(ComplexF64)
+                elseif w == 2.0
+                    d2ti = sci
+                elseif isfinite(t_inv2) && !(iszero(ci) && !iszero(sci))
+                    d2ti = (d2 * ci) * t_inv2
+                else
+                    d2ti = sci * (d2 * exp((w - 2.0) * log_t))
+                end
+                d3ti = iszero(d3) ? zero(ComplexF64) :
+                    (w == 3.0 ? sci : sci * (d3 * exp((w - 3.0) * log_t)))
+                base = (i - 1) * 4
+                tp3mem[base + 1] = ci
+                tp3mem[base + 2] = dti
+                tp3mem[base + 3] = d2ti
+                tp3mem[base + 4] = d3ti
             end
         end
     end
-    H.d3t_cache = t
+    H.tp_cache = t
+    return nothing
+end
+
+@inline function ensure_toric_taylor!(H::ToricHomotopy, t::ComplexF64)::Nothing
+    H.tp_cache == t || compute_toric_taylor!(H, t)
     return nothing
 end
 
@@ -479,58 +467,11 @@ end
     return nothing
 end
 
-@inline function pack_param_taylor!(
-        H::ToricHomotopy, t::ComplexF64, ::Val{2},
-    )::Nothing
-    update_toric_coeffs!(H, t)
-    update_toric_dt_coeffs!(H, t)
-    update_toric_d2t_coeffs!(H, t)
-    nnz = H.n_nonzero
-    nzmem = H.nonzero_indices.mem
-    cmem = H.coeffs.mem
-    dtmem = H.dt_coeffs.mem
-    d2tmem = H.d2t_coeffs.mem
-    tp2mem = H.tp2.data.mem
-    @inbounds for k in 1:nnz
-        i = nzmem[k]
-        base = (i - 1) * 3
-        tp2mem[base + 1] = cmem[i]
-        tp2mem[base + 2] = dtmem[i]
-        tp2mem[base + 3] = d2tmem[i]
-    end
-    return nothing
-end
-
-@inline function pack_param_taylor!(
-        H::ToricHomotopy, t::ComplexF64, ::Val{3},
-    )::Nothing
-    update_toric_coeffs!(H, t)
-    update_toric_dt_coeffs!(H, t)
-    update_toric_d2t_coeffs!(H, t)
-    update_toric_d3t_coeffs!(H, t)
-    nnz = H.n_nonzero
-    nzmem = H.nonzero_indices.mem
-    cmem = H.coeffs.mem
-    dtmem = H.dt_coeffs.mem
-    d2tmem = H.d2t_coeffs.mem
-    d3tmem = H.d3t_coeffs.mem
-    tp3mem = H.tp3.data.mem
-    @inbounds for k in 1:nnz
-        i = nzmem[k]
-        base = (i - 1) * 4
-        tp3mem[base + 1] = cmem[i]
-        tp3mem[base + 2] = dtmem[i]
-        tp3mem[base + 3] = d2tmem[i]
-        tp3mem[base + 4] = d3tmem[i]
-    end
-    return nothing
-end
-
 @noinline function taylor!(
         u::FSVec{ComplexF64}, ::Val{2}, H::ToricHomotopy,
         tx::TaylorVector{3, ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H, t, Val(2))
+    ensure_toric_taylor!(H, t)
     taylor!(u, Val(2), H.system, tx, H.tp2)
     return nothing
 end
@@ -539,7 +480,7 @@ end
         u::FSVec{ComplexF64}, ::Val{3}, H::ToricHomotopy,
         tx::TaylorVector{4, ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H, t, Val(3))
+    ensure_toric_taylor!(H, t)
     taylor!(u, Val(3), H.system, tx, H.tp3)
     return nothing
 end

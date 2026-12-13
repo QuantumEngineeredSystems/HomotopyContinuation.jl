@@ -4,6 +4,10 @@ mutable struct LinearParameterHomotopy{Shortcut} <: AbstractHomotopy
     const target_p::FSVec{ComplexF64}
     const p_t::FSVec{ComplexF64}
     const dp::FSVec{ComplexF64}
+    const u_dt::FSVec{ComplexF64}
+    const x_zero::FSVec{ComplexF64}
+    const const_dt::Bool
+    u_dt_valid::Bool
     t_cache::ComplexF64
     const tp1::TaylorVector{2, ComplexF64}
 end
@@ -52,8 +56,13 @@ function LinearParameterHomotopy{S}(
         dp[i] = sp[i] - tp[i]
     end
 
+    const_dt = !S && constant_param_derivative(system)
+    m, n = size(system)
+    u_dt = FSVec{ComplexF64}(zeros(ComplexF64, const_dt ? m : 0))
+    x_zero = FSVec{ComplexF64}(zeros(ComplexF64, const_dt ? n : 0))
+
     H = LinearParameterHomotopy{S}(
-        system, sp, tp, p_t, dp, complex(NaN, NaN),
+        system, sp, tp, p_t, dp, u_dt, x_zero, const_dt, false, complex(NaN, NaN),
         TaylorVector{2, ComplexF64}(np),
     )
     init_param_taylor_buffers!(H)
@@ -118,6 +127,7 @@ function retargeted!(H::LinearParameterHomotopy)::Nothing
         dpmem[i] = spmem[i] - tpmem[i]
     end
     init_param_taylor_buffers!(H)
+    H.u_dt_valid = false
     H.t_cache = complex(NaN, NaN)  # NaN never == t, so the p(t) cache invalidates
     return nothing
 end
@@ -215,10 +225,33 @@ end
     return nothing
 end
 
+@noinline throw_lph_dim_mismatch() =
+    throw(DimensionMismatch("buffer dimensions do not match homotopy dimensions"))
+
 @noinline function taylor!(
         u::FSVec{ComplexF64}, ::Val{1}, H::LinearParameterHomotopy{false},
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
+    if H.const_dt
+        udtmem = H.u_dt.mem
+        (length(u) >= length(udtmem) && length(x) >= length(H.x_zero)) ||
+            throw_lph_dim_mismatch()
+        if !H.u_dt_valid
+            tp1mem = H.tp1.data.mem
+            np = length(H.dp.mem)
+            @inbounds for i in 1:np
+                tp1mem[2 * i - 1] = zero(ComplexF64)
+            end
+            H.t_cache = complex(NaN, NaN)
+            taylor!(H.u_dt, Val(1), H.system, H.x_zero, H.tp1)
+            H.u_dt_valid = true
+        end
+        umem = u.mem
+        @inbounds @simd for i in 1:length(udtmem)
+            umem[i] = udtmem[i]
+        end
+        return nothing
+    end
     update_p!(H, t)
     taylor!(u, Val(1), H.system, x, H.tp1)
     return nothing

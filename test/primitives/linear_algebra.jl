@@ -336,7 +336,7 @@ end
 
 @testset "condition estimation across split-LU and extreme-pivot paths" begin
     rng = Random.MersenneTwister(0x71a2)
-    for n in (2, 3, 5, 7, 8, 12, 17, 20)
+    for n in (2, 3, 4, 5, 6, 7, 8, 12, 17, 20)
         row_scales = exp10.(range(-3.0, 3.0; length = n))
         col_scales = exp10.(range(-2.0, 2.0; length = n))
         A = Diagonal(row_scales) *
@@ -350,15 +350,31 @@ end
         @test est <= exact_cond * (1.0 + 1.0e-11)
         @test exact_cond <= n * est * (1.0 + 1.0e-11)
 
+        b = cvec(randn(rng, ComplexF64, n))
+        x = cvec(n)
+        ldiv!(x, WS, b)
+        @test collect(x) ≈ A \ collect(b) rtol = 1.0e-10
+        ref = iterative_refinement!(x, WS, b)
+        @test !ref.diverged
+        @test collect(x) ≈ A \ collect(b) rtol = 1.0e-13
+
         WS_sc = workspace(A)
-        skeel_row_scaling!(WS_sc, ones(Float64, n))
+        skeel_row_scaling!(WS_sc, Vec{Float64}(ones(Float64, n)))
         apply_row_scaling!(WS_sc)
         @test cond(WS_sc) ≈ est rtol = 1.0e-12
+        x_sc = cvec(n)
+        ldiv!(x_sc, WS_sc, b)
+        @test collect(x_sc) ≈ A \ collect(b) rtol = 1.0e-11
     end
 
     for σ in (1.0e-152, 1.0e152)
         A0 = randn(rng, ComplexF64, 5, 5) + 3.0 * LinearAlgebra.I
-        @test cond(workspace(σ .* A0)) ≈ cond(workspace(A0)) rtol = 1.0e-12
+        b0 = cvec(σ .* randn(rng, ComplexF64, 5))
+        WS0 = workspace(σ .* A0)
+        x0 = cvec(5)
+        ldiv!(x0, WS0, b0)
+        @test collect(x0) ≈ (σ .* A0) \ collect(b0) rtol = 1.0e-11
+        @test cond(WS0) ≈ cond(workspace(A0)) rtol = 1.0e-12
     end
 
     @test cond(workspace(randn(rng, ComplexF64, 6, 4))) == Inf

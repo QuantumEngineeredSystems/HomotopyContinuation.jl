@@ -4,7 +4,7 @@ using StraightLinePrograms: @var, Expression, TaylorVector, CompileMode
 using StraightLinePrograms: SystemSpec, Evaluator, lower, EMPTY_PARAMS
 using StraightLinePrograms: evaluate!, evaluate_and_jacobian!, taylor!, taylor_pair!
 using StraightLinePrograms: evaluate_once!, evaluate_and_jacobian_once!, taylor_op_pow_int
-using StraightLinePrograms: FSVec, FSMat
+using StraightLinePrograms: constant_param_derivative, FSVec, FSMat
 
 @testset "incremental taylor! and taylor_pair! across modes" begin
     @var x y z a b
@@ -601,5 +601,25 @@ end
         @test_throws DimensionMismatch taylor_pair!(
             u_short, u_ok, Val(2), ev, tx2_ok, tp2_ok,
         )
+    end
+
+    @var b
+    spec_add = SystemSpec(
+        Expression[x^3 + 2a - 3b + 1, (x + y)^2 - a],
+        Expression[x, y],
+        Expression[a, b],
+    )
+    spec_np = SystemSpec(Expression[x^2 + y], Expression[x, y], Expression[])
+    spec_xp = SystemSpec(Expression[x * a + y], Expression[x, y], Expression[a])
+    spec_p2 = SystemSpec(Expression[x^2 + a^2], Expression[x, y], Expression[a])
+    spec_inv_x = SystemSpec(Expression[inv(x) + 2a], Expression[x], Expression[a])
+    for mode in (CompileMode.INTERPRETED, CompileMode.COMPILED_ALL)
+        k_add = lower(spec_add, mode)
+        @test constant_param_derivative(k_add)
+        @test constant_param_derivative(Evaluator(k_add))
+        @test constant_param_derivative(lower(spec_np, mode))
+        @test !constant_param_derivative(lower(spec_xp, mode))
+        @test !constant_param_derivative(lower(spec_p2, mode))
+        @test !constant_param_derivative(lower(spec_inv_x, mode))
     end
 end

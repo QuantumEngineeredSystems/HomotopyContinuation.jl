@@ -1771,6 +1771,34 @@ function instruction_sequence_to_taylor_scalar_x_param_expr(
     return taylor_rgf_expr((:u_ptr, :x_ptr, :tp_ptr, :_tps), body)
 end
 
+function is_polynomial_taylor_instr(instr::Instruction)::Bool
+    op = instruction_op(instr)
+    if op == OpType.OP_POW_INT
+        return instruction_input(instr)[2] >= Int32(0)
+    end
+    return op in (
+        OpType.OP_STOP, OpType.OP_IDENTITY, OpType.OP_NEG,
+        OpType.OP_ADD, OpType.OP_SUB, OpType.OP_ADD3, OpType.OP_ADD4,
+        OpType.OP_MUL, OpType.OP_MUL3, OpType.OP_MUL4,
+        OpType.OP_MULADD, OpType.OP_MULSUB, OpType.OP_SUBMUL,
+        OpType.OP_MULMULADD, OpType.OP_MULMULSUB, OpType.OP_SQR, OpType.OP_CB,
+    )
+end
+
+function has_constant_param_derivative(seq::InstructionSequence)::Bool
+    all(is_polynomial_taylor_instr, seq.instructions) || return false
+    isempty(seq.parameters_range) && return true
+    g = build_taylor_graph(seq, 2, TAYLOR_SLOT_SCALAR, TAYLOR_SLOT_FULL)
+    _, needed = compute_taylor_liveness(seq, g, 2, 0x02)
+    for i in 1:g.n_var
+        iszero(needed[g.n_const + i]) || return false
+    end
+    for j in 1:g.n_param
+        iszero(needed[g.n_const + g.n_var + j] & 0x01) || return false
+    end
+    return true
+end
+
 function instruction_sequence_to_eval_expr(seq::InstructionSequence)::Expr
     body, slot_node, node_sym = build_eval_ssa(seq, false)
     emit_u_stores!(body, slot_node, node_sym, seq)

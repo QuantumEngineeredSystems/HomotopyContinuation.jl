@@ -222,10 +222,20 @@ mutable struct EvaluatorKernels
     const compiled_tape_length::Int
     const eval_has_inv::Bool
     const jac_has_inv::Bool
+    const constant_param_derivative::Bool
 end
 
 Base.size(kernels::EvaluatorKernels)::Tuple{Int, Int} = kernels.spec.size
 nparameters(kernels::EvaluatorKernels)::Int = kernels.spec.nparameters
+"""
+    constant_param_derivative(x) -> Bool
+
+Whether the first directional parameter derivative of the polynomial program `x`
+(`taylor!(u, Val(1), E, x, tp)`) depends only on the first-order parameter perturbations
+`tp₁`, and neither on `x` nor on the base parameter values `tp₀`.
+"""
+constant_param_derivative(kernels::EvaluatorKernels)::Bool =
+    kernels.constant_param_derivative
 """
     compile_mode(kernels::EvaluatorKernels) -> CompileMode.T
 
@@ -269,6 +279,7 @@ function lower(spec::SystemSpec, mode::CompileMode.T)::EvaluatorKernels
         evaluate, jacobian, taylor, tape_len,
         any(inverts, spec.eval_sequence.instructions),
         any(inverts, spec.jacobian_sequence.instructions),
+        has_constant_param_derivative(spec.eval_sequence),
     )
 end
 
@@ -566,6 +577,7 @@ end
 
 Base.size(E::Evaluator)::Tuple{Int, Int} = size(E.kernels)
 nparameters(E::Evaluator)::Int = nparameters(E.kernels)
+constant_param_derivative(E::Evaluator)::Bool = constant_param_derivative(E.kernels)
 EvaluatorKernels(E::Evaluator)::EvaluatorKernels = E.kernels
 
 @inline tape_pointer(tape::Memory{ComplexF64})::Ptr{ComplexF64} =
