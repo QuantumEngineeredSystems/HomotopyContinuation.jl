@@ -375,3 +375,165 @@ end
     @test ComplexF64.(u_bf) ≈ collect(u_i) rtol = 1.0e-13
     @test ComplexF64.(U_bf) ≈ collect(U_i)[1:m, 1:3] rtol = 1.0e-13
 end
+
+@testset "COMPILED_ALL incremental (Val(2), Val(3)) tape hit, miss, and NaN" begin
+    @var x y z a b
+    exprs_p = Expression[
+        (x^2 + y * z)^3 - a * (x * y)^2 + inv(z + a) + sqrt(x + 2b) * exp(y - a),
+        (x * y * z) * (x + y + a) + (x + b)^4 - sin(x * z) + cos(y + b),
+    ]
+    spec_p = SystemSpec(exprs_p, Expression[x, y, z], Expression[a, b])
+    kernels_p_i = lower(spec_p, CompileMode.INTERPRETED)
+    kernels_p_ca = lower(spec_p, CompileMode.COMPILED_ALL)
+
+    exprs_np = Expression[
+        (x^2 + y * z)^3 - (x * y)^2 + inv(z + 1.5) + sqrt(x + 2.0) * exp(y),
+        (x * y * z) * (x + y + 1.0) + (x - 0.5)^4 - sin(x * z) + cos(y),
+    ]
+    spec_np = SystemSpec(exprs_np, Expression[x, y, z], Expression[])
+    kernels_np_i = lower(spec_np, CompileMode.INTERPRETED)
+    kernels_np_ca = lower(spec_np, CompileMode.COMPILED_ALL)
+
+    # Independent evaluators built from the same kernels must own distinct compiled tapes.
+    ev1 = Evaluator(kernels_p_ca)
+    ev2 = Evaluator(kernels_p_ca)
+    @test ev1.compiled_tape !== ev2.compiled_tape
+
+    rng = MersenneTwister(0x4b02)
+    x0 = ComplexF64[1.3 + 0.2im, -0.7 + 0.9im, 1.8 - 0.3im]
+    x1 = randn(rng, ComplexF64, 3)
+    x2 = randn(rng, ComplexF64, 3)
+    x3 = randn(rng, ComplexF64, 3)
+    p0 = ComplexF64[0.5 - 0.2im, 1.1 + 0.4im]
+    p1 = ComplexF64[-0.2 + 0.3im, 0.4 - 0.1im]
+    p2 = randn(rng, ComplexF64, 2)
+    p3 = randn(rng, ComplexF64, 2)
+
+    tx2_z = TaylorVector{3, ComplexF64}(3)
+    tx3_hit = TaylorVector{4, ComplexF64}(3)
+    for i in 1:3
+        tx2_z[i] = (x0[i], x1[i], zero(ComplexF64))
+        tx3_hit[i] = (x0[i], x1[i], x2[i], x3[i])
+    end
+
+    tp1 = TaylorVector{2, ComplexF64}(2)
+    tp2 = TaylorVector{3, ComplexF64}(2)
+    tp3 = TaylorVector{4, ComplexF64}(2)
+    for j in 1:2
+        tp1[j] = (p0[j], p1[j])
+        tp2[j] = (p0[j], p1[j], p2[j])
+        tp3[j] = (p0[j], p1[j], p2[j], p3[j])
+    end
+
+    u_i = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    u_cold = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    u_hit = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    up_i = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    uc_i = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    up_cold = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    uc_cold = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    up_hit = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    uc_hit = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+
+    # 1. Non-parametric: standalone Val(3) miss vs Val(2)->Val(3) hit (`taylor!` & `taylor_pair!`)
+    taylor!(u_i, Val(3), Evaluator(kernels_np_i), tx3_hit, EMPTY_PARAMS)
+    taylor!(u_cold, Val(3), Evaluator(kernels_np_ca), tx3_hit, EMPTY_PARAMS)
+    ev_np = Evaluator(kernels_np_ca)
+    taylor!(u_hit, Val(2), ev_np, tx2_z, EMPTY_PARAMS)
+    taylor!(u_hit, Val(3), ev_np, tx3_hit, EMPTY_PARAMS)
+    @test u_cold ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+    @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+
+    taylor_pair!(up_i, uc_i, Val(3), Evaluator(kernels_np_i), tx3_hit, EMPTY_PARAMS)
+    taylor_pair!(up_cold, uc_cold, Val(3), Evaluator(kernels_np_ca), tx3_hit, EMPTY_PARAMS)
+    ev_npp = Evaluator(kernels_np_ca)
+    taylor_pair!(up_hit, uc_hit, Val(2), ev_npp, tx2_z, EMPTY_PARAMS)
+    taylor_pair!(up_hit, uc_hit, Val(3), ev_npp, tx3_hit, EMPTY_PARAMS)
+    @test up_cold ≈ up_i rtol = 1.0e-13 atol = 1.0e-14
+    @test uc_cold ≈ uc_i rtol = 1.0e-13 atol = 1.0e-14
+    @test up_hit ≈ up_i rtol = 1.0e-13 atol = 1.0e-14
+    @test uc_hit ≈ uc_i rtol = 1.0e-13 atol = 1.0e-14
+
+    # 2. Affine-param & full-param: standalone Val(3) miss vs Val(2)->Val(3) hit
+    taylor!(u_i, Val(3), Evaluator(kernels_p_i), tx3_hit, tp1)
+    taylor!(u_cold, Val(3), Evaluator(kernels_p_ca), tx3_hit, tp1)
+    ev_ap = Evaluator(kernels_p_ca)
+    taylor!(u_hit, Val(2), ev_ap, tx2_z, tp1)
+    taylor!(u_hit, Val(3), ev_ap, tx3_hit, tp1)
+    @test u_cold ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+    @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+
+    taylor!(u_i, Val(3), Evaluator(kernels_p_i), tx3_hit, tp3)
+    taylor!(u_cold, Val(3), Evaluator(kernels_p_ca), tx3_hit, tp3)
+    ev_fp = Evaluator(kernels_p_ca)
+    taylor!(u_hit, Val(2), ev_fp, tx2_z, tp2)
+    taylor!(u_hit, Val(3), ev_fp, tx3_hit, tp3)
+    @test u_cold ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+    @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+
+    # Cross-tag switch (Val(2) affine-param -> Val(3) full-param with nonzero p2/p3) must miss
+    taylor!(u_hit, Val(2), ev_fp, tx2_z, tp1)
+    taylor!(u_hit, Val(3), ev_fp, tx3_hit, tp3)
+    @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+
+    taylor_pair!(up_i, uc_i, Val(3), Evaluator(kernels_p_i), tx3_hit, tp3)
+    taylor_pair!(up_cold, uc_cold, Val(3), Evaluator(kernels_p_ca), tx3_hit, tp3)
+    ev_fpp = Evaluator(kernels_p_ca)
+    taylor_pair!(up_hit, uc_hit, Val(2), ev_fpp, tx2_z, tp2)
+    taylor_pair!(up_hit, uc_hit, Val(3), ev_fpp, tx3_hit, tp3)
+    @test up_cold ≈ up_i rtol = 1.0e-13 atol = 1.0e-14
+    @test uc_cold ≈ uc_i rtol = 1.0e-13 atol = 1.0e-14
+    @test up_hit ≈ up_i rtol = 1.0e-13 atol = 1.0e-14
+    @test uc_hit ≈ uc_i rtol = 1.0e-13 atol = 1.0e-14
+
+    # 3. Mutating x1, x0, p1, or p0 after Val(2) must miss cache and match INTERPRETED
+    tx3_mut_x1 = TaylorVector{4, ComplexF64}(3)
+    tx3_mut_x0 = TaylorVector{4, ComplexF64}(3)
+    for i in 1:3
+        tx3_mut_x1[i] = (x0[i], i == 2 ? x1[i] + 0.25 : x1[i], x2[i], x3[i])
+        tx3_mut_x0[i] = (i == 3 ? x0[i] - 0.15im : x0[i], x1[i], x2[i], x3[i])
+    end
+    for tx_m in (tx3_mut_x1, tx3_mut_x0)
+        taylor!(u_hit, Val(2), ev_ap, tx2_z, tp1)
+        taylor!(u_hit, Val(3), ev_ap, tx_m, tp1)
+        taylor!(u_i, Val(3), Evaluator(kernels_p_i), tx_m, tp1)
+        @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+
+        taylor_pair!(up_hit, uc_hit, Val(2), ev_npp, tx2_z, EMPTY_PARAMS)
+        taylor_pair!(up_hit, uc_hit, Val(3), ev_npp, tx_m, EMPTY_PARAMS)
+        taylor_pair!(up_i, uc_i, Val(3), Evaluator(kernels_np_i), tx_m, EMPTY_PARAMS)
+        @test up_hit ≈ up_i rtol = 1.0e-13 atol = 1.0e-14
+        @test uc_hit ≈ uc_i rtol = 1.0e-13 atol = 1.0e-14
+    end
+
+    tp1_mut_p1 = TaylorVector{2, ComplexF64}(2)
+    tp1_mut_p1[1] = (p0[1], p1[1])
+    tp1_mut_p1[2] = (p0[2], p1[2] - 0.35 + 0.1im)
+    tp1_mut_p0 = TaylorVector{2, ComplexF64}(2)
+    tp1_mut_p0[1] = (p0[1] + 0.2, p1[1])
+    tp1_mut_p0[2] = (p0[2], p1[2])
+    for tp_m in (tp1_mut_p1, tp1_mut_p0)
+        taylor!(u_hit, Val(2), ev_ap, tx2_z, tp1)
+        taylor!(u_hit, Val(3), ev_ap, tx3_hit, tp_m)
+        taylor!(u_i, Val(3), Evaluator(kernels_p_i), tx3_hit, tp_m)
+        @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+    end
+
+    # 4. NaN propagation through Val(2) -> Val(3) in COMPILED_ALL
+    tx2_nan = TaylorVector{3, ComplexF64}(3)
+    tx3_nan = TaylorVector{4, ComplexF64}(3)
+    tx2_nan[1] = (ComplexF64(NaN, 0.0), x1[1], zero(ComplexF64))
+    tx3_nan[1] = (ComplexF64(NaN, 0.0), x1[1], x2[1], x3[1])
+    for i in 2:3
+        tx2_nan[i] = (x0[i], x1[i], zero(ComplexF64))
+        tx3_nan[i] = (x0[i], x1[i], x2[i], x3[i])
+    end
+    taylor!(u_hit, Val(2), ev_ap, tx2_nan, tp1)
+    @test all(isnan, u_hit)
+    taylor!(u_hit, Val(3), ev_ap, tx3_nan, tp1)
+    @test all(isnan, u_hit)
+    # Recover cleanly after NaN when finite inputs return
+    taylor!(u_hit, Val(3), ev_ap, tx3_hit, tp1)
+    taylor!(u_i, Val(3), Evaluator(kernels_p_i), tx3_hit, tp1)
+    @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+end
