@@ -39,7 +39,6 @@ mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const b_im::Memory{Float64}
     const qr_inv::Memory{Float64}
     qr_all_inv_valid::Bool
-    qr_synced::Bool
     const row_scaling::FSVec{Float64}
     scaled::Bool
     const x̄::FSVec{ComplexDF64}
@@ -98,7 +97,7 @@ function make_matrix_workspace(
 
     return MatrixWorkspace(
         A, false, lu, lu_re, lu_im, x_re, x_im, inv_re, inv_im, false, false,
-        qr, qr_re, qr_im, τ_re, τ_im, b_re, b_im, qr_inv, false, false,
+        qr, qr_re, qr_im, τ_re, τ_im, b_re, b_im, qr_inv, false,
         row_scaling, false,
         x̄, r, r̄, δx, inf_norm_est_work, inf_norm_est_rwork,
     )
@@ -125,7 +124,6 @@ function updated!(MW::MatrixWorkspace)
     MW.factorized = false
     MW.scaled = false
     MW.lu_synced = false
-    MW.qr_synced = false
     return MW
 end
 
@@ -795,30 +793,7 @@ function split_qr_mem!(WS::MatrixWorkspace, m::Int, n::Int)
         end
     end
     WS.qr_all_inv_valid = all_valid
-    WS.qr_synced = false
     return WS
-end
-
-function synced_qr!(WS::MatrixWorkspace)::QRFact
-    WS.factorized || factorize!(WS)
-    if !WS.qr_synced
-        F = WS.qr.factors
-        τ = WS.qr.τ
-        R = WS.qr_re
-        I = WS.qr_im
-        τr = WS.τ_re
-        τi = WS.τ_im
-        m, n = size(WS)
-        @inbounds for j in 1:n
-            col_j = (j - 1) * m
-            @simd ivdep for i in 1:m
-                F[i, j] = complex(R[col_j + i], I[col_j + i])
-            end
-            τ[j] = complex(τr[j], τi[j])
-        end
-        WS.qr_synced = true
-    end
-    return WS.qr
 end
 
 """
@@ -2014,7 +1989,6 @@ function apply_row_scaling!(W::MatrixWorkspace)
     W.scaled = true
     W.factorized = false
     W.lu_synced = false
-    W.qr_synced = false
     return W
 end
 

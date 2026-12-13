@@ -1769,11 +1769,6 @@ function instruction_sequence_to_taylor_1_expr(seq::InstructionSequence)::Expr
     return taylor_rgf_expr((:u_ptr, :tx_ptr, :_txs, :p_ptr), body)
 end
 
-function instruction_sequence_to_taylor_1_param_expr(seq::InstructionSequence)::Expr
-    body = build_single_taylor_body(seq, 2, TAYLOR_SLOT_FULL, TAYLOR_SLOT_FULL, 1, false)
-    return taylor_rgf_expr((:u_ptr, :tx_ptr, :_txs, :tp_ptr, :_tps), body)
-end
-
 function instruction_sequence_to_taylor_scalar_x_param_expr(
         seq::InstructionSequence, ::Val{1},
     )::Expr

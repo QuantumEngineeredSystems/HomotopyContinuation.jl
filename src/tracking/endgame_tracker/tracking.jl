@@ -114,7 +114,7 @@ function step!(eg::EndgameTracker)::Nothing
     if !accepted
         # A valuation already certifying a singular endpoint switches to the singular
         # endgame rather than burning rejected steps near t = 0.
-        if !opts.only_nonsingular && eg.val.samples >= 3 && check_finite!(eg)
+        if !opts.only_nonsingular && eg.val.samples >= 3 && check_finite!(eg, false)
             return nothing
         end
         return nothing

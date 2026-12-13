@@ -24,6 +24,8 @@ const QUALIFIED_ACCESS_IGNORE = (
     :Condition, :filter,
     :RegenerationTraverser, :CayleyIndexing, :cayley,
     :MixedCellTable, :MixedCellTableTraverser,
+    :SharedWork, :carry_over!, :fill_cell!, :mixed_cell,
+    :next_cell!, :start_subtree!, :take_work!,
     :LexicographicOrdering,
     :PkgId, :root_module_exists, :serialize_type,
     :AbstractAlgebraicSolver, :NoAlgorithm, :promote_for,

@@ -1,4 +1,4 @@
-function check_finite!(eg::EndgameTracker)::Bool
+function check_finite!(eg::EndgameTracker, accepted::Bool = true)::Bool
     state = eg.state
     val = eg.val
     opts = eg.options
@@ -24,9 +24,8 @@ function check_finite!(eg::EndgameTracker)::Bool
         jump_ruled_out = trust_region_step(tracker.state, tracker.options) < dist_to_target(tracker.state.segment)
         if m == 1 && !state.jump_to_zero_attempted[1]
             jump_ruled_out || return false
-            if !tracker.state.extended_prec
-                ensure_endgame_scaling!(state, tracker)
-                κ = scaled_cond(tracker.state.jacobian.workspace, state.col_scaling)
+            if accepted && !tracker.state.extended_prec && n > 1
+                κ = scaled_cond(tracker.state.jacobian.workspace, tracker.state.norm.weights)
                 isfinite(κ) && κ <= opts.min_cond && return false
             end
         end

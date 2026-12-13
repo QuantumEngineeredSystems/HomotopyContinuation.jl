@@ -315,10 +315,14 @@ function update_point_traces!(
     m = length(new_pts)
     local_scale = trace_step_scale(new_pts, chart, trace_vars)
     step = pt.step_unit / local_scale
-    P = pencil_points(
-        G, L, new_pts, chart, pt.direction, Float64[step, -step, 0.0], rng, run;
-        tracker_options, trace_vars,
-    )
+    P = if isfinite(step) && !iszero(step)
+        pencil_points(
+            G, L, new_pts, chart, pt.direction, Float64[step, -step, 0.0], rng, run;
+            tracker_options, trace_vars,
+        )
+    else
+        PencilPoint[]
+    end
     if !isempty(P)
         C₁, C₋₁, C₀ = (T.points for T in P)
         for i in 1:m
@@ -486,43 +490,66 @@ function certify_degree1_orbits!(
         amb::Int,
     )::Nothing
     isempty(candidates) && return nothing
-    T_long = slice_traces(
-        G, L, master[candidates], chart, rng, filing_run;
-        alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
-    )
-    if !isempty(T_long.traces)
-        for (j, k) in enumerate(candidates)
-            scale = T_long.norms[j]
-            bound = 100 * (T_long.errors[j] / scale + eps())
-            res = trace_residual(T_long.traces[j], scale)
-            if isfinite(bound) && isfinite(res) && res < min(alg.trace_tol, bound)
-                push!(
-                    decomposition,
-                    WitnessSet(
-                        G, L, [master[k]];
-                        ambient_vars = amb,
-                        irreducibility = Irreducibility.IRREDUCIBLE,
-                    ),
-                )
-                done[k] = true
-            end
-        end
-        return nothing
-    end
+    # Batch only candidates whose scale is comparable to the batch median so a
+    # large-norm point on a higher-degree component is never tested with a tiny
+    # relative step.
+    batch_scale = trace_step_scale(master[candidates], chart, amb)
+    batched = Int[]
+    singles = Int[]
     for k in candidates
+        s_k = trace_step_scale([master[k]], chart, amb)
+        ratio = s_k / batch_scale
+        if isfinite(ratio) && 0.1 <= ratio <= 10.0
+            push!(batched, k)
+        else
+            push!(singles, k)
+        end
+    end
+    if !isempty(batched)
+        T_long = slice_traces(
+            G, L, master[batched], chart, rng, filing_run;
+            alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
+        )
+        if !isempty(T_long.traces)
+            for (j, k) in enumerate(batched)
+                scale = T_long.norms[j]
+                bound = 100 * (T_long.errors[j] / scale + eps())
+                res = trace_residual(T_long.traces[j], scale)
+                if isfinite(bound) && isfinite(res) && res < min(alg.trace_tol, bound)
+                    push!(
+                        decomposition,
+                        WitnessSet(
+                            G, L, [master[k]];
+                            ambient_vars = amb,
+                            irreducibility = Irreducibility.IRREDUCIBLE,
+                        ),
+                    )
+                    done[k] = true
+                end
+            end
+        else
+            append!(singles, batched)
+        end
+    end
+    for k in singles
+        T_unit = slice_traces(
+            G, L, [master[k]], chart, rng, filing_run;
+            alg.tracker_options, step_scale = 1.0, trace_vars = amb,
+        )
+        isempty(T_unit.traces) && continue
+        u_scale = T_unit.norms[1]
+        u_bound = 100 * (T_unit.errors[1] / u_scale + eps())
+        u_res = trace_residual(T_unit.traces[1], u_scale)
+        (isfinite(u_bound) && isfinite(u_res) && u_res < min(alg.trace_tol, u_bound)) || continue
         T_k = slice_traces(
             G, L, [master[k]], chart, rng, filing_run;
             alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
         )
-        passes_long = if isempty(T_k.traces)
-            true
-        else
-            scale = T_k.norms[1]
-            bound = 100 * (T_k.errors[1] / scale + eps())
-            res = trace_residual(T_k.traces[1], scale)
-            isfinite(bound) && isfinite(res) && res < min(alg.trace_tol, bound)
-        end
-        if passes_long
+        isempty(T_k.traces) && continue
+        scale = T_k.norms[1]
+        bound = 100 * (T_k.errors[1] / scale + eps())
+        res = trace_residual(T_k.traces[1], scale)
+        if isfinite(bound) && isfinite(res) && res < min(alg.trace_tol, bound)
             push!(
                 decomposition,
                 WitnessSet(
