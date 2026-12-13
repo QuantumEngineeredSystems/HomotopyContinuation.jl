@@ -6,8 +6,7 @@ module Workloads
 # first solve.
 
 using HomotopyContinuation
-using HomotopyContinuation: init, solve!
-using StraightLinePrograms: ComplexDF64
+using HomotopyContinuation: init, solve!, ComplexDF64
 using Random: MersenneTwister, Random, randn
 
 const SEED = UInt32(0x1234)

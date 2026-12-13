@@ -94,16 +94,16 @@ Interpreter(
     Core.memoryrefset!(Core.memoryrefnew(r, Int(i), false), convert(T, val), :not_atomic, false)
 
 """
-    generate_run_arms(arm_body, run_mod; use_memref = false) -> Vector{Expr}
+    generate_run_arms(arm_body, run_mod; use_memref = false, use_ptr = false) -> Vector{Expr}
 
 The arms of a `Moshi.Match.@match` over an `ExecRun`, one per opcode, for
 generating a run-length encoded execute loop over `instructions` from `i` to `stop`.
 `arm_body(op, operands)` returns the expression executing `op` for `instr = instructions[i]`,
-with `operands` given as `tape[inp[k]]` (or `memref_get(tref, inp[k])` when `use_memref`)
-or `inp[k]` for an immediate operand.
+with `operands` given as `tape[inp[k]]` (or `memref_get(tref, inp[k])` when `use_memref`,
+or `unsafe_load(tptr, inp[k])` when `use_ptr`) or `inp[k]` for an immediate operand.
 """
 function generate_run_arms(
-        arm_body::Function, run_mod; use_memref::Bool = false,
+        arm_body::Function, run_mod; use_memref::Bool = false, use_ptr::Bool = false,
     )::Vector{Expr}
     mod_name = nameof(run_mod)
     return map(collect(instances(OpType.T))) do op
@@ -113,11 +113,15 @@ function generate_run_arms(
         end
         args = Any[
             should_use_index_not_reference(op, k) ? :(inp[$k]) :
-                (use_memref ? :(memref_get(tref, inp[$k])) : :(tape[inp[$k]]))
+                (
+                    use_ptr ? :(unsafe_load(tptr, inp[$k])) :
+                    (use_memref ? :(memref_get(tref, inp[$k])) : :(tape[inp[$k]]))
+                )
                 for k in 1:arity(op)
         ]
         stmt = arm_body(op, args)
-        fetch_instr = use_memref ? :(instr = memref_get(iref, i)) : :(instr = instructions[i])
+        fetch_instr = use_ptr ? :(instr = unsafe_load(iptr, i)) :
+            (use_memref ? :(instr = memref_get(iref, i)) : :(instr = instructions[i]))
         body = quote
             while i <= stop
                 $fetch_instr
@@ -174,26 +178,56 @@ let arms = generate_run_arms(ExecRun; use_memref = true) do op, args
     end
 end
 
+let arms = generate_run_arms(ExecRun; use_ptr = true) do op, args
+        fn_name = Symbol("", op_call(op))
+        :(unsafe_store!(tptr, $(Expr(:call, fn_name, args...)), instr.output))
+    end
+    @eval @inline function execute_instructions_ptr!(
+            tptr::Ptr{T},
+            iptr::Ptr{Instruction},
+            rptr::Ptr{ExecRunT},
+            nruns::Int,
+        )::Nothing where {T}
+        i = Int32(1)
+        @inbounds for r_idx in 1:nruns
+            run = unsafe_load(rptr, r_idx)
+            @match run begin
+                $(arms...)
+            end
+        end
+        return nothing
+    end
+end
+
 Base.@propagate_inbounds function execute_instructions!(
-        tape::Vector,
+        tape::Vector{T},
         instructions::Vector{Instruction},
         runs::Vector{ExecRunT},
-    )::Nothing
+    )::Nothing where {T}
+    if isbitstype(T)
+        nruns = length(runs)
+        GC.@preserve tape instructions runs begin
+            execute_instructions_ptr!(
+                pointer(tape), pointer(instructions), pointer(runs), nruns,
+            )
+        end
+        return nothing
+    end
     return execute_instructions_mem!(
         tape.ref, instructions.ref, runs.ref, length(runs),
     )
 end
 
 let
-    arms_l0 = generate_run_arms(ExecRun; use_memref = true) do op, args
+    arms_l0 = generate_run_arms(ExecRun; use_ptr = true) do op, args
         fn_name = Symbol(:taylor_step_, op_call(op))
-        :(memref_set!(tref, $(Expr(:call, fn_name, :vK, :(Val(0)), Expr(:tuple), args...)), instr.output))
+        :(unsafe_store!(tptr, $(Expr(:call, fn_name, :vK, :(Val(0)), Expr(:tuple), args...)), instr.output))
     end
-    arms_lk = generate_run_arms(ExecRun; use_memref = true) do op, args
+    arms_lk = generate_run_arms(ExecRun; use_ptr = true) do op, args
         fn_name = Symbol(:taylor_step_, op_call(op))
         :(
             out = instr.output;
-            memref_set!(tref, $(Expr(:call, fn_name, :vK, :vL, :(memref_get(tref, out)), args...)), out)
+            unsafe_store!(tptr, $(Expr(:call, fn_name, :vK, :vL, :(unsafe_load(tptr, out)), args...)), out)
         )
     end
     @eval begin
@@ -203,15 +237,17 @@ let
                 instructions::Vector{Instruction},
                 runs::Vector{ExecRunT},
             )::Nothing where {K}
-            tref = tape.ref
-            iref = instructions.ref
-            rref = runs.ref
             nruns = length(runs)
-            i = Int32(1)
-            @inbounds for r_idx in 1:nruns
-                run = memref_get(rref, r_idx)
-                @match run begin
-                    $(arms_l0...)
+            GC.@preserve tape instructions runs begin
+                tptr = pointer(tape)
+                iptr = pointer(instructions)
+                rptr = pointer(runs)
+                i = Int32(1)
+                @inbounds for r_idx in 1:nruns
+                    run = unsafe_load(rptr, r_idx)
+                    @match run begin
+                        $(arms_l0...)
+                    end
                 end
             end
             return nothing
@@ -224,15 +260,17 @@ let
                 instructions::Vector{Instruction},
                 runs::Vector{ExecRunT},
             )::Nothing where {K, L}
-            tref = tape.ref
-            iref = instructions.ref
-            rref = runs.ref
             nruns = length(runs)
-            i = Int32(1)
-            @inbounds for r_idx in 1:nruns
-                run = memref_get(rref, r_idx)
-                @match run begin
-                    $(arms_lk...)
+            GC.@preserve tape instructions runs begin
+                tptr = pointer(tape)
+                iptr = pointer(instructions)
+                rptr = pointer(runs)
+                i = Int32(1)
+                @inbounds for r_idx in 1:nruns
+                    run = unsafe_load(rptr, r_idx)
+                    @match run begin
+                        $(arms_lk...)
+                    end
                 end
             end
             return nothing
@@ -252,12 +290,23 @@ Base.@propagate_inbounds function load_inputs!(
 end
 
 Base.@propagate_inbounds function load_inputs!(
-        I::Interpreter{<:Vector}, x::AbstractVector,
-    )::Nothing
-    tref = I.tape.ref
+        I::Interpreter{Vector{T}}, x::AbstractVector,
+    )::Nothing where {T}
     vr = I.sequence.variables_range
     voff = first(vr) - 1
-    @inbounds for i in 1:length(vr)
+    nv = length(vr)
+    if isbitstype(T)
+        tape = I.tape
+        GC.@preserve tape begin
+            tptr = pointer(tape)
+            @inbounds for i in 1:nv
+                unsafe_store!(tptr, x[i], voff + i)
+            end
+        end
+        return nothing
+    end
+    tref = I.tape.ref
+    @inbounds for i in 1:nv
         memref_set!(tref, x[i], voff + i)
     end
     return nothing
@@ -280,17 +329,32 @@ Base.@propagate_inbounds function load_inputs!(
 end
 
 Base.@propagate_inbounds function load_inputs!(
-        I::Interpreter{<:Vector}, x::AbstractVector, p::AbstractVector,
-    )::Nothing
-    tref = I.tape.ref
+        I::Interpreter{Vector{T}}, x::AbstractVector, p::AbstractVector,
+    )::Nothing where {T}
     pr = I.sequence.parameters_range
     poff = first(pr) - 1
-    @inbounds for i in 1:length(pr)
-        memref_set!(tref, p[i], poff + i)
-    end
+    np = length(pr)
     vr = I.sequence.variables_range
     voff = first(vr) - 1
-    @inbounds for i in 1:length(vr)
+    nv = length(vr)
+    if isbitstype(T)
+        tape = I.tape
+        GC.@preserve tape begin
+            tptr = pointer(tape)
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, p[i], poff + i)
+            end
+            @inbounds for i in 1:nv
+                unsafe_store!(tptr, x[i], voff + i)
+            end
+        end
+        return nothing
+    end
+    tref = I.tape.ref
+    @inbounds for i in 1:np
+        memref_set!(tref, p[i], poff + i)
+    end
+    @inbounds for i in 1:nv
         memref_set!(tref, x[i], voff + i)
     end
     return nothing
@@ -305,13 +369,26 @@ Base.@propagate_inbounds function extract_u!(u::AbstractVector, I::Interpreter):
 end
 
 Base.@propagate_inbounds function extract_u!(
-        u::AbstractVector, I::Interpreter{<:Vector},
-    )::Nothing
+        u::AbstractVector, I::Interpreter{Vector{T}},
+    )::Nothing where {T}
     seq = I.sequence
     seq.all_u_assigned || fill!(u, zero(eltype(u)))
+    ua = seq.u_assignments
+    nua = length(ua)
+    if isbitstype(T)
+        tape = I.tape
+        GC.@preserve tape ua begin
+            tptr = pointer(tape)
+            uaptr = pointer(ua)
+            @inbounds for idx in 1:nua
+                i, k = unsafe_load(uaptr, idx)
+                u[i] = unsafe_load(tptr, k)
+            end
+        end
+        return nothing
+    end
     tref = I.tape.ref
-    uaref = seq.u_assignments.ref
-    nua = length(seq.u_assignments)
+    uaref = ua.ref
     @inbounds for idx in 1:nua
         i, k = memref_get(uaref, idx)
         u[i] = memref_get(tref, k)
@@ -335,13 +412,33 @@ Base.@propagate_inbounds function extract_U!(U::AbstractMatrix, I::Interpreter):
 end
 
 Base.@propagate_inbounds function extract_U!(
-        U::AbstractMatrix, I::Interpreter{<:Vector},
-    )::Nothing
+        U::AbstractMatrix, I::Interpreter{Vector{T}},
+    )::Nothing where {T}
     seq = I.sequence
     seq.all_U_assigned || fill!(U, zero(eltype(U)))
+    Ua = seq.U_assignments
+    nUa = length(Ua)
+    if isbitstype(T)
+        tape = I.tape
+        GC.@preserve tape Ua begin
+            tptr = pointer(tape)
+            Uaptr = pointer(Ua)
+            if IndexStyle(U) === IndexLinear() && size(U, 1) == seq.output_dim
+                @inbounds for idx in 1:nUa
+                    a = unsafe_load(Uaptr, idx)
+                    U[a.linear] = unsafe_load(tptr, a.slot)
+                end
+            else
+                @inbounds for idx in 1:nUa
+                    a = unsafe_load(Uaptr, idx)
+                    U[a.row, a.col] = unsafe_load(tptr, a.slot)
+                end
+            end
+        end
+        return nothing
+    end
     tref = I.tape.ref
-    Uaref = seq.U_assignments.ref
-    nUa = length(seq.U_assignments)
+    Uaref = Ua.ref
     if IndexStyle(U) === IndexLinear() && size(U, 1) == seq.output_dim
         @inbounds for idx in 1:nUa
             a = memref_get(Uaref, idx)
@@ -448,7 +545,6 @@ end
         tx::TaylorVector{N, ComplexF64},
         p::FSVec{ComplexF64},
     )::Int where {K, N}
-    tref = tape.ref
     vr = seq.variables_range
     voff = first(vr) - 1
     nv = length(vr)
@@ -457,30 +553,102 @@ end
     np = length(pr)
     pmem = p.mem
     max_match = min(prev_order, K)
-    if max_match < 0
+    GC.@preserve tape begin
+        tptr = pointer(tape)
+        if max_match < 0
+            @inbounds for i in 1:nv
+                unsafe_store!(tptr, pad_taylor4(tx[i]), voff + i)
+            end
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, TTS{4, ComplexF64}(pmem[i]), poff + i)
+            end
+            return -1
+        end
         @inbounds for i in 1:nv
-            memref_set!(tref, pad_taylor4(tx[i]), voff + i)
+            k = voff + i
+            new_v = pad_taylor4(tx[i])
+            if max_match >= 0
+                max_match = shrink_match_order(unsafe_load(tptr, k), new_v, max_match, vK)
+            end
+            unsafe_store!(tptr, new_v, k)
         end
         @inbounds for i in 1:np
-            memref_set!(tref, TTS{4, ComplexF64}(pmem[i]), poff + i)
+            k = poff + i
+            new_p = TTS{4, ComplexF64}(pmem[i])
+            if max_match >= 0
+                max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
+            end
+            unsafe_store!(tptr, new_p, k)
         end
-        return -1
     end
-    @inbounds for i in 1:nv
-        k = voff + i
-        new_v = pad_taylor4(tx[i])
-        if max_match >= 0
-            max_match = shrink_match_order(memref_get(tref, k), new_v, max_match, vK)
+    return max_match
+end
+
+@inline function load_taylor_inputs!(
+        vK::Val{1},
+        tape::Vector{TTS{4, ComplexF64}},
+        seq::InstructionSequence,
+        prev_order::Int,
+        affine_params::Bool,
+        x::FSVec{ComplexF64},
+        tp::TaylorVector{2, ComplexF64},
+    )::Int
+    vr = seq.variables_range
+    voff = first(vr) - 1
+    nv = length(vr)
+    pr = seq.parameters_range
+    poff = first(pr) - 1
+    np = length(pr)
+    xmem = x.mem
+    max_match = min(prev_order, 1)
+    z = zero(ComplexF64)
+    GC.@preserve tape begin
+        tptr = pointer(tape)
+        if max_match < 0
+            @inbounds for i in 1:nv
+                unsafe_store!(tptr, TTS{4, ComplexF64}((xmem[i], z, z, z)), voff + i)
+            end
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+            end
+            return -1
         end
-        memref_set!(tref, new_v, k)
-    end
-    @inbounds for i in 1:np
-        k = poff + i
-        new_p = TTS{4, ComplexF64}(pmem[i])
-        if max_match >= 0
-            max_match = shrink_match_order(memref_get(tref, k), new_p, max_match, vK)
+        @inbounds for i in 1:nv
+            k = voff + i
+            new_v = TTS{4, ComplexF64}((xmem[i], z, z, z))
+            if max_match >= 0
+                max_match = shrink_match_order(unsafe_load(tptr, k), new_v, max_match, vK)
+            end
+            unsafe_store!(tptr, new_v, k)
         end
-        memref_set!(tref, new_p, k)
+        if max_match < 0
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+            end
+            return -1
+        end
+        if affine_params
+            @inbounds for i in 1:np
+                k = poff + i
+                p0, p1 = tp[i].val
+                old = unsafe_load(tptr, k)
+                c0 = old.val[1] !== p0
+                c1 = old.val[2] !== p1
+                if c0 | c1
+                    max_match = ifelse(c0, -1, min(max_match, 0))
+                    unsafe_store!(tptr, TTS{4, ComplexF64}((p0, p1, z, z)), k)
+                end
+            end
+        else
+            @inbounds for i in 1:np
+                k = poff + i
+                new_p = pad_taylor4(tp[i])
+                if max_match >= 0
+                    max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
+                end
+                unsafe_store!(tptr, new_p, k)
+            end
+        end
     end
     return max_match
 end
@@ -497,7 +665,6 @@ end
         tx::TaylorVector{N, ComplexF64},
         tp::TaylorVector{2, ComplexF64},
     )::Int where {K, N}
-    tref = tape.ref
     vr = seq.variables_range
     voff = first(vr) - 1
     nv = length(vr)
@@ -505,50 +672,53 @@ end
     poff = first(pr) - 1
     np = length(pr)
     max_match = min(prev_order, K)
-    if max_match < 0
+    GC.@preserve tape begin
+        tptr = pointer(tape)
+        if max_match < 0
+            @inbounds for i in 1:nv
+                unsafe_store!(tptr, pad_taylor4(tx[i]), voff + i)
+            end
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+            end
+            return -1
+        end
         @inbounds for i in 1:nv
-            memref_set!(tref, pad_taylor4(tx[i]), voff + i)
-        end
-        @inbounds for i in 1:np
-            memref_set!(tref, pad_taylor4(tp[i]), poff + i)
-        end
-        return -1
-    end
-    @inbounds for i in 1:nv
-        k = voff + i
-        new_v = pad_taylor4(tx[i])
-        if max_match >= 0
-            max_match = shrink_match_order(memref_get(tref, k), new_v, max_match, vK)
-        end
-        memref_set!(tref, new_v, k)
-    end
-    if max_match < 0
-        @inbounds for i in 1:np
-            memref_set!(tref, pad_taylor4(tp[i]), poff + i)
-        end
-        return -1
-    end
-    if affine_params
-        z = zero(ComplexF64)
-        @inbounds for i in 1:np
-            k = poff + i
-            p0, p1 = tp[i].val
-            old = memref_get(tref, k)
-            c0 = old.val[1] !== p0
-            c1 = old.val[2] !== p1
-            if c0 | c1
-                max_match = ifelse(c0, -1, min(max_match, 0))
-                memref_set!(tref, TTS{4, ComplexF64}((p0, p1, z, z)), k)
-            end
-        end
-    else
-        @inbounds for i in 1:np
-            k = poff + i
-            new_p = pad_taylor4(tp[i])
+            k = voff + i
+            new_v = pad_taylor4(tx[i])
             if max_match >= 0
-                max_match = shrink_match_order(memref_get(tref, k), new_p, max_match, vK)
+                max_match = shrink_match_order(unsafe_load(tptr, k), new_v, max_match, vK)
             end
-            memref_set!(tref, new_p, k)
+            unsafe_store!(tptr, new_v, k)
+        end
+        if max_match < 0
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+            end
+            return -1
+        end
+        if affine_params
+            z = zero(ComplexF64)
+            @inbounds for i in 1:np
+                k = poff + i
+                p0, p1 = tp[i].val
+                old = unsafe_load(tptr, k)
+                c0 = old.val[1] !== p0
+                c1 = old.val[2] !== p1
+                if c0 | c1
+                    max_match = ifelse(c0, -1, min(max_match, 0))
+                    unsafe_store!(tptr, TTS{4, ComplexF64}((p0, p1, z, z)), k)
+                end
+            end
+        else
+            @inbounds for i in 1:np
+                k = poff + i
+                new_p = pad_taylor4(tp[i])
+                if max_match >= 0
+                    max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
+                end
+                unsafe_store!(tptr, new_p, k)
+            end
         end
     end
     return max_match
@@ -563,7 +733,6 @@ end
         tx::TaylorVector{N, ComplexF64},
         tp::TaylorVector{M, ComplexF64},
     )::Int where {K, N, M}
-    tref = tape.ref
     vr = seq.variables_range
     voff = first(vr) - 1
     nv = length(vr)
@@ -571,30 +740,33 @@ end
     poff = first(pr) - 1
     np = length(pr)
     max_match = min(prev_order, K)
-    if max_match < 0
+    GC.@preserve tape begin
+        tptr = pointer(tape)
+        if max_match < 0
+            @inbounds for i in 1:nv
+                unsafe_store!(tptr, pad_taylor4(tx[i]), voff + i)
+            end
+            @inbounds for i in 1:np
+                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+            end
+            return -1
+        end
         @inbounds for i in 1:nv
-            memref_set!(tref, pad_taylor4(tx[i]), voff + i)
+            k = voff + i
+            new_v = pad_taylor4(tx[i])
+            if max_match >= 0
+                max_match = shrink_match_order(unsafe_load(tptr, k), new_v, max_match, vK)
+            end
+            unsafe_store!(tptr, new_v, k)
         end
         @inbounds for i in 1:np
-            memref_set!(tref, pad_taylor4(tp[i]), poff + i)
+            k = poff + i
+            new_p = pad_taylor4(tp[i])
+            if max_match >= 0
+                max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
+            end
+            unsafe_store!(tptr, new_p, k)
         end
-        return -1
-    end
-    @inbounds for i in 1:nv
-        k = voff + i
-        new_v = pad_taylor4(tx[i])
-        if max_match >= 0
-            max_match = shrink_match_order(memref_get(tref, k), new_v, max_match, vK)
-        end
-        memref_set!(tref, new_v, k)
-    end
-    @inbounds for i in 1:np
-        k = poff + i
-        new_p = pad_taylor4(tp[i])
-        if max_match >= 0
-            max_match = shrink_match_order(memref_get(tref, k), new_p, max_match, vK)
-        end
-        memref_set!(tref, new_p, k)
     end
     return max_match
 end
@@ -640,6 +812,34 @@ end
 
 @noinline function execute_taylor!(
         u::FSVec{ComplexF64},
+        vK::Val{1},
+        I::Interpreter{Vector{TTS{4, ComplexF64}}},
+        prev_order::Int,
+        affine_params::Bool,
+        x::FSVec{ComplexF64},
+        tp::TaylorVector{2, ComplexF64},
+    )::Int
+    seq = I.sequence
+    tape = I.tape
+    max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, x, tp)
+    run_incremental_taylor!(vK, max_match, I)
+    seq.all_u_assigned || fill!(u, zero(ComplexF64))
+    umem = u.mem
+    ua = seq.u_assignments
+    nua = length(ua)
+    GC.@preserve tape ua begin
+        tptr = pointer(tape)
+        uaptr = pointer(ua)
+        @inbounds for idx in 1:nua
+            i, k = unsafe_load(uaptr, idx)
+            umem[i] = unsafe_load(tptr, k).val[2]
+        end
+    end
+    return 1
+end
+
+@noinline function execute_taylor!(
+        u::FSVec{ComplexF64},
         vK::Val{K},
         I::Interpreter{Vector{TTS{4, ComplexF64}}},
         prev_order::Int,
@@ -648,16 +848,20 @@ end
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
     )::Int where {K, N}
     seq = I.sequence
-    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, affine_params, tx, p)
+    tape = I.tape
+    max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
     seq.all_u_assigned || fill!(u, zero(ComplexF64))
     umem = u.mem
-    tref = I.tape.ref
-    uaref = seq.u_assignments.ref
-    nua = length(seq.u_assignments)
-    @inbounds for idx in 1:nua
-        i, k = memref_get(uaref, idx)
-        umem[i] = memref_get(tref, k).val[K + 1]
+    ua = seq.u_assignments
+    nua = length(ua)
+    GC.@preserve tape ua begin
+        tptr = pointer(tape)
+        uaptr = pointer(ua)
+        @inbounds for idx in 1:nua
+            i, k = unsafe_load(uaptr, idx)
+            umem[i] = unsafe_load(tptr, k).val[K + 1]
+        end
     end
     return K
 end
@@ -673,7 +877,8 @@ end
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
     )::Int where {K, N}
     seq = I.sequence
-    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, affine_params, tx, p)
+    tape = I.tape
+    max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
     if !seq.all_u_assigned
         fill!(u_prev, zero(ComplexF64))
@@ -681,14 +886,17 @@ end
     end
     upmem = u_prev.mem
     ucmem = u_curr.mem
-    tref = I.tape.ref
-    uaref = seq.u_assignments.ref
-    nua = length(seq.u_assignments)
-    @inbounds for idx in 1:nua
-        i, k = memref_get(uaref, idx)
-        val = memref_get(tref, k).val
-        upmem[i] = val[K]
-        ucmem[i] = val[K + 1]
+    ua = seq.u_assignments
+    nua = length(ua)
+    GC.@preserve tape ua begin
+        tptr = pointer(tape)
+        uaptr = pointer(ua)
+        @inbounds for idx in 1:nua
+            i, k = unsafe_load(uaptr, idx)
+            val = unsafe_load(tptr, k).val
+            upmem[i] = val[K]
+            ucmem[i] = val[K + 1]
+        end
     end
     return K
 end

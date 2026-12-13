@@ -134,6 +134,15 @@ function evaluate_and_jacobian!(
 end
 
 function taylor!(
+        u::FSVec{ComplexF64}, v::Val{1}, R::RandomizedSystem,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    taylor!(R.u_full, v, R.system, x, tp)
+    randomize_values!(u, R.A, R.perm, R.u_full)
+    return nothing
+end
+
+function taylor!(
         u::FSVec{ComplexF64}, v::Val{K}, R::RandomizedSystem,
         tx::TaylorVector{N, ComplexF64},
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},

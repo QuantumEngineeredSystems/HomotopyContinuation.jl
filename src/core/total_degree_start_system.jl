@@ -84,6 +84,14 @@ function evaluate_and_jacobian!(
 end
 
 function taylor!(
+        u::FSVec{ComplexF64}, ::Val{1}, ::TotalDegreeStartSystem,
+        ::FSVec{ComplexF64}, ::TaylorVector{2, ComplexF64},
+    )::Nothing
+    fill!(u, zero(ComplexF64))
+    return nothing
+end
+
+function taylor!(
         u::FSVec{ComplexF64}, ::Val{K}, F::TotalDegreeStartSystem,
         tx::TaylorVector{N, ComplexF64},
         ::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},

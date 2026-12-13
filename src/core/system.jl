@@ -1,4 +1,5 @@
 const SupportCoefficients = Tuple{Vector{Matrix{Int32}}, Vector{Vector{ComplexF64}}}
+const PolyhedralSupportCache = Tuple{Vector{Matrix{Int32}}, EvaluatorKernels}
 
 """
     System
@@ -35,6 +36,8 @@ struct System
     group_degrees::Matrix{Int}
     is_homogeneous::Bool
     _support_coefficients::LazyRef{SupportCoefficients}
+    _polyhedral_affine::LazyRef{PolyhedralSupportCache}
+    _polyhedral_torus::LazyRef{PolyhedralSupportCache}
 end
 
 function System(
@@ -277,6 +280,11 @@ function support_coefficients(F::System)::SupportCoefficients
     return cache[]
 end
 
+polyhedral_support_cache(
+    F::System, only_torus::Bool,
+)::LazyRef{PolyhedralSupportCache} =
+    only_torus ? F._polyhedral_torus : F._polyhedral_affine
+
 # Linear scan: a `Set` costs more to compile than the scan costs to run, as long
 # as callers keep the scan off the innermost loop.
 function contains_variable(variables::AbstractVector, var)::Bool
@@ -359,6 +367,9 @@ function build_system(
         FSVec{Expression}(copy(parameters)),
         FSVec{Expression}(copy(variables)),
         kernels, degrees, scales, length(variables), length(parameters),
-        variable_groups, group_degrees, is_homogeneous, LazyRef{SupportCoefficients}(),
+        variable_groups, group_degrees, is_homogeneous,
+        LazyRef{SupportCoefficients}(),
+        LazyRef{PolyhedralSupportCache}(),
+        LazyRef{PolyhedralSupportCache}(),
     )
 end

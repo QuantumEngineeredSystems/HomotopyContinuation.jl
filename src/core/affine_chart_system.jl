@@ -97,6 +97,15 @@ end
 end
 
 function taylor!(
+        u::FSVec{ComplexF64}, v::Val{1}, F::AffineChartSystem,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    taylor!(u, v, F.system, x, tp)
+    u[size(F.system)[1] + 1] = zero(ComplexF64)
+    return nothing
+end
+
+function taylor!(
         u::FSVec{ComplexF64}, v::Val{K}, F::AffineChartSystem,
         tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing where {K, N}

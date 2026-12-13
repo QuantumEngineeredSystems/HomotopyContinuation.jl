@@ -223,4 +223,155 @@ using StraightLinePrograms: FSVec, FSMat
         taylor!(unp_ca, vK, ev_np_ca, tx, tp_e)
         @test unp_ca ≈ unp_i rtol = 1.0e-13 atol = 1.0e-14
     end
+    x_np = FSVec{ComplexF64}(c0)
+    taylor!(unp_i, Val(1), ev_np_i, x_np, tp_empty2)
+    taylor!(unp_ca, Val(1), ev_np_ca, x_np, tp_empty2)
+    @test iszero(unp_i)
+    @test iszero(unp_ca)
+end
+
+@testset "scalar-x Val(1), Taylor DCE edge cases, prefix views, and BigFloat tape" begin
+    @var x y z a b c
+    exprs_dce = Expression[
+        # Pure additive & subtractive reductions: SUB(dead, live), SUB(live, dead), ADD3, ADD4
+        (x^2 + y^3) - a,
+        a - (x^2 + y^3),
+        x + y + z + a + 2.0,
+        a + b + c + 3.0,
+        # Muladd / mulsub / submul / mulmuladd / mulmulsub with one dead branch
+        x * y + a,
+        x * y - a,
+        a - x * y,
+        a * x + y * z,
+        y * z - a * x,
+        (a + 1.0) * (b - 2.0) + x * z,
+        # Rational, negative powers, trig, exp/log/sqrt with mixed scalar-x and affine-p
+        inv(x + a) + inv(y * z + 2.0) - b,
+        sin(x + a) - cos(y) + tan(b + 0.5) + (x + y + a)^(-2),
+        sqrt(x + 3.0) * exp(a - y) + log(z + b) - 7.0,
+        # Purely constant and purely variable equations (zero derivative wrt p or higher p)
+        x^3 - 2 * y * z + 5.0,
+        Expression(4.0 - 1.5im),
+    ]
+    vars = Expression[x, y, z]
+    params = Expression[a, b, c]
+    spec = SystemSpec(exprs_dce, vars, params)
+
+    ev_i = Evaluator(lower(spec, CompileMode.INTERPRETED))
+    ev_c = Evaluator(lower(spec, CompileMode.COMPILED))
+    ev_ca = Evaluator(lower(spec, CompileMode.COMPILED_ALL))
+
+    rng = MersenneTwister(0x94d2)
+    x0 = ComplexF64[1.4 + 0.3im, -0.8 + 1.1im, 2.1 - 0.4im]
+    x1 = randn(rng, ComplexF64, 3)
+    x2 = randn(rng, ComplexF64, 3)
+    x3 = randn(rng, ComplexF64, 3)
+    p0 = ComplexF64[0.6 - 0.2im, 0.9 + 0.3im, -0.5 + 0.4im]
+    p1 = ComplexF64[-0.3 + 0.7im, 0.4 - 0.1im, 0.2 + 0.5im]
+    p2 = randn(rng, ComplexF64, 3)
+    p3 = randn(rng, ComplexF64, 3)
+
+    xv = FSVec{ComplexF64}(x0)
+    pv = FSVec{ComplexF64}(p0)
+
+    # Backing matrix has 4 rows while TaylorVector views have N = 2 or 3 (stride > N).
+    mat_x = FSMat{ComplexF64}(zeros(ComplexF64, 4, 3))
+    tx4 = TaylorVector{4, ComplexF64}(mat_x)
+    for i in 1:3
+        tx4[i] = (x0[i], x1[i], x2[i], x3[i])
+    end
+    tx2_view = TaylorVector{2, ComplexF64}(mat_x)
+    tx3_view = TaylorVector{3, ComplexF64}(mat_x)
+
+    tx1_zero = TaylorVector{2, ComplexF64}(3)
+    for i in 1:3
+        tx1_zero[i] = (x0[i], zero(ComplexF64))
+    end
+
+    mat_p = FSMat{ComplexF64}(zeros(ComplexF64, 4, 3))
+    mat_p_aff = FSMat{ComplexF64}(zeros(ComplexF64, 4, 3))
+    tp4 = TaylorVector{4, ComplexF64}(mat_p)
+    tp4_aff = TaylorVector{4, ComplexF64}(mat_p_aff)
+    for i in 1:3
+        tp4[i] = (p0[i], p1[i], p2[i], p3[i])
+        tp4_aff[i] = (p0[i], p1[i], zero(ComplexF64), zero(ComplexF64))
+    end
+    tp1_view = TaylorVector{2, ComplexF64}(mat_p_aff)
+    tp2_view = TaylorVector{3, ComplexF64}(mat_p)
+    tp2_aff = TaylorVector{3, ComplexF64}(mat_p_aff)
+
+    m = length(exprs_dce)
+    u_ref = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    u_i = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    u_c = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    u_ca = FSVec{ComplexF64}(zeros(ComplexF64, m))
+
+    # eval and jacobian consistency across modes
+    U_i = FSMat{ComplexF64}(zeros(ComplexF64, m + 2, 3))
+    U_ca = FSMat{ComplexF64}(zeros(ComplexF64, m + 2, 3))
+    evaluate!(u_i, ev_i, xv, pv)
+    evaluate!(u_ca, ev_ca, xv, pv)
+    @test u_ca ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+    evaluate_and_jacobian!(u_i, U_i, ev_i, xv, pv)
+    evaluate_and_jacobian!(u_ca, U_ca, ev_ca, xv, pv)
+    @test u_ca ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+    @test U_ca ≈ U_i rtol = 1.0e-13 atol = 1.0e-14
+
+    # Scalar-x Val(1) followed by incremental Val(2) and Val(3) with stride-4 prefix views
+    taylor!(u_ref, Val(1), Evaluator(lower(spec, CompileMode.INTERPRETED)), tx1_zero, tp1_view)
+    taylor!(u_i, Val(1), ev_i, xv, tp1_view)
+    taylor!(u_c, Val(1), ev_c, xv, tp1_view)
+    taylor!(u_ca, Val(1), ev_ca, xv, tp1_view)
+    @test u_i == u_ref
+    @test u_c == u_ref
+    @test u_ca ≈ u_ref rtol = 1.0e-13 atol = 1.0e-14
+    @test iszero(u_ca[m - 1])
+    @test iszero(u_ca[m])
+
+    taylor!(u_ref, Val(2), Evaluator(lower(spec, CompileMode.INTERPRETED)), tx3_view, tp2_aff)
+    taylor!(u_i, Val(2), ev_i, tx3_view, tp1_view)
+    taylor!(u_ca, Val(2), ev_ca, tx3_view, tp1_view)
+    @test u_i == u_ref
+    @test u_ca ≈ u_ref rtol = 1.0e-13 atol = 1.0e-14
+    @test iszero(u_ca[4])
+    @test iszero(u_ca[m])
+
+    taylor!(u_ref, Val(3), Evaluator(lower(spec, CompileMode.INTERPRETED)), tx4, tp4_aff)
+    taylor!(u_i, Val(3), ev_i, tx4, tp1_view)
+    taylor!(u_ca, Val(3), ev_ca, tx4, tp1_view)
+    @test u_i == u_ref
+    @test u_ca ≈ u_ref rtol = 1.0e-13 atol = 1.0e-14
+    @test iszero(u_ca[4])
+    @test iszero(u_ca[m])
+
+    # Full parametric Taylor & taylor_pair with stride-4 prefix views
+    for (vK, tx_v, tp_v) in ((Val(1), tx2_view, tp1_view), (Val(2), tx3_view, tp2_view), (Val(3), tx4, tp4))
+        taylor!(u_i, vK, Evaluator(lower(spec, CompileMode.INTERPRETED)), tx_v, tp_v)
+        taylor!(u_ca, vK, ev_ca, tx_v, tp_v)
+        @test u_ca ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+    end
+
+    up_i = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    uc_i = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    up_ca = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    uc_ca = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    for (vK, tx_v, tp_v) in ((Val(2), tx3_view, tp2_view), (Val(3), tx4, tp4))
+        taylor_pair!(up_i, uc_i, vK, ev_i, tx_v, tp_v)
+        taylor_pair!(up_ca, uc_ca, vK, ev_ca, tx_v, tp_v)
+        @test up_ca ≈ up_i rtol = 1.0e-13 atol = 1.0e-14
+        @test uc_ca ≈ uc_i rtol = 1.0e-13 atol = 1.0e-14
+    end
+
+    # Non-isbitstype (`Complex{BigFloat}`) Interpreter fallback (`execute_instructions_mem!`)
+    using StraightLinePrograms: Interpreter, execute!, instruction_sequences
+    seqs = instruction_sequences(lower(spec, CompileMode.INTERPRETED))
+    I_bf = Interpreter(Vector{Complex{BigFloat}}, seqs.jacobian)
+    x_bf = Complex{BigFloat}.(x0)
+    p_bf = Complex{BigFloat}.(p0)
+    u_bf = zeros(Complex{BigFloat}, m)
+    U_bf = zeros(Complex{BigFloat}, m, 3)
+    execute!(u_bf, U_bf, I_bf, x_bf, p_bf)
+    evaluate!(u_i, ev_i, xv, pv)
+    @test ComplexF64.(u_bf) ≈ collect(u_i) rtol = 1.0e-13
+    @test ComplexF64.(U_bf) ≈ collect(U_i)[1:m, 1:3] rtol = 1.0e-13
 end

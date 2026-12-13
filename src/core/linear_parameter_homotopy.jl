@@ -5,7 +5,6 @@ struct LinearParameterHomotopy{Shortcut} <: AbstractHomotopy
     p_t::FSVec{ComplexF64}
     dp::FSVec{ComplexF64}
     t_cache::Base.RefValue{ComplexF64}
-    tx1::TaylorVector{2, ComplexF64}
     tp1::TaylorVector{2, ComplexF64}
 end
 
@@ -45,8 +44,6 @@ function LinearParameterHomotopy{S}(
                 "system has $np parameter(s).",
         ),
     )
-    n = size(system)[2]
-
     sp = FSVec{ComplexF64}(collect(ComplexF64, start_parameters))
     tp = FSVec{ComplexF64}(collect(ComplexF64, target_parameters))
     p_t = FSVec{ComplexF64}(zeros(ComplexF64, np))
@@ -57,7 +54,6 @@ function LinearParameterHomotopy{S}(
 
     H = LinearParameterHomotopy{S}(
         system, sp, tp, p_t, dp, Ref(complex(NaN)),
-        TaylorVector{2, ComplexF64}(n),
         TaylorVector{2, ComplexF64}(np),
     )
     init_param_taylor_buffers!(H)
@@ -215,12 +211,7 @@ function taylor!(
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
     update_p!(H, t)
-    n = length(x)
-    @inbounds for i in 1:n
-        H.tx1.data[1, i] = x[i]
-        H.tx1.data[2, i] = zero(ComplexF64)
-    end
-    taylor!(u, Val(1), H.system, H.tx1, H.tp1)
+    taylor!(u, Val(1), H.system, x, H.tp1)
     return nothing
 end
 
