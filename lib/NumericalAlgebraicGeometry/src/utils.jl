@@ -4,6 +4,10 @@ const SystemInput = Union{System, CompositionSystem, FixedParameterSystem}
 as_system(F::System)::System = F
 as_system(F::Union{CompositionSystem, FixedParameterSystem})::System = System(F)
 
+as_complex_subspace(L::AffineSubspace{ComplexF64})::AffineSubspace{ComplexF64} = L
+as_complex_subspace(L::AffineSubspace)::AffineSubspace{ComplexF64} =
+    convert(AffineSubspace{ComplexF64}, L)
+
 check_option(ok::Bool, name::Symbol, value, requirement::String)::Nothing =
     ok ? nothing : throw(ArgumentError("`$name` must be $requirement, got $value."))
 

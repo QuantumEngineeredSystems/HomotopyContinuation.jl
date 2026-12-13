@@ -341,7 +341,7 @@ function deflate(
     s = seed(rs)
     rng = Random.MersenneTwister(s)
     x = ComplexF64[ComplexF64(v) for v in x₀]
-    L_c = convert(AffineSubspace{ComplexF64}, L)
+    L_c = as_complex_subspace(L)
 
     res = deflate_core(F, x, L_c, d, Int(max_deflations), Float64(rank_tol), rng, s)
     F_def = system(res)

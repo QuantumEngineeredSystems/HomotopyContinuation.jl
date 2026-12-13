@@ -101,13 +101,27 @@ function track_middle_segment!(
     return true
 end
 
+# Monodromy tracks to regular roots at the base parameters (`endgame_start == 0`), so
+# `Tracker` runs the segment directly and `tracking_stopped!` refines, verifies and
+# classifies the endpoint without running the singular jump-to-zero probe on every loop.
+function finish_monodromy_endpoint!(eg::EndgameTracker)::EndgameCode.T
+    reset_state!(eg.state)
+    eg.state.target = complex(0.0)
+    init!(eg.val)
+    tracking_stopped!(eg)
+    return eg.state.code
+end
+
 function track_start!(
         ws::MonodromyWorkerState, x::AbstractVector{ComplexF64},
     )::PathResult
     retarget!(ws, ws.base, ws.base)
     copyto!(ws.x_buffer, x)
     u = tracker_input!(ws)
-    track!(ws.tracker, u)
+    resume_track!(
+        ws.tracker.tracker, u, complex(1.0), complex(0.0), NaN, NaN, false,
+    )
+    finish_monodromy_endpoint!(ws.tracker)
     return finalize_result(ws, PathResult(ws.tracker))
 end
 
@@ -346,6 +360,7 @@ function with_monodromy_solver(
         f::Fn, F::SystemLike, p::Vector{ComplexF64}, options::MonodromySettings,
         tracker_options::TrackerOptions, rng::Random.AbstractRNG,
         start_solutions::AbstractVector{<:AbstractVector},
+        ev::SystemEvaluator = system_evaluator(F),
     ) where {Fn}
     n = nvariables(F)
     projective = is_homogeneous(F)
@@ -354,7 +369,7 @@ function with_monodromy_solver(
         F, copy(p), chart, n, tracker_options, complex(1.0),
         SubspaceCoords.EXTRINSIC,
     )
-    worker = monodromy_worker(system_evaluator(F), builder)
+    worker = monodromy_worker(ev, builder)
     return with_certified_accumulator(F, options.duplicate_check, copy(p), chart) do cs
         with_monodromy_solver_from_builder(
             f, worker, builder, n, options, chart, projective, cs,
@@ -411,8 +426,8 @@ reset_certified!(::HeuristicMonodromySolver) = nothing
 reset_certified!(MS::CertifiedMonodromySolver) =
     (empty!(MS.certified_solutions); nothing)
 
-function reset_loops!(MS::MonodromySolver)
-    empty!(MS.loops)
+function reset_loops!(MS::MonodromySolver{P}) where {P}
+    MS.loops = MonodromyLoop{P}[]
     return MS
 end
 
@@ -457,23 +472,10 @@ end
 
 # The outer `max` keeps the clamp bounds ordered when sqrt(accuracy) < 1e-14.
 # Within this radius Newton's method contracts to the same solution.
-uniqueness_rtol(res::PathResult)::Float64 =
-    clamp(0.25 * inv(res.ω)^2, 1.0e-14, max(1.0e-14, sqrt(res.accuracy)))
-
-# Folded into the solver by the admitting task, in job order.
-mutable struct TraceColumns
-    columns::Matrix{ComplexF64}
-end
-
-TraceColumns() = TraceColumns(Matrix{ComplexF64}(undef, 0, 0))
-
-function accumulate_trace!(
-        sink::TraceColumns, x₀::Vector{ComplexF64}, x₀₁::Vector{ComplexF64},
-        x₁::Vector{ComplexF64},
-    )::Nothing
-    sink.columns = [x₀ x₀₁ x₁]
-    return nothing
-end
+uniqueness_rtol(ω::Float64, acc::Float64)::Float64 =
+    clamp(0.25 * inv(ω)^2, 1.0e-14, max(1.0e-14, sqrt(acc)))
+uniqueness_rtol(res::Union{PathResult, MonodromyJobResult})::Float64 =
+    uniqueness_rtol(res.ω, res.accuracy)
 
 function count_trace_dropped!(MS::MonodromySolver)::Nothing
     MS.trace_dropped += 1
@@ -493,40 +495,59 @@ function accumulate_trace!(MS::MonodromySolver, columns::Matrix{ComplexF64})::No
 end
 
 function track_loop!(
-        ws::MonodromyWorkerState, loop::MonodromyLoop{P},
-        x_start::Vector{ComplexF64}, ω::Float64, μ::Float64,
-        extended_precision::Bool, collect_trace::Bool, sink::TraceColumns,
-    )::PathResult where {P}
+        ws::MonodromyWorkerState{P}, job::MonodromyJob{P},
+    )::MonodromyJobResult where {P}
     tr = ws.tracker.tracker
     x = ws.x_buffer
-    copyto!(x, x_start)
+    loop = job.loop
+    copyto!(x, job.x)
+    trace = EMPTY_TRACE_COLUMNS
 
-    if P === AffineSubspace{ComplexF64} && collect_trace
-        x₀ = copy(x)
+    if P === AffineSubspace{ComplexF64} && job.collect_trace
+        cols = Matrix{ComplexF64}(undef, length(x), 3)
+        copyto!(view(cols, :, 1), x)
         set_loop_segment!(ws, loop, 1)
-        track_middle_segment!(ws, ω, μ, extended_precision) ||
-            return PathResult(tr; start_solution = x_start)
-        x₀₁ = copy(x)
+        track_middle_segment!(ws, job.ω, job.μ, job.extended_precision) ||
+            return failed_job_result(job, trace)
+        copyto!(view(cols, :, 2), x)
         set_loop_segment!(ws, loop, 2)
         track_middle_segment!(ws, tr.state.ω, tr.state.μ, tr.state.extended_prec) ||
-            return PathResult(tr; start_solution = x_start)
-        x₁ = copy(x)
-        accumulate_trace!(sink, x₀, x₀₁, x₁)
+            return failed_job_result(job, trace)
+        copyto!(view(cols, :, 3), x)
+        trace = cols
     else
         retarget!(ws, loop.p, loop.p₁)
-        track_middle_segment!(ws, ω, μ, extended_precision) ||
-            return PathResult(tr; start_solution = x_start)
+        track_middle_segment!(ws, job.ω, job.μ, job.extended_precision) ||
+            return failed_job_result(job, trace)
     end
 
     retarget!(ws, loop.p₁, loop.p₂)
     track_middle_segment!(ws, tr.state.ω, tr.state.μ, tr.state.extended_prec) ||
-        return PathResult(tr; start_solution = x_start)
+        return failed_job_result(job, trace)
 
     retarget!(ws, loop.p₂, loop.p)
     u = tracker_input!(ws)
-    resume_track!(
-        ws.tracker, u, complex(1.0), complex(0.0), tr.state.ω, tr.state.μ,
+    code = resume_track!(
+        tr, u, complex(1.0), complex(0.0), tr.state.ω, tr.state.μ,
         tr.state.extended_prec,
     )
-    return finalize_result(ws, PathResult(ws.tracker))
+    code == TrackerCode.SUCCESS || return failed_job_result(job, trace)
+    eg = ws.tracker
+    eg_code = finish_monodromy_endpoint!(eg)
+    eg_code == EndgameCode.SUCCESS || return failed_job_result(job, trace)
+    state = eg.state
+    ts = tr.state
+    acc = isnan(state.accuracy) ? ts.accuracy : state.accuracy
+    state.singular && return MonodromyJobResult(
+        job.id, job.loop_id, true, true, ComplexF64[], acc,
+        ts.ω, ts.μ, ts.accepted_steps, ts.rejected_steps, state.steps_eg,
+        ts.used_extended_prec, trace,
+    )
+    tracker_output!(ws, state.solution)
+    normalize_solution!(ws, x)
+    return MonodromyJobResult(
+        job.id, job.loop_id, true, false, copy(x), acc, ts.ω, ts.μ,
+        ts.accepted_steps, ts.rejected_steps, state.steps_eg,
+        ts.used_extended_prec, trace,
+    )
 end

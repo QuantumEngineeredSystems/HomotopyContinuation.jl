@@ -1,17 +1,24 @@
-function dedup_tolerances(opts::MonodromySettings, res::PathResult)::Tuple{Float64, Float64}
+function dedup_tolerances(
+        opts::MonodromySettings, res::Union{PathResult, MonodromyJobResult},
+    )::Tuple{Float64, Float64}
     rtol = opts.endpoint_rtol ? uniqueness_rtol(res) : opts.rtol
     return opts.atol, rtol
 end
 
-function orbit_duplicate(MS::MonodromySolver, res::PathResult)::Int
+function orbit_duplicate(
+        MS::MonodromySolver, res::Union{PathResult, MonodromyJobResult},
+    )::Int
     MS.options.equivalence_classes || return 0
     atol, rtol = dedup_tolerances(MS.options, res)
     return find_match(MS.unique_points, solution(res), atol, rtol)
 end
 
-certify_candidate(::HeuristicMonodromySolver, ::PathResult) = NoCandidate()
+certify_candidate(::HeuristicMonodromySolver, ::Union{PathResult, MonodromyJobResult}) =
+    NoCandidate()
 
-function certify_candidate(MS::CertifiedMonodromySolver, res::PathResult)
+function certify_candidate(
+        MS::CertifiedMonodromySolver, res::Union{PathResult, MonodromyJobResult},
+    )
     # Certifying an orbit image of a stored solution is wasted work.
     if MS.options.equivalence_classes
         iszero(orbit_duplicate(MS, res)) || return NoCandidate()
@@ -62,26 +69,34 @@ end
 
 # `ws` is an idle worker state, which validates a new endpoint at the base.
 function add_tracked_result!(
-        MS::HeuristicMonodromySolver, ws::MonodromyWorkerState, res::PathResult, id::Int,
-        ::NoCandidate,
-    )
-    atol, rtol = dedup_tolerances(MS.options, res)
-    x = solution(res)
+        MS::HeuristicMonodromySolver, ws::MonodromyWorkerState,
+        results::Vector{PathResult}, r::MonodromyJobResult, ::NoCandidate,
+    )::Tuple{Int, Bool}
+    atol, rtol = dedup_tolerances(MS.options, r)
+    x = solution(r)
     existing = find_match(MS.unique_points, x, atol, rtol)
-    iszero(existing) || return (existing, false, res)
+    iszero(existing) || return (existing, false)
 
     validated = track_start!(ws, x)
     if !is_success(validated) || validated.singular
-        return (0, false, res)
+        return (0, false)
     end
-    return add_endpoint!(MS, validated, id, NoCandidate())
+    found, added, accepted = add_endpoint!(MS, validated, length(results) + 1, NoCandidate())
+    added && push!(results, accepted)
+    return (found, added)
 end
 
 function add_tracked_result!(
-        MS::CertifiedMonodromySolver, ::MonodromyWorkerState, res::PathResult, id::Int,
+        MS::CertifiedMonodromySolver, ::MonodromyWorkerState,
+        results::Vector{PathResult}, r::MonodromyJobResult,
         candidate::AbstractCertifiedCandidate,
-    )
-    return add_endpoint!(MS, res, id, candidate)
+    )::Tuple{Int, Bool}
+    orbit = orbit_duplicate(MS, r)
+    iszero(orbit) || return (orbit, false)
+    candidate isa NoCandidate && return (0, false)
+    found, added, accepted = add_endpoint!(MS, to_path_result(r), length(results) + 1, candidate)
+    added && push!(results, accepted)
+    return (found, added)
 end
 
 function check_start_solutions!(
