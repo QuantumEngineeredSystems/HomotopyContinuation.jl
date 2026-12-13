@@ -1499,7 +1499,7 @@ end
 
 function instruction_sequence_to_taylor_23_exprs(
         seq::InstructionSequence, var_kind::UInt8, raw_param_kind::UInt8,
-        is_pair::Bool, tag_id::Float64, rgf_args::Tuple,
+        is_pair::Bool, tag_id::Float64, @nospecialize(rgf_args::Tuple),
     )::Tuple{Expr, Expr, Int}
     g = build_taylor_graph(seq, 4, var_kind, raw_param_kind)
     out_mask_3 = is_pair ? 0x0c : 0x08

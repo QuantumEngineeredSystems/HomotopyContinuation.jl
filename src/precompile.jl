@@ -1,10 +1,5 @@
 @compile_workload begin
     let seed = UInt32(0x1234)
-        @polyvar x y
-        System([(x - y)^2 - 1, x + y]; variables = [x, y])
-        F_warm = System([(x + y - 1) * (x - 0.5), (x - y)^2 - 0.25]; variables = [x, y])
-        solve(F_warm, TotalDegree(); executor = SerialExecutor(), seed, show_progress = false)
-
         default_solve = () -> begin
             @polyvar u v
             solve(System([u^2 + v - 1, u * v - 0.5]))
@@ -14,10 +9,9 @@
             F = System([u^2 + v - 1, u * v - 0.5]; variables = [u, v])
             solve(F, TotalDegree(); executor = SerialExecutor(), seed, show_progress = false)
         end
-        polyhedral_routes = () -> begin
+        polyhedral_serial = () -> begin
             @polyvar u v
             F = System([u^2 + v - 1, u * v - 0.5]; variables = [u, v])
-            solve(F, Polyhedral(); seed, show_progress = false)
             solve(F, Polyhedral(); executor = SerialExecutor(), seed, show_progress = false)
         end
         parameter_homotopy_solve = () -> begin
@@ -30,20 +24,16 @@
                 executor = SerialExecutor(), seed = 1, show_progress = false,
             )
         end
-        monodromy_routes = () -> begin
+        monodromy_threaded = () -> begin
             @polyvar z[1:2] p[1:2]
             F = System(
                 [z[1]^2 + z[2]^2 - p[1], z[1] + z[2] - p[2]]; variables = z, parameters = p,
             )
             solve(F, Monodromy(; target_solutions_count = 2); seed, show_progress = false)
-            solve(
-                F, Monodromy(; target_solutions_count = 2);
-                executor = SerialExecutor(), seed = 7, show_progress = false,
-            )
         end
         for route in (
-                default_solve, total_degree_serial, polyhedral_routes,
-                parameter_homotopy_solve, monodromy_routes,
+                default_solve, total_degree_serial, polyhedral_serial,
+                parameter_homotopy_solve, monodromy_threaded,
             )
             precompile(route, ()) || @warn "cannot precompile $route"
         end
