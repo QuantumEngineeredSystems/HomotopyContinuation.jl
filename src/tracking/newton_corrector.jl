@@ -155,8 +155,12 @@ function newton!(
             )
         end
 
+        unchanged = true
         @inbounds for i in eachindex(x̄, Δx)
-            x̄[i] -= Δx[i]
+            old = x̄[i]
+            new = old - Δx[i]
+            unchanged &= isequal(old, new)
+            x̄[i] = new
         end
 
         if k == 0
@@ -188,21 +192,30 @@ function newton!(
 
         norm_Δx_sq = norm_Δx * norm_Δx
         if ω * norm_Δx_sq < 2.0 * μ * sqrt_1m2ha
-            # Final accuracy solve without row scaling: the accuracy estimate
-            # should reflect the unscaled residual, not the preconditioned one.
-            evaluate_and_jacobian!(r, J.workspace.A, H, x̄, t)
-            updated!(J)
+            if unchanged
+                if extended_precision
+                    evaluate!(r, H, x̄, t)
+                    LA.ldiv!(Δx, J, r, norm)
+                    μ_low = norm(Δx)
+                end
+                norm_Δx_next = norm_Δx
+            else
+                # Final accuracy solve without row scaling: the accuracy estimate
+                # should reflect the unscaled residual, not the preconditioned one.
+                evaluate_and_jacobian!(r, J.workspace.A, H, x̄, t)
+                updated!(J)
 
-            if extended_precision
-                LA.ldiv!(Δx, J, r, norm)
-                μ_low = norm(Δx)
-                evaluate_residual!(NC, H, x̄, t, true)
+                if extended_precision
+                    LA.ldiv!(Δx, J, r, norm)
+                    μ_low = norm(Δx)
+                    evaluate_residual!(NC, H, x̄, t, true)
+                end
+                LA.ldiv!(Δx, J, r)
+                if extended_precision
+                    mixed_refine!(Δx, J, r, norm, ā^2)
+                end
+                norm_Δx_next = norm(Δx)
             end
-            LA.ldiv!(Δx, J, r)
-            if extended_precision
-                mixed_refine!(Δx, J, r, norm, ā^2)
-            end
-            norm_Δx_next = norm(Δx)
 
             if !isfinite(norm_Δx_next)
                 return NewtonCorrectorResult(
@@ -222,14 +235,20 @@ function newton!(
                 )
             end
 
-            @inbounds for i in eachindex(x̄, Δx)
-                x̄[i] -= Δx[i]
-            end
+            if !unchanged
+                @inbounds for i in eachindex(x̄, Δx)
+                    x̄[i] -= Δx[i]
+                end
 
-            if norm_Δx_next > 2.0 * μ || accurate_μ
-                evaluate_residual!(NC, H, x̄, t, extended_precision && norm_Δx_next > 2.0 * μ)
-                LA.ldiv!(Δx, J, r, norm)
-                μ = norm(Δx)
+                if norm_Δx_next > 2.0 * μ || accurate_μ
+                    evaluate_residual!(NC, H, x̄, t, extended_precision && norm_Δx_next > 2.0 * μ)
+                    LA.ldiv!(Δx, J, r, norm)
+                    μ = norm(Δx)
+                else
+                    μ = norm_Δx_next
+                end
+            elseif extended_precision && !(norm_Δx_next > 2.0 * μ) && accurate_μ
+                μ = μ_low
             else
                 μ = norm_Δx_next
             end

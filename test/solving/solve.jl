@@ -555,4 +555,31 @@ include("../helpers/solution_sets.jl")
             P, Continuation([ComplexF64[1, 2]], [5.0] => [4.0]); executor = SerialExecutor(), show_progress = false,
         )
     end
+
+    @testset "TotalDegree scales start equations to target coefficient magnitudes" begin
+        @polyvar x0 x1 x2 x3
+        eqs = [
+            x0 + 2 * x1 + 2 * x2 + 2 * x3 - 1,
+            x0^2 + 2 * x1^2 + 2 * x2^2 + 2 * x3^2 - x0,
+            2 * x0 * x1 + 2 * x1 * x2 + 2 * x2 * x3 - x1,
+            x1^2 + 2 * x0 * x2 + 2 * x1 * x3 - x2,
+        ]
+        vars = [x0, x1, x2, x3]
+        r0 = solve(
+            System(eqs; variables = vars), TotalDegree();
+            executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false,
+        )
+        ru = solve(
+            System(1.0e4 .* eqs; variables = vars), TotalDegree();
+            executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false,
+        )
+        rm = solve(
+            System([1.0e5, 1.0e-4, 1.0e3, 1.0e-2] .* eqs; variables = vars), TotalDegree();
+            executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false,
+        )
+        @test nsolutions(r0) == nsolutions(ru) == nsolutions(rm) == 8
+        base_steps = sum(steps, path_results(r0))
+        @test abs(sum(steps, path_results(ru)) - base_steps) <= 4
+        @test abs(sum(steps, path_results(rm)) - base_steps) <= 4
+    end
 end

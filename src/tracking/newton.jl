@@ -190,10 +190,10 @@ function solve_wide!(
             Δx[k], Δx[kp] = Δx[kp], Δx[k]
         end
         x_view = @view(A[k:n, k])
-        τk = LA.reflector!(x_view)
+        τk = reflector!(x_view)
         τ[k] = τk
         if k < m
-            LA.reflectorApply!(x_view, τk, @view(A[k:n, (k + 1):m]))
+            reflectorApply!(x_view, τk, @view(A[k:n, (k + 1):m]))
         end
     end
     r1 = abs(@inbounds(A[1, 1]))

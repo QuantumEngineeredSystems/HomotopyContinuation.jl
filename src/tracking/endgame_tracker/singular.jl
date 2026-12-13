@@ -31,8 +31,10 @@ end
 # pass for quadratic convergence. It runs from the tracker's point into
 # `eg.alpha.root`. Once a step is below `REGULAR_ROOT_STEP` and a sixteenth of the step
 # before, it takes one more step and returns that step's size relative to the point, so
-# that the accuracy reported for the root is the one Newton reaches there; Inf if Newton
-# does not get there.
+# that the accuracy reported for the root is the one Newton reaches there; at `4 * eps()`,
+# `x` is already at double-precision rounding where a step on non-dyadic coordinates cannot
+# shrink by a sixteenth, and `smale_beta_gamma!` still separates a regular root from a
+# multiple one. Returns Inf if Newton does not get there.
 function newton_to_regular_root!(eg::EndgameTracker)::Float64
     tracker = eg.tracker
     ws = tracker.state.jacobian.workspace
@@ -54,7 +56,7 @@ function newton_to_regular_root!(eg::EndgameTracker)::Float64
             δ = max(δ, fast_abs(Δx[i]) / max(1.0, fast_abs(x[i])))
         end
         isfinite(δ) || return Inf
-        converged && return δ
+        (converged || δ <= 4 * eps()) && return δ
         converged = k >= 2 && δ <= REGULAR_ROOT_STEP && δ <= previous / 16
         previous = δ
     end

@@ -83,10 +83,19 @@ function evaluate!(
     )::Nothing
     evaluate!(H.u_start, H.start, x, EMPTY_PARAMS)
     evaluate!(H.u_target, H.target, x, EMPTY_PARAMS)
-    γt = H.γ * t
-    t1 = one(ComplexF64) - t
-    @inbounds for i in eachindex(H.u_start)
-        u[i] = γt * H.u_start[i] + t1 * H.u_target[i]
+    if isreal(t)
+        tr = real(t)
+        γt = H.γ * tr
+        t1 = 1.0 - tr
+        @inbounds for i in eachindex(H.u_start)
+            u[i] = γt * H.u_start[i] + t1 * H.u_target[i]
+        end
+    else
+        γt = H.γ * t
+        t1 = one(ComplexF64) - t
+        @inbounds for i in eachindex(H.u_start)
+            u[i] = γt * H.u_start[i] + t1 * H.u_target[i]
+        end
     end
     return nothing
 end
@@ -99,10 +108,53 @@ function evaluate!(
     )::Nothing
     evaluate!(H.ū_start, H.start, x, EMPTY_PARAMS)
     evaluate!(H.ū_target, H.target, x, EMPTY_PARAMS)
-    γt = H.γ * t
-    t1 = one(ComplexF64) - t
-    @inbounds for i in eachindex(H.ū_start)
-        u[i] = eltype(u)(γt * H.ū_start[i] + t1 * H.ū_target[i])
+    if isreal(t)
+        tr = real(t)
+        γt = H.γ * tr
+        t1 = 1.0 - tr
+        @inbounds for i in eachindex(H.ū_start)
+            u[i] = eltype(u)(γt * H.ū_start[i] + t1 * H.ū_target[i])
+        end
+    else
+        γt = H.γ * t
+        t1 = one(ComplexF64) - t
+        @inbounds for i in eachindex(H.ū_start)
+            u[i] = eltype(u)(γt * H.ū_start[i] + t1 * H.ū_target[i])
+        end
+    end
+    return nothing
+end
+
+@inline function combine_total_degree_jac!(
+        u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
+        start_sys::TotalDegreeStartSystem,
+        u_target::FSVec{ComplexF64}, U_target::FSMat{ComplexF64},
+        x::FSVec{ComplexF64}, γt::ComplexF64, t1::T,
+    )::Nothing where {T <: Union{Float64, ComplexF64}}
+    @inbounds for j in axes(U_target, 2), i in axes(U_target, 1)
+        U[i, j] = t1 * U_target[i, j]
+    end
+    @inbounds for i in eachindex(u_target)
+        deg = start_sys.degrees[i]
+        s_i = start_sys.scales[i]
+        x_i = x[i]
+        u[i] = γt * (s_i * total_degree_value(x_i, deg)) + t1 * u_target[i]
+        U[i, i] += γt * (s_i * total_degree_jacobian_entry(x_i, deg))
+    end
+    return nothing
+end
+
+@inline function combine_jac!(
+        u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
+        u_start::FSVec{ComplexF64}, U_start::FSMat{ComplexF64},
+        u_target::FSVec{ComplexF64}, U_target::FSMat{ComplexF64},
+        γt::ComplexF64, t1::T,
+    )::Nothing where {T <: Union{Float64, ComplexF64}}
+    @inbounds for i in eachindex(u_start)
+        u[i] = γt * u_start[i] + t1 * u_target[i]
+    end
+    @inbounds for j in axes(U_start, 2), i in axes(U_start, 1)
+        U[i, j] = γt * U_start[i, j] + t1 * U_target[i, j]
     end
     return nothing
 end
@@ -111,15 +163,25 @@ function evaluate_and_jacobian!(
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
         H::StraightLineHomotopy, x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
-    evaluate_and_jacobian!(H.u_start, H.U_start, H.start, x, EMPTY_PARAMS)
     evaluate_and_jacobian!(H.u_target, H.U_target, H.target, x, EMPTY_PARAMS)
-    γt = H.γ * t
-    t1 = one(ComplexF64) - t
-    @inbounds for i in eachindex(H.u_start)
-        u[i] = γt * H.u_start[i] + t1 * H.u_target[i]
-    end
-    @inbounds for j in axes(U, 2), i in axes(H.U_start, 1)
-        U[i, j] = γt * H.U_start[i, j] + t1 * H.U_target[i, j]
+    @match H.start begin
+        SystemBackend.TotalDegreeStart(start_sys) => begin
+            if isreal(t)
+                tr = real(t)
+                combine_total_degree_jac!(u, U, start_sys, H.u_target, H.U_target, x, H.γ * tr, 1.0 - tr)
+            else
+                combine_total_degree_jac!(u, U, start_sys, H.u_target, H.U_target, x, H.γ * t, one(ComplexF64) - t)
+            end
+        end
+        _ => begin
+            evaluate_and_jacobian!(H.u_start, H.U_start, H.start, x, EMPTY_PARAMS)
+            if isreal(t)
+                tr = real(t)
+                combine_jac!(u, U, H.u_start, H.U_start, H.u_target, H.U_target, H.γ * tr, 1.0 - tr)
+            else
+                combine_jac!(u, U, H.u_start, H.U_start, H.u_target, H.U_target, H.γ * t, one(ComplexF64) - t)
+            end
+        end
     end
     return nothing
 end
@@ -169,10 +231,19 @@ function taylor!(
     taylor!(H.u_cross_target, Val(1), H.target, H.tx1, EMPTY_PARAMS)
     taylor!(H.u_start, Val(2), H.start, tx, EMPTY_PARAMS)
     taylor!(H.u_target, Val(2), H.target, tx, EMPTY_PARAMS)
-    t1 = one(ComplexF64) - t
-    @inbounds for i in eachindex(H.u_start)
-        u[i] = H.γ * (H.u_cross_start[i] + t * H.u_start[i]) +
-            t1 * H.u_target[i] - H.u_cross_target[i]
+    if isreal(t)
+        tr = real(t)
+        t1 = 1.0 - tr
+        @inbounds for i in eachindex(H.u_start)
+            u[i] = H.γ * (H.u_cross_start[i] + tr * H.u_start[i]) +
+                t1 * H.u_target[i] - H.u_cross_target[i]
+        end
+    else
+        t1 = one(ComplexF64) - t
+        @inbounds for i in eachindex(H.u_start)
+            u[i] = H.γ * (H.u_cross_start[i] + t * H.u_start[i]) +
+                t1 * H.u_target[i] - H.u_cross_target[i]
+        end
     end
     return nothing
 end
@@ -186,10 +257,19 @@ function taylor!(
     taylor!(H.u_cross_target, Val(2), H.target, H.tx2, EMPTY_PARAMS)
     taylor!(H.u_start, Val(3), H.start, tx, EMPTY_PARAMS)
     taylor!(H.u_target, Val(3), H.target, tx, EMPTY_PARAMS)
-    t1 = one(ComplexF64) - t
-    @inbounds for i in eachindex(H.u_start)
-        u[i] = H.γ * (H.u_cross_start[i] + t * H.u_start[i]) +
-            t1 * H.u_target[i] - H.u_cross_target[i]
+    if isreal(t)
+        tr = real(t)
+        t1 = 1.0 - tr
+        @inbounds for i in eachindex(H.u_start)
+            u[i] = H.γ * (H.u_cross_start[i] + tr * H.u_start[i]) +
+                t1 * H.u_target[i] - H.u_cross_target[i]
+        end
+    else
+        t1 = one(ComplexF64) - t
+        @inbounds for i in eachindex(H.u_start)
+            u[i] = H.γ * (H.u_cross_start[i] + t * H.u_start[i]) +
+                t1 * H.u_target[i] - H.u_cross_target[i]
+        end
     end
     return nothing
 end

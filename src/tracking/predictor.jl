@@ -58,9 +58,10 @@ function compute_trust_region!(pred::Predictor)::Nothing
         c3 = fast_abs(pred.tx3.data[4, i])
 
         lambda = max(1.0e-6, c1)
-        c1n = c1 / lambda
-        c2n = c2 / lambda^2
-        c3n = c3 / lambda^3
+        inv_λ = inv(lambda)
+        c1n = c1 * inv_λ
+        c2n = (c2 * inv_λ) * inv_λ
+        c3n = (c3 * inv_λ) * inv_λ * inv_λ
 
         thresh = tol * max(c1n, c2n, c3n)
         if c1n <= thresh && c2n <= thresh && c3n <= thresh
@@ -70,7 +71,7 @@ function compute_trust_region!(pred::Predictor)::Nothing
             continue
         end
         if c3n > thresh
-            tau_i = c2n / c3n / lambda
+            tau_i = c2 / c3
             tau = min(tau, tau_i)
         end
     end
@@ -122,6 +123,39 @@ function predict!(
     return nothing
 end
 
+@noinline function predict_pade21_scaled(
+        x0::ComplexF64,
+        x1::ComplexF64,
+        x2::ComplexF64,
+        x3::ComplexF64,
+        dt::ComplexF64,
+        λ::Float64,
+        tol::Float64,
+        tol2::Float64,
+    )::ComplexF64
+    λ2 = λ * λ
+    λ3 = λ2 * λ
+    c0 = fast_abs(x0)
+    c1 = fast_abs(x1) * λ
+    c2 = fast_abs(x2) * λ2
+    c3 = fast_abs(x3) * λ3
+    scale = max(c0, c1, c2, c3)
+    isnan(scale) && return complex(NaN, NaN)
+    if iszero(scale) || isinf(scale)
+        return x0 + dt * (x1 + dt * x2)
+    end
+    inv_s = inv(scale)
+    τ = tol * scale * sqrt((c0 * inv_s)^2 + (c1 * inv_s)^2 + (c2 * inv_s)^2 + (c3 * inv_s)^2)
+    if c3 <= τ || c2 <= τ
+        return x0 + dt * (x1 + dt * x2)
+    end
+    delta = 1.0 - dt * (x3 * op_inv(x2))
+    if abs2(delta) < tol2
+        return x0 + dt * (x1 + dt * x2)
+    end
+    return x0 + dt * (x1 + dt * (x2 * op_inv(delta)))
+end
+
 function predict_pade21!(
         x_hat::FSVec{ComplexF64},
         pred::Predictor,
@@ -132,7 +166,8 @@ function predict_pade21!(
     λ = pred.trust_region
     λ = isfinite(λ) && λ > 0 ? λ : 1.0
     λ2 = λ * λ
-    λ3 = λ2 * λ
+    λ4 = λ2 * λ2
+    λ6 = λ4 * λ2
     tol = 1.0e-12
     tol2 = tol * tol
 
@@ -142,20 +177,25 @@ function predict_pade21!(
         x2 = data[3, i]
         x3 = data[4, i]
 
-        c = fast_abs(x0)
-        c1 = fast_abs(x1)
-        c2 = fast_abs(x2)
-        c3 = fast_abs(x3)
-        τ = tol * sqrt(c * c + (c1 * λ)^2 + (c2 * λ2)^2 + (c3 * λ3)^2)
+        c2_sq = abs2(x2) * λ4
+        c3_sq = abs2(x3) * λ6
+        sum_sq = abs2(x0) + abs2(x1) * λ2 + c2_sq + c3_sq
 
-        if c3 * λ3 <= τ || c2 * λ2 <= τ
-            x_hat[i] = x0 + dt * (x1 + dt * x2)
+        if isnan(sum_sq)
+            x_hat[i] = complex(NaN, NaN)
+        elseif sum_sq < 1.0e-270 || isinf(sum_sq)
+            x_hat[i] = predict_pade21_scaled(x0, x1, x2, x3, dt, λ, tol, tol2)
         else
-            delta = 1 - dt * x3 / x2
-            if abs2(delta) < tol2
+            τ_sq = tol2 * sum_sq
+            if c3_sq <= τ_sq || c2_sq <= τ_sq
                 x_hat[i] = x0 + dt * (x1 + dt * x2)
             else
-                x_hat[i] = x0 + dt * (x1 + dt * x2 / delta)
+                delta = 1.0 - dt * (x3 * op_inv(x2))
+                if abs2(delta) < tol2
+                    x_hat[i] = x0 + dt * (x1 + dt * x2)
+                else
+                    x_hat[i] = x0 + dt * (x1 + dt * (x2 * op_inv(delta)))
+                end
             end
         end
     end
@@ -189,9 +229,12 @@ end
         y1::ComplexF64, dy1::ComplexF64, s1::S,
         s_target::S,
     )::ComplexF64 where {S <: Union{Float64, ComplexF64}}
-    u = (s_target - s0) / (s1 - s0)
-    return (1 + 2u) * (1 - u)^2 * y0 + (s_target - s0) * (1 - u)^2 * dy0 +
-        u^2 * (3 - 2u) * y1 + (s_target - s0) * u * (u - 1) * dy1
+    ds_t = s_target - s0
+    u = ds_t / (s1 - s0)
+    om_u = 1 - u
+    om_u2 = om_u * om_u
+    return (1 + 2u) * om_u2 * y0 + (ds_t * om_u2) * dy0 +
+        (u * u) * (3 - 2u) * y1 + (ds_t * u * (u - 1)) * dy1
 end
 
 function cubic_hermite!(
@@ -200,12 +243,17 @@ function cubic_hermite!(
         ty1::TaylorVector{N1, ComplexF64}, s1::S, μ1::M,
         s_target::S,
     )::Nothing where {N0, N1, S <: Union{Float64, ComplexF64}, M <: Union{Float64, ComplexF64}}
+    ds_t = s_target - s0
+    u = ds_t / (s1 - s0)
+    om_u = 1 - u
+    om_u2 = om_u * om_u
+    h00 = (1 + 2u) * om_u2
+    h10 = (ds_t * om_u2) * μ0
+    h01 = (u * u) * (3 - 2u)
+    h11 = (ds_t * u * (u - 1)) * μ1
     @inbounds for i in eachindex(x_hat)
-        x_hat[i] = cubic_hermite(
-            ty0.data[1, i], μ0 * ty0.data[2, i], s0,
-            ty1.data[1, i], μ1 * ty1.data[2, i], s1,
-            s_target,
-        )
+        x_hat[i] = h00 * ty0.data[1, i] + h10 * ty0.data[2, i] +
+            h01 * ty1.data[1, i] + h11 * ty1.data[2, i]
     end
     return nothing
 end
