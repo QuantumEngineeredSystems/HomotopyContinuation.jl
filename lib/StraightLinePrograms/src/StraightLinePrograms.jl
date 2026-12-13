@@ -14,7 +14,7 @@ using Random: Random
 using Serialization: Serialization
 using Printf: Printf
 using EnumX: @enumx
-using Moshi.Data: @data, isa_variant
+using Moshi.Data: @data, isa_variant, variant_getfield
 using Moshi.Derive: @derive
 using Moshi.Match: @match
 using MultivariatePolynomials: MultivariatePolynomials

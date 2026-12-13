@@ -141,96 +141,105 @@ function generate_run_arms(fn_prefix::String)::Vector{Expr}
     end
 end
 
-let arms = generate_run_arms("")
-    @eval Base.@propagate_inbounds function execute_instructions!(
-            tape::AbstractVector,
-            instructions::Vector{Instruction},
-            runs::Vector{ExecRunT},
-        )::Nothing
-        i = Int32(1)
-        @inbounds for run in runs
-            @match run begin
-                $(arms...)
-            end
-        end
-        return nothing
-    end
-end
-
-let arms = generate_run_arms(ExecRun; use_memref = true) do op, args
-        fn_name = Symbol("", op_call(op))
-        :(memref_set!(tref, $(Expr(:call, fn_name, args...)), instr.output))
-    end
-    @eval Base.@propagate_inbounds function execute_instructions_mem!(
-            tref::GenericMemoryRef,
-            iref::MemoryRef{Instruction},
-            rref::MemoryRef{ExecRunT},
-            nruns::Int,
-        )::Nothing
-        i = Int32(1)
-        @inbounds for r_idx in 1:nruns
-            run = memref_get(rref, r_idx)
-            @match run begin
-                $(arms...)
-            end
-        end
-        return nothing
-    end
-end
-
-let arms = generate_run_arms(ExecRun; use_ptr = true) do op, args
-        fn_name = Symbol("", op_call(op))
-        :(unsafe_store!(tptr, $(Expr(:call, fn_name, args...)), instr.output))
-    end
-    @eval @inline function execute_instructions_ptr!(
-            tptr::Ptr{T},
-            iptr::Ptr{Instruction},
-            rptr::Ptr{ExecRunT},
-            nruns::Int,
-        )::Nothing where {T}
-        i = Int32(1)
-        @inbounds for r_idx in 1:nruns
-            run = unsafe_load(rptr, r_idx)
-            @match run begin
-                $(arms...)
-            end
-        end
-        return nothing
-    end
-end
-
-Base.@propagate_inbounds function execute_instructions!(
-        tape::Vector{T},
-        instructions::Vector{Instruction},
-        runs::Vector{ExecRunT},
-    )::Nothing where {T}
-    if isbitstype(T)
-        nruns = length(runs)
-        GC.@preserve tape instructions runs begin
-            execute_instructions_ptr!(
-                pointer(tape), pointer(instructions), pointer(runs), nruns,
-            )
-        end
-        return nothing
-    end
-    return execute_instructions_mem!(
-        tape.ref, instructions.ref, runs.ref, length(runs),
-    )
-end
-
 let
-    arms_l0 = generate_run_arms(ExecRun; use_ptr = true) do op, args
+    function run_dispatch(
+            arm_body::Function; use_memref::Bool = false, use_ptr::Bool = false,
+        )::Expr
+        branches = Tuple{Expr, Expr}[]
+        for op in instances(OpType.T)
+            variant = Expr(:., :ExecRun, QuoteNode(Symbol(op)))
+            cond = :(isa_variant(run, $variant))
+            if op == OpType.OP_STOP
+                push!(branches, (cond, :(return nothing)))
+                continue
+            end
+            args = Any[
+                should_use_index_not_reference(op, k) ? :(inp[$k]) :
+                    (
+                        use_ptr ? :(unsafe_load(tptr, inp[$k])) :
+                        (use_memref ? :(memref_get(tref, inp[$k])) : :(tape[inp[$k]]))
+                    )
+                    for k in 1:arity(op)
+            ]
+            stmt = arm_body(op, args)
+            fetch_instr = use_ptr ? :(instr = unsafe_load(iptr, i)) :
+                (use_memref ? :(instr = memref_get(iref, i)) : :(instr = instructions[i]))
+            body = quote
+                stop = variant_getfield(run, $variant, 1)
+                while i <= stop
+                    $fetch_instr
+                    inp = instr.input
+                    $stmt
+                    i += Int32(1)
+                end
+            end
+            push!(branches, (cond, body))
+        end
+        return nested_ifs(branches, :(return nothing))
+    end
+
+    disp_generic = run_dispatch() do op, args
+        :(tape[instr.output] = $(Expr(:call, op_call(op), args...)))
+    end
+    disp_mem = run_dispatch(; use_memref = true) do op, args
+        :(memref_set!(tref, $(Expr(:call, op_call(op), args...)), instr.output))
+    end
+    disp_ptr = run_dispatch(; use_ptr = true) do op, args
+        :(unsafe_store!(tptr, $(Expr(:call, op_call(op), args...)), instr.output))
+    end
+    disp_l0 = run_dispatch(; use_ptr = true) do op, args
         fn_name = Symbol(:taylor_step_, op_call(op))
         :(unsafe_store!(tptr, $(Expr(:call, fn_name, :vK, :(Val(0)), Expr(:tuple), args...)), instr.output))
     end
-    arms_lk = generate_run_arms(ExecRun; use_ptr = true) do op, args
+    disp_lk = run_dispatch(; use_ptr = true) do op, args
         fn_name = Symbol(:taylor_step_, op_call(op))
         :(
             out = instr.output;
             unsafe_store!(tptr, $(Expr(:call, fn_name, :vK, :vL, :(unsafe_load(tptr, out)), args...)), out)
         )
     end
+
     @eval begin
+        Base.@propagate_inbounds function execute_instructions!(
+                tape::AbstractVector,
+                instructions::Vector{Instruction},
+                runs::Vector{ExecRunT},
+            )::Nothing
+            i = Int32(1)
+            @inbounds for run in runs
+                $disp_generic
+            end
+            return nothing
+        end
+
+        Base.@propagate_inbounds function execute_instructions_mem!(
+                tref::GenericMemoryRef,
+                iref::MemoryRef{Instruction},
+                rref::MemoryRef{ExecRunT},
+                nruns::Int,
+            )::Nothing
+            i = Int32(1)
+            @inbounds for r_idx in 1:nruns
+                run = memref_get(rref, r_idx)
+                $disp_mem
+            end
+            return nothing
+        end
+
+        @inline function execute_instructions_ptr!(
+                tptr::Ptr{T},
+                iptr::Ptr{Instruction},
+                rptr::Ptr{ExecRunT},
+                nruns::Int,
+            )::Nothing where {T}
+            i = Int32(1)
+            @inbounds for r_idx in 1:nruns
+                run = unsafe_load(rptr, r_idx)
+                $disp_ptr
+            end
+            return nothing
+        end
+
         @noinline function execute_taylor_l0!(
                 vK::Val{K},
                 tape::Vector{TruncatedTaylorSeries{4, ComplexF64}},
@@ -245,9 +254,7 @@ let
                 i = Int32(1)
                 @inbounds for r_idx in 1:nruns
                     run = unsafe_load(rptr, r_idx)
-                    @match run begin
-                        $(arms_l0...)
-                    end
+                    $disp_l0
                 end
             end
             return nothing
@@ -268,14 +275,31 @@ let
                 i = Int32(1)
                 @inbounds for r_idx in 1:nruns
                     run = unsafe_load(rptr, r_idx)
-                    @match run begin
-                        $(arms_lk...)
-                    end
+                    $disp_lk
                 end
             end
             return nothing
         end
     end
+end
+
+Base.@propagate_inbounds function execute_instructions!(
+        tape::Vector{T},
+        instructions::Vector{Instruction},
+        runs::Vector{ExecRunT},
+    )::Nothing where {T}
+    if isbitstype(T)
+        nruns = length(runs)
+        GC.@preserve tape instructions runs begin
+            execute_instructions_ptr!(
+                pointer(tape), pointer(instructions), pointer(runs), nruns,
+            )
+        end
+        return nothing
+    end
+    return execute_instructions_mem!(
+        tape.ref, instructions.ref, runs.ref, length(runs),
+    )
 end
 
 Base.@propagate_inbounds function load_inputs!(
@@ -781,10 +805,8 @@ end
 @inline function run_incremental_taylor!(
         vK::Val{1}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
     )::Nothing
-    if max_match < 0
+    if max_match < 1
         execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
-    elseif max_match == 0
-        execute_incremental_taylor!(vK, Val(1), I.tape, I.sequence.instructions, I.runs)
     end
     return nothing
 end
@@ -794,10 +816,8 @@ end
     )::Nothing
     if max_match < 0
         execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
-    elseif max_match == 0
+    elseif max_match <= 1
         execute_incremental_taylor!(vK, Val(1), I.tape, I.sequence.instructions, I.runs)
-    elseif max_match == 1
-        execute_incremental_taylor!(vK, Val(2), I.tape, I.sequence.instructions, I.runs)
     end
     return nothing
 end
@@ -805,14 +825,10 @@ end
 @inline function run_incremental_taylor!(
         vK::Val{3}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
     )::Nothing
-    if max_match < 0
+    if max_match < 1
         execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
-    elseif max_match == 0
-        execute_incremental_taylor!(vK, Val(1), I.tape, I.sequence.instructions, I.runs)
-    elseif max_match == 1
+    elseif max_match <= 2
         execute_incremental_taylor!(vK, Val(2), I.tape, I.sequence.instructions, I.runs)
-    elseif max_match == 2
-        execute_incremental_taylor!(vK, Val(3), I.tape, I.sequence.instructions, I.runs)
     end
     return nothing
 end

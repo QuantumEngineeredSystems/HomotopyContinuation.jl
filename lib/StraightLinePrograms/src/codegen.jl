@@ -1,3 +1,13 @@
+# Isolated in a submodule at `@optlevel 0` so downstream precompilation of
+# `CompileMode.INTERPRETED` paths does not spend LLVM `-O2` time optimizing AST builders.
+module Codegen
+
+Base.Experimental.@compiler_options compile = min optimize = 0
+
+using ..StraightLinePrograms: OpType, op_call, arity, should_use_index_not_reference,
+    Instruction, InstructionSequence, JacobianAssignment,
+    instruction_op, instruction_input, instruction_output
+
 function op_globalref(op::OpType.T)::GlobalRef
     return GlobalRef(parentmodule(OpType), op_call(op))
 end
@@ -1880,3 +1890,5 @@ function instruction_sequence_to_jac_expr(seq::InstructionSequence)::Expr
         end
     )
 end
+
+end # module Codegen
