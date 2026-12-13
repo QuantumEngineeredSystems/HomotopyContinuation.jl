@@ -160,21 +160,83 @@ end
 end
 
 @testset "overdetermined least squares against dense QR" begin
-    Random.seed!(0x5e6f)
-    for (m, n) in ((6, 4), (9, 2), (13, 7))
+    rng = Random.MersenneTwister(0x5e6f)
+    for (m, n) in (
+            (2, 1), (3, 1), (4, 3), (5, 4), (6, 4),
+            (9, 2), (10, 6), (13, 7), (20, 10), (21, 20), (40, 17),
+        )
         WS = MatrixWorkspace(m, n)
         for _ in 1:2
-            A = randn(ComplexF64, m, n)
+            A = randn(rng, ComplexF64, m, n)
             copyto!(WS, A)
             updated!(WS)
             # A consistent system is solved exactly, an inconsistent one in the
             # least-squares sense.
-            x_true = randn(ComplexF64, n)
+            x_true = randn(rng, ComplexF64, n)
             @test solve(WS, A * x_true) ≈ x_true rtol = 1.0e-10
-            b = randn(ComplexF64, m)
+            b = randn(rng, ComplexF64, m)
+            b_copy = copy(b)
             x = solve(WS, b)
-            @test x ≈ A \ b rtol = 1.0e-10
-            @test norm(A' * (A * x - b)) < 1.0e-10 * norm(A)^2 * norm(b)
+            @test b == b_copy
+            ref = LinearAlgebra.qr(A) \ b
+            @test x ≈ ref rtol = cond(A) * 1.0e-13
+            @test norm(A' * (A * x - b)) < 1.0e-10 * norm(A) * norm(b)
+
+            # Plain Vector ldiv! matches FSVec path and preserves b.
+            x_vec = Vector{ComplexF64}(undef, n)
+            ldiv!(x_vec, WS, b)
+            @test b == b_copy
+            @test x_vec == x
+
+            # Repeated solves reuse the factorization without changing the result.
+            b2 = randn(rng, ComplexF64, m)
+            @test solve(WS, b2) ≈ LinearAlgebra.qr(A) \ b2 rtol = cond(A) * 1.0e-13
+        end
+    end
+end
+
+@testset "overdetermined QR edge cases: rank deficiency, ill-conditioning, scales, non-finite" begin
+    rng = Random.MersenneTwister(0x8a9b)
+
+    # Zero columns and zero leading entries.
+    for (m, n) in ((4, 3), (6, 4), (10, 6)), zero_col in (1, min(2, n), n)
+        A = randn(rng, ComplexF64, m, n)
+        A[:, zero_col] .= 0.0
+        A[1, 1] = 0.0
+        WS = workspace(A)
+        factorize!(WS)
+        b = randn(rng, ComplexF64, m)
+        x = solve(WS, b)
+        @test !all(isfinite, x)
+    end
+
+    # Ill-conditioned rectangular Hilbert-like matrix.
+    A_ill = ComplexF64[1 / (i + j - 1) for i in 1:10, j in 1:6] .* cis(0.25)
+    b_ill = randn(rng, ComplexF64, 10)
+    x_ill = solve(workspace(A_ill), b_ill)
+    ref_ill = LinearAlgebra.qr(A_ill) \ b_ill
+    @test x_ill ≈ ref_ill rtol = cond(A_ill) * 1.0e-13
+    @test norm(A_ill' * (A_ill * x_ill - b_ill)) < 1.0e-10 * norm(A_ill) * norm(b_ill)
+
+    # Extreme scales beyond squared-magnitude and reciprocal range.
+    for (m, n) in ((4, 3), (6, 4), (10, 6)), σ in (1.0e-200, 1.0e200, 1.0e-310, 1.0e305)
+        A0 = randn(rng, ComplexF64, m, n)
+        for k in 1:n
+            A0[k, k] += 3.0
+        end
+        x_true = randn(rng, ComplexF64, n)
+        b0 = A0 * x_true
+        @test solve(workspace(σ .* A0), σ .* b0) ≈ x_true rtol = 1.0e-10
+    end
+
+    # Non-finite entries (NaN and Inf) never report a finite solution.
+    for val in (complex(NaN, 0.0), complex(0.0, NaN), complex(Inf, 0.0), complex(0.0, -Inf))
+        for (row, col) in ((1, 1), (4, 2), (6, 4))
+            A = randn(rng, ComplexF64, 6, 4)
+            A[row, col] = val
+            b = randn(rng, ComplexF64, 6)
+            x = solve(workspace(A), b)
+            @test !all(isfinite, x)
         end
     end
 end

@@ -30,8 +30,16 @@ mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const inv_im::Memory{Float64}
     all_inv_valid::Bool
     lu_synced::Bool
-    qr::QRFact
-    const qr_x::FSVec{ComplexF64}
+    const qr::QRFact
+    const qr_re::Memory{Float64}
+    const qr_im::Memory{Float64}
+    const τ_re::Memory{Float64}
+    const τ_im::Memory{Float64}
+    const b_re::Memory{Float64}
+    const b_im::Memory{Float64}
+    const qr_inv::Memory{Float64}
+    qr_all_inv_valid::Bool
+    qr_synced::Bool
     const row_scaling::FSVec{Float64}
     scaled::Bool
     const x̄::FSVec{ComplexDF64}
@@ -68,9 +76,18 @@ function make_matrix_workspace(
 
     # A plain Matrix, since `qr!` on an FSMat returns a QRCompactWY.
     qr_factors = m == n ? Matrix{ComplexF64}(undef, 0, 0) :
-        copyto!(Matrix{ComplexF64}(undef, m, n), A)
+        Matrix{ComplexF64}(undef, m, n)
     qr = LA.QR(qr_factors, Vector{ComplexF64}(undef, size(qr_factors, 2)))
-    qr_x = FSVec{ComplexF64}(Vector{ComplexF64}(undef, m == n ? 0 : n))
+    qr_mn = m == n ? 0 : m * n
+    qr_m = m == n ? 0 : m
+    qr_n = m == n ? 0 : n
+    qr_re = Memory{Float64}(undef, qr_mn)
+    qr_im = Memory{Float64}(undef, qr_mn)
+    τ_re = Memory{Float64}(undef, qr_n)
+    τ_im = Memory{Float64}(undef, qr_n)
+    b_re = Memory{Float64}(undef, qr_m)
+    b_im = Memory{Float64}(undef, qr_m)
+    qr_inv = Memory{Float64}(undef, qr_n)
 
     r = FSVec{ComplexF64}(zeros(ComplexF64, m))
     r̄ = FSVec{ComplexDF64}(zeros(ComplexDF64, m))
@@ -81,7 +98,8 @@ function make_matrix_workspace(
 
     return MatrixWorkspace(
         A, false, lu, lu_re, lu_im, x_re, x_im, inv_re, inv_im, false, false,
-        qr, qr_x, row_scaling, false,
+        qr, qr_re, qr_im, τ_re, τ_im, b_re, b_im, qr_inv, false, false,
+        row_scaling, false,
         x̄, r, r̄, δx, inf_norm_est_work, inf_norm_est_rwork,
     )
 end
@@ -107,6 +125,7 @@ function updated!(MW::MatrixWorkspace)
     MW.factorized = false
     MW.scaled = false
     MW.lu_synced = false
+    MW.qr_synced = false
     return MW
 end
 
@@ -563,6 +582,245 @@ function synced_lu!(
     return WS.lu
 end
 
+@noinline function split_qr_reflector_slow_mem!(
+        R::Memory{Float64},
+        I::Memory{Float64},
+        τr::Memory{Float64},
+        τi::Memory{Float64},
+        qr_inv::Memory{Float64},
+        qr_factors::Matrix{ComplexF64},
+        k::Int,
+        m::Int,
+    )::Tuple{Bool, Bool}
+    return @inbounds begin
+        col_k = (k - 1) * m
+        amax = 0.0
+        has_nonfinite = false
+        for i in k:m
+            ar = abs(R[col_k + i])
+            ai = abs(I[col_k + i])
+            if !isfinite(ar) || !isfinite(ai)
+                has_nonfinite = true
+                break
+            end
+            amax = max(amax, max(ar, ai))
+        end
+        if has_nonfinite
+            R[col_k + k] = NaN
+            I[col_k + k] = 0.0
+            qr_factors[k, k] = complex(NaN, 0.0)
+            τr[k] = NaN
+            τi[k] = NaN
+            qr_inv[k] = NaN
+            return (false, false)
+        end
+        if iszero(amax)
+            R[col_k + k] = 0.0
+            I[col_k + k] = 0.0
+            qr_factors[k, k] = 0.0 + 0.0im
+            τr[k] = 0.0
+            τi[k] = 0.0
+            qr_inv[k] = NaN
+            return (false, false)
+        end
+        s2 = 0.0
+        for i in k:m
+            r = R[col_k + i] / amax
+            im_v = I[col_k + i] / amax
+            s2 = muladd(r, r, muladd(im_v, im_v, s2))
+        end
+        normu = amax * sqrt(s2)
+        if !isfinite(normu)
+            R[col_k + k] = NaN
+            I[col_k + k] = 0.0
+            qr_factors[k, k] = complex(NaN, 0.0)
+            τr[k] = NaN
+            τi[k] = NaN
+            qr_inv[k] = NaN
+            return (false, false)
+        end
+        ξr = R[col_k + k]
+        ξi = I[col_k + k]
+        sgn = copysign(1.0, ξr)
+        ν = copysign(normu, ξr)
+        ξr_s = ξr / normu + sgn
+        ξi_s = ξi / normu
+        R[col_k + k] = -ν
+        I[col_k + k] = 0.0
+        qr_factors[k, k] = complex(-ν, 0.0)
+        τr[k] = sgn * ξr_s
+        τi[k] = sgn * ξi_s
+        dw = muladd(ξr_s, ξr_s, ξi_s * ξi_s)
+        inv_dw = inv(dw)
+        wr = ξr_s * inv_dw
+        wi = -ξi_s * inv_dw
+        for i in (k + 1):m
+            r = R[col_k + i] / normu
+            im_v = I[col_k + i] / normu
+            R[col_k + i] = muladd(r, wr, -(im_v * wi))
+            I[col_k + i] = muladd(r, wi, im_v * wr)
+        end
+        inv_r = inv(-ν)
+        if isfinite(inv_r) && abs(inv_r) >= floatmin(Float64)
+            qr_inv[k] = inv_r
+            return (true, true)
+        else
+            qr_inv[k] = NaN
+            return (true, false)
+        end
+    end
+end
+
+# Separate real and imaginary arrays keep Householder reductions and trailing
+# column updates contiguous for packed Float64 FMA vectorization; the diagonal
+# of R is real and mirrored into `qr.factors` for overdetermined condition checks.
+function split_qr_mem!(WS::MatrixWorkspace, m::Int, n::Int)
+    Amem = WS.A.mem
+    R = WS.qr_re
+    I = WS.qr_im
+    τr = WS.τ_re
+    τi = WS.τ_im
+    qr_inv = WS.qr_inv
+    qr_factors = WS.qr.factors
+    mn = m * n
+    all_valid = true
+    @inbounds begin
+        @simd ivdep for idx in 1:mn
+            z = Amem[idx]
+            R[idx] = real(z)
+            I[idx] = imag(z)
+        end
+        for k in 1:n
+            col_k = (k - 1) * m
+            ξr = R[col_k + k]
+            ξi = I[col_k + k]
+            normu2 = muladd(ξr, ξr, ξi * ξi)
+            @simd for i in (k + 1):m
+                ri = R[col_k + i]
+                ii = I[col_k + i]
+                normu2 += ri * ri + ii * ii
+            end
+            if in_lu_fast_window(normu2)
+                normu = sqrt(normu2)
+                ν = copysign(normu, ξr)
+                ξr += ν
+                R[col_k + k] = -ν
+                I[col_k + k] = 0.0
+                qr_factors[k, k] = complex(-ν, 0.0)
+                inv_ν = inv(ν)
+                qr_inv[k] = -inv_ν
+                inv_d = inv(muladd(ξr, ξr, ξi * ξi))
+                ir = ξr * inv_d
+                ii = -ξi * inv_d
+                @simd ivdep for i in (k + 1):m
+                    r = R[col_k + i]
+                    s = I[col_k + i]
+                    R[col_k + i] = muladd(r, ir, -(s * ii))
+                    I[col_k + i] = muladd(r, ii, s * ir)
+                end
+                τrk = ξr * inv_ν
+                τik = ξi * inv_ν
+                τr[k] = τrk
+                τi[k] = τik
+            else
+                ok, valid = split_qr_reflector_slow_mem!(
+                    R, I, τr, τi, qr_inv, qr_factors, k, m,
+                )
+                all_valid &= valid
+                ok || continue
+                τrk = τr[k]
+                τik = τi[k]
+            end
+            j = k + 1
+            while j < n
+                col_j = (j - 1) * m
+                col_j1 = j * m
+                s1r = R[col_j + k]
+                s1i = I[col_j + k]
+                s2r = R[col_j1 + k]
+                s2i = I[col_j1 + k]
+                @simd for i in (k + 1):m
+                    xr = R[col_k + i]
+                    xi = I[col_k + i]
+                    r1 = R[col_j + i]
+                    i1 = I[col_j + i]
+                    r2 = R[col_j1 + i]
+                    i2 = I[col_j1 + i]
+                    s1r += xr * r1 + xi * i1
+                    s1i += xr * i1 - xi * r1
+                    s2r += xr * r2 + xi * i2
+                    s2i += xr * i2 - xi * r2
+                end
+                v1r = muladd(τrk, s1r, τik * s1i)
+                v1i = muladd(τrk, s1i, -(τik * s1r))
+                v2r = muladd(τrk, s2r, τik * s2i)
+                v2i = muladd(τrk, s2i, -(τik * s2r))
+                R[col_j + k] -= v1r
+                I[col_j + k] -= v1i
+                R[col_j1 + k] -= v2r
+                I[col_j1 + k] -= v2i
+                @simd ivdep for i in (k + 1):m
+                    xr = R[col_k + i]
+                    xi = I[col_k + i]
+                    R[col_j + i] = muladd(-xr, v1r, muladd(xi, v1i, R[col_j + i]))
+                    I[col_j + i] = muladd(-xr, v1i, muladd(-xi, v1r, I[col_j + i]))
+                    R[col_j1 + i] = muladd(-xr, v2r, muladd(xi, v2i, R[col_j1 + i]))
+                    I[col_j1 + i] = muladd(-xr, v2i, muladd(-xi, v2r, I[col_j1 + i]))
+                end
+                j += 2
+            end
+            if j == n
+                col_j = (j - 1) * m
+                sr = R[col_j + k]
+                si = I[col_j + k]
+                @simd for i in (k + 1):m
+                    xr = R[col_k + i]
+                    xi = I[col_k + i]
+                    r1 = R[col_j + i]
+                    i1 = I[col_j + i]
+                    sr += xr * r1 + xi * i1
+                    si += xr * i1 - xi * r1
+                end
+                vr = muladd(τrk, sr, τik * si)
+                vi = muladd(τrk, si, -(τik * sr))
+                R[col_j + k] -= vr
+                I[col_j + k] -= vi
+                @simd ivdep for i in (k + 1):m
+                    xr = R[col_k + i]
+                    xi = I[col_k + i]
+                    R[col_j + i] = muladd(-xr, vr, muladd(xi, vi, R[col_j + i]))
+                    I[col_j + i] = muladd(-xr, vi, muladd(-xi, vr, I[col_j + i]))
+                end
+            end
+        end
+    end
+    WS.qr_all_inv_valid = all_valid
+    WS.qr_synced = false
+    return WS
+end
+
+function synced_qr!(WS::MatrixWorkspace)::QRFact
+    WS.factorized || factorize!(WS)
+    if !WS.qr_synced
+        F = WS.qr.factors
+        τ = WS.qr.τ
+        R = WS.qr_re
+        I = WS.qr_im
+        τr = WS.τ_re
+        τi = WS.τ_im
+        m, n = size(WS)
+        @inbounds for j in 1:n
+            col_j = (j - 1) * m
+            @simd ivdep for i in 1:m
+                F[i, j] = complex(R[col_j + i], I[col_j + i])
+            end
+            τ[j] = complex(τr[j], τi[j])
+        end
+        WS.qr_synced = true
+    end
+    return WS.qr
+end
+
 """
     factorize!(WS::MatrixWorkspace) -> WS
 
@@ -575,11 +833,7 @@ function factorize!(WS::MatrixWorkspace)
     if m == n
         split_lu_mem!(WS, n)
     else
-        # Explicit element copy to avoid unaliascopy in Matrix←FSMat copyto!
-        @inbounds for j in 1:n, i in 1:m
-            WS.qr.factors[i, j] = WS.A[i, j]
-        end
-        qr!(WS.qr)
+        split_qr_mem!(WS, m, n)
     end
     WS.factorized = true
     return WS
@@ -634,19 +888,6 @@ end
         end
     end
     return A
-end
-
-@noinline function qr!(qr::LA.QR{ComplexF64})
-    A = qr.factors
-    τ = qr.τ
-    m, n = size(A)
-    for k in 1:min(m, n)
-        x = view(A, k:m, k)
-        τk = reflector!(x)
-        τ[k] = τk
-        reflectorApply!(x, τk, view(A, k:m, (k + 1):n))
-    end
-    return qr
 end
 
 @inline function forward_ipiv!(LU::LA.LU, b::AbstractVector)
@@ -1027,49 +1268,188 @@ function split_lu_ldiv!(
     return x
 end
 
-function lmul_Q_adj!(A::LA.QR{ComplexF64}, b::AbstractVector{ComplexF64})
-    mA, nA = size(A.factors)
-    mB = length(b)
-    Afactors = A.factors
-    @inbounds begin
-        for k in 1:min(mA, nA)
-            vBj = b[k]
-            for i in (k + 1):mB
-                vBj += conj(Afactors[i, k]) * b[i]
-            end
-            vBj = conj(A.τ[k]) * vBj
-            b[k] -= vBj
-            for i in (k + 1):mB
-                b[i] -= Afactors[i, k] * vBj
-            end
+@noinline function split_qr_upper_solve_slow_mem!(
+        br::Memory{Float64},
+        bi::Memory{Float64},
+        R::Memory{Float64},
+        I::Memory{Float64},
+        qr_inv::Memory{Float64},
+        m::Int,
+        n::Int,
+    )
+    j = n
+    @inbounds while j >= 1
+        col_j = (j - 1) * m
+        inv1 = qr_inv[j]
+        if isfinite(inv1)
+            yr = br[j] * inv1
+            yi = bi[j] * inv1
+        else
+            d1 = R[col_j + j]
+            yr = br[j] / d1
+            yi = bi[j] / d1
         end
+        br[j] = yr
+        bi[j] = yi
+        j == 1 && break
+        col_jm1 = (j - 2) * m
+        ur1 = R[col_j + j - 1]
+        ui1 = I[col_j + j - 1]
+        tr = muladd(-ur1, yr, muladd(ui1, yi, br[j - 1]))
+        ti = muladd(-ur1, yi, muladd(-ui1, yr, bi[j - 1]))
+        inv2 = qr_inv[j - 1]
+        if isfinite(inv2)
+            zr = tr * inv2
+            zi = ti * inv2
+        else
+            d2 = R[col_jm1 + j - 1]
+            zr = tr / d2
+            zi = ti / d2
+        end
+        br[j - 1] = zr
+        bi[j - 1] = zi
+        @simd ivdep for i in 1:(j - 2)
+            ur = R[col_j + i]
+            ui = I[col_j + i]
+            vr = R[col_jm1 + i]
+            vi = I[col_jm1 + i]
+            sr = muladd(-ur, yr, muladd(ui, yi, br[i]))
+            si = muladd(-ur, yi, muladd(-ui, yr, bi[i]))
+            br[i] = muladd(-vr, zr, muladd(vi, zi, sr))
+            bi[i] = muladd(-vr, zi, muladd(-vi, zr, si))
+        end
+        j -= 2
     end
-    return b
+    return nothing
 end
 
-@noinline function qr_ldiv!(
-        x::AbstractVector{ComplexF64}, QR::LA.QR{ComplexF64}, b::AbstractVector{ComplexF64},
+@inline function split_qr_solve_core!(
+        br::Memory{Float64},
+        bi::Memory{Float64},
+        R::Memory{Float64},
+        I::Memory{Float64},
+        τr::Memory{Float64},
+        τi::Memory{Float64},
+        qr_inv::Memory{Float64},
+        all_inv_valid::Bool,
+        m::Int,
+        n::Int,
     )
-    # overwrites b; assumes QR is a tall matrix
-    lmul_Q_adj!(QR, b)
-    @inbounds for i in 1:length(x)
-        x[i] = b[i]
+    @inbounds begin
+        for k in 1:n
+            col_k = (k - 1) * m
+            sr = br[k]
+            si = bi[k]
+            @simd for i in (k + 1):m
+                xr = R[col_k + i]
+                xi = I[col_k + i]
+                sr += xr * br[i] + xi * bi[i]
+                si += xr * bi[i] - xi * br[i]
+            end
+            τrk = τr[k]
+            τik = τi[k]
+            vr = muladd(τrk, sr, τik * si)
+            vi = muladd(τrk, si, -(τik * sr))
+            br[k] -= vr
+            bi[k] -= vi
+            @simd ivdep for i in (k + 1):m
+                xr = R[col_k + i]
+                xi = I[col_k + i]
+                br[i] = muladd(-xr, vr, muladd(xi, vi, br[i]))
+                bi[i] = muladd(-xr, vi, muladd(-xi, vr, bi[i]))
+            end
+        end
+        if all_inv_valid
+            j = n
+            while j >= 1
+                col_j = (j - 1) * m
+                inv1 = qr_inv[j]
+                yr = br[j] * inv1
+                yi = bi[j] * inv1
+                br[j] = yr
+                bi[j] = yi
+                j == 1 && break
+                col_jm1 = (j - 2) * m
+                ur1 = R[col_j + j - 1]
+                ui1 = I[col_j + j - 1]
+                inv2 = qr_inv[j - 1]
+                zr = muladd(-ur1, yr, muladd(ui1, yi, br[j - 1])) * inv2
+                zi = muladd(-ur1, yi, muladd(-ui1, yr, bi[j - 1])) * inv2
+                br[j - 1] = zr
+                bi[j - 1] = zi
+                @simd ivdep for i in 1:(j - 2)
+                    ur = R[col_j + i]
+                    ui = I[col_j + i]
+                    vr = R[col_jm1 + i]
+                    vi = I[col_jm1 + i]
+                    sr = muladd(-ur, yr, muladd(ui, yi, br[i]))
+                    si = muladd(-ur, yi, muladd(-ui, yr, bi[i]))
+                    br[i] = muladd(-vr, zr, muladd(vi, zi, sr))
+                    bi[i] = muladd(-vr, zi, muladd(-vi, zr, si))
+                end
+                j -= 2
+            end
+        else
+            split_qr_upper_solve_slow_mem!(br, bi, R, I, qr_inv, m, n)
+        end
     end
-    ldiv_upper!(QR.factors, x)
+    return nothing
+end
+
+@noinline function split_qr_ldiv_mem!(
+        x::Memory{ComplexF64},
+        WS::MatrixWorkspace,
+        b::Memory{ComplexF64},
+        m::Int,
+        n::Int,
+    )
+    br = WS.b_re
+    bi = WS.b_im
+    @inbounds begin
+        @simd ivdep for i in 1:m
+            z = b[i]
+            br[i] = real(z)
+            bi[i] = imag(z)
+        end
+        split_qr_solve_core!(
+            br, bi, WS.qr_re, WS.qr_im, WS.τ_re, WS.τ_im,
+            WS.qr_inv, WS.qr_all_inv_valid, m, n,
+        )
+        @simd ivdep for i in 1:n
+            x[i] = complex(br[i], bi[i])
+        end
+    end
+    return x
+end
+
+function split_qr_ldiv!(
+        x::AbstractVector{ComplexF64}, WS::MatrixWorkspace, b::AbstractVector{ComplexF64},
+    )
+    m, n = size(WS)
+    br = WS.b_re
+    bi = WS.b_im
+    @inbounds begin
+        k = 0
+        for bk in b
+            k += 1
+            br[k] = real(bk)
+            bi[k] = imag(bk)
+        end
+        split_qr_solve_core!(
+            br, bi, WS.qr_re, WS.qr_im, WS.τ_re, WS.τ_im,
+            WS.qr_inv, WS.qr_all_inv_valid, m, n,
+        )
+        k = 0
+        for idx in eachindex(x)
+            k += 1
+            x[idx] = complex(br[k], bi[k])
+        end
+    end
     return x
 end
 
 @noinline throw_linalg_dim_mismatch() =
     throw(DimensionMismatch("workspace and vector dimensions do not match"))
-
-@noinline function qr_ldiv_workspace!(
-        x::FSVec{ComplexF64}, WS::MatrixWorkspace, b::FSVec{ComplexF64}, n::Int,
-    )
-    copyto!(WS.r, b)
-    qr_ldiv!(WS.qr_x, WS.qr, WS.r)
-    @inbounds copyto!(x.mem, 1, WS.qr_x.mem, 1, n)
-    return x
-end
 
 @inline function LA.ldiv!(
         x::FSVec{ComplexF64}, WS::MatrixWorkspace, b::FSVec{ComplexF64},
@@ -1088,7 +1468,7 @@ end
             WS.scaled, n,
         )
     else
-        qr_ldiv_workspace!(x, WS, b, n)
+        split_qr_ldiv_mem!(x.mem, WS, b.mem, m, n)
     end
     return x
 end
@@ -1106,11 +1486,7 @@ function LA.ldiv!(
     if m == n
         split_lu_ldiv!(x, WS, b)
     else
-        copyto!(WS.r, b)
-        qr_ldiv!(WS.qr_x, WS.qr, WS.r)
-        @inbounds for i in eachindex(x, WS.qr_x)
-            x[i] = WS.qr_x[i]
-        end
+        split_qr_ldiv!(x, WS, b)
     end
     return x
 end
@@ -1638,6 +2014,7 @@ function apply_row_scaling!(W::MatrixWorkspace)
     W.scaled = true
     W.factorized = false
     W.lu_synced = false
+    W.qr_synced = false
     return W
 end
 
