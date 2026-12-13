@@ -61,16 +61,62 @@ end
 
 @testset "square LU solve against dense LinearAlgebra" begin
     Random.seed!(0x1a2b)
-    for n in (2, 3, 7, 13)
+    for n in (1, 2, 3, 4, 5, 6, 7, 8, 13, 20, 25)
         WS = MatrixWorkspace(n, n)
         # The same workspace is refilled, so every solve must refactorize.
         for _ in 1:3
             A = randn(ComplexF64, n, n)
             b = randn(ComplexF64, n)
+            ref = A \ b
             copyto!(WS, A)
             updated!(WS)
-            @test solve(WS, b) ≈ A \ b rtol = 1.0e-10
+            @test solve(WS, b) ≈ ref rtol = 1.0e-10
+
+            # AbstractVector and in-place aliasing paths.
+            x_vec = copy(b)
+            ldiv!(x_vec, WS, x_vec)
+            @test x_vec ≈ ref rtol = 1.0e-10
+
+            x_fs = cvec(b)
+            ldiv!(x_fs, WS, x_fs)
+            @test collect(x_fs) ≈ ref rtol = 1.0e-10
+
+            # Scaled solve via Skeel row scaling.
+            copyto!(WS, A)
+            updated!(WS)
+            skeel_row_scaling!(WS, ones(n))
+            apply_row_scaling!(WS)
+            @test solve(WS, b) ≈ ref rtol = 1.0e-10
+            x_scaled = Vector{ComplexF64}(undef, n)
+            ldiv!(x_scaled, WS, b)
+            @test x_scaled ≈ ref rtol = 1.0e-10
         end
+    end
+end
+
+@testset "singular zero-pivot columns across rank-1 and rank-2 sizes" begin
+    rng = Random.MersenneTwister(0x2b3c)
+    for n in (2, 5, 8, 20, 25), zero_col in (1, 2, n)
+        zero_col <= n || continue
+        A = randn(rng, ComplexF64, n, n)
+        A[:, zero_col] .= 0.0
+        WS = workspace(A)
+        @test isinf(cond(WS))
+        b = randn(rng, ComplexF64, n)
+        x = solve(WS, b)
+        @test !all(isfinite, x)
+    end
+end
+
+@testset "extreme pivot scales beyond squared-magnitude and reciprocal range" begin
+    rng = Random.MersenneTwister(0x4d5e)
+    for n in (1, 2, 5, 8, 20), σ in (1.0e-200, 1.0e200, 1.0e-310, 1.0e305)
+        A0 = randn(rng, ComplexF64, n, n) + 3.0 * LinearAlgebra.I
+        x_true = randn(rng, ComplexF64, n)
+        b0 = A0 * x_true
+        A = σ .* A0
+        b = σ .* b0
+        @test solve(workspace(A), b) ≈ x_true rtol = 1.0e-10
     end
 end
 
@@ -257,5 +303,24 @@ end
         @test x[1] == -1.0 + 0.0im
         @test x[2] == 1.0 + 0.0im
         @test x[3] ≈ 1.0e-16 + 0.0im rtol = 4 * eps()
+
+        # Trailing cancelling columns (odd and even n >= 4).
+        for n in (4, 5)
+            An = Matrix{ComplexF64}(LinearAlgebra.I, n, n)
+            An[1, n - 1] = 1.0e18
+            An[1, n] = 1.0e18
+            An[n - 1, n] = 1.0
+            bn = zeros(ComplexF64, n)
+            bn[1] = 1.0e-16
+            bn[n] = 1.0
+            xn = zeros(ComplexF64, n)
+            xn[n - 1] = -1.0
+            xn[n] = 1.0
+            WSn = workspace(An)
+            x_fs = cvec(xn)
+            res_n = iterative_refinement!(x_fs, WSn, cvec(bn))
+            @test !res_n.diverged
+            @test x_fs[1] ≈ 1.0e-16 + 0.0im rtol = 4 * eps()
+        end
     end
 end

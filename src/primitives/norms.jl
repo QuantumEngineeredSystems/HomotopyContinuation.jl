@@ -164,6 +164,72 @@ end
     return sqrt(dmax)
 end
 
+@noinline function weighted_inf_fallback_1(
+        xmem::Memory{ComplexF64}, wmem::Memory{Float64}, n::Int,
+    )::Float64
+    @inbounds begin
+        dmax = abs(xmem[1] / wmem[1])
+        for i in 2:n
+            dmax = max(dmax, abs(xmem[i] / wmem[i]))
+        end
+        return dmax
+    end
+end
+
+@noinline function weighted_inf_fallback_2(
+        xmem::Memory{ComplexF64}, ymem::Memory{ComplexF64}, wmem::Memory{Float64}, n::Int,
+    )::Float64
+    @inbounds begin
+        dmax = abs((xmem[1] - ymem[1]) / wmem[1])
+        for i in 2:n
+            dmax = max(dmax, abs((xmem[i] - ymem[i]) / wmem[i]))
+        end
+        return dmax
+    end
+end
+
+@inline function (w::WeightedNorm)(x::FSVec{ComplexF64})::Float64
+    n = length(x)
+    wmem = w.weights.mem
+    iwmem = w.inv_weights.mem
+    length(wmem) == n || throw_length_mismatch(n, length(wmem))
+    n == 0 && return 0.0
+    xmem = x.mem
+    @inbounds begin
+        iw1 = iwmem[1]
+        isfinite(iw1) || return weighted_inf_fallback_1(xmem, wmem, n)
+        dmax = abs2(xmem[1] * iw1)
+        for i in 2:n
+            dmax = max(dmax, abs2(xmem[i] * iwmem[i]))
+        end
+        sumsq_out_of_range(dmax) && return weighted_inf_fallback_1(xmem, wmem, n)
+        return sqrt(dmax)
+    end
+end
+
+@inline function (w::WeightedNorm)(
+        x::FSVec{ComplexF64}, y::FSVec{ComplexF64},
+    )::Float64
+    n = length(x)
+    wmem = w.weights.mem
+    iwmem = w.inv_weights.mem
+    length(y) == n || throw_length_mismatch(n, length(y))
+    length(wmem) == n || throw_length_mismatch(n, length(wmem))
+    n == 0 && return 0.0
+    xmem = x.mem
+    ymem = y.mem
+    @inbounds begin
+        iw1 = iwmem[1]
+        isfinite(iw1) || return weighted_inf_fallback_2(xmem, ymem, wmem, n)
+        dmax = abs2((xmem[1] - ymem[1]) * iw1)
+        for i in 2:n
+            dmax = max(dmax, abs2((xmem[i] - ymem[i]) * iwmem[i]))
+        end
+        sumsq_out_of_range(dmax) && return weighted_inf_fallback_2(xmem, ymem, wmem, n)
+        return sqrt(dmax)
+    end
+end
+
 @inline function (w::WeightedNorm)(x::AbstractVector)
     Base.require_one_based_indexing(x)
     n = length(x)

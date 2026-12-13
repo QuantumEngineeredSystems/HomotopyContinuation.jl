@@ -22,7 +22,14 @@ mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const A::FSMat{ComplexF64}
     factorized::Bool
     lu::LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}
-    const inv_diag::FSVec{ComplexF64}
+    const lu_re::Memory{Float64}
+    const lu_im::Memory{Float64}
+    const x_re::Memory{Float64}
+    const x_im::Memory{Float64}
+    const inv_re::Memory{Float64}
+    const inv_im::Memory{Float64}
+    all_inv_valid::Bool
+    lu_synced::Bool
     qr::QRFact
     const qr_x::FSVec{ComplexF64}
     const row_scaling::FSVec{Float64}
@@ -49,7 +56,14 @@ function make_matrix_workspace(
 
     ipiv = zeros(Int64, m)
     lu = LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}(copy(A), ipiv, 0)
-    inv_diag = FSVec{ComplexF64}(zeros(ComplexF64, m == n ? n : 0))
+    sq_len = m == n ? n * n : 0
+    vec_len = m == n ? n : 0
+    lu_re = Memory{Float64}(undef, sq_len)
+    lu_im = Memory{Float64}(undef, sq_len)
+    x_re = Memory{Float64}(undef, vec_len)
+    x_im = Memory{Float64}(undef, vec_len)
+    inv_re = Memory{Float64}(undef, vec_len)
+    inv_im = Memory{Float64}(undef, vec_len)
 
     # A plain Matrix, since `qr!` on an FSMat returns a QRCompactWY.
     qr_factors = m == n ? Matrix{ComplexF64}(undef, 0, 0) :
@@ -65,7 +79,8 @@ function make_matrix_workspace(
     inf_norm_est_rwork = FSVec{Float64}(Vector{Float64}(undef, n))
 
     return MatrixWorkspace(
-        A, false, lu, inv_diag, qr, qr_x, row_scaling, false,
+        A, false, lu, lu_re, lu_im, x_re, x_im, inv_re, inv_im, false, false,
+        qr, qr_x, row_scaling, false,
         x̄, r, r̄, δx, inf_norm_est_work, inf_norm_est_rwork,
     )
 end
@@ -90,7 +105,286 @@ Mark the entries of `WS` as changed, so the next solve refactorizes.
 function updated!(MW::MatrixWorkspace)
     MW.factorized = false
     MW.scaled = false
+    MW.lu_synced = false
     return MW
+end
+
+# Rank-2 elimination halves trailing-submatrix traffic and wins for both even and
+# odd sizes from n = 16 upward.
+const SPLIT_LU_RANK2_MIN = 16
+
+const LU_FAST_WINDOW_LOW = reinterpret(UInt64, 0x1p-996)
+const LU_FAST_WINDOW_SPAN = reinterpret(UInt64, 0x1p996) - LU_FAST_WINDOW_LOW
+@inline in_lu_fast_window(d::Float64)::Bool =
+    reinterpret(UInt64, d) - LU_FAST_WINDOW_LOW < LU_FAST_WINDOW_SPAN
+
+# A cached reciprocal is usable by multiplication only when finite and normal;
+# subnormal or non-finite reciprocals mark `inv_re` with NaN to trigger exact division.
+@inline valid_split_inv(ir::Float64, ii::Float64)::Bool =
+    isfinite(ir) & isfinite(ii) &
+    ((abs(ir) >= floatmin(Float64)) | (abs(ii) >= floatmin(Float64)))
+
+@noinline function split_lu_pivot_slow_mem!(
+        R::Memory{Float64},
+        I::Memory{Float64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        k::Int,
+        n::Int,
+        kp::Int,
+        amax::Float64,
+    )::Tuple{Bool, Bool}
+    return @inbounds begin
+        col_k = (k - 1) * n
+        if iszero(amax) || !isfinite(amax)
+            kp = k
+            amax = hypot(R[col_k + k], I[col_k + k])
+            for i in (k + 1):n
+                a = hypot(R[col_k + i], I[col_k + i])
+                if a > amax
+                    kp = i
+                    amax = a
+                end
+            end
+        end
+        ipiv[k] = kp
+        if iszero(amax)
+            inv_re[k] = NaN
+            inv_im[k] = NaN
+            return (false, false)
+        end
+        if kp != k
+            col = 0
+            for _ in 1:n
+                R[col + k], R[col + kp] = R[col + kp], R[col + k]
+                I[col + k], I[col + kp] = I[col + kp], I[col + k]
+                col += n
+            end
+        end
+        pivot = complex(R[col_k + k], I[col_k + k])
+        ir, ii = reim(op_inv(pivot))
+        if valid_split_inv(ir, ii)
+            inv_re[k] = ir
+            inv_im[k] = ii
+            @simd ivdep for i in (k + 1):n
+                r = R[col_k + i]
+                m = I[col_k + i]
+                R[col_k + i] = muladd(r, ir, -(m * ii))
+                I[col_k + i] = muladd(r, ii, m * ir)
+            end
+            return (true, true)
+        else
+            inv_re[k] = NaN
+            inv_im[k] = NaN
+            for i in (k + 1):n
+                R[col_k + i], I[col_k + i] =
+                    reim(complex(R[col_k + i], I[col_k + i]) / pivot)
+            end
+            return (true, false)
+        end
+    end
+end
+
+@inline function split_lu_pivot_mem!(
+        R::Memory{Float64},
+        I::Memory{Float64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        k::Int,
+        n::Int,
+    )::Tuple{Bool, Bool}
+    @inbounds begin
+        col_k = (k - 1) * n
+        kp = k
+        rk = R[col_k + k]
+        ik = I[col_k + k]
+        amax = muladd(rk, rk, ik * ik)
+        for i in (k + 1):n
+            ri = R[col_k + i]
+            ii_val = I[col_k + i]
+            a = muladd(ri, ri, ii_val * ii_val)
+            gt = a > amax
+            kp = ifelse(gt, i, kp)
+            amax = ifelse(gt, a, amax)
+        end
+        in_lu_fast_window(amax) ||
+            return split_lu_pivot_slow_mem!(R, I, ipiv, inv_re, inv_im, k, n, kp, amax)
+        ipiv[k] = kp
+        if kp != k
+            col = 0
+            for _ in 1:n
+                R[col + k], R[col + kp] = R[col + kp], R[col + k]
+                I[col + k], I[col + kp] = I[col + kp], I[col + k]
+                col += n
+            end
+        end
+        inv_d = inv(amax)
+        ir = R[col_k + k] * inv_d
+        ii = -I[col_k + k] * inv_d
+        inv_re[k] = ir
+        inv_im[k] = ii
+        @simd ivdep for i in (k + 1):n
+            r = R[col_k + i]
+            m = I[col_k + i]
+            R[col_k + i] = muladd(r, ir, -(m * ii))
+            I[col_k + i] = muladd(r, ii, m * ir)
+        end
+        return (true, true)
+    end
+end
+
+@inline function split_lu_update_mem!(
+        R::Memory{Float64},
+        I::Memory{Float64},
+        j::Int,
+        k::Int,
+        n::Int,
+    )
+    @inbounds begin
+        col_k = (k - 1) * n
+        col_j = (j - 1) * n
+        br = R[col_j + k]
+        bi = I[col_j + k]
+        @simd ivdep for i in (k + 1):n
+            lr = R[col_k + i]
+            li = I[col_k + i]
+            R[col_j + i] = muladd(-lr, br, muladd(li, bi, R[col_j + i]))
+            I[col_j + i] = muladd(-lr, bi, muladd(-li, br, I[col_j + i]))
+        end
+    end
+    return nothing
+end
+
+function split_lu_rank1_mem!(
+        R::Memory{Float64},
+        I::Memory{Float64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        n::Int,
+    )::Bool
+    all_valid = true
+    @inbounds for k in 1:n
+        ok, valid = split_lu_pivot_mem!(R, I, ipiv, inv_re, inv_im, k, n)
+        all_valid &= valid
+        ok || continue
+        for j in (k + 1):n
+            split_lu_update_mem!(R, I, j, k, n)
+        end
+    end
+    return all_valid
+end
+
+function split_lu_rank2_mem!(
+        R::Memory{Float64},
+        I::Memory{Float64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        n::Int,
+    )::Bool
+    all_valid = true
+    k = 1
+    @inbounds while k <= n
+        ok1, v1 = split_lu_pivot_mem!(R, I, ipiv, inv_re, inv_im, k, n)
+        all_valid &= v1
+        k == n && break
+        ok1 && split_lu_update_mem!(R, I, k + 1, k, n)
+        ok2, v2 = split_lu_pivot_mem!(R, I, ipiv, inv_re, inv_im, k + 1, n)
+        all_valid &= v2
+        if ok1 && ok2
+            col_k = (k - 1) * n
+            col_k1 = k * n
+            lr1 = R[col_k + k + 1]
+            li1 = I[col_k + k + 1]
+            for j in (k + 2):n
+                col_j = (j - 1) * n
+                br = R[col_j + k]
+                bi = I[col_j + k]
+                R[col_j + k + 1] = muladd(-lr1, br, muladd(li1, bi, R[col_j + k + 1]))
+                I[col_j + k + 1] = muladd(-lr1, bi, muladd(-li1, br, I[col_j + k + 1]))
+            end
+            for j in (k + 2):n
+                col_j = (j - 1) * n
+                br = R[col_j + k]
+                bi = I[col_j + k]
+                cr = R[col_j + k + 1]
+                ci = I[col_j + k + 1]
+                @simd ivdep for i in (k + 2):n
+                    lr = R[col_k + i]
+                    li = I[col_k + i]
+                    mr = R[col_k1 + i]
+                    mi = I[col_k1 + i]
+                    sr = muladd(-lr, br, muladd(li, bi, R[col_j + i]))
+                    si = muladd(-lr, bi, muladd(-li, br, I[col_j + i]))
+                    R[col_j + i] = muladd(-mr, cr, muladd(mi, ci, sr))
+                    I[col_j + i] = muladd(-mr, ci, muladd(-mi, cr, si))
+                end
+            end
+        else
+            for j in (k + 2):n
+                ok1 && split_lu_update_mem!(R, I, j, k, n)
+            end
+            for j in (k + 2):n
+                ok2 && split_lu_update_mem!(R, I, j, k + 1, n)
+            end
+        end
+        k += 2
+    end
+    return all_valid
+end
+
+# Separate real and imaginary arrays keep column updates contiguous for packed
+# Float64 FMA vectorization without interleaved ComplexF64 register shuffles.
+function split_lu_mem!(WS::MatrixWorkspace, n::Int)
+    Amem = WS.A.mem
+    R = WS.lu_re
+    I = WS.lu_im
+    if WS.scaled
+        d = WS.row_scaling.mem
+        @inbounds for j in 1:n
+            col = (j - 1) * n
+            @simd ivdep for i in 1:n
+                z = Amem[col + i]
+                di = d[i]
+                R[col + i] = real(z) * di
+                I[col + i] = imag(z) * di
+            end
+        end
+    else
+        nn = n * n
+        @inbounds @simd ivdep for idx in 1:nn
+            z = Amem[idx]
+            R[idx] = real(z)
+            I[idx] = imag(z)
+        end
+    end
+    WS.all_inv_valid = if n >= SPLIT_LU_RANK2_MIN
+        split_lu_rank2_mem!(R, I, WS.lu.ipiv, WS.inv_re, WS.inv_im, n)
+    else
+        split_lu_rank1_mem!(R, I, WS.lu.ipiv, WS.inv_re, WS.inv_im, n)
+    end
+    WS.lu_synced = false
+    return WS
+end
+
+function synced_lu!(
+        WS::MatrixWorkspace,
+    )::LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}
+    WS.factorized || factorize!(WS)
+    if !WS.lu_synced
+        F = WS.lu.factors.mem
+        R = WS.lu_re
+        I = WS.lu_im
+        nn = length(R)
+        @inbounds @simd ivdep for idx in 1:nn
+            F[idx] = complex(R[idx], I[idx])
+        end
+        WS.lu_synced = true
+    end
+    return WS.lu
 end
 
 """
@@ -103,20 +397,7 @@ function factorize!(WS::MatrixWorkspace)
     WS.factorized && return WS
     m, n = size(WS)
     if m == n
-        Amem = WS.A.mem
-        Lmem = WS.lu.factors.mem
-        if WS.scaled
-            d = WS.row_scaling.mem
-            @inbounds for j in 1:n
-                col = (j - 1) * m
-                @simd for i in 1:m
-                    Lmem[col + i] = Amem[col + i] * d[i]
-                end
-            end
-        else
-            @inbounds copyto!(Lmem, Amem)
-        end
-        lu_mem!(Lmem, m, n, WS.lu.ipiv, WS.inv_diag.mem)
+        split_lu_mem!(WS, n)
     else
         # Explicit element copy to avoid unaliascopy in Matrix←FSMat copyto!
         @inbounds for j in 1:n, i in 1:m
@@ -126,112 +407,6 @@ function factorize!(WS::MatrixWorkspace)
     end
     WS.factorized = true
     return WS
-end
-
-# Pivots on `abs2` and scales column entries by `op_inv(Akk)`,
-# which uses the windowed reciprocal inside `[2^-996, 2^996)` and `Base.inv` outside it.
-function lu_mem!(
-        A::Memory{ComplexF64},
-        m::Int,
-        n::Int,
-        ipiv::Vector{Int64},
-        inv_diag::Memory{ComplexF64},
-    )
-    minmn = min(m, n)
-    @inbounds for k in 1:minmn
-        col_k = (k - 1) * m
-        kp = k
-        amax = abs2(A[col_k + k])
-        for i in (k + 1):m
-            absi = abs2(A[col_k + i])
-            if absi > amax
-                kp = i
-                amax = absi
-            end
-        end
-        ipiv[k] = kp
-
-        if !iszero(amax)
-            if k != kp
-                col = 0
-                for _ in 1:n
-                    tmp = A[col + k]
-                    A[col + k] = A[col + kp]
-                    A[col + kp] = tmp
-                    col += m
-                end
-            end
-            inv_Akk = op_inv(A[col_k + k])
-            inv_diag[k] = inv_Akk
-            @simd for i in (k + 1):m
-                A[col_k + i] *= inv_Akk
-            end
-            for j in (k + 1):n
-                col_j = (j - 1) * m
-                A_kj = A[col_j + k]
-                @simd for i in (k + 1):m
-                    A[col_j + i] -= A[col_k + i] * A_kj
-                end
-            end
-        else
-            inv_diag[k] = op_inv(A[col_k + k])
-        end
-    end
-    return A
-end
-
-function lu!(
-        A::FSMat{ComplexF64},
-        ipiv::Vector{Int64},
-        inv_diag::FSVec{ComplexF64},
-    )
-    m, n = size(A)
-    lu_mem!(A.mem, m, n, ipiv, inv_diag.mem)
-    return A
-end
-
-function lu!(
-        A::AbstractMatrix{ComplexF64},
-        ipiv::Vector{Int64},
-        inv_diag::FSVec{ComplexF64},
-    )
-    m, n = size(A)
-    minmn = min(m, n)
-    @inbounds begin
-        for k in 1:minmn
-            kp = k
-            amax = abs2(A[k, k])
-            for i in (k + 1):m
-                absi = abs2(A[i, k])
-                kp, amax = ifelse(absi > amax, (i, absi), (kp, amax))
-            end
-            ipiv[k] = kp
-
-            if !iszero(amax)
-                if k != kp
-                    for i in 1:n
-                        tmp = A[k, i]
-                        A[k, i] = A[kp, i]
-                        A[kp, i] = tmp
-                    end
-                end
-                inv_Akk = op_inv(A[k, k])
-                inv_diag[k] = inv_Akk
-                for i in (k + 1):m
-                    A[i, k] *= inv_Akk
-                end
-            else
-                inv_diag[k] = op_inv(A[k, k])
-            end
-            for j in (k + 1):n
-                A_kj = A[k, j]
-                for i in (k + 1):m
-                    A[i, j] -= A[i, k] * A_kj
-                end
-            end
-        end
-    end
-    return A
 end
 
 # `@fastmath` division by ξ1 forms |ξ1|², valid for 1e-150 < ‖x‖ < 1e150 since
@@ -337,22 +512,6 @@ end
     return b
 end
 
-@inline function ldiv_upper_inv_diag!(
-        A::AbstractMatrix{ComplexF64},
-        inv_diag::FSVec{ComplexF64},
-        b::AbstractVector{ComplexF64},
-    )
-    j = length(b)
-    @inbounds while j >= 1
-        xj = b[j] = b[j] * inv_diag[j]
-        for i in 1:(j - 1)
-            b[i] -= A[i, j] * xj
-        end
-        j -= 1
-    end
-    return b
-end
-
 @inline function ldiv_unit_lower!(
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
@@ -367,40 +526,6 @@ end
     return x
 end
 
-@inline function lu_ldiv_mem!(
-        x::Memory{ComplexF64},
-        L::Memory{ComplexF64},
-        ipiv::Vector{Int64},
-        inv_diag::Memory{ComplexF64},
-        b::Memory{ComplexF64},
-        n::Int,
-    )
-    x === b || @inbounds copyto!(x, 1, b, 1, n)
-    @inbounds for i in 1:n
-        p = ipiv[i]
-        if i != p
-            x[i], x[p] = x[p], x[i]
-        end
-    end
-    @inbounds for j in 1:n
-        xj = x[j]
-        col_j = (j - 1) * n
-        @simd for i in (j + 1):n
-            x[i] -= L[col_j + i] * xj
-        end
-    end
-    j = n
-    @inbounds while j >= 1
-        col_j = (j - 1) * n
-        xj = x[j] = x[j] * inv_diag[j]
-        @simd for i in 1:(j - 1)
-            x[i] -= L[col_j + i] * xj
-        end
-        j -= 1
-    end
-    return x
-end
-
 function lu_ldiv!(
         x::AbstractVector{ComplexF64}, LU::LA.LU, b::AbstractVector{ComplexF64},
     )
@@ -411,16 +536,218 @@ function lu_ldiv!(
     return x
 end
 
-function lu_ldiv!(
-        x::AbstractVector{ComplexF64},
-        LU::LA.LU,
-        inv_diag::FSVec{ComplexF64},
-        b::AbstractVector{ComplexF64},
+@inline function split_inv_mul_or_div(
+        br::Float64, bi::Float64,
+        ir::Float64, ii::Float64,
+        ar::Float64, ai::Float64,
+    )::Tuple{Float64, Float64}
+    if isfinite(ir)
+        return (muladd(br, ir, -(bi * ii)), muladd(br, ii, bi * ir))
+    else
+        return reim(complex(br, bi) / complex(ar, ai))
+    end
+end
+
+@noinline function split_upper_solve_slow_mem!(
+        xr::Memory{Float64},
+        xi::Memory{Float64},
+        R::Memory{Float64},
+        I::Memory{Float64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        n::Int,
     )
-    x === b || copyto!(x, b)
-    forward_ipiv!(LU, x)
-    ldiv_unit_lower!(LU.factors, x)
-    ldiv_upper_inv_diag!(LU.factors, inv_diag, x)
+    j = n
+    @inbounds while j >= 1
+        col_j = (j - 1) * n
+        yr, yi = split_inv_mul_or_div(
+            xr[j], xi[j], inv_re[j], inv_im[j], R[col_j + j], I[col_j + j],
+        )
+        xr[j] = yr
+        xi[j] = yi
+        j == 1 && break
+        col_jm1 = (j - 2) * n
+        ur1 = R[col_j + j - 1]
+        ui1 = I[col_j + j - 1]
+        zr, zi = split_inv_mul_or_div(
+            muladd(-ur1, yr, muladd(ui1, yi, xr[j - 1])),
+            muladd(-ur1, yi, muladd(-ui1, yr, xi[j - 1])),
+            inv_re[j - 1], inv_im[j - 1],
+            R[col_jm1 + j - 1], I[col_jm1 + j - 1],
+        )
+        xr[j - 1] = zr
+        xi[j - 1] = zi
+        @simd ivdep for i in 1:(j - 2)
+            ur = R[col_j + i]
+            ui = I[col_j + i]
+            vr = R[col_jm1 + i]
+            vi = I[col_jm1 + i]
+            sr = muladd(-ur, yr, muladd(ui, yi, xr[i]))
+            si = muladd(-ur, yi, muladd(-ui, yr, xi[i]))
+            xr[i] = muladd(-vr, zr, muladd(vi, zi, sr))
+            xi[i] = muladd(-vr, zi, muladd(-vi, zr, si))
+        end
+        j -= 2
+    end
+    return nothing
+end
+
+@inline function split_lu_solve_core!(
+        xr::Memory{Float64},
+        xi::Memory{Float64},
+        R::Memory{Float64},
+        I::Memory{Float64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        all_inv_valid::Bool,
+        n::Int,
+    )
+    @inbounds begin
+        for i in 1:n
+            p = ipiv[i]
+            if p != i
+                xr[i], xr[p] = xr[p], xr[i]
+                xi[i], xi[p] = xi[p], xi[i]
+            end
+        end
+        j = 1
+        while j < n
+            col_j = (j - 1) * n
+            col_j1 = j * n
+            br = xr[j]
+            bi = xi[j]
+            lr1 = R[col_j + j + 1]
+            li1 = I[col_j + j + 1]
+            cr = muladd(-lr1, br, muladd(li1, bi, xr[j + 1]))
+            ci = muladd(-lr1, bi, muladd(-li1, br, xi[j + 1]))
+            xr[j + 1] = cr
+            xi[j + 1] = ci
+            @simd ivdep for i in (j + 2):n
+                lr = R[col_j + i]
+                li = I[col_j + i]
+                mr = R[col_j1 + i]
+                mi = I[col_j1 + i]
+                sr = muladd(-lr, br, muladd(li, bi, xr[i]))
+                si = muladd(-lr, bi, muladd(-li, br, xi[i]))
+                xr[i] = muladd(-mr, cr, muladd(mi, ci, sr))
+                xi[i] = muladd(-mr, ci, muladd(-mi, cr, si))
+            end
+            j += 2
+        end
+        if all_inv_valid
+            j = n
+            while j >= 1
+                col_j = (j - 1) * n
+                ir1 = inv_re[j]
+                ii1 = inv_im[j]
+                xrj = xr[j]
+                xij = xi[j]
+                yr = muladd(xrj, ir1, -(xij * ii1))
+                yi = muladd(xrj, ii1, xij * ir1)
+                xr[j] = yr
+                xi[j] = yi
+                j == 1 && break
+                col_jm1 = (j - 2) * n
+                ur1 = R[col_j + j - 1]
+                ui1 = I[col_j + j - 1]
+                tr = muladd(-ur1, yr, muladd(ui1, yi, xr[j - 1]))
+                ti = muladd(-ur1, yi, muladd(-ui1, yr, xi[j - 1]))
+                ir2 = inv_re[j - 1]
+                ii2 = inv_im[j - 1]
+                zr = muladd(tr, ir2, -(ti * ii2))
+                zi = muladd(tr, ii2, ti * ir2)
+                xr[j - 1] = zr
+                xi[j - 1] = zi
+                @simd ivdep for i in 1:(j - 2)
+                    ur = R[col_j + i]
+                    ui = I[col_j + i]
+                    vr = R[col_jm1 + i]
+                    vi = I[col_jm1 + i]
+                    sr = muladd(-ur, yr, muladd(ui, yi, xr[i]))
+                    si = muladd(-ur, yi, muladd(-ui, yr, xi[i]))
+                    xr[i] = muladd(-vr, zr, muladd(vi, zi, sr))
+                    xi[i] = muladd(-vr, zi, muladd(-vi, zr, si))
+                end
+                j -= 2
+            end
+        else
+            split_upper_solve_slow_mem!(xr, xi, R, I, inv_re, inv_im, n)
+        end
+    end
+    return nothing
+end
+
+@inline function split_lu_ldiv_mem!(
+        x::Memory{ComplexF64},
+        R::Memory{Float64},
+        I::Memory{Float64},
+        ipiv::Vector{Int64},
+        inv_re::Memory{Float64},
+        inv_im::Memory{Float64},
+        all_inv_valid::Bool,
+        xr::Memory{Float64},
+        xi::Memory{Float64},
+        b::Memory{ComplexF64},
+        row_scaling::Memory{Float64},
+        scaled::Bool,
+        n::Int,
+    )
+    @inbounds begin
+        if scaled
+            @simd ivdep for i in 1:n
+                bi = b[i]
+                di = row_scaling[i]
+                xr[i] = real(bi) * di
+                xi[i] = imag(bi) * di
+            end
+        else
+            @simd ivdep for i in 1:n
+                bi = b[i]
+                xr[i] = real(bi)
+                xi[i] = imag(bi)
+            end
+        end
+        split_lu_solve_core!(xr, xi, R, I, ipiv, inv_re, inv_im, all_inv_valid, n)
+        @simd ivdep for i in 1:n
+            x[i] = complex(xr[i], xi[i])
+        end
+    end
+    return x
+end
+
+function split_lu_ldiv!(
+        x::AbstractVector{ComplexF64}, WS::MatrixWorkspace, b::AbstractVector{ComplexF64},
+    )
+    n = size(WS, 1)
+    xr = WS.x_re
+    xi = WS.x_im
+    @inbounds if WS.scaled
+        d = WS.row_scaling.mem
+        k = 0
+        for bi in b
+            k += 1
+            di = d[k]
+            xr[k] = real(bi) * di
+            xi[k] = imag(bi) * di
+        end
+    else
+        k = 0
+        for bi in b
+            k += 1
+            xr[k] = real(bi)
+            xi[k] = imag(bi)
+        end
+    end
+    split_lu_solve_core!(
+        xr, xi, WS.lu_re, WS.lu_im, WS.lu.ipiv, WS.inv_re, WS.inv_im,
+        WS.all_inv_valid, n,
+    )
+    k = 0
+    @inbounds for idx in eachindex(x)
+        k += 1
+        x[idx] = complex(xr[k], xi[k])
+    end
     return x
 end
 
@@ -459,7 +786,16 @@ end
 @noinline throw_linalg_dim_mismatch() =
     throw(DimensionMismatch("workspace and vector dimensions do not match"))
 
-function LA.ldiv!(
+@noinline function qr_ldiv_workspace!(
+        x::FSVec{ComplexF64}, WS::MatrixWorkspace, b::FSVec{ComplexF64}, n::Int,
+    )
+    copyto!(WS.r, b)
+    qr_ldiv!(WS.qr_x, WS.qr, WS.r)
+    @inbounds copyto!(x.mem, 1, WS.qr_x.mem, 1, n)
+    return x
+end
+
+@inline function LA.ldiv!(
         x::FSVec{ComplexF64}, WS::MatrixWorkspace, b::FSVec{ComplexF64},
     )
     m, n = size(WS)
@@ -470,21 +806,13 @@ function LA.ldiv!(
     end
     WS.factorized || factorize!(WS)
     if m == n
-        xmem = x.mem
-        bmem = b.mem
-        if WS.scaled
-            d = WS.row_scaling.mem
-            @inbounds @simd for i in 1:n
-                xmem[i] = d[i] * bmem[i]
-            end
-            lu_ldiv_mem!(xmem, WS.lu.factors.mem, WS.lu.ipiv, WS.inv_diag.mem, xmem, n)
-        else
-            lu_ldiv_mem!(xmem, WS.lu.factors.mem, WS.lu.ipiv, WS.inv_diag.mem, bmem, n)
-        end
+        split_lu_ldiv_mem!(
+            x.mem, WS.lu_re, WS.lu_im, WS.lu.ipiv, WS.inv_re, WS.inv_im,
+            WS.all_inv_valid, WS.x_re, WS.x_im, b.mem, WS.row_scaling.mem,
+            WS.scaled, n,
+        )
     else
-        copyto!(WS.r, b)
-        qr_ldiv!(WS.qr_x, WS.qr, WS.r)
-        @inbounds copyto!(x.mem, 1, WS.qr_x.mem, 1, n)
+        qr_ldiv_workspace!(x, WS, b, n)
     end
     return x
 end
@@ -493,20 +821,14 @@ function LA.ldiv!(
         x::AbstractVector{ComplexF64}, WS::MatrixWorkspace, b::AbstractVector{ComplexF64},
     )
     m, n = size(WS)
+    (length(x) == n && length(b) == m) || throw_linalg_dim_mismatch()
     if (m, n) == (1, 1)
-        @inbounds x[1] = b[1] / WS[1, 1]
+        @inbounds x[firstindex(x)] = b[firstindex(b)] / WS.A.mem[1]
         return x
     end
     WS.factorized || factorize!(WS)
     if m == n
-        if WS.scaled
-            @inbounds for i in eachindex(x, b)
-                x[i] = WS.row_scaling[i] * b[i]
-            end
-            lu_ldiv!(x, WS.lu, WS.inv_diag, x)
-        else
-            lu_ldiv!(x, WS.lu, WS.inv_diag, b)
-        end
+        split_lu_ldiv!(x, WS, b)
     else
         copyto!(WS.r, b)
         qr_ldiv!(WS.qr_x, WS.qr, WS.r)
@@ -680,6 +1002,7 @@ the scaled rows.
 function apply_row_scaling!(W::MatrixWorkspace)
     W.scaled = true
     W.factorized = false
+    W.lu_synced = false
     return W
 end
 
@@ -704,19 +1027,79 @@ function residual!(
         return r
     end
     @inbounds begin
-        x1 = xmem[1]
-        @simd for i in 1:m
-            rmem[i] = Amem[i] * x1
-        end
-        for j in 2:n
-            xj = xmem[j]
-            col_j = (j - 1) * m
-            @simd for i in 1:m
-                rmem[i] += Amem[col_j + i] * xj
+        if n == 1
+            x1r, x1i = reim(xmem[1])
+            @simd ivdep for i in 1:m
+                ar, ai = reim(Amem[i])
+                br, bi = reim(bmem[i])
+                rmem[i] = complex(
+                    muladd(ar, x1r, -(ai * x1i)) - br,
+                    muladd(ar, x1i, ai * x1r) - bi,
+                )
             end
+            return r
         end
-        @simd for i in 1:m
-            rmem[i] -= bmem[i]
+        x1r, x1i = reim(xmem[1])
+        x2r, x2i = reim(xmem[2])
+        if n == 2
+            @simd ivdep for i in 1:m
+                a1r, a1i = reim(Amem[i])
+                a2r, a2i = reim(Amem[m + i])
+                br, bi = reim(bmem[i])
+                s1r = muladd(a1r, x1r, -(a1i * x1i))
+                s1i = muladd(a1r, x1i, a1i * x1r)
+                sr = muladd(a2r, x2r, muladd(-a2i, x2i, s1r))
+                si = muladd(a2r, x2i, muladd(a2i, x2r, s1i))
+                rmem[i] = complex(sr - br, si - bi)
+            end
+            return r
+        end
+        @simd ivdep for i in 1:m
+            a1r, a1i = reim(Amem[i])
+            a2r, a2i = reim(Amem[m + i])
+            s1r = muladd(a1r, x1r, -(a1i * x1i))
+            s1i = muladd(a1r, x1i, a1i * x1r)
+            rmem[i] = complex(
+                muladd(a2r, x2r, muladd(-a2i, x2i, s1r)),
+                muladd(a2r, x2i, muladd(a2i, x2r, s1i)),
+            )
+        end
+        j = 3
+        while j < n
+            xjr, xji = reim(xmem[j])
+            xkr, xki = reim(xmem[j + 1])
+            col_j = (j - 1) * m
+            col_k = j * m
+            @simd ivdep for i in 1:m
+                ajr, aji = reim(Amem[col_j + i])
+                akr, aki = reim(Amem[col_k + i])
+                rr, ri = reim(rmem[i])
+                sr = muladd(ajr, xjr, muladd(-aji, xji, rr))
+                si = muladd(ajr, xji, muladd(aji, xjr, ri))
+                rmem[i] = complex(
+                    muladd(akr, xkr, muladd(-aki, xki, sr)),
+                    muladd(akr, xki, muladd(aki, xkr, si)),
+                )
+            end
+            j += 2
+        end
+        if j == n
+            xnr, xni = reim(xmem[n])
+            col_n = (n - 1) * m
+            @simd ivdep for i in 1:m
+                anr, ani = reim(Amem[col_n + i])
+                rr, ri = reim(rmem[i])
+                br, bi = reim(bmem[i])
+                sr = muladd(anr, xnr, muladd(-ani, xni, rr))
+                si = muladd(anr, xni, muladd(ani, xnr, ri))
+                rmem[i] = complex(sr - br, si - bi)
+            end
+        else
+            @simd ivdep for i in 1:m
+                rr, ri = reim(rmem[i])
+                br, bi = reim(bmem[i])
+                rmem[i] = complex(rr - br, ri - bi)
+            end
         end
     end
     return r
@@ -796,6 +1179,26 @@ end
     return iszero(norm_x) ? norm(δx) : norm(δx) / norm_x
 end
 
+@inline function refinement_step_with_norm!(
+        x::FSVec{ComplexF64},
+        M::MatrixWorkspace,
+        b::FSVec{ComplexF64},
+        norm::WeightedNorm,
+    )::Tuple{Float64, Float64}
+    residual!(M.r, M.A, x, b)
+    LA.ldiv!(M.δx, M, M.r)
+    xmem = x.mem
+    δxmem = M.δx.mem
+    n = length(x)
+    @inbounds @simd for i in 1:n
+        xmem[i] -= δxmem[i]
+    end
+    norm_x = norm(x)
+    norm_δx = norm(M.δx)
+    δ = iszero(norm_x) ? norm_δx : norm_δx / norm_x
+    return (δ, norm_x)
+end
+
 function iterative_refinement!(
         x::AbstractVector{ComplexF64},
         M::MatrixWorkspace,
@@ -863,15 +1266,15 @@ end
 function inverse_inf_norm_est(WS::MatrixWorkspace)::Float64
     m, n = size(WS)
     m == n || return Inf
-    WS.factorized || factorize!(WS)
+    lu = synced_lu!(WS)
     work = WS.inf_norm_est_work
     rwork = WS.inf_norm_est_rwork
     return if WS.scaled
         d = WS.row_scaling
         row_unscale = (v, i) -> v * @inbounds(d[i])
-        higham_inverse_inf_norm_est(WS.lu, work, rwork, row_unscale, row_unscale, unscaled)
+        higham_inverse_inf_norm_est(lu, work, rwork, row_unscale, row_unscale, unscaled)
     else
-        higham_inverse_inf_norm_est(WS.lu, work, rwork, unscaled, unscaled, unscaled)
+        higham_inverse_inf_norm_est(lu, work, rwork, unscaled, unscaled, unscaled)
     end
 end
 
@@ -1034,13 +1437,13 @@ function LA.cond(WS::MatrixWorkspace)
     return norm_A * inverse_inf_norm_est(WS)
 end
 
-struct Jacobian
-    workspace::MatrixWorkspace
-    factorizations::Base.RefValue{Int}
-    ldivs::Base.RefValue{Int}
+mutable struct Jacobian
+    const workspace::MatrixWorkspace
+    factorizations::Int
+    ldivs::Int
 end
 
-Jacobian(workspace::MatrixWorkspace) = Jacobian(workspace, Ref(0), Ref(0))
+Jacobian(workspace::MatrixWorkspace) = Jacobian(workspace, 0, 0)
 
 function updated!(J::Jacobian)
     updated!(J.workspace)
@@ -1048,19 +1451,45 @@ function updated!(J::Jacobian)
 end
 
 function init!(J::Jacobian)
-    J.factorizations[] = 0
-    J.ldivs[] = 0
+    J.factorizations = 0
+    J.ldivs = 0
     return J
 end
 
 Base.size(J::Jacobian) = size(J.workspace)
 
+@inline function LA.ldiv!(
+        x::FSVec{ComplexF64}, J::Jacobian, b::FSVec{ComplexF64},
+    )
+    WS = J.workspace
+    J.factorizations += Int(!WS.factorized)
+    LA.ldiv!(x, WS, b)
+    J.ldivs += 1
+    return x
+end
+
+@inline function LA.ldiv!(
+        x::FSVec{ComplexF64},
+        J::Jacobian,
+        b::FSVec{ComplexF64},
+        w::WeightedNorm,
+    )
+    WS = J.workspace
+    m, n = size(WS)
+    if m == n && !WS.factorized
+        skeel_row_scaling!(WS.row_scaling, WS.A, w.weights)
+        apply_row_scaling!(WS)
+    end
+    return LA.ldiv!(x, J, b)
+end
+
 function LA.ldiv!(
         x::AbstractVector{ComplexF64}, J::Jacobian, b::AbstractVector{ComplexF64},
     )
-    J.factorizations[] += Int(!J.workspace.factorized)
-    LA.ldiv!(x, J.workspace, b)
-    J.ldivs[] += 1
+    WS = J.workspace
+    J.factorizations += Int(!WS.factorized)
+    LA.ldiv!(x, WS, b)
+    J.ldivs += 1
     return x
 end
 
@@ -1070,10 +1499,11 @@ function LA.ldiv!(
         b::AbstractVector{ComplexF64},
         w::WeightedNorm,
     )
-    m, n = size(J.workspace)
-    if m == n && !J.workspace.factorized
-        skeel_row_scaling!(J.workspace, w.weights)
-        apply_row_scaling!(J.workspace)
+    WS = J.workspace
+    m, n = size(WS)
+    if m == n && !WS.factorized
+        skeel_row_scaling!(WS, w.weights)
+        apply_row_scaling!(WS)
     end
     return LA.ldiv!(x, J, b)
 end

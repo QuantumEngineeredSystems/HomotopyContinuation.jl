@@ -36,9 +36,9 @@ function scaled_cond(ws::MatrixWorkspace, col_scaling::FSVec{Float64})::Float64
         norm_A = inf_norm_matrix(ws.A, j -> @inbounds(col_scaling[j]))
         isnan(norm_A) && return NaN
         iszero(norm_A) && return Inf
-        ws.factorized || factorize!(ws)
+        lu = synced_lu!(ws)
         return norm_A * scaled_inverse_inf_norm_est(
-            ws.lu, col_scaling, ws.row_scaling, ws.scaled,
+            lu, col_scaling, ws.row_scaling, ws.scaled,
             ws.inf_norm_est_work, ws.inf_norm_est_rwork,
         )
     end
