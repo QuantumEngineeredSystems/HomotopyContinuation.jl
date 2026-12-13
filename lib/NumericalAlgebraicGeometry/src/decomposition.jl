@@ -1184,13 +1184,17 @@ function witness_set(N::NumericalIrreducibleDecomposition, d::Integer)::WitnessS
     )
     parts = filter(W -> dim(W) == d, N.parts)
     one_component = length(parts) == 1 &&
-        only(parts).irreducibility == Irreducibility.IRREDUCIBLE
+        parts[1].irreducibility == Irreducibility.IRREDUCIBLE
     inc_queries = sum(W -> W.inconclusive_queries, S)
     lost = sum(W -> W.lost_paths, S)
     stopped = any(W -> W.monodromy_stopped, S) ||
         (lost == 0 && inc_queries == 0 && N.codes[d] != DecompositionCode.COMPLETE)
+    pts = Vector{ComplexF64}[]
+    for V in parts, p in V.R
+        push!(pts, copy(p))
+    end
     W = WitnessSet(
-        system(first(S)), L, Vector{ComplexF64}[copy(p) for V in parts for p in V.R];
+        system(first(S)), L, pts;
         ambient_vars = first(S).ambient_vars,
         geometry = first(S).geometry,
         irreducibility = one_component ? Irreducibility.IRREDUCIBLE : Irreducibility.UNKNOWN,

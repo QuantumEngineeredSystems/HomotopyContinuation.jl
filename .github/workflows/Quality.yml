@@ -65,7 +65,6 @@ jobs:
           julia --project=test test/quality/concrete_types.jl
           julia --project=test test/quality/explicit_imports.jl
           julia --project=test test/quality/inference.jl
-          julia --project=test test/quality/instruction_count.jl
           julia --project=test test/quality/invalidations.jl
       - name: Set up StraightLinePrograms test environment
         run: >-
@@ -75,17 +74,21 @@ jobs:
         run: |
           julia --project=lib/StraightLinePrograms/test lib/StraightLinePrograms/test/quality/aqua.jl
           julia --project=lib/StraightLinePrograms/test lib/StraightLinePrograms/test/quality/explicit_imports.jl
+          julia --project=lib/StraightLinePrograms/test lib/StraightLinePrograms/test/quality/instruction_count.jl
       - name: Set up certification test environment
         run: >-
           julia --project=lib/HomotopyContinuationCertification/test -e
           'using Pkg; Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"),
           PackageSpec(path="."),
+          PackageSpec(path="lib/NumericalAlgebraicGeometry"),
           PackageSpec(path="lib/HomotopyContinuationCertification")]); Pkg.instantiate()'
       - name: Run certification package contracts
         run: |
           julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/aqua.jl
+          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/allocations.jl
           julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/concrete_types.jl
           julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/explicit_imports.jl
+          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/inference.jl
           julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/jet.jl
       - name: Set up NumericalAlgebraicGeometry test environment
         run: >-
@@ -98,13 +101,30 @@ jobs:
           julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/aqua.jl
           julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/concrete_types.jl
           julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/explicit_imports.jl
+          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/inference.jl
           julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/jet.jl
 
   strict-mode:
-    name: StrictMode - Julia 1.13
+    name: StrictMode (${{ matrix.package }}) - Julia 1.13
     runs-on: ubuntu-latest
     timeout-minutes: 180
     if: ${{ !github.event.pull_request.draft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: HomotopyContinuation
+            project: test/quality/strict_mode
+            script: test/quality/strict_mode/strict_mode.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path=".")])'
+          - package: Certification
+            project: lib/HomotopyContinuationCertification/test/quality/strict_mode
+            script: lib/HomotopyContinuationCertification/test/quality/strict_mode/strict_mode.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+          - package: NumericalAlgebraicGeometry
+            project: lib/NumericalAlgebraicGeometry/test/quality/strict_mode
+            script: lib/NumericalAlgebraicGeometry/test/quality/strict_mode/strict_mode.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
     permissions:
       actions: write
       contents: read
@@ -123,6 +143,6 @@ jobs:
           arch: x64
       - uses: julia-actions/cache@v3
       - name: Instantiate quality environment
-        run: julia --project=test/quality/strict_mode -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
+        run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
       - name: Prove compiled type stability
-        run: julia --project=test/quality/strict_mode --threads=1 --color=yes test/quality/strict_mode/strict_mode.jl
+        run: julia --project=${{ matrix.project }} --threads=1 --color=yes ${{ matrix.script }}
