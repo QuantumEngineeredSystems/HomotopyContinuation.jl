@@ -94,13 +94,15 @@ function smale_beta_gamma!(
     end
     β = LA.norm(Δx)
     if tracker.options.extended_precision
-        evaluate!(B.rounded_residual, H, x, complex(0.0))
+        r̄ = tracker.corrector.r̄
         m_r = length(r)
-        length(B.rounded_residual) == m_r || throw_linalg_dim_mismatch()
+        (length(B.rounded_residual) == m_r && length(r̄) == m_r) || throw_linalg_dim_mismatch()
         rmem = r.mem
+        r̄mem = r̄.mem
         brmem = B.rounded_residual.mem
         @inbounds @simd for i in 1:m_r
-            rmem[i] = brmem[i] - rmem[i]
+            brmem[i] = r̄mem[i]
+            rmem[i] = r̄mem[i] - rmem[i]
         end
         LA.ldiv!(Δx, ws, r)
         β = max(β, LA.norm(Δx))
@@ -162,12 +164,12 @@ end
 # whether `ws` and `rounded_residual` remain linearized at `tracker.state.x`.
 function locate_root!(
         eg::EndgameTracker, x₀::FSVec{ComplexF64}, t₀::Float64,
-    )::Tuple{EndpointProbe.T, Float64, Float64, Bool}
+    )::Tuple{EndpointProbe.T, Float64, Float64, Float64, Bool}
     ensure_endgame_scaling!(eg.state, eg.tracker)
     δ, already_linearized, at_tracker_x = newton_to_regular_root!(eg)
-    isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf, false)
+    isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf, Inf, false)
     β, γ = smale_beta_gamma!(eg, already_linearized)
-    β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf, at_tracker_x)
+    β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf, Inf, at_tracker_x)
     tracker = eg.tracker
     root = eg.alpha.root
     distance = EuclideanNorm()(root, x₀)
@@ -181,9 +183,9 @@ function locate_root!(
     end
     total = distance + drift
     if !isfinite(total) || (γ > 0.0 && !(total * γ <= GAMMA_THEOREM_RADIUS))
-        return (EndpointProbe.CLUSTER, δ, γ, at_tracker_x)
+        return (EndpointProbe.CLUSTER, δ, γ, total, at_tracker_x)
     end
-    return (EndpointProbe.REGULAR_ROOT, δ, γ, at_tracker_x)
+    return (EndpointProbe.REGULAR_ROOT, δ, γ, total, at_tracker_x)
 end
 
 # On `REGULAR_ROOT` makes the root the endpoint, classified as any regular endpoint is.
@@ -192,7 +194,7 @@ end
 # overwritten.
 function probe_endpoint!(eg::EndgameTracker)::EndpointProbe.T
     state = eg.state
-    probe, δ, _, _ = locate_root!(eg, eg.tracker.state.x, 0.0)
+    probe, δ, _, _, _ = locate_root!(eg, eg.tracker.state.x, 0.0)
     if probe == EndpointProbe.CLUSTER
         state.cluster = true
     end
@@ -216,25 +218,31 @@ end
 # unless a coordinate with a negative valuation is already beyond the root, since a
 # path heading to infinity cannot end at a finite root. Inside a cluster a valuation
 # swings negative while the coordinate stays short of the root.
-function landed_on_path(eg::EndgameTracker, t₀::Float64)::Bool
+function landed_on_path(eg::EndgameTracker, t₀::Float64)::Tuple{Bool, Bool}
     eg.state.endpoint_linearized = false
     was_unscaled = iszero(eg.state.col_scaling[1])
-    probe, _, γ, at_tracker_x = locate_root!(eg, eg.alpha.previous, t₀)
+    probe, _, γ, total, at_tracker_x = locate_root!(eg, eg.alpha.previous, t₀)
     if probe == EndpointProbe.REGULAR_ROOT
         eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
-        return true
+        return (true, false)
     end
     if probe == EndpointProbe.CLUSTER
         κ = scaled_cond(eg.tracker.state.jacobian.workspace, eg.state.col_scaling)
         resolution = eps() * κ * max(1.0, LA.norm(eg.alpha.root))
         if GAMMA_THEOREM_RADIUS / γ > resolution
             was_unscaled && fill!(eg.state.col_scaling, 0.0)
-            return false
+            if isfinite(total) && isfinite(γ) && total * γ > GAMMA_THEOREM_RADIUS
+                t_safe = 0.8 * t₀ * (GAMMA_THEOREM_RADIUS / (total * γ))
+                if isfinite(t_safe) && t_safe >= 0.0
+                    eg.state.max_jump_to_zero_t = min(eg.state.max_jump_to_zero_t, t_safe)
+                end
+            end
+            return (false, true)
         end
     end
     if eg.val.samples < 2
         eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
-        return true
+        return (true, false)
     end
     tol = eg.options.val_finite_tol
     x₀ = eg.alpha.previous
@@ -242,11 +250,11 @@ function landed_on_path(eg::EndgameTracker, t₀::Float64)::Bool
     for i in eachindex(x₀, root)
         if eg.val.val_x[i] < -tol && fast_abs(x₀[i]) > fast_abs(root[i])
             was_unscaled && fill!(eg.state.col_scaling, 0.0)
-            return false
+            return (false, false)
         end
     end
     eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
-    return true
+    return (true, false)
 end
 
 # Ends the path at the endpoint `state` describes, the one place a path succeeds. An

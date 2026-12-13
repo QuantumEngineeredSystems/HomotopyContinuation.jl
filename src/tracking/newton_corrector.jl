@@ -21,6 +21,7 @@ struct NewtonCorrector
     sqrt_1m2ha::Float64
     Δx::FSVec{ComplexF64}
     r::FSVec{ComplexF64}
+    r̄::FSVec{ComplexF64}
     x_ext::FSVec{ComplexDF64}
 end
 
@@ -30,6 +31,7 @@ function NewtonCorrector(a::Float64, n::Int, m::Int)
     return NewtonCorrector(
         a, h_a, sqrt_1m2ha,
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
+        FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
     )
@@ -56,7 +58,14 @@ end
     )::Nothing
     evaluate_and_jacobian!(NC.r, J.workspace.A, H, x, t)
     updated!(J)
-    extended && evaluate_residual!(NC, H, x, t, true)
+    if extended
+        r_mem = NC.r.mem
+        r̄_mem = NC.r̄.mem
+        @inbounds @simd for i in eachindex(r_mem, r̄_mem)
+            r̄_mem[i] = r_mem[i]
+        end
+        evaluate_residual!(NC, H, x, t, true)
+    end
     return nothing
 end
 
@@ -169,7 +178,7 @@ function newton!(
         @inbounds for i in 1:n
             old = x̄_mem[i]
             new = old - Δx_mem[i]
-            unchanged &= (old == new)
+            unchanged &= isequal(old, new)
             x̄_mem[i] = new
         end
 
@@ -204,9 +213,9 @@ function newton!(
         if ω * norm_Δx_sq < 2.0 * μ * sqrt_1m2ha
             if unchanged
                 if extended_precision
-                    evaluate!(r, H, x̄, t)
-                    LA.ldiv!(Δx, J, r, norm)
+                    LA.ldiv!(Δx, J, NC.r̄, norm)
                     μ_low = norm(Δx)
+                    isfinite(μ_low) || (μ_low = Inf)
                 end
                 norm_Δx_next = norm_Δx
             else
@@ -218,6 +227,7 @@ function newton!(
                 if extended_precision
                     LA.ldiv!(Δx, J, r, norm)
                     μ_low = norm(Δx)
+                    isfinite(μ_low) || (μ_low = Inf)
                     evaluate_residual!(NC, H, x̄, t, true)
                 end
                 LA.ldiv!(Δx, J, r)

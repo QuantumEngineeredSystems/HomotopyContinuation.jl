@@ -183,6 +183,9 @@ mutable struct EndgameState
     # (prev_prev, prev): whether the tracker proposed a step reaching t = 0, which gates
     # singular endgame entry for m = 1 paths.
     jump_to_zero_attempted::Tuple{Bool, Bool}
+    # Largest t from which a jump to t = 0 may land inside the endpoint's Smale γ-ball;
+    # lowered whenever `landed_on_path` rejects a premature jump.
+    max_jump_to_zero_t::Float64
     const at_inf_starts::FSVec{Float64}
     const at_inf_abs_coords::FSVec{Float64}
     const at_inf_conds::FSVec{Float64}
@@ -215,6 +218,7 @@ function EndgameState(n::Int)
         NaN, 1.0, false, false,
         0, typemax(Int),
         (false, false),
+        Inf,
         FSVec{Float64}(fill(NaN, n)),
         FSVec{Float64}(fill(NaN, n)),
         FSVec{Float64}(fill(NaN, n)),

@@ -146,6 +146,7 @@ function reset_state!(state::EndgameState)::Nothing
     state.steps_eg = 0
     state.ext_steps_eg_start = typemax(Int)
     state.jump_to_zero_attempted = (false, false)
+    state.max_jump_to_zero_t = Inf
     fill!(state.at_inf_starts, NaN)
     fill!(state.at_inf_abs_coords, NaN)
     fill!(state.at_inf_conds, NaN)

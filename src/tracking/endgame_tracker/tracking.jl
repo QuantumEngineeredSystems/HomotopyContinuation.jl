@@ -19,6 +19,12 @@ function step!(eg::EndgameTracker)::Nothing
     seg = ts.segment
     is_jump_to_zero = !seg.forward && seg.s′ == 0.0 && iszero(seg.target) &&
         real(seg.t) > 0.0 && iszero(imag(seg.t)) && seg.s > 0.0
+    if is_jump_to_zero && seg.s > state.max_jump_to_zero_t
+        target_step = seg.s - state.max_jump_to_zero_t
+        Δs_trim = target_step >= 0.1 * seg.s ? min(0.5 * seg.s, target_step) : 0.5 * seg.s
+        propose_step!(seg, Δs_trim)
+        is_jump_to_zero = false
+    end
     t_prev = seg.t
     seg_target = seg.target
     prev_acc = ts.accuracy
@@ -33,48 +39,52 @@ function step!(eg::EndgameTracker)::Nothing
 
     accepted = step!(tracker, true)
 
-    if is_jump_to_zero && ts.code == TrackerCode.SUCCESS &&
-            !landed_on_path(eg, abs(t_prev))
-        # The full step left the path, so rewind to the already-expanded accepted point
-        # at `t_prev` (`step!(tracker, true)` left `tracker.predictor` at `t_prev` intact)
-        # and cover at most half the distance. If the predictor was still in Hermite mode
-        # from a singular-endgame exit, `restart!` re-expands Padé at `t_prev`.
-        pred = tracker.predictor
-        if pred.method == PredictionMethod.HERMITE
-            code = restart!(
-                tracker, eg.alpha.previous, t_prev, seg_target, 0.5 * abs(t_prev),
+    if is_jump_to_zero && ts.code == TrackerCode.SUCCESS
+        landed, cluster_reject = landed_on_path(eg, abs(t_prev))
+        if !landed
+            # The full step left the path, so rewind to the already-expanded accepted point
+            # at `t_prev` (`step!(tracker, true)` left `tracker.predictor` at `t_prev` intact)
+            # and cover at most half the distance. If the predictor was still in Hermite mode
+            # from a singular-endgame exit, `restart!` re-expands Padé at `t_prev`.
+            pred = tracker.predictor
+            if pred.method == PredictionMethod.HERMITE
+                code = restart!(
+                    tracker, eg.alpha.previous, t_prev, seg_target, 0.5 * abs(t_prev),
+                )
+                if !cluster_reject
+                    state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], true)
+                end
+                code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(code))
+                return nothing
+            end
+            reinit!(ts.segment, t_prev, seg_target)
+            copyto!(ts.x, eg.alpha.previous)
+            ts.Δs_prev = 0.0
+            ts.accuracy = prev_acc
+            ts.ω = prev_ω
+            ts.ω_prev = prev_ω_prev
+            ts.μ = prev_μ
+            ts.τ = prev_τ
+            ts.norm_Δx₀ = NaN
+            ts.extended_prec = prev_ext
+            ts.used_extended_prec = prev_used_ext
+            ts.cond_J_ẋ = prev_cond
+            ts.code = TrackerCode.TRACKING
+            ts.last_steps_failed = 0
+            pred.prev_t = complex(NaN)
+            init!(ts.norm, ts.x)
+            Δs = min(
+                compute_initial_stepsize(ts, pred, tracker.options, tracker.constants),
+                0.5 * abs(t_prev),
             )
-            state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], true)
-            code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(code))
+            propose_step!(ts.segment, Δs)
+            check_terminated!(ts, tracker.options, tracker.constants)
+            if !cluster_reject
+                state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], true)
+            end
+            ts.code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(ts.code))
             return nothing
         end
-        reinit!(ts.segment, t_prev, seg_target)
-        copyto!(ts.x, eg.alpha.previous)
-        ts.Δs_prev = 0.0
-        ts.accuracy = prev_acc
-        ts.ω = prev_ω
-        ts.ω_prev = prev_ω_prev
-        ts.μ = prev_μ
-        ts.τ = prev_τ
-        ts.norm_Δx₀ = NaN
-        ts.extended_prec = prev_ext
-        ts.used_extended_prec = prev_used_ext
-        ts.cond_J_ẋ = prev_cond
-        ts.code = TrackerCode.TRACKING
-        ts.last_steps_failed = 0
-        pred.prev_t = complex(NaN)
-        inv_tau = inv(pred.trust_region)
-        pred.local_error = (inv_tau * inv_tau)^2
-        init!(ts.norm, ts.x)
-        Δs = min(
-            compute_initial_stepsize(ts, pred, tracker.options, tracker.constants),
-            0.5 * abs(t_prev),
-        )
-        propose_step!(ts.segment, Δs)
-        check_terminated!(ts, tracker.options, tracker.constants)
-        state.jump_to_zero_attempted = (state.jump_to_zero_attempted[2], true)
-        ts.code == TrackerCode.TRACKING || give_up!(eg, tracker_code_to_endgame_code(ts.code))
-        return nothing
     end
 
     if tracker.state.code != TrackerCode.TRACKING
