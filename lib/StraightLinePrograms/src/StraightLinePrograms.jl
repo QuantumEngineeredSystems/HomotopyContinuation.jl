@@ -46,8 +46,9 @@ A `FixedSizeMatrixDefault{T}` from FixedSizeArrays.
 
 include("sorting.jl")
 include("double_f64.jl")
-include("taylor.jl")
 include("operations.jl")
+include("taylor_exprs.jl")
+include("taylor.jl")
 include("exact_constant.jl")
 include("instruction_sequence.jl")
 
@@ -80,7 +81,7 @@ public divide_coefficients, expression_scale, has_real_coefficients
 public expression_degrees, weighted_degrees, variable_group_degrees
 public support_coefficients, vectors, taylor_op_pow_int, op_inv
 public SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
-public evaluate!, evaluate_and_jacobian!, taylor!, nparameters
+public evaluate!, evaluate_and_jacobian!, taylor!, taylor_pair!, nparameters
 public evaluate_once!, evaluate_and_jacobian_once!, compile_mode, instruction_sequences
 public OpType, op_call, Instruction, ExecRun, ExecRunT
 public generate_run_arms, compile_exec_runs, tape_constant

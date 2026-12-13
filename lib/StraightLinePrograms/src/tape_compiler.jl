@@ -383,10 +383,39 @@ function initialize_placeholder_slots!(
     return nothing
 end
 
+struct SlotRemap
+    data::Vector{Int32}
+    offset::Int
+end
+
+@inline slot_index(r::SlotRemap, raw::Int32)::Int = Int(raw) + r.offset
+@inline Base.setindex!(r::SlotRemap, val::Int32, raw::Int32) =
+    (@inbounds r.data[slot_index(r, raw)] = val)
+@inline function remap_get(r::SlotRemap, raw::Int32)::Int32
+    idx = slot_index(r, raw)
+    (1 <= idx <= length(r.data)) || return raw
+    v = @inbounds r.data[idx]
+    return v == Int32(0) ? raw : v
+end
+
+@inline function remap_instruction(instr::Instruction, remap::SlotRemap)::Instruction
+    op = instruction_op(instr)
+    input = instruction_input(instr)
+    a = arity(op)
+    new_input = ntuple(Val(4)) do k
+        (k > a || should_use_index_not_reference(op, k)) && return input[k]
+        return remap_get(remap, input[k])
+    end
+    output = instruction_output(instr)
+    return Instruction(new_input, op, remap_get(remap, output))
+end
+
 function build_slot_remap(nconstants::Int, nparams::Int, nvars::Int, nscratch::Int)
     input_block_size = nconstants + nparams + nvars
     scratch_base = scratch_slot_base(nvars, nparams)
-    remap = Dict{Int32, Int32}()
+    min_raw = Int(scratch_base) - nscratch
+    offset = 1 - min_raw
+    remap = SlotRemap(zeros(Int32, nconstants + offset), offset)
 
     for k in 1:nconstants
         remap[Int32(k)] = Int32(k)
@@ -412,26 +441,25 @@ function build_slot_remap(nconstants::Int, nparams::Int, nvars::Int, nscratch::I
 end
 
 function plan_assignment_slots!(
-        remap::Dict{Int32, Int32},
+        remap::SlotRemap,
         result_slots::Vector{Int32},
         instructions::Vector{Instruction},
         input_block_size::Int,
         nscratch::Int,
     )
-    scratch_output_set = Set{Int32}()
-    for instr in instructions
-        push!(scratch_output_set, instruction_output(instr))
+    len = length(remap.data)
+    is_scratch_output = falses(len)
+    @inbounds for instr in instructions
+        is_scratch_output[slot_index(remap, instruction_output(instr))] = true
     end
-    claimed_slots = Dict{Int32, Int32}()
     direct_assignments = Tuple{Int, Int32}[]
     scratch_assignment_indices = Int[]
 
-    for (k, raw_slot) in enumerate(result_slots)
-        claimed_slots[raw_slot] = get(claimed_slots, raw_slot, Int32(0)) + Int32(1)
-        if raw_slot ∈ scratch_output_set
+    @inbounds for (k, raw_slot) in enumerate(result_slots)
+        if is_scratch_output[slot_index(remap, raw_slot)]
             push!(scratch_assignment_indices, k)
         else
-            push!(direct_assignments, (k, Int32(get(remap, raw_slot, raw_slot))))
+            push!(direct_assignments, (k, remap_get(remap, raw_slot)))
         end
     end
 
@@ -439,18 +467,19 @@ function plan_assignment_slots!(
     scratch_assignments_range =
         assignments_start:(assignments_start + length(scratch_assignment_indices) - 1)
     identity_instructions = Instruction[]
-    empty!(claimed_slots)
+    claimed_slots = zeros(Int32, len)
 
-    for (scratch_assign_k, output_k) in enumerate(scratch_assignment_indices)
+    @inbounds for (scratch_assign_k, output_k) in enumerate(scratch_assignment_indices)
         raw_slot = result_slots[output_k]
-        seen = get(claimed_slots, raw_slot, Int32(0))
-        claimed_slots[raw_slot] = seen + Int32(1)
+        ridx = slot_index(remap, raw_slot)
+        seen = claimed_slots[ridx]
+        claimed_slots[ridx] = seen + Int32(1)
         target_slot = Int32(assignments_start + scratch_assign_k - 1)
 
-        if seen == 0
+        if seen == Int32(0)
             remap[raw_slot] = target_slot
         else
-            src = get(remap, raw_slot, raw_slot)
+            src = remap_get(remap, raw_slot)
             push!(
                 identity_instructions,
                 make_instruction((src, src, src, src), OpType.OP_IDENTITY, target_slot),
@@ -469,12 +498,12 @@ end
 
 function remap_instructions(
         instructions::Vector{Instruction},
-        remap::Dict{Int32, Int32},
+        remap::SlotRemap,
         identity_instructions::Vector{Instruction},
     )::Vector{Instruction}
     remapped = Vector{Instruction}(undef, length(instructions))
-    for i in eachindex(instructions)
-        remapped[i] = remap_instruction(instructions[i], remap, true)
+    @inbounds for i in eachindex(instructions)
+        remapped[i] = remap_instruction(instructions[i], remap)
     end
     append!(remapped, identity_instructions)
     return remapped

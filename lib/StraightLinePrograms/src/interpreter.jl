@@ -143,19 +143,49 @@ let arms = generate_run_arms("")
     end
 end
 
-let arms = generate_run_arms("taylor_")
-    @eval @noinline function execute_taylor_instructions!(
-            tape::AbstractVector,
-            instructions::Vector{Instruction},
-            runs::Vector{ExecRunT},
-        )::Nothing
-        i = Int32(1)
-        @inbounds for run in runs
-            @match run begin
-                $(arms...)
+let
+    arms_l0 = generate_run_arms(ExecRun) do op, args
+        fn_name = Symbol(:taylor_step_, op_call(op))
+        :(tape[instr.output] = $(Expr(:call, fn_name, :vK, :(Val(0)), Expr(:tuple), args...)))
+    end
+    arms_lk = generate_run_arms(ExecRun) do op, args
+        fn_name = Symbol(:taylor_step_, op_call(op))
+        :(
+            out = instr.output;
+            tape[out] = $(Expr(:call, fn_name, :vK, :vL, :(tape[out]), args...))
+        )
+    end
+    @eval begin
+        @noinline function execute_taylor_l0!(
+                vK::Val{K},
+                tape::Vector{TruncatedTaylorSeries{4, ComplexF64}},
+                instructions::Vector{Instruction},
+                runs::Vector{ExecRunT},
+            )::Nothing where {K}
+            i = Int32(1)
+            @inbounds for run in runs
+                @match run begin
+                    $(arms_l0...)
+                end
             end
+            return nothing
         end
-        return nothing
+
+        @noinline function execute_incremental_taylor!(
+                vK::Val{K},
+                vL::Val{L},
+                tape::Vector{TruncatedTaylorSeries{4, ComplexF64}},
+                instructions::Vector{Instruction},
+                runs::Vector{ExecRunT},
+            )::Nothing where {K, L}
+            i = Int32(1)
+            @inbounds for run in runs
+                @match run begin
+                    $(arms_lk...)
+                end
+            end
+            return nothing
+        end
     end
 end
 
@@ -286,29 +316,149 @@ Base.@propagate_inbounds function execute!(
     return execute_jac!(u, U, I)
 end
 
+@inline function load_taylor_inputs!(
+        vK::Val{K},
+        tape::Vector{TTS{4, ComplexF64}},
+        seq::InstructionSequence,
+        prev_order::Int,
+        tx::TaylorVector{N, ComplexF64},
+        p::FSVec{ComplexF64},
+    )::Int where {K, N}
+    max_match = min(prev_order, K)
+    if max_match < 0
+        @inbounds for (i, k) in enumerate(seq.variables_range)
+            tape[k] = pad_taylor4(tx[i])
+        end
+        @inbounds for (i, k) in enumerate(seq.parameters_range)
+            tape[k] = TTS{4, ComplexF64}(p[i])
+        end
+        return -1
+    end
+    @inbounds for (i, k) in enumerate(seq.variables_range)
+        old_v = tape[k]
+        new_v = pad_taylor4(tx[i])
+        tape[k] = new_v
+        max_match = shrink_match_order(old_v, new_v, max_match, vK)
+    end
+    @inbounds for (i, k) in enumerate(seq.parameters_range)
+        old_p = tape[k]
+        new_p = TTS{4, ComplexF64}(p[i])
+        tape[k] = new_p
+        max_match = shrink_match_order(old_p, new_p, max_match, vK)
+    end
+    return max_match
+end
+
+@inline function load_taylor_inputs!(
+        vK::Val{K},
+        tape::Vector{TTS{4, ComplexF64}},
+        seq::InstructionSequence,
+        prev_order::Int,
+        tx::TaylorVector{N, ComplexF64},
+        tp::TaylorVector{N, ComplexF64},
+    )::Int where {K, N}
+    max_match = min(prev_order, K)
+    if max_match < 0
+        @inbounds for (i, k) in enumerate(seq.variables_range)
+            tape[k] = pad_taylor4(tx[i])
+        end
+        @inbounds for (i, k) in enumerate(seq.parameters_range)
+            tape[k] = pad_taylor4(tp[i])
+        end
+        return -1
+    end
+    @inbounds for (i, k) in enumerate(seq.variables_range)
+        old_v = tape[k]
+        new_v = pad_taylor4(tx[i])
+        tape[k] = new_v
+        max_match = shrink_match_order(old_v, new_v, max_match, vK)
+    end
+    @inbounds for (i, k) in enumerate(seq.parameters_range)
+        old_p = tape[k]
+        new_p = pad_taylor4(tp[i])
+        tape[k] = new_p
+        max_match = shrink_match_order(old_p, new_p, max_match, vK)
+    end
+    return max_match
+end
+
+@inline function run_incremental_taylor!(
+        vK::Val{1}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
+    )::Nothing
+    if max_match < 0
+        execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
+    elseif max_match == 0
+        execute_incremental_taylor!(vK, Val(1), I.tape, I.sequence.instructions, I.runs)
+    end
+    return nothing
+end
+
+@inline function run_incremental_taylor!(
+        vK::Val{2}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
+    )::Nothing
+    if max_match < 0
+        execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
+    elseif max_match == 0
+        execute_incremental_taylor!(vK, Val(1), I.tape, I.sequence.instructions, I.runs)
+    elseif max_match == 1
+        execute_incremental_taylor!(vK, Val(2), I.tape, I.sequence.instructions, I.runs)
+    end
+    return nothing
+end
+
+@inline function run_incremental_taylor!(
+        vK::Val{3}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
+    )::Nothing
+    if max_match < 0
+        execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
+    elseif max_match == 0
+        execute_incremental_taylor!(vK, Val(1), I.tape, I.sequence.instructions, I.runs)
+    elseif max_match == 1
+        execute_incremental_taylor!(vK, Val(2), I.tape, I.sequence.instructions, I.runs)
+    elseif max_match == 2
+        execute_incremental_taylor!(vK, Val(3), I.tape, I.sequence.instructions, I.runs)
+    end
+    return nothing
+end
+
 @noinline function execute_taylor!(
-        u::AbstractVector,
-        ::Val{K},
-        I::Interpreter,
-        tx::TaylorVector,
-        p::AbstractVector,
-    ) where {K}
-    vars_range = I.sequence.variables_range
-    params_range = I.sequence.parameters_range
-    TapeEltype = eltype(I.tape)
-
-    @inbounds for (i, k) in enumerate(params_range)
-        I.tape[k] = convert(TapeEltype, p[i])
-    end
-    @inbounds for (i, k) in enumerate(vars_range)
-        I.tape[k] = tx[i]
-    end
-    execute_taylor_instructions!(I.tape, I.sequence.instructions, I.runs)
-
-    I.sequence.all_u_assigned || fill!(u, zero(eltype(u)))
-    @inbounds for (i, k) in I.sequence.u_assignments
+        u::FSVec{ComplexF64},
+        vK::Val{K},
+        I::Interpreter{Vector{TTS{4, ComplexF64}}},
+        prev_order::Int,
+        tx::TaylorVector{N, ComplexF64},
+        p::Union{FSVec{ComplexF64}, TaylorVector{N, ComplexF64}},
+    )::Int where {K, N}
+    seq = I.sequence
+    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, tx, p)
+    run_incremental_taylor!(vK, max_match, I)
+    seq.all_u_assigned || fill!(u, zero(ComplexF64))
+    @inbounds for (i, k) in seq.u_assignments
         u[i] = I.tape[k][K]
     end
+    return K
+end
 
-    return u
+@noinline function execute_taylor_pair!(
+        u_prev::FSVec{ComplexF64},
+        u_curr::FSVec{ComplexF64},
+        vK::Val{K},
+        I::Interpreter{Vector{TTS{4, ComplexF64}}},
+        prev_order::Int,
+        tx::TaylorVector{N, ComplexF64},
+        p::Union{FSVec{ComplexF64}, TaylorVector{N, ComplexF64}},
+    )::Int where {K, N}
+    seq = I.sequence
+    max_match = load_taylor_inputs!(vK, I.tape, seq, prev_order, tx, p)
+    run_incremental_taylor!(vK, max_match, I)
+    if !seq.all_u_assigned
+        fill!(u_prev, zero(ComplexF64))
+        fill!(u_curr, zero(ComplexF64))
+    end
+    @inbounds for (i, k) in seq.u_assignments
+        val = I.tape[k]
+        u_prev[i] = val[K - 1]
+        u_curr[i] = val[K]
+    end
+    return K
 end

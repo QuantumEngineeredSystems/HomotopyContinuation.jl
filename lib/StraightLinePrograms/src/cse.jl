@@ -410,21 +410,22 @@ end
 function find_repeated!(
         g::SGraph,
         expr::Int32,
-        seen::Set{Int32},
-        to_eliminate::Set{Int32},
-        opt_subs::Dict{Int32, Int32},
+        seen::BitVector,
+        to_eliminate::BitVector,
+        opt_subs::Vector{Int32},
     )::Nothing
     is_kind(g, expr, SKind.S_CONST) && return nothing
     is_kind(g, expr, SKind.S_TMP) && return nothing
 
-    if expr in seen
-        push!(to_eliminate, expr)
+    if @inbounds seen[expr]
+        @inbounds to_eliminate[expr] = true
         return nothing
     end
 
-    push!(seen, expr)
+    @inbounds seen[expr] = true
 
-    actual = get(opt_subs, expr, expr)
+    sub = @inbounds opt_subs[expr]
+    actual = sub == Int32(0) ? expr : sub
 
     for arg in view_args(g, actual)
         find_repeated!(g, arg, seen, to_eliminate, opt_subs)
@@ -436,25 +437,26 @@ end
 function rebuild_expression(
         g::SGraph,
         orig_expr::Int32,
-        to_eliminate::Set{Int32},
-        opt_subs::Dict{Int32, Int32},
-        subs::Dict{Int32, Int32},
+        to_eliminate::BitVector,
+        opt_subs::Vector{Int32},
+        subs::Vector{Int32},
         replacements::Vector{Pair{Int32, Int32}},
         next_id::Base.RefValue{Int},
     )::Int32
     is_atom(g, orig_expr) && return orig_expr
 
-    sub = get(subs, orig_expr, Int32(0))
+    sub = @inbounds subs[orig_expr]
     sub != Int32(0) && return sub
 
-    expr = get(opt_subs, orig_expr, orig_expr)
+    opt_sub = @inbounds opt_subs[orig_expr]
+    expr = opt_sub == Int32(0) ? orig_expr : opt_sub
 
     new_expr = rebuild_children(g, expr, to_eliminate, opt_subs, subs, replacements, next_id)
 
-    if orig_expr in to_eliminate
+    if @inbounds to_eliminate[orig_expr]
         next_id[] += 1
         tmp = stmp!(g, next_id[])
-        subs[orig_expr] = tmp
+        @inbounds subs[orig_expr] = tmp
         push!(replacements, tmp => new_expr)
         return tmp
     end
@@ -465,18 +467,21 @@ end
 function rebuild_children(
         g::SGraph,
         expr::Int32,
-        to_eliminate::Set{Int32},
-        opt_subs::Dict{Int32, Int32},
-        subs::Dict{Int32, Int32},
+        to_eliminate::BitVector,
+        opt_subs::Vector{Int32},
+        subs::Vector{Int32},
         replacements::Vector{Pair{Int32, Int32}},
         next_id::Base.RefValue{Int},
     )::Int32
     is_atom(g, expr) && return expr
-    args = get_args(g, expr)
-    new_args = Vector{Int32}(undef, length(args))
-    for i in eachindex(args)
-        new_args[i] = rebuild_expression(
-            g, args[i], to_eliminate, opt_subs, subs, replacements, next_id,
+    node = @inbounds g.nodes[expr]
+    first_arg = Int(node.first)
+    nargs = Int(node.nargs)
+    new_args = Vector{Int32}(undef, nargs)
+    for i in 1:nargs
+        old_a = @inbounds g.args[first_arg + i - 1]
+        @inbounds new_args[i] = rebuild_expression(
+            g, old_a, to_eliminate, opt_subs, subs, replacements, next_id,
         )
     end
     return rebuild_expr(g, expr, new_args)
@@ -485,25 +490,28 @@ end
 function tree_cse(
         g::SGraph,
         exprs::Vector{Int32},
-        opt_subs::Dict{Int32, Int32},
+        opt_subs_dict::Dict{Int32, Int32},
     )::Tuple{Vector{Pair{Int32, Int32}}, Vector{Int32}}
-    to_eliminate = Set{Int32}()
-    seen = Set{Int32}()
+    n_nodes = length(g.nodes)
+    opt_subs = zeros(Int32, n_nodes)
+    for (k, v) in opt_subs_dict
+        @inbounds opt_subs[k] = v
+    end
+    to_eliminate = falses(n_nodes)
+    seen = falses(n_nodes)
 
     for e in exprs
         find_repeated!(g, e, seen, to_eliminate, opt_subs)
     end
 
-    subs = Dict{Int32, Int32}()
+    subs = zeros(Int32, n_nodes)
     replacements = Pair{Int32, Int32}[]
 
     next_id = Ref(0)
-    reduced_exprs = Int32[]
-    for e in exprs
-        push!(
-            reduced_exprs,
-            rebuild_expression(g, e, to_eliminate, opt_subs, subs, replacements, next_id),
-        )
+    reduced_exprs = Vector{Int32}(undef, length(exprs))
+    for (i, e) in enumerate(exprs)
+        @inbounds reduced_exprs[i] =
+            rebuild_expression(g, e, to_eliminate, opt_subs, subs, replacements, next_id)
     end
 
     return replacements, reduced_exprs

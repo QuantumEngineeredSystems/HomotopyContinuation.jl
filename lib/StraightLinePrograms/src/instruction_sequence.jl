@@ -71,36 +71,39 @@ function Base.show(io::IO, ::MIME"text/plain", seq::InstructionSequence)
     return
 end
 
-function take_register!(
-        used_indices::Set{Int32},
-        unused_indices::Vector{Int32},
-        next_reg::Base.RefValue{Int32},
-        max_reg::Base.RefValue{Int32},
-    )::Int32
-    if isempty(unused_indices)
-        next_reg[] += Int32(1)
-        r = next_reg[]
-        push!(used_indices, r)
-        max_reg[] = max(max_reg[], r)
-        return r
+function max_instruction_slot(instructions::Vector{Instruction}, floor_slot::Int = 0)::Int
+    m = Int32(floor_slot)
+    @inbounds for instr in instructions
+        op = instruction_op(instr)
+        op == OpType.OP_STOP && break
+        out = instruction_output(instr)
+        out > m && (m = out)
+        inp = instruction_input(instr)
+        a = arity(op)
+        for k in 1:a
+            should_use_index_not_reference(op, k) && continue
+            v = inp[k]
+            v > m && (m = v)
+        end
     end
-    r = pop!(unused_indices)
-    push!(used_indices, r)
-    return r
+    return Int(m)
 end
 
-function remap_instruction(
-        instr::Instruction, remap::Dict{Int32, Int32}, output_fallback::Bool,
+@inline function remap_instruction(
+        instr::Instruction, remap::Vector{Int32},
     )::Instruction
     op = instruction_op(instr)
     input = instruction_input(instr)
+    a = arity(op)
     new_input = ntuple(Val(4)) do k
-        should_use_index_not_reference(op, k) && return input[k]
-        Int32(get(remap, input[k], input[k]))
+        (k > a || should_use_index_not_reference(op, k)) && return input[k]
+        m = @inbounds remap[input[k]]
+        return m == Int32(0) ? input[k] : m
     end
     output = instruction_output(instr)
-    new_output = output_fallback ? get(remap, output, output) : Int32(remap[output])
-    return make_instruction(new_input, op, new_output)
+    m_out = @inbounds remap[output]
+    new_output = m_out == Int32(0) ? output : m_out
+    return Instruction(new_input, op, new_output)
 end
 
 # Register-capped Goodman-Hsu scheduler: groups ready instructions by opcode into runs
@@ -112,7 +115,7 @@ const LIVE_REGISTER_CAP = 256
 function heap_push!(h::Vector{Int}, x::Int)::Nothing
     push!(h, x)
     i = length(h)
-    while i > 1 && h[i >> 1] > h[i]
+    @inbounds while i > 1 && h[i >> 1] > h[i]
         h[i], h[i >> 1] = h[i >> 1], h[i]
         i >>= 1
     end
@@ -120,80 +123,129 @@ function heap_push!(h::Vector{Int}, x::Int)::Nothing
 end
 
 function heap_pop!(h::Vector{Int})::Int
-    x = h[1]
-    h[1] = h[end]
-    pop!(h)
-    i = 1
-    while true
-        l = 2i
-        m = i
-        l <= length(h) && h[l] < h[m] && (m = l)
-        l + 1 <= length(h) && h[l + 1] < h[m] && (m = l + 1)
-        m == i && return x
-        h[i], h[m] = h[m], h[i]
-        i = m
+    return @inbounds begin
+        x = h[1]
+        h[1] = h[end]
+        pop!(h)
+        i = 1
+        len = length(h)
+        while true
+            l = 2i
+            m = i
+            l <= len && h[l] < h[m] && (m = l)
+            l + 1 <= len && h[l + 1] < h[m] && (m = l + 1)
+            m == i && return x
+            h[i], h[m] = h[m], h[i]
+            i = m
+        end
     end
-    return x
+end
+
+@inline function schedule_release!(
+        t::Int,
+        instructions::Vector{Instruction},
+        in_len::Vector{Int8},
+        ready::Vector{Vector{Int}},
+        any_ready::Vector{Int},
+        ready_consumers::Vector{Int},
+    )::Nothing
+    op = @inbounds instruction_op(instructions[t])
+    heap_push!(@inbounds(ready[op_index(op)]), t)
+    heap_push!(any_ready, t)
+    @inbounds(in_len[t]) > Int8(0) && push!(ready_consumers, t)
+    return nothing
+end
+
+@inline function schedule_settle!(h::Vector{Int}, emitted::BitVector)::Vector{Int}
+    while !isempty(h) && @inbounds emitted[h[1]]
+        heap_pop!(h)
+    end
+    return h
 end
 
 function schedule_instructions(instructions::Vector{Instruction})::Vector{Instruction}
     n = length(instructions)
     n <= 1 && return instructions
 
-    producer = Dict{Int32, Int}()
-    sizehint!(producer, n)
-    for (t, instr) in enumerate(instructions)
-        producer[instruction_output(instr)] = t
+    max_slot = max_instruction_slot(instructions)
+    producer = zeros(Int32, max_slot)
+    @inbounds for (t, instr) in enumerate(instructions)
+        producer[instruction_output(instr)] = Int32(t)
     end
 
-    pending = zeros(Int, n)
-    consumers = [Int[] for _ in 1:n]
-    inputs = [Int[] for _ in 1:n]
-    for (t, instr) in enumerate(instructions)
+    pending = zeros(Int32, n)
+    remaining_uses = zeros(Int32, n)
+    in_prods = Vector{NTuple{4, Int32}}(undef, n)
+    in_len = zeros(Int8, n)
+    @inbounds for (t, instr) in enumerate(instructions)
         op = instruction_op(instr)
         inp = instruction_input(instr)
-        in_t = inputs[t]
+        p1 = Int32(0)
+        p2 = Int32(0)
+        p3 = Int32(0)
+        p4 = Int32(0)
+        cnt = Int8(0)
         for k in 1:arity(op)
             should_use_index_not_reference(op, k) && continue
-            p = get(producer, inp[k], 0)
-            p == 0 && continue
-            if !(p in in_t)
-                push!(in_t, p)
-                pending[t] += 1
-                push!(consumers[p], t)
+            p = producer[inp[k]]
+            p == Int32(0) && continue
+            (p == p1 || p == p2 || p == p3 || p == p4) && continue
+            cnt += Int8(1)
+            if cnt == Int8(1)
+                p1 = p
+            elseif cnt == Int8(2)
+                p2 = p
+            elseif cnt == Int8(3)
+                p3 = p
+            else
+                p4 = p
             end
+            remaining_uses[p] += Int32(1)
+        end
+        in_prods[t] = (p1, p2, p3, p4)
+        in_len[t] = cnt
+        pending[t] = Int32(cnt)
+    end
+
+    consumer_offsets = Vector{Int32}(undef, n + 1)
+    total_edges = Int32(0)
+    @inbounds for t in 1:n
+        consumer_offsets[t] = total_edges + Int32(1)
+        total_edges += remaining_uses[t]
+    end
+    consumer_offsets[n + 1] = total_edges + Int32(1)
+    consumer_cursor = copy(consumer_offsets)
+    consumers = Vector{Int32}(undef, Int(total_edges))
+    @inbounds for t in 1:n
+        prods = in_prods[t]
+        for j in 1:Int(in_len[t])
+            p = prods[j]
+            pos = consumer_cursor[p]
+            consumers[pos] = Int32(t)
+            consumer_cursor[p] = pos + Int32(1)
         end
     end
 
-    remaining_uses = Int[length(consumers[t]) for t in 1:n]
-    ready = Dict{OpType.T, Vector{Int}}()
+    num_ops = length(INSTRUCTION_SET)
+    ready = Vector{Vector{Int}}(undef, num_ops)
+    for j in 1:num_ops
+        ready[j] = Int[]
+    end
     any_ready = Int[]
     ready_consumers = Int[]
     emitted = falses(n)
 
-    function release!(t::Int)
-        heap_push!(get!(Vector{Int}, ready, instruction_op(instructions[t])), t)
-        heap_push!(any_ready, t)
-        !isempty(inputs[t]) && push!(ready_consumers, t)
-        return nothing
-    end
-    function settle!(h::Vector{Int})
-        while !isempty(h) && emitted[h[1]]
-            heap_pop!(h)
-        end
-        return h
-    end
-
     for t in 1:n
-        pending[t] == 0 && release!(t)
+        @inbounds(pending[t]) == Int32(0) &&
+            schedule_release!(t, instructions, in_len, ready, any_ready, ready_consumers)
     end
 
     ordered = Vector{Instruction}(undef, n)
-    current = Int[]
+    current = ready[op_index(OpType.OP_STOP)]
     current_op = OpType.OP_STOP
     live_count = 0
 
-    for i in 1:n
+    @inbounds for i in 1:n
         t = 0
         if live_count >= LIVE_REGISTER_CAP && !isempty(ready_consumers)
             best_pos = 0
@@ -207,10 +259,11 @@ function schedule_instructions(instructions::Vector{Instruction})::Vector{Instru
                 write_pos += 1
                 ready_consumers[write_pos] = cand
                 kills = 0
-                for p in inputs[cand]
-                    remaining_uses[p] == 1 && (kills += 1)
+                cprods = in_prods[cand]
+                for j in 1:Int(in_len[cand])
+                    remaining_uses[cprods[j]] == Int32(1) && (kills += 1)
                 end
-                delta = (remaining_uses[cand] > 0 ? 1 : 0) - kills
+                delta = (remaining_uses[cand] > Int32(0) ? 1 : 0) - kills
                 same = instruction_op(instructions[cand]) == current_op
                 if delta < best_delta ||
                         (delta == best_delta && same && !best_same) ||
@@ -227,30 +280,34 @@ function schedule_instructions(instructions::Vector{Instruction})::Vector{Instru
                 ready_consumers[best_pos] = ready_consumers[end]
                 pop!(ready_consumers)
                 current_op = instruction_op(instructions[t])
-                current = ready[current_op]
+                current = ready[op_index(current_op)]
             end
         end
 
         if t == 0
-            if isempty(settle!(current))
-                t_any = first(settle!(any_ready))
+            if isempty(schedule_settle!(current, emitted))
+                t_any = first(schedule_settle!(any_ready, emitted))
                 current_op = instruction_op(instructions[t_any])
-                current = ready[current_op]
-                settle!(current)
+                current = ready[op_index(current_op)]
+                schedule_settle!(current, emitted)
             end
             t = heap_pop!(current)
         end
 
         emitted[t] = true
         ordered[i] = instructions[t]
-        for p in inputs[t]
-            remaining_uses[p] -= 1
-            remaining_uses[p] == 0 && (live_count -= 1)
+        tprods = in_prods[t]
+        for j in 1:Int(in_len[t])
+            p = tprods[j]
+            remaining_uses[p] -= Int32(1)
+            remaining_uses[p] == Int32(0) && (live_count -= 1)
         end
-        remaining_uses[t] > 0 && (live_count += 1)
-        for u in consumers[t]
-            pending[u] -= 1
-            pending[u] == 0 && release!(u)
+        remaining_uses[t] > Int32(0) && (live_count += 1)
+        for edge in consumer_offsets[t]:(consumer_offsets[t + 1] - Int32(1))
+            u = Int(consumers[edge])
+            pending[u] -= Int32(1)
+            pending[u] == Int32(0) &&
+                schedule_release!(u, instructions, in_len, ready, any_ready, ready_consumers)
         end
     end
     return ordered
@@ -266,9 +323,8 @@ function reduce_space(
         index_compactification_mapping(instructions, input_block_size, scratch_assignments)
 
     remapped = Vector{Instruction}(undef, length(instructions))
-    for i in eachindex(instructions)
-        remapped[i] =
-            remap_instruction(instructions[i], index_map, false)
+    @inbounds for i in eachindex(instructions)
+        remapped[i] = remap_instruction(instructions[i], index_map)
     end
 
     return remapped, space_needed, updated_scratch_assignments, direct_assignments
@@ -281,62 +337,131 @@ function index_compactification_mapping(
         input_block_size::Int,
         assignments::UnitRange{Int},
     )
-    used_indices = Set{Int32}()
-    unused_indices = Vector{Int32}()
-    next_reg = Ref(Int32(input_block_size))
-    max_reg = Ref(Int32(input_block_size))
+    max_slot = max_instruction_slot(
+        instructions,
+        max(input_block_size, isempty(assignments) ? 0 : last(assignments)),
+    )
+    is_used = falses(max(max_slot, input_block_size + length(instructions)))
+    unused_indices = Int32[]
+    next_reg = Int32(input_block_size)
+    max_reg = Int32(input_block_size)
 
-    index_map = Dict{Int32, Int32}()
-    for idx in Int32(1):Int32(input_block_size)
-        index_map[idx] = idx
+    index_map = zeros(Int32, max_slot)
+    @inbounds for idx in 1:input_block_size
+        index_map[idx] = Int32(idx)
     end
 
-    last_read_at = Dict{Int32, Int32}()
-    for instr_idx in length(instructions):-1:1
+    last_read_at = zeros(Int32, max_slot)
+    @inbounds for instr_idx in length(instructions):-1:1
         instr = instructions[instr_idx]
         op = instruction_op(instr)
         input = instruction_input(instr)
         for i in 1:arity(op)
             should_use_index_not_reference(op, i) && continue
             idx = input[i]
-            if !haskey(last_read_at, idx)
+            if last_read_at[idx] == Int32(0)
                 last_read_at[idx] = Int32(instr_idx)
             end
         end
     end
 
-    for (instr_idx, instr) in enumerate(instructions)
+    @inbounds for (instr_idx, instr) in enumerate(instructions)
         op = instruction_op(instr)
         output = instruction_output(instr)
         input = instruction_input(instr)
-        if output ∉ assignments
-            index_map[output] = take_register!(
-                used_indices, unused_indices, next_reg, max_reg,
-            )
+        if !(output in assignments)
+            if isempty(unused_indices)
+                next_reg += Int32(1)
+                r = next_reg
+                r > max_reg && (max_reg = r)
+            else
+                r = pop!(unused_indices)
+            end
+            is_used[r] = true
+            index_map[output] = r
         end
 
         for i in 1:arity(op)
             should_use_index_not_reference(op, i) && continue
             input_idx = input[i]
-            if input_idx > input_block_size &&
-                    instr_idx == Int(get(last_read_at, input_idx, Int32(0)))
-                mapped_idx = get(index_map, input_idx, input_idx)
-                if mapped_idx ∈ used_indices
-                    pop!(used_indices, mapped_idx)
+            if input_idx > input_block_size && instr_idx == Int(last_read_at[input_idx])
+                mapped_idx = index_map[input_idx]
+                if mapped_idx > Int32(0) && is_used[mapped_idx]
+                    is_used[mapped_idx] = false
                     push!(unused_indices, mapped_idx)
                 end
             end
         end
     end
 
-    num_scratch = Int(max_reg[]) - input_block_size
+    num_scratch = Int(max_reg) - input_block_size
     assignment_start = input_block_size + num_scratch + 1
     updated_assignments =
         assignment_start:(assignment_start + length(assignments) - 1)
-    for (k, orig_idx) in enumerate(assignments)
-        index_map[Int32(orig_idx)] = Int32(input_block_size + num_scratch + k)
+    @inbounds for (k, orig_idx) in enumerate(assignments)
+        index_map[orig_idx] = Int32(input_block_size + num_scratch + k)
     end
 
-    tape_space_needed = isempty(updated_assignments) ? Int(max_reg[]) : last(updated_assignments)
+    tape_space_needed = isempty(updated_assignments) ? Int(max_reg) : last(updated_assignments)
     return index_map, tape_space_needed, updated_assignments
+end
+
+# Single-assignment version of `s`: constants, parameters and variables keep their
+# slots, and every instruction writes to its own dedicated slot so lower-order Taylor
+# coefficients survive across incremental calls `Val(1) -> Val(2) -> Val(3)`.
+function unaliased_taylor_sequence(s::InstructionSequence)::InstructionSequence
+    input_end = max(
+        isempty(s.constants_range) ? 0 : last(s.constants_range),
+        isempty(s.parameters_range) ? 0 : last(s.parameters_range),
+        isempty(s.variables_range) ? 0 : last(s.variables_range),
+    )
+    slots = zeros(Int32, max(input_end, s.tape_space_needed))
+    @inbounds for k in 1:input_end
+        slots[k] = Int32(k)
+    end
+    m = 0
+    @inbounds for instr in s.instructions
+        instruction_op(instr) == OpType.OP_STOP && break
+        m += 1
+    end
+    instructions = Vector{Instruction}(undef, m + 1)
+    n = Int32(input_end)
+    @inbounds for idx in 1:m
+        instr = s.instructions[idx]
+        op = instruction_op(instr)
+        inp = instruction_input(instr)
+        a = arity(op)
+        args = ntuple(Val(4)) do j
+            v = inp[j]
+            (j > a || should_use_index_not_reference(op, j)) ? v : slots[v]
+        end
+        n += Int32(1)
+        slots[instruction_output(instr)] = n
+        instructions[idx] = Instruction(args, op, n)
+    end
+    instructions[m + 1] = Instruction((n, n, n, n), OpType.OP_STOP, n)
+    u_assignments = Vector{Tuple{Int, Int}}(undef, length(s.u_assignments))
+    @inbounds for idx in eachindex(s.u_assignments)
+        i, k = s.u_assignments[idx]
+        u_assignments[idx] = (i, Int(slots[k]))
+    end
+    U_assignments = Vector{JacobianAssignment}(undef, length(s.U_assignments))
+    @inbounds for idx in eachindex(s.U_assignments)
+        a = s.U_assignments[idx]
+        U_assignments[idx] = JacobianAssignment(a.linear, a.row, a.col, slots[a.slot])
+    end
+    return InstructionSequence(
+        instructions,
+        s.constants,
+        s.exact_constants,
+        s.constants_range,
+        s.parameters_range,
+        s.variables_range,
+        s.output_dim,
+        Int(n),
+        u_assignments,
+        U_assignments,
+        s.all_u_assigned,
+        s.all_U_assigned,
+    )
 end

@@ -114,7 +114,8 @@ end
     return quote
         Base.@_propagate_inbounds_meta
         x = tv.data
-        TTS($(Expr(:tuple, (:(x[$k, i]) for k in 1:N)...)))
+        base = (i - 1) * size(x, 1)
+        TTS($(Expr(:tuple, (:(x[base + $k]) for k in 1:N)...)))
     end
 end
 
@@ -130,7 +131,8 @@ end
     return quote
         Base.@_propagate_inbounds_meta
         d = tv.data
-        $((:(d[$k, i] = x.val[$k]) for k in 1:N)...)
+        base = (i - 1) * size(d, 1)
+        $((:(d[base + $k] = x.val[$k]) for k in 1:N)...)
         x
     end
 end
@@ -155,8 +157,40 @@ end
     end
 end
 
+@generated function taylor_op_add(a::TTS{N, T}, b::T) where {N, T <: Number}
+    terms = Expr[k == 1 ? :(a.val[1] + b) : :(a.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, terms...)))
+    end
+end
+
+@generated function taylor_op_add(a::T, b::TTS{N, T}) where {N, T <: Number}
+    terms = Expr[k == 1 ? :(a + b.val[1]) : :(b.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, terms...)))
+    end
+end
+
 @generated function taylor_op_sub(a::TTS{N, T}, b::TTS{N, T}) where {N, T}
     terms = Expr[:(a.val[$k] - b.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, terms...)))
+    end
+end
+
+@generated function taylor_op_sub(a::TTS{N, T}, b::T) where {N, T <: Number}
+    terms = Expr[k == 1 ? :(a.val[1] - b) : :(a.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, terms...)))
+    end
+end
+
+@generated function taylor_op_sub(a::T, b::TTS{N, T}) where {N, T <: Number}
+    terms = Expr[k == 1 ? :(a - b.val[1]) : :(-(b.val[$k])) for k in 1:N]
     return quote
         Base.@_inline_meta
         TTS($(Expr(:tuple, terms...)))
@@ -188,6 +222,22 @@ end
     end
 end
 
+@generated function taylor_op_mul(a::T, b::TTS{N, T}) where {N, T <: Number}
+    terms = Expr[:(a * b.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, terms...)))
+    end
+end
+
+@generated function taylor_op_mul(a::TTS{N, T}, b::T) where {N, T <: Number}
+    terms = Expr[:(a.val[$k] * b) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, terms...)))
+    end
+end
+
 # c[k] = -(Σ_{j<k} c[j] a[k-j]) / a[0] for k ≥ 1
 @generated function taylor_op_inv(a::TTS{N, T}) where {N, T}
     stmts = Expr[]
@@ -210,46 +260,15 @@ end
 
 # c[k] = 2 Σ_{j ≤ (k-1)/2} a[j] a[k-j] + (iseven(k) ? a[k/2]² : 0)
 @generated function taylor_op_sqr(a::TTS{N, T}) where {N, T}
-    exprs = Vector{Expr}(undef, N)
-    for k in 1:N
-        ord = k - 1
-        if ord == 0
-            exprs[k] = :(a.val[1] * a.val[1])
-        elseif isodd(ord)
-            half = div(ord, 2)
-            if half == 0
-                exprs[k] = :(2 * a.val[1] * a.val[2])
-            else
-                terms = Expr[]
-                for j in 1:(half + 1)
-                    push!(terms, :(a.val[$j] * a.val[$(ord + 2 - j)]))
-                end
-                sum_expr = expr_sum(terms)
-                exprs[k] = :(2 * ($sum_expr))
-            end
-        else
-            half = div(ord, 2)
-            mid = half + 1
-            terms = Expr[]
-            for j in 1:half
-                push!(terms, :(a.val[$j] * a.val[$(ord + 2 - j)]))
-            end
-            if isempty(terms)
-                exprs[k] = :(a.val[$mid] * a.val[$mid])
-            else
-                sum_expr = expr_sum(terms)
-                exprs[k] = :(2 * ($sum_expr) + a.val[$mid] * a.val[$mid])
-            end
-        end
-    end
-    return quote
-        Base.@_inline_meta
-        TTS($(Expr(:tuple, exprs...)))
-    end
+    return taylor_sqr_body(N)
 end
 
-@inline function taylor_op_cb(a::TTS{N, T}) where {N, T}
-    return taylor_op_mul(taylor_op_sqr(a), a)
+@generated function taylor_op_cb(a::TTS{N, T}) where {N, T}
+    N <= 4 && return taylor_cb_body(N)
+    return quote
+        Base.@_inline_meta
+        taylor_op_mul(taylor_op_sqr(a), a)
+    end
 end
 
 # c[k] = (a[k] - Σ_{j=1}^{k-1} c[j] c[k-j]) / (2c[0]) for k ≥ 1
@@ -307,43 +326,23 @@ end
 # Griewank & Walther, Ch. 13: w[k] = Σ_{j=1}^{k} (r j - (k-j)) a[j] w[k-j] / (k a[0]);
 # only w[0] depends on whether `r` is an integer.
 function taylor_pow_recurrence_expr(N::Int, w0_call::Symbol)::Expr
-    stmts = Expr[]
-    push!(stmts, :(w1 = $w0_call(a.val[1], r)))
-    if N >= 2
-        push!(stmts, :(a0_inv = op_inv(a.val[1])))
-    end
-    for k in 2:N
-        sum_terms = Expr[]
-        for j in 1:(k - 1)
-            push!(
-                sum_terms,
-                :(
-                    $j * r * a.val[$(j + 1)] * $(Symbol(:w, k - j)) -
-                        $(k - 1 - j) * a.val[$(j + 1)] * $(Symbol(:w, k - j))
-                ),
-            )
-        end
-        sum_expr = expr_sum(sum_terms)
-        push!(stmts, :($(Symbol(:w, k)) = a0_inv * ($sum_expr) / $(k - 1)))
-    end
-    wvars = Symbol[Symbol(:w, k) for k in 1:N]
-    return quote
-        Base.@_inline_meta
-        $(stmts...)
-        TTS($(Expr(:tuple, wvars...)))
-    end
+    return taylor_pow_typed_body(N, w0_call, false)
 end
 
 @generated function taylor_op_pow_int_recurrence(
         a::TTS{N, T}, r::I,
     ) where {N, T, I <: Integer}
-    return taylor_pow_recurrence_expr(N, :op_pow_int)
+    is_f64 = T === Float64 || T === ComplexF64
+    return is_f64 ? taylor_pow_typed_body(N, :op_pow_int, true) :
+        taylor_pow_recurrence_expr(N, :op_pow_int)
 end
 
 @generated function taylor_op_pow_recurrence(
         a::TTS{N, T}, r::R,
     ) where {N, T, R <: Number}
-    return taylor_pow_recurrence_expr(N, :op_pow)
+    is_f64 = T === Float64 || T === ComplexF64
+    return is_f64 ? taylor_pow_typed_body(N, :op_pow, true) :
+        taylor_pow_recurrence_expr(N, :op_pow)
 end
 
 # Only the order-0 coefficient of the constant exponent matters; a vanishing `a[0]`
@@ -569,9 +568,59 @@ end
     end
 end
 
+@generated function taylor_op_muladd(a::T, b::TTS{N, T}, c::TTS{N, T}) where {N, T <: Number}
+    exprs = Expr[:(a * b.val[$k] + c.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_muladd(a::TTS{N, T}, b::T, c::TTS{N, T}) where {N, T <: Number}
+    exprs = Expr[:(a.val[$k] * b + c.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_muladd(a::TTS{N, T}, b::TTS{N, T}, c::T) where {N, T <: Number}
+    cp = cauchy_product_exprs(N)
+    exprs = Expr[k == 1 ? :($(cp[1]) + c) : cp[k] for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
 @generated function taylor_op_mulsub(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}) where {N, T}
     cp = cauchy_product_exprs(N)
     exprs = Expr[:($(cp[k]) - c.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_mulsub(a::T, b::TTS{N, T}, c::TTS{N, T}) where {N, T <: Number}
+    exprs = Expr[:(a * b.val[$k] - c.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_mulsub(a::TTS{N, T}, b::T, c::TTS{N, T}) where {N, T <: Number}
+    exprs = Expr[:(a.val[$k] * b - c.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_mulsub(a::TTS{N, T}, b::TTS{N, T}, c::T) where {N, T <: Number}
+    cp = cauchy_product_exprs(N)
+    exprs = Expr[k == 1 ? :($(cp[1]) - c) : cp[k] for k in 1:N]
     return quote
         Base.@_inline_meta
         TTS($(Expr(:tuple, exprs...)))
@@ -587,15 +636,311 @@ end
     end
 end
 
-@inline taylor_op_add3(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}) where {N, T} =
-    taylor_op_add(taylor_op_add(a, b), c)
-@inline taylor_op_add4(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T}) where {N, T} =
-    taylor_op_add(taylor_op_add(a, b), taylor_op_add(c, d))
+@generated function taylor_op_submul(a::T, b::TTS{N, T}, c::TTS{N, T}) where {N, T <: Number}
+    exprs = Expr[:(c.val[$k] - a * b.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_submul(a::TTS{N, T}, b::T, c::TTS{N, T}) where {N, T <: Number}
+    exprs = Expr[:(c.val[$k] - a.val[$k] * b) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_submul(a::TTS{N, T}, b::TTS{N, T}, c::T) where {N, T <: Number}
+    cp = cauchy_product_exprs(N)
+    exprs = Expr[k == 1 ? :(c - $(cp[1])) : :(-($(cp[k]))) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_add3(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}) where {N, T}
+    exprs = Expr[:((a.val[$k] + b.val[$k]) + c.val[$k]) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
+@generated function taylor_op_add4(
+        a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T},
+    ) where {N, T}
+    exprs = Expr[:((a.val[$k] + b.val[$k]) + (c.val[$k] + d.val[$k])) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, exprs...)))
+    end
+end
+
 @inline taylor_op_mul3(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}) where {N, T} =
     taylor_op_mul(taylor_op_mul(a, b), c)
 @inline taylor_op_mul4(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T}) where {N, T} =
     taylor_op_mul(taylor_op_mul(a, b), taylor_op_mul(c, d))
-@inline taylor_op_mulmuladd(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T}) where {N, T} =
-    taylor_op_add(taylor_op_mul(a, b), taylor_op_mul(c, d))
-@inline taylor_op_mulmulsub(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T}) where {N, T} =
-    taylor_op_sub(taylor_op_mul(a, b), taylor_op_mul(c, d))
+
+@generated function taylor_op_mulmuladd(
+        a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T},
+    ) where {N, T}
+    return taylor_mulmul_body(N, :+)
+end
+
+@generated function taylor_op_mulmulsub(
+        a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}, d::TTS{N, T},
+    ) where {N, T}
+    return taylor_mulmul_body(N, :-)
+end
+
+# ── Incremental partial-order Taylor operations (orders L..K on TTS{4, T}) ──────────
+
+@inline pad_taylor4(x::TTS{4, T}) where {T} = x
+@inline pad_taylor4(x::TTS{3, T}) where {T} =
+    TTS{4, T}((x.val[1], x.val[2], x.val[3], zero(T)))
+@inline pad_taylor4(x::TTS{2, T}) where {T} =
+    TTS{4, T}((x.val[1], x.val[2], zero(T), zero(T)))
+@inline pad_taylor4(x::TTS{1, T}) where {T} =
+    TTS{4, T}((x.val[1], zero(T), zero(T), zero(T)))
+
+@inline truncate_tts(::Val{1}, x::TTS{4, T}) where {T} = TTS{1, T}((x.val[1],))
+@inline truncate_tts(::Val{2}, x::TTS{4, T}) where {T} = TTS{2, T}((x.val[1], x.val[2]))
+@inline truncate_tts(::Val{3}, x::TTS{4, T}) where {T} =
+    TTS{3, T}((x.val[1], x.val[2], x.val[3]))
+@inline truncate_tts(::Val{4}, x::TTS{4, T}) where {T} = x
+
+@generated function splice_taylor4(
+        ::Val{K}, ::Val{L}, prev, res::TTS{M, T},
+    ) where {K, L, T, M}
+    targs = Vector{Any}(undef, 4)
+    for k in 1:L
+        targs[k] = :(prev.val[$k])
+    end
+    for k in (L + 1):(K + 1)
+        targs[k] = :(res.val[$k])
+    end
+    for k in (K + 2):4
+        targs[k] = :(zero(T))
+    end
+    return quote
+        Base.@_inline_meta
+        TTS($(Expr(:tuple, targs...)))
+    end
+end
+
+# Branchless bitwise `!==` on `ComplexF64` coefficients: `ifelse` + `&` compiles to
+# `cmov` without data-dependent branch mispredictions, exact for signed zeros
+# (-0.0 !== +0.0) and unchanged NaN payloads (`NaN === NaN`).
+@inline function shrink_match_order(
+        old_val::TTS{4, T}, new_val::TTS{4, T}, m::Int, ::Val{1},
+    )::Int where {T}
+    m = ifelse((m >= 0) & (old_val.val[1] !== new_val.val[1]), -1, m)
+    m = ifelse((m >= 1) & (old_val.val[2] !== new_val.val[2]), 0, m)
+    return m
+end
+
+@inline function shrink_match_order(
+        old_val::TTS{4, T}, new_val::TTS{4, T}, m::Int, ::Val{2},
+    )::Int where {T}
+    m = ifelse((m >= 0) & (old_val.val[1] !== new_val.val[1]), -1, m)
+    m = ifelse((m >= 1) & (old_val.val[2] !== new_val.val[2]), 0, m)
+    m = ifelse((m >= 2) & (old_val.val[3] !== new_val.val[3]), 1, m)
+    return m
+end
+
+@inline function shrink_match_order(
+        old_val::TTS{4, T}, new_val::TTS{4, T}, m::Int, ::Val{3},
+    )::Int where {T}
+    m = ifelse((m >= 0) & (old_val.val[1] !== new_val.val[1]), -1, m)
+    m = ifelse((m >= 1) & (old_val.val[2] !== new_val.val[2]), 0, m)
+    m = ifelse((m >= 2) & (old_val.val[3] !== new_val.val[3]), 1, m)
+    m = ifelse((m >= 3) & (old_val.val[4] !== new_val.val[4]), 2, m)
+    return m
+end
+
+@generated function taylor_step_op_identity(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(k -> :(a.val[$k]), K, L)
+end
+
+@generated function taylor_step_op_neg(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(k -> :(-(a.val[$k])), K, L)
+end
+
+@generated function taylor_step_op_add(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T}, b::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(k -> :(a.val[$k] + b.val[$k]), K, L)
+end
+
+@generated function taylor_step_op_sub(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T}, b::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(k -> :(a.val[$k] - b.val[$k]), K, L)
+end
+
+@generated function taylor_step_op_add3(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(k -> :((a.val[$k] + b.val[$k]) + c.val[$k]), K, L)
+end
+
+@generated function taylor_step_op_add4(
+        ::Val{K}, ::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T}, d::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(
+        k -> :((a.val[$k] + b.val[$k]) + (c.val[$k] + d.val[$k])), K, L,
+    )
+end
+
+@generated function taylor_step_op_mul(
+        ::Val{K}, ::Val{L}, prev, a::TTS{M, T}, b::TTS{4, T},
+    ) where {K, L, T, M}
+    return taylor_step_pointwise_body(k -> taylor_cauchy_term(k, :a, :b), K, L)
+end
+
+@generated function taylor_step_op_mul_trunc(
+        ::Val{K}, ::Val{L}, prev, a::TTS{M, T}, b::TTS{M, T},
+    ) where {K, L, T, M}
+    return taylor_step_pointwise_body(k -> taylor_cauchy_term(k, :a, :b), K, L)
+end
+
+@inline function taylor_step_op_mul3(
+        vK::Val{K}, vL::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T},
+    ) where {K, L, T}
+    vN = Val(K + 1)
+    ab = taylor_op_mul(truncate_tts(vN, a), truncate_tts(vN, b))
+    return taylor_step_op_mul(vK, vL, prev, ab, c)
+end
+
+@inline function taylor_step_op_mul4(
+        vK::Val{K}, vL::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T}, d::TTS{4, T},
+    ) where {K, L, T}
+    vN = Val(K + 1)
+    ab = taylor_op_mul(truncate_tts(vN, a), truncate_tts(vN, b))
+    cd = taylor_op_mul(truncate_tts(vN, c), truncate_tts(vN, d))
+    return taylor_step_op_mul_trunc(vK, vL, prev, ab, cd)
+end
+
+@generated function taylor_step_op_muladd(
+        ::Val{K}, ::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(
+        k -> :($(taylor_cauchy_term(k, :a, :b)) + c.val[$k]), K, L,
+    )
+end
+
+@generated function taylor_step_op_mulsub(
+        ::Val{K}, ::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(
+        k -> :($(taylor_cauchy_term(k, :a, :b)) - c.val[$k]), K, L,
+    )
+end
+
+@generated function taylor_step_op_submul(
+        ::Val{K}, ::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(
+        k -> :(c.val[$k] - $(taylor_cauchy_term(k, :a, :b))), K, L,
+    )
+end
+
+@generated function taylor_step_op_mulmuladd(
+        ::Val{K}, ::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T}, d::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(
+        k -> :($(taylor_cauchy_term(k, :a, :b)) + $(taylor_cauchy_term(k, :c, :d))), K, L,
+    )
+end
+
+@generated function taylor_step_op_mulmulsub(
+        ::Val{K}, ::Val{L}, prev,
+        a::TTS{4, T}, b::TTS{4, T}, c::TTS{4, T}, d::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_pointwise_body(
+        k -> :($(taylor_cauchy_term(k, :a, :b)) - $(taylor_cauchy_term(k, :c, :d))), K, L,
+    )
+end
+
+@generated function taylor_step_op_sqr(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_sqr_body(K, L)
+end
+
+@generated function taylor_step_op_cb(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_cb_body(K, L)
+end
+
+@generated function taylor_step_op_inv(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_inv_body(K, L)
+end
+
+@generated function taylor_step_op_sqrt(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T},
+    ) where {K, L, T}
+    return taylor_step_sqrt_body(K, L)
+end
+
+@generated function taylor_step_op_pow_int_recurrence(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T}, r::I,
+    ) where {K, L, T, I <: Integer}
+    is_f64 = T === Float64 || T === ComplexF64
+    return taylor_step_pow_body(K, L, :op_pow_int, is_f64)
+end
+
+@inline function taylor_step_op_pow_int(
+        vK::Val{K}, vL::Val{L}, prev, a::TTS{4, T}, r::I,
+    ) where {K, L, T, I <: Integer}
+    if iszero(a.val[1]) && r > 0
+        res = taylor_pow_by_squaring(truncate_tts(Val(K + 1), a), r)
+        return splice_taylor4(vK, vL, prev, res)
+    end
+    return taylor_step_op_pow_int_recurrence(vK, vL, prev, a, r)
+end
+
+@generated function taylor_step_op_pow_recurrence(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T}, r::R,
+    ) where {K, L, T, R <: Number}
+    is_f64 = T === Float64 || T === ComplexF64
+    return taylor_step_pow_body(K, L, :op_pow, is_f64)
+end
+
+@inline taylor_step_op_pow(
+    vK::Val{K}, vL::Val{L}, prev, a::TTS{4, T}, r::TTS{4, S},
+) where {K, L, T, S} = taylor_step_op_pow_recurrence(vK, vL, prev, a, r.val[1])
+
+@generated function taylor_step_op_exp(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T},
+    ) where {K, L, T}
+    is_f64 = T === Float64 || T === ComplexF64
+    return taylor_step_exp_body(K, L, is_f64)
+end
+
+for opname in (:sin, :cos, :log, :sinh, :cosh, :tan, :tanh, :asin, :acos)
+    step_fn = Symbol(:taylor_step_op_, opname)
+    full_fn = Symbol(:taylor_op_, opname)
+    @eval @inline function $step_fn(
+            vK::Val{K}, vL::Val{L}, prev, a::TTS{4, T},
+        ) where {K, L, T}
+        return splice_taylor4(vK, vL, prev, $full_fn(truncate_tts(Val(K + 1), a)))
+    end
+end
