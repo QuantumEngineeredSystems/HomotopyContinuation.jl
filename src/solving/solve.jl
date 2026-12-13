@@ -258,7 +258,7 @@ function npaths(
     )::Int
     s = checked_seed(seed)
     return with_polyhedral_system(as_system(F), alg, s) do G, _
-        support_mixed_volume(polyhedral_support(G, alg, s))
+        support_mixed_volume(polyhedral_support(G, alg, s), Threads.nthreads() > 1)
     end
 end
 

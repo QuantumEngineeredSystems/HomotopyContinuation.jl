@@ -190,10 +190,167 @@ function canonical_mixed_cell_iterator(
     )
 end
 
+function emit_mixed_cells!(
+        local_cells::Vector{MixedSubdivisions.MixedCell},
+        iter::MixedSubdivisions.MixedCellIterator{MixedSubdivisions.RegenerationTraverser},
+        T::MixedSubdivisions.RegenerationTraverser,
+        not_fine::Threads.Atomic{Bool},
+    )::Nothing
+    target = iter.target_traverser
+    MixedSubdivisions.carry_over!(target, T)
+    while !not_fine[] && !MixedSubdivisions.next_cell!(target)
+        cell = MixedSubdivisions.fill_cell!(iter, MixedSubdivisions.mixed_cell(target))
+        if !MixedSubdivisions.is_fine(cell)
+            not_fine[] = true
+            return nothing
+        end
+        push!(local_cells, copy(cell))
+    end
+    return nothing
+end
+
+function process_mixed_subtree!(
+        local_cells::Vector{MixedSubdivisions.MixedCell},
+        iter::MixedSubdivisions.MixedCellIterator{MixedSubdivisions.RegenerationTraverser},
+        @nospecialize(cell::MixedSubdivisions.MixedCellTable),
+        stage::Int,
+        work::MixedSubdivisions.SharedWork,
+        not_fine::Threads.Atomic{Bool},
+    )::Nothing
+    T = iter.start_traverser
+    if cell isa MixedSubdivisions.MixedCellTable{Int32, Int64}
+        MixedSubdivisions.start_subtree!(T, cell, stage)
+    elseif cell isa MixedSubdivisions.MixedCellTable{Int64, Int128}
+        MixedSubdivisions.start_subtree!(T, cell, stage)
+    else
+        error("unexpected MixedCellTable element type")
+    end
+    while !work.failed[] && !not_fine[] && !MixedSubdivisions.next_cell!(T, stage + 1, work)
+        emit_mixed_cells!(local_cells, iter, T, not_fine)
+    end
+    Threads.atomic_sub!(work.active, 1)
+    return nothing
+end
+
+function steal_mixed_cells!(
+        local_cells::Vector{MixedSubdivisions.MixedCell},
+        iter::MixedSubdivisions.MixedCellIterator{MixedSubdivisions.RegenerationTraverser},
+        work::MixedSubdivisions.SharedWork,
+        not_fine::Threads.Atomic{Bool},
+    )::Nothing
+    try
+        Threads.atomic_add!(work.idle, 1)
+        spins = 0
+        while !work.failed[] && !not_fine[]
+            item = MixedSubdivisions.take_work!(work)
+            if item === nothing
+                work.active[] == 0 && break
+                spins += 1
+                spins < 100 ? yield() : Libc.systemsleep(2.0e-5)
+                continue
+            end
+            spins = 0
+            Threads.atomic_sub!(work.idle, 1)
+            cell, stage = item
+            process_mixed_subtree!(local_cells, iter, cell, stage, work, not_fine)
+            Threads.atomic_add!(work.idle, 1)
+        end
+    catch
+        work.failed[] = true
+        rethrow()
+    end
+    return nothing
+end
+
+function helper_mixed_cells!(
+        local_cells::Vector{MixedSubdivisions.MixedCell},
+        support::Vector{Matrix{Int32}},
+        lifting::Vector{Vector{Int32}},
+        work::MixedSubdivisions.SharedWork,
+        not_fine::Threads.Atomic{Bool},
+    )::Nothing
+    # Small problems finish before helpers pay the traverser setup cost.
+    deadline = time() + 5.0e-4
+    while time() < deadline
+        (work.active[] == 0 || work.failed[] || not_fine[]) && return nothing
+        Libc.systemsleep(2.0e-5)
+    end
+    try
+        Threads.atomic_add!(work.idle, 1)
+        spins = 0
+        while !work.failed[] && !not_fine[]
+            item = MixedSubdivisions.take_work!(work)
+            if item === nothing
+                work.active[] == 0 && return nothing
+                spins += 1
+                spins < 100 ? yield() : Libc.systemsleep(2.0e-5)
+                continue
+            end
+            Threads.atomic_sub!(work.idle, 1)
+            iter = canonical_mixed_cell_iterator(support, lifting)
+            cell, stage = item
+            process_mixed_subtree!(local_cells, iter, cell, stage, work, not_fine)
+            steal_mixed_cells!(local_cells, iter, work, not_fine)
+            return nothing
+        end
+    catch
+        work.failed[] = true
+        rethrow()
+    end
+    return nothing
+end
+
+function parallel_mixed_cells_canonical(
+        support::Vector{Matrix{Int32}},
+        lifting::Vector{Vector{Int32}},
+        ntasks::Int,
+    )::Tuple{Vector{MixedSubdivisions.MixedCell}, Bool}
+    work = MixedSubdivisions.SharedWork()
+    work.active[] = 1
+    not_fine = Threads.Atomic{Bool}(false)
+    task_cells = Vector{Vector{MixedSubdivisions.MixedCell}}(undef, ntasks)
+    for i in 1:ntasks
+        task_cells[i] = MixedSubdivisions.MixedCell[]
+    end
+    helpers = Task[
+        Threads.@spawn(helper_mixed_cells!(task_cells[t], support, lifting, work, not_fine))
+            for t in 2:ntasks
+    ]
+    try
+        iter = canonical_mixed_cell_iterator(support, lifting)
+        T = iter.start_traverser
+        local_cells = task_cells[1]
+        while !work.failed[] && !not_fine[] && !MixedSubdivisions.next_cell!(T, 1, work)
+            emit_mixed_cells!(local_cells, iter, T, not_fine)
+        end
+        Threads.atomic_sub!(work.active, 1)
+        steal_mixed_cells!(local_cells, iter, work, not_fine)
+    catch
+        work.failed[] = true
+        wait_all(Returns(nothing), helpers)
+        rethrow()
+    end
+    wait_all(() -> (work.failed[] = true), helpers)
+    for t in helpers
+        istaskfailed(t) && throw(TaskFailedException(t))
+    end
+    not_fine[] && return MixedSubdivisions.MixedCell[], false
+    total = sum(length, task_cells; init = 0)
+    cells = Vector{MixedSubdivisions.MixedCell}(undef, total)
+    offset = 0
+    for bucket in task_cells
+        n_bucket = length(bucket)
+        copyto!(cells, offset + 1, bucket, 1, n_bucket)
+        offset += n_bucket
+    end
+    return cells, true
+end
+
 function fine_mixed_cells_canonical(
         support::Vector{Matrix{Int32}},
         lifting_sampler,
         max_tries::Int,
+        ntasks::Int = 1,
     )::Tuple{Vector{MixedSubdivisions.MixedCell}, Vector{Vector{Int32}}}
     lifting = Vector{Int32}[Int32[] for _ in support]
     for attempt in 1:max_tries
@@ -204,43 +361,56 @@ function fine_mixed_cells_canonical(
         cells = MixedSubdivisions.MixedCell[]
         all_valid = true
         try
-            # `true` starts on the fresh start traverser instead of rebuilding it.
-            iter = canonical_mixed_cell_iterator(support, lifting)
-            next = iterate(iter, true)
-            while next !== nothing
-                cell, state = next
-                if !MixedSubdivisions.is_fine(cell)
-                    all_valid = false
-                    break
+            if ntasks > 1
+                cells, all_valid = parallel_mixed_cells_canonical(support, lifting, ntasks)
+            else
+                # `true` starts on the fresh start traverser instead of rebuilding it.
+                iter = canonical_mixed_cell_iterator(support, lifting)
+                next = iterate(iter, true)
+                while next !== nothing
+                    cell, state = next
+                    if !MixedSubdivisions.is_fine(cell)
+                        all_valid = false
+                        break
+                    end
+                    # `iterate` returns a fresh cell in the 1.3 series, which the compat bound pins.
+                    push!(cells, cell)
+                    next = iterate(iter, state)
                 end
-                # `iterate` returns a fresh cell in the 1.3 series, which the compat bound pins.
-                push!(cells, cell)
-                next = iterate(iter, state)
             end
         catch err
             is_lifting_failure(err) || rethrow()
             all_valid = false
         end
-        all_valid && return cells, lifting
+        if all_valid
+            # Canonical order makes serial and threaded runs produce identical starts.
+            sort!(cells; by = MixedSubdivisions.indices)
+            return cells, lifting
+        end
     end
-    has_zero_mixed_volume(support) && return MixedSubdivisions.MixedCell[], lifting
+    has_zero_mixed_volume(support, ntasks > 1) && return MixedSubdivisions.MixedCell[], lifting
     return fine_mixed_cells_failure()
 end
 
 # MixedSubdivisions throws on an unlucky lifting and on `Int64` overflow.
-is_lifting_failure(err)::Bool =
-    err isa InexactError || err isa OverflowError || err isa LinearAlgebra.SingularException
+function is_lifting_failure(@nospecialize(err))::Bool
+    while err isa TaskFailedException
+        err = err.task.exception
+    end
+    return err isa InexactError || err isa OverflowError ||
+        err isa LinearAlgebra.SingularException
+end
 
 # A one-column support has mixed volume 0, but MixedSubdivisions cannot process it.
-function support_mixed_volume(support::Vector{Matrix{Int32}})::Int
+function support_mixed_volume(support::Vector{Matrix{Int32}}, threads::Bool = false)::Int
     any(A -> size(A, 2) < 2, support) && return 0
-    return Int(MixedSubdivisions.mixed_volume(support))
+    return Int(MixedSubdivisions.mixed_volume(support; threads))
 end
 
 # A numeric failure is not zero volume.
-function has_zero_mixed_volume(support::Vector{Matrix{Int32}})::Bool
+function has_zero_mixed_volume(support::Vector{Matrix{Int32}}, threads::Bool = false)::Bool
     try
-        return iszero(support_mixed_volume(support))
+        return iszero(support_mixed_volume(support, threads))
     catch err
         if is_lifting_failure(err)
             return false
@@ -272,11 +442,10 @@ function with_polyhedral_system(
 end
 
 function polyhedral_support_kernels(
-        F::System, only_torus::Bool,
+        F::System, only_torus::Bool, source_support::Vector{Matrix{Int32}},
     )::PolyhedralSupportCache
     cache = polyhedral_support_cache(F, only_torus)
     if !is_installed(cache)
-        source_support, _ = support_coefficients(F)
         support = Matrix{Int32}[padded_support(A, only_torus) for A in source_support]
         install!(cache, (support, lower(SystemSpec(support), compile_mode(F))))
     end
@@ -337,7 +506,7 @@ function init_polyhedral(
         s = Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
         (s, lower(SystemSpec(s), compile_mode(F)))
     else
-        polyhedral_support_kernels(F, alg.only_torus)
+        polyhedral_support_kernels(F, alg.only_torus, source_support)
     end
 
     target_coeffs = Vector{Vector{ComplexF64}}(undef, length(source_coeffs))
@@ -352,13 +521,15 @@ function init_polyhedral(
 
     default_lifting_sampler(nterms::Int, attempt::Int = 1) =
         rand(rng, Int32(-2^(10 + attempt)):Int32(2^(10 + attempt)), nterms)
-    mixed_cells, lifting = fine_mixed_cells_canonical(support, default_lifting_sampler, 10)
+    nt = min(local_ntasks(run.executor), Threads.nthreads())
+    mixed_cells, lifting = fine_mixed_cells_canonical(support, default_lifting_sampler, 10, nt)
 
     max_d_hat = isempty(mixed_cells) ? 1 : maximum(c.volume for c in mixed_cells)
+    total_starts = sum(MixedSubdivisions.volume, mixed_cells; init = 0)
     BSS = BinomialSystemSolver(n; max_d_hat = max_d_hat)
     X = Matrix{ComplexF64}(undef, n, max_d_hat)
 
-    all_starts = PolyhedralStart[]
+    all_starts = sizehint!(PolyhedralStart[], total_starts)
     for cell in mixed_cells
         d_hat = solve_binomial!(X, BSS, support, start_coeffs, cell)
         for j in 1:d_hat

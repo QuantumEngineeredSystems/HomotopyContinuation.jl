@@ -145,10 +145,20 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         @polyvar c1 c2 c3 c4
         F = System(cyclic([c1, c2, c3, c4]))
         alg = Polyhedral()
-        r1, r2 = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0xbeef), show_progress = false), solve(F, alg; executor = SerialExecutor(), seed = UInt32(0xbeef), show_progress = false)
+        r1 = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0xbeef), show_progress = false)
+        r2 = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0xbeef), show_progress = false)
         @test isequal(solution.(path_results(r1)), solution.(path_results(r2)))
         @test [return_code(p) for p in path_results(r1)] ==
             [return_code(p) for p in path_results(r2)]
         @test steps.(path_results(r1)) == steps.(path_results(r2))
+
+        @polyvar z[1:5]
+        F5 = System(cyclic(z))
+        rs = solve(F5, alg; executor = SerialExecutor(), seed = UInt32(0xbeef), show_progress = false)
+        rt = solve(F5, alg; executor = ThreadedExecutor(), seed = UInt32(0xbeef), show_progress = false)
+        @test isequal(solution.(path_results(rs)), solution.(path_results(rt)))
+        @test [return_code(p) for p in path_results(rs)] ==
+            [return_code(p) for p in path_results(rt)]
+        @test steps.(path_results(rs)) == steps.(path_results(rt))
     end
 end
