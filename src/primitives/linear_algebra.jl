@@ -22,6 +22,7 @@ mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const A::FSMat{ComplexF64}
     factorized::Bool
     lu::LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}
+    const inv_diag::FSVec{ComplexF64}
     qr::QRFact
     const qr_x::FSVec{ComplexF64}
     const row_scaling::FSVec{Float64}
@@ -48,6 +49,7 @@ function make_matrix_workspace(
 
     ipiv = zeros(Int64, m)
     lu = LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}(copy(A), ipiv, 0)
+    inv_diag = FSVec{ComplexF64}(zeros(ComplexF64, m == n ? n : 0))
 
     # A plain Matrix, since `qr!` on an FSMat returns a QRCompactWY.
     qr_factors = m == n ? Matrix{ComplexF64}(undef, 0, 0) :
@@ -63,7 +65,7 @@ function make_matrix_workspace(
     inf_norm_est_rwork = FSVec{Float64}(Vector{Float64}(undef, n))
 
     return MatrixWorkspace(
-        A, false, lu, qr, qr_x, row_scaling, false,
+        A, false, lu, inv_diag, qr, qr_x, row_scaling, false,
         x̄, r, r̄, δx, inf_norm_est_work, inf_norm_est_rwork,
     )
 end
@@ -88,15 +90,6 @@ Mark the entries of `WS` as changed, so the next solve refactorizes.
 function updated!(MW::MatrixWorkspace)
     MW.factorized = false
     MW.scaled = false
-    m, n = size(MW)
-    if m == n
-        @inbounds copyto!(MW.lu.factors, MW.A)
-    else
-        # Explicit element copy to avoid unaliascopy in Matrix←FSMat copyto!
-        @inbounds for j in 1:n, i in 1:m
-            MW.qr.factors[i, j] = MW.A[i, j]
-        end
-    end
     return MW
 end
 
@@ -110,8 +103,20 @@ function factorize!(WS::MatrixWorkspace)
     WS.factorized && return WS
     m, n = size(WS)
     if m == n
-        lu!(WS.lu.factors, WS.lu.ipiv)
+        if WS.scaled
+            d = WS.row_scaling
+            @inbounds for j in 1:n, i in 1:m
+                WS.lu.factors[i, j] = WS.A[i, j] * d[i]
+            end
+        else
+            @inbounds copyto!(WS.lu.factors, WS.A)
+        end
+        lu!(WS.lu.factors, WS.lu.ipiv, WS.inv_diag)
     else
+        # Explicit element copy to avoid unaliascopy in Matrix←FSMat copyto!
+        @inbounds for j in 1:n, i in 1:m
+            WS.qr.factors[i, j] = WS.A[i, j]
+        end
         qr!(WS.qr)
     end
     WS.factorized = true
@@ -120,7 +125,11 @@ end
 
 # Pivots on `abs2` and scales column entries by `op_inv(Akk)`,
 # which uses the windowed reciprocal inside `[2^-996, 2^996)` and `Base.inv` outside it.
-function lu!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{Int64})
+function lu!(
+        A::AbstractMatrix{ComplexF64},
+        ipiv::Vector{Int64},
+        inv_diag::FSVec{ComplexF64},
+    )
     m, n = size(A)
     minmn = min(m, n)
     @inbounds begin
@@ -142,9 +151,12 @@ function lu!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{Int64})
                     end
                 end
                 inv_Akk = op_inv(A[k, k])
+                inv_diag[k] = inv_Akk
                 for i in (k + 1):m
                     A[i, k] *= inv_Akk
                 end
+            else
+                inv_diag[k] = op_inv(A[k, k])
             end
             for j in (k + 1):n
                 A_kj = A[k, j]
@@ -252,6 +264,21 @@ end
     return b
 end
 
+@inline function ldiv_upper_inv_diag!(
+        A::AbstractMatrix{ComplexF64},
+        inv_diag::FSVec{ComplexF64},
+        b::AbstractVector{ComplexF64},
+    )
+    n = length(b)
+    @inbounds for j in n:-1:1
+        xj = b[j] = b[j] * inv_diag[j]
+        for i in 1:(j - 1)
+            b[i] -= A[i, j] * xj
+        end
+    end
+    return b
+end
+
 @inline function ldiv_unit_lower!(
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
@@ -273,6 +300,19 @@ function lu_ldiv!(
     forward_ipiv!(LU, x)
     ldiv_unit_lower!(LU.factors, x)
     ldiv_upper!(LU.factors, x)
+    return x
+end
+
+function lu_ldiv!(
+        x::AbstractVector{ComplexF64},
+        LU::LA.LU,
+        inv_diag::FSVec{ComplexF64},
+        b::AbstractVector{ComplexF64},
+    )
+    x === b || copyto!(x, b)
+    forward_ipiv!(LU, x)
+    ldiv_unit_lower!(LU.factors, x)
+    ldiv_upper_inv_diag!(LU.factors, inv_diag, x)
     return x
 end
 
@@ -322,9 +362,9 @@ function LA.ldiv!(
             @inbounds for i in eachindex(x, b)
                 x[i] = WS.row_scaling[i] * b[i]
             end
-            lu_ldiv!(x, WS.lu, x)
+            lu_ldiv!(x, WS.lu, WS.inv_diag, x)
         else
-            lu_ldiv!(x, WS.lu, b)
+            lu_ldiv!(x, WS.lu, WS.inv_diag, b)
         end
     else
         copyto!(WS.r, b)
@@ -451,15 +491,12 @@ end
 """
     apply_row_scaling!(W::MatrixWorkspace)
 
-Apply the computed row scaling to `W.lu.factors` and set `W.scaled = true`.
+Enable the computed row scaling on `W` so the next factorization and solve use
+the scaled rows.
 """
 function apply_row_scaling!(W::MatrixWorkspace)
-    A, d = W.lu.factors, W.row_scaling
-    m, n = size(A)
-    @inbounds for j in 1:n, i in 1:m
-        A[i, j] = A[i, j] * d[i]
-    end
     W.scaled = true
+    W.factorized = false
     return W
 end
 

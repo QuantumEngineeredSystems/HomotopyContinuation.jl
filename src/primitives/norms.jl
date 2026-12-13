@@ -81,14 +81,30 @@ of weights throw a `DimensionMismatch`. The tracker adapts the weights of its ow
 """
 struct WeightedNorm
     weights::FSVec{Float64}
+    inv_weights::FSVec{Float64}
     options::WeightedNormOptions
 end
 
-WeightedNorm(n::Integer) = WeightedNorm(FSVec{Float64}(ones(n)), WeightedNormOptions())
+WeightedNorm(n::Integer) = WeightedNorm(
+    FSVec{Float64}(ones(n)), FSVec{Float64}(ones(n)), WeightedNormOptions(),
+)
 function WeightedNorm(weights::AbstractVector{<:Real})
     all(w -> isfinite(w) && w > 0, weights) ||
         throw(ArgumentError("the weights of a `WeightedNorm` must be positive and finite"))
-    return WeightedNorm(FSVec{Float64}(collect(Float64, weights)), WeightedNormOptions())
+    w_vec = collect(Float64, weights)
+    inv_w_vec = similar(w_vec)
+    all_inv_finite = true
+    @inbounds for i in eachindex(w_vec)
+        inv_wi = inv(w_vec[i])
+        inv_w_vec[i] = inv_wi
+        all_inv_finite &= isfinite(inv_wi)
+    end
+    if !all_inv_finite && !isempty(inv_w_vec)
+        @inbounds inv_w_vec[1] = Inf
+    end
+    return WeightedNorm(
+        FSVec{Float64}(w_vec), FSVec{Float64}(inv_w_vec), WeightedNormOptions(),
+    )
 end
 
 Base.length(w::WeightedNorm) = length(w.weights)
@@ -127,13 +143,40 @@ end
     )
 end
 
+@inline function weighted_inf_reduction(
+        fast_entry::F1, exact_entry::F2, n::Int, ::Type{T},
+    ) where {F1, F2, T}
+    n == 0 && return zero(T)
+    dmax = abs2(fast_entry(1))
+    for i in 2:n
+        dmax = max(dmax, abs2(fast_entry(i)))
+    end
+    if sumsq_out_of_range(dmax)
+        dmax = abs(exact_entry(1))
+        for i in 2:n
+            dmax = max(dmax, abs(exact_entry(i)))
+        end
+        return dmax
+    end
+    return sqrt(dmax)
+end
+
 @inline function (w::WeightedNorm)(x::AbstractVector)
     Base.require_one_based_indexing(x)
     n = length(x)
     weights = w.weights
+    inv_weights = w.inv_weights
     length(weights) == n || throw_length_mismatch(n, length(weights))
-    return inf_reduction(
-        i -> @inbounds(x[i] / weights[i]), n, float(real(eltype(x))),
+    T = float(real(eltype(x)))
+    n == 0 && return zero(T)
+    if !isfinite(@inbounds(inv_weights[1]))
+        return inf_reduction(i -> @inbounds(x[i] / weights[i]), n, T)
+    end
+    return weighted_inf_reduction(
+        i -> @inbounds(x[i] * inv_weights[i]),
+        i -> @inbounds(x[i] / weights[i]),
+        n,
+        T,
     )
 end
 
@@ -141,11 +184,19 @@ end
     Base.require_one_based_indexing(x, y)
     n = length(x)
     weights = w.weights
+    inv_weights = w.inv_weights
     length(y) == n || throw_length_mismatch(n, length(y))
     length(weights) == n || throw_length_mismatch(n, length(weights))
-    return inf_reduction(
-        i -> @inbounds((x[i] - y[i]) / weights[i]), n,
-        float(real(promote_type(eltype(x), eltype(y)))),
+    T = float(real(promote_type(eltype(x), eltype(y))))
+    n == 0 && return zero(T)
+    if !isfinite(@inbounds(inv_weights[1]))
+        return inf_reduction(i -> @inbounds((x[i] - y[i]) / weights[i]), n, T)
+    end
+    return weighted_inf_reduction(
+        i -> @inbounds((x[i] - y[i]) * inv_weights[i]),
+        i -> @inbounds((x[i] - y[i]) / weights[i]),
+        n,
+        T,
     )
 end
 
@@ -153,6 +204,8 @@ function init!(w::WeightedNorm, x::AbstractVector)
     opts = w.options
     point_norm = InfNorm()(x)
     weights = w.weights
+    inv_weights = w.inv_weights
+    all_inv_finite = true
     for i in eachindex(x)
         @inbounds wᵢ = fast_abs(x[i])
         if wᵢ < opts.scale_min * point_norm
@@ -160,7 +213,14 @@ function init!(w::WeightedNorm, x::AbstractVector)
         elseif wᵢ > opts.scale_max * point_norm
             wᵢ = opts.scale_max * point_norm
         end
-        @inbounds weights[i] = max(wᵢ, opts.scale_abs_min)
+        w_new = max(wᵢ, opts.scale_abs_min)
+        inv_w = inv(w_new)
+        @inbounds weights[i] = w_new
+        @inbounds inv_weights[i] = inv_w
+        all_inv_finite &= isfinite(inv_w)
+    end
+    if !all_inv_finite && !isempty(inv_weights)
+        @inbounds inv_weights[1] = Inf
     end
     return w
 end
@@ -169,16 +229,27 @@ function update!(w::WeightedNorm, x::AbstractVector)
     opts = w.options
     norm_x = w(x)
     weights = w.weights
+    inv_weights = w.inv_weights
+    all_inv_finite = true
     for i in eachindex(x)
-        @inbounds wᵢ = (fast_abs(x[i]) + weights[i]) / 2
+        @inbounds wᵢ = (fast_abs(x[i]) + weights[i]) * 0.5
         if wᵢ < opts.scale_min * norm_x
             wᵢ = opts.scale_min * norm_x
         elseif wᵢ > opts.scale_max * norm_x
             wᵢ = opts.scale_max * norm_x
         end
         if isfinite(wᵢ)
-            @inbounds weights[i] = max(wᵢ, opts.scale_abs_min)
+            w_new = max(wᵢ, opts.scale_abs_min)
+            inv_w = inv(w_new)
+            @inbounds weights[i] = w_new
+            @inbounds inv_weights[i] = inv_w
+            all_inv_finite &= isfinite(inv_w)
+        else
+            all_inv_finite &= isfinite(@inbounds(inv_weights[i]))
         end
+    end
+    if !all_inv_finite && !isempty(inv_weights)
+        @inbounds inv_weights[1] = Inf
     end
     return w
 end

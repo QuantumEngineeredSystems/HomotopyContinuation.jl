@@ -45,12 +45,108 @@ early_stop_callback(alg::TotalDegree)::EarlyStop = alg.early_stop
 
 excess_residual_tol(alg::TotalDegree)::Float64 = alg.excess_residual_tol
 
-function total_degree_startsystem(degrees::Vector{Int})::TotalDegreeStartSystem
-    return TotalDegreeStartSystem(copy(degrees))
+@inline sanitize_equation_scale(s::Float64)::Float64 =
+    (s > 0.0 && isfinite(s)) ? s : 1.0
+
+# Match `sᵢ (xᵢ^dᵢ - 1)` to the leading degree-`dᵢ` scale `s_top = max_{|α|=dᵢ} |c_{i,α}|`,
+# floored at `1e-6 * s_max` (`s_max = max_α |c_{i,α}|`) so `Gᵢ` is never swamped by a
+# constant term near `t = 1`. Homogeneous of degree 1 under equation rescaling `Fᵢ ↦ λᵢ Fᵢ`,
+# while affine shifts `x ↦ x - a` do not inflate `sᵢ` by `a^dᵢ`.
+@inline function combine_top_max_scale(s_top::Float64, s_max::Float64)::Float64
+    return sanitize_equation_scale(max(s_top, 1.0e-6 * s_max))
 end
 
-function total_degree_startevaluator(degrees::Vector{Int})::SystemEvaluator
-    return SystemEvaluator(total_degree_startsystem(degrees))
+function total_degree_scales(F::System)::Vector{Float64}
+    polys = expressions(F)
+    degs = degrees(F)
+    scales = Vector{Float64}(undef, length(polys))
+    vars = variables(F)
+    if nparameters(F) == 0 && all(p -> is_polynomial(p, vars), polys)
+        supports, coeffs = support_coefficients(F)
+        @inbounds for i in eachindex(degs, supports, coeffs, scales)
+            Ai = supports[i]
+            ci = coeffs[i]
+            di = degs[i]
+            nvars, nterms = size(Ai)
+            s_top = 0.0
+            s_max = 0.0
+            for j in 1:nterms
+                a = fast_abs(ci[j])
+                s_max = max(s_max, a)
+                d = 0
+                for k in 1:nvars
+                    d += Int(Ai[k, j])
+                end
+                if d == di
+                    s_top = max(s_top, a)
+                end
+            end
+            scales[i] = combine_top_max_scale(s_top, s_max)
+        end
+    else
+        @inbounds for i in eachindex(polys, scales)
+            scales[i] = sanitize_equation_scale(expression_scale(polys[i]))
+        end
+    end
+    return scales
+end
+
+function total_degree_scales(S::SlicedSystem)::Vector{Float64}
+    base = total_degree_scales(S.system)
+    E = extrinsic(S.subspace)
+    A, b = E.A, E.b
+    k = size(A, 1)
+    has_chart = !isempty(S.chart)
+    scales = Vector{Float64}(undef, length(base) + k + Int(has_chart))
+    copyto!(scales, 1, base, 1, length(base))
+    m = length(base)
+    @inbounds for i in 1:k
+        s_top = 0.0
+        for j in axes(A, 2)
+            s_top = max(s_top, fast_abs(A[i, j]))
+        end
+        scales[m + i] = combine_top_max_scale(s_top, max(s_top, abs(b[i])))
+    end
+    if has_chart
+        s_top = 0.0
+        @inbounds for c in S.chart
+            s_top = max(s_top, fast_abs(c))
+        end
+        scales[m + k + 1] = combine_top_max_scale(s_top, max(s_top, 1.0))
+    end
+    return scales
+end
+
+total_degree_scales(C::CompositionSystem)::Vector{Float64} = ones(Float64, size(C)[1])
+total_degree_scales(F::FixedParameterSystem)::Vector{Float64} = ones(Float64, size(F)[1])
+
+function randomized_scales(
+        scales::Vector{Float64}, A::FSMat{ComplexF64}, perm::Vector{Int},
+    )::Vector{Float64}
+    n = size(A, 1)
+    out = Vector{Float64}(undef, n)
+    @inbounds for i in 1:n
+        s = scales[perm[i]]
+        for j in axes(A, 2)
+            s += fast_abs(A[i, j]) * scales[perm[n + j]]
+        end
+        out[i] = sanitize_equation_scale(s)
+    end
+    return out
+end
+
+function total_degree_startsystem(
+        degrees::Vector{Int},
+        scales::Vector{Float64} = ones(Float64, length(degrees)),
+    )::TotalDegreeStartSystem
+    return TotalDegreeStartSystem(copy(degrees), scales)
+end
+
+function total_degree_startevaluator(
+        degrees::Vector{Int},
+        scales::Vector{Float64} = ones(Float64, length(degrees)),
+    )::SystemEvaluator
+    return SystemEvaluator(total_degree_startsystem(degrees, scales))
 end
 
 function bezout_number(degrees::Vector{Int})::Int

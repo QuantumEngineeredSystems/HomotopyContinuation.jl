@@ -47,10 +47,10 @@ function all_equal(A::AbstractArray, B::AbstractArray)::Bool
     return true
 end
 
-Base.convert(::Type{ExtrinsicDescription{T}}, A::ExtrinsicDescription{T}) where {T} = A
+Base.convert(::Type{ExtrinsicDescription{T}}, A::ExtrinsicDescription{T}) where {T <: Number} = A
 function Base.convert(
-        ::Type{ExtrinsicDescription{T}}, A::ExtrinsicDescription,
-    )::ExtrinsicDescription{T} where {T}
+        ::Type{ExtrinsicDescription{T}}, A::ExtrinsicDescription{S},
+    )::ExtrinsicDescription{T} where {T <: Number, S <: Number}
     return ExtrinsicDescription(
         convert(Matrix{T}, A.A),
         convert(Vector{T}, A.b);
@@ -115,11 +115,16 @@ function IntrinsicDescription(A::Matrix{T}, b::Vector{T}; orthonormal::Bool = fa
     return IntrinsicDescription{T}(A, b, X, Y)
 end
 
-Base.convert(::Type{IntrinsicDescription{T}}, A::IntrinsicDescription{T}) where {T} = A
+Base.convert(::Type{IntrinsicDescription{T}}, A::IntrinsicDescription{T}) where {T <: Number} = A
 function Base.convert(
-        ::Type{IntrinsicDescription{T}}, A::IntrinsicDescription,
-    )::IntrinsicDescription{T} where {T}
-    return IntrinsicDescription(convert(Matrix{T}, A.A), convert(Vector{T}, A.b))
+        ::Type{IntrinsicDescription{T}}, A::IntrinsicDescription{S},
+    )::IntrinsicDescription{T} where {T <: Number, S <: Number}
+    return IntrinsicDescription{T}(
+        convert(Matrix{T}, A.A),
+        convert(Vector{T}, A.b),
+        convert(Matrix{T}, A.X),
+        convert(Matrix{T}, A.Y),
+    )
 end
 
 (A::IntrinsicDescription)(u::AbstractVector) = A.A * u + A.b
@@ -321,9 +326,11 @@ function AffineSubspace(
     return AffineSubspace{F}(E, I_desc)
 end
 
-Base.convert(::Type{AffineSubspace{T}}, A::AffineSubspace{T}) where {T} = A
-function Base.convert(::Type{AffineSubspace{T}}, A::AffineSubspace) where {T}
-    return AffineSubspace(
+Base.convert(::Type{AffineSubspace{T}}, A::AffineSubspace{T}) where {T <: Number} = A
+function Base.convert(
+        ::Type{AffineSubspace{T}}, A::AffineSubspace{S},
+    )::AffineSubspace{T} where {T <: Number, S <: Number}
+    return AffineSubspace{T}(
         convert(ExtrinsicDescription{T}, A.extrinsic),
         convert(IntrinsicDescription{T}, A.intrinsic),
     )

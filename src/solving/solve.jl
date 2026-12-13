@@ -136,7 +136,8 @@ function init_total_degree_square(
         F::CloneableSystem, alg::TotalDegree, run::RunSettings{E}, γ::ComplexF64,
     )::SolveCache{E} where {E <: AbstractExecutor}
     degs = degrees(F)
-    route = TotalDegreeRoute(total_degree_startevaluator(degs), F, γ)
+    scales = total_degree_scales(F)
+    route = TotalDegreeRoute(total_degree_startevaluator(degs, scales), F, γ)
     plan = TrackingPlan(
         route, total_degree_start_solutions(degs), projective_groups(F, ComplexF64[]), alg.common, run,
     )
@@ -151,7 +152,8 @@ function init_total_degree_overdetermined(
     A, perm, excess_checker =
         square_up(rng, system_evaluator(F), degrees(F), alg.excess_residual_tol)
     degs = degrees(F)[perm[1:n]]
-    route = TotalDegreeRoute(total_degree_startevaluator(degs), F, γ; A, perm)
+    scales = randomized_scales(total_degree_scales(F), A, perm)
+    route = TotalDegreeRoute(total_degree_startevaluator(degs, scales), F, γ; A, perm)
     plan = TrackingPlan(
         route, total_degree_start_solutions(degs), projective_groups(F, ComplexF64[]), alg.common, run,
         ExcessCheckers([excess_checker]),
