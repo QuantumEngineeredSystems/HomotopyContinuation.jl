@@ -33,6 +33,11 @@ function check_parameter_free(F::System, route::String)::Nothing
 end
 
 
+# Where a component is nearly flat at its points, a longer step makes the curvature a
+# missing point leaves larger. Far from its points it can lose paths, and then the
+# slice at the points' own step decides alone.
+const LONG_STEP = 10.0
+
 # The rows `A x - b` of the extrinsic description of `L`.
 function slice_equations(L::AffineSubspace, vars::AbstractVector)
     E = extrinsic(L)

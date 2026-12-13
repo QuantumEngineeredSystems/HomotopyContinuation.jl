@@ -412,22 +412,70 @@ solve(
 # from the rows of `Lᵤ` and the row `u = c`, which has no other entry. So the
 # u-coordinate is pinned and `V(F) ∩ x_subspace(W)` carries the points of `W` one to
 # one.
+function fill_up_trace_precheck(
+        F::System,
+        L::AffineSubspace{ComplexF64},
+        pts::Vector{Vector{ComplexF64}},
+        trace_tol::Float64,
+        tracker_options::TrackerOptions,
+        rng::Random.MersenneTwister,
+        run::RunSettings,
+    )::Bool
+    precheck_chart = is_homogeneous(F) && is_linear(L) ?
+        randn(rng, ComplexF64, nvariables(F)) : ComplexF64[]
+    tt_run = nested_run(run, rand(rng, UInt32))
+    if length(pts) == 1
+        direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
+        P = pencil_points(
+            F, L, pts, precheck_chart, direction,
+            Float64[1.0, -1.0, LONG_STEP, -LONG_STEP, 0.0], rng, tt_run;
+            tracker_options,
+        )
+        isempty(P) && return false
+        c0 = P[5].points[1]
+        e0 = P[5].errors[1]
+        for (i_plus, i_minus) in ((1, 2), (3, 4))
+            c_plus, c_minus = P[i_plus].points[1], P[i_minus].points[1]
+            tr = hcat(c_minus, c0, c_plus)
+            scale = LA.norm(c_minus) + LA.norm(c0) + LA.norm(c_plus)
+            err = P[i_minus].errors[1] + 2 * e0 + P[i_plus].errors[1]
+            bound = 100 * (err / scale + eps())
+            res = trace_residual(tr, scale)
+            (isfinite(bound) && isfinite(res) && res < min(trace_tol, bound)) || return false
+        end
+        return true
+    end
+    T = slice_traces(F, L, pts, precheck_chart, rng, tt_run; tracker_options)
+    isempty(T.traces) && return false
+    scale = sum(T.norms)
+    residual = trace_residual(sum(T.traces), scale)
+    return isfinite(residual) && residual < trace_tol
+end
+
 function fill_up!(
         out, opts, F::System, rng::Random.MersenneTwister, run::RunSettings,
     )
     for W in out
         if dim(W) > 0 && degree(W) > 0
             c = u_value(subspace(W))
-            monodromy = stage_monodromy(
-                strip_u(W.R), x_subspace(W), opts.tracker_options,
-                opts.monodromy_options, opts.atol, opts.rtol;
-                trace_tol = opts.trace_tol,
-            )
-            res = solve(F, monodromy, nested_run(run, rand(rng, UInt32)))
-            W.monodromy_stopped |= return_code(res) != MonodromyCode.SUCCESS
-            S = solutions(res)
-            distinct = S[first.(clusters(S; atol = opts.atol, rtol = opts.rtol))]
-            W.R = Vector{ComplexF64}[[p; c] for p in distinct]
+            pts = strip_u(W.R)
+            distinct = length(pts) > 1 ?
+                pts[first.(clusters(pts; atol = opts.atol, rtol = opts.rtol))] : pts
+            L = x_subspace(W)
+            if fill_up_trace_precheck(F, L, distinct, opts.trace_tol, opts.tracker_options, rng, run)
+                W.R = Vector{ComplexF64}[[p; c] for p in distinct]
+            else
+                monodromy = stage_monodromy(
+                    distinct, L, opts.tracker_options,
+                    opts.monodromy_options, opts.atol, opts.rtol;
+                    trace_tol = opts.trace_tol,
+                )
+                res = solve(F, monodromy, nested_run(run, rand(rng, UInt32)))
+                W.monodromy_stopped |= return_code(res) != MonodromyCode.SUCCESS
+                S = solutions(res)
+                distinct = S[first.(clusters(S; atol = opts.atol, rtol = opts.rtol))]
+                W.R = Vector{ComplexF64}[[p; c] for p in distinct]
+            end
         end
     end
     return nothing

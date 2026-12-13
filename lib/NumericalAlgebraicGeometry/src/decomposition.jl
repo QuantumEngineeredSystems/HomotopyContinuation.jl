@@ -123,11 +123,12 @@ struct DecompositionPointIdentity{UP <: UniquePoints}
     master::Vector{Vector{ComplexF64}}
     parent::Vector{Int}
     done::BitVector
+    looped::BitVector
 end
 
 DecompositionPointIdentity(n::Int, chart::Vector{ComplexF64}) =
     DecompositionPointIdentity(
-    UniquePoints(n), chart, Vector{Vector{ComplexF64}}(), Int[], BitVector(),
+    UniquePoints(n), chart, Vector{Vector{ComplexF64}}(), Int[], BitVector(), BitVector(),
 )
 
 function identity_root!(identity::DecompositionPointIdentity, i::Int)::Int
@@ -166,6 +167,7 @@ function point_identity!(
         push!(identity.master, point)
         push!(identity.parent, candidate)
         push!(identity.done, false)
+        push!(identity.looped, false)
     end
     return id
 end
@@ -194,7 +196,10 @@ function absorb_monodromy_result!(
     Π = monodromy_permutations(result)
     for column in eachcol(Π), (i, j) in enumerate(column)
         (j == 0 || i > length(indices) || j > length(indices)) && continue
-        union_identities!(identity, indices[i], indices[j])
+        a, b = indices[i], indices[j]
+        identity.looped[a] = true
+        identity.looped[b] = true
+        union_identities!(identity, a, b)
     end
     return nothing
 end
@@ -238,13 +243,345 @@ function breakup_run(
     return solve(G, monodromy, nested_run(run, rand(rng, UInt32)))
 end
 
-# Where a component is nearly flat at its points, a longer step makes the curvature a
-# missing point leaves larger. Far from its points it can lose paths, and then the
-# slice at the points' own step decides alone.
-const LONG_STEP = 10.0
-
 # The subsets of an orbit with more points than this are not searched.
 const MAX_SPLIT_POINTS = 16
+
+# The combinatorial trace test tests up to 2^MAX_COMBINATORIAL_ORBITS unions of orbits.
+const MAX_COMBINATORIAL_ORBITS = 10
+
+# Per-point traces along one fixed pencil of parallel translates for all witness
+# points of a decomposition, so traces of orbits and unions of orbits are sums of
+# cached values without further path tracking.
+struct PointTraces
+    direction::Vector{ComplexF64}
+    step_unit::Float64
+    traces::Vector{Matrix{ComplexF64}}
+    norms::Vector{Float64}
+    errors::Vector{Float64}
+    valid::BitVector
+end
+
+function trace_step_scale(
+        points::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64},
+        trace_vars::Int,
+    )::Float64
+    norms = Float64[]
+    for x in points
+        if isempty(chart)
+            ν = LA.norm(view(x, 1:trace_vars))
+        else
+            y = copy(x)
+            on_chart!(y, chart)
+            ν = LA.norm(view(y, 1:trace_vars))
+        end
+        (isfinite(ν) && ν > 0) && push!(norms, ν)
+    end
+    isempty(norms) && return 1.0
+    stable_sort!(norms, isless)
+    n = length(norms)
+    return isodd(n) ? norms[(n + 1) ÷ 2] : 0.5 * (norms[n ÷ 2] + norms[n ÷ 2 + 1])
+end
+
+function PointTraces(
+        L::AffineSubspace{ComplexF64},
+        points::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64},
+        rng::Random.MersenneTwister,
+        trace_vars::Int,
+    )::PointTraces
+    direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
+    step_unit = trace_step_scale(points, chart, trace_vars)
+    return PointTraces(
+        direction, step_unit, Matrix{ComplexF64}[], Float64[], Float64[], BitVector(),
+    )
+end
+
+function update_point_traces!(
+        pt::PointTraces,
+        G::System,
+        L::AffineSubspace{ComplexF64},
+        master::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64},
+        rng::Random.MersenneTwister,
+        run::RunSettings,
+        tracker_options::TrackerOptions,
+        trace_vars::Int,
+    )::Nothing
+    n_old = length(pt.valid)
+    n_new = length(master)
+    n_new <= n_old && return nothing
+    new_pts = master[(n_old + 1):n_new]
+    m = length(new_pts)
+    local_scale = trace_step_scale(new_pts, chart, trace_vars)
+    step = pt.step_unit / local_scale
+    P = pencil_points(
+        G, L, new_pts, chart, pt.direction, Float64[step, -step, 0.0], rng, run;
+        tracker_options, trace_vars,
+    )
+    if !isempty(P)
+        C₁, C₋₁, C₀ = (T.points for T in P)
+        for i in 1:m
+            tr = hcat(
+                view(C₋₁[i], 1:trace_vars),
+                view(C₀[i], 1:trace_vars),
+                view(C₁[i], 1:trace_vars),
+            )
+            ν = LA.norm(view(C₋₁[i], 1:trace_vars)) +
+                LA.norm(view(C₀[i], 1:trace_vars)) +
+                LA.norm(view(C₁[i], 1:trace_vars))
+            err = P[2].errors[i] + 2 * P[3].errors[i] + P[1].errors[i]
+            push!(pt.traces, tr)
+            push!(pt.norms, ν)
+            push!(pt.errors, err)
+            push!(pt.valid, true)
+        end
+        return nothing
+    end
+    if m > 1
+        for i in 1:m
+            single = Vector{ComplexF64}[new_pts[i]]
+            s_i = trace_step_scale(single, chart, trace_vars)
+            step_i = pt.step_unit / s_i
+            Pi = pencil_points(
+                G, L, single, chart, pt.direction, Float64[step_i, -step_i, 0.0], rng, run;
+                tracker_options, trace_vars,
+            )
+            if isempty(Pi)
+                push!(pt.traces, zeros(ComplexF64, trace_vars, 3))
+                push!(pt.norms, 0.0)
+                push!(pt.errors, Inf)
+                push!(pt.valid, false)
+            else
+                c₁, c₋₁, c₀ = Pi[1].points[1], Pi[2].points[1], Pi[3].points[1]
+                tr = hcat(
+                    view(c₋₁, 1:trace_vars),
+                    view(c₀, 1:trace_vars),
+                    view(c₁, 1:trace_vars),
+                )
+                ν = LA.norm(view(c₋₁, 1:trace_vars)) +
+                    LA.norm(view(c₀, 1:trace_vars)) +
+                    LA.norm(view(c₁, 1:trace_vars))
+                err = Pi[2].errors[1] + 2 * Pi[3].errors[1] + Pi[1].errors[1]
+                push!(pt.traces, tr)
+                push!(pt.norms, ν)
+                push!(pt.errors, err)
+                push!(pt.valid, true)
+            end
+        end
+    else
+        push!(pt.traces, zeros(ComplexF64, trace_vars, 3))
+        push!(pt.norms, 0.0)
+        push!(pt.errors, Inf)
+        push!(pt.valid, false)
+    end
+    return nothing
+end
+
+function cached_trace_residual(pt::PointTraces, idx::Vector{Int})::Float64
+    isempty(idx) && return NaN
+    for k in idx
+        (k <= length(pt.valid) && pt.valid[k]) || return NaN
+    end
+    sums = zeros(ComplexF64, size(pt.traces[first(idx)]))
+    scale = 0.0
+    for k in idx
+        sums .+= pt.traces[k]
+        scale += pt.norms[k]
+    end
+    return trace_residual(sums, scale)
+end
+
+function cached_trace_passes(pt::PointTraces, idx::Vector{Int}, trace_tol::Float64)::Bool
+    isempty(idx) && return false
+    for k in idx
+        (k <= length(pt.valid) && pt.valid[k]) || return false
+    end
+    sums = zeros(ComplexF64, size(pt.traces[first(idx)]))
+    scale = 0.0
+    err = 0.0
+    for k in idx
+        sums .+= pt.traces[k]
+        scale += pt.norms[k]
+        err += pt.errors[k]
+    end
+    bound = 100 * (err / scale + eps())
+    res = trace_residual(sums, scale)
+    return isfinite(bound) && isfinite(res) && res < min(trace_tol, bound)
+end
+
+function slice_traces_view(pt::PointTraces, idx::Vector{Int})
+    return (;
+        traces = pt.traces[idx],
+        norms = pt.norms[idx],
+        errors = pt.errors[idx],
+    )
+end
+
+function certify_orbit_pieces!(
+        decomposition::Vector{WitnessSet},
+        done::BitVector,
+        orbit_indices::Vector{Int},
+        G::System,
+        L::AffineSubspace{ComplexF64},
+        master::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64},
+        T,
+        alg::IrreducibleDecomposition,
+        rng::Random.MersenneTwister,
+        filing_run::RunSettings,
+        amb::Int;
+        cached::Bool = false,
+    )::Int
+    P_grown = master[orbit_indices]
+    tests = [T]
+    T_long = slice_traces(
+        G, L, P_grown, chart, rng, filing_run;
+        alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
+    )
+    isempty(T_long.traces) || push!(tests, T_long)
+    pencil = trace_pencil(G, L, P_grown, chart, rng, filing_run, alg.tracker_options, amb)
+    isempty(pencil.translates) && return -1
+    pieces = irreducible_pieces(tests, pencil, alg.trace_tol)
+    if isempty(pieces) && cached
+        # A path swap on the cached pencil can contradict `pencil`; retry with a fresh slice.
+        T_fresh = slice_traces(
+            G, L, P_grown, chart, rng, filing_run;
+            alg.tracker_options, trace_vars = amb,
+        )
+        if !isempty(T_fresh.traces)
+            tests_fresh = [T_fresh]
+            isempty(T_long.traces) || push!(tests_fresh, T_long)
+            pieces = irreducible_pieces(tests_fresh, pencil, alg.trace_tol)
+        end
+    end
+    isempty(pieces) && return 0
+    for piece in pieces
+        push!(
+            decomposition,
+            WitnessSet(
+                G, L, master[orbit_indices[piece]];
+                ambient_vars = amb,
+                irreducibility = Irreducibility.IRREDUCIBLE,
+            ),
+        )
+    end
+    for k in orbit_indices
+        done[k] = true
+    end
+    return 1
+end
+
+function certify_degree1_orbits!(
+        decomposition::Vector{WitnessSet},
+        done::BitVector,
+        candidates::Vector{Int},
+        G::System,
+        L::AffineSubspace{ComplexF64},
+        master::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64},
+        alg::IrreducibleDecomposition,
+        rng::Random.MersenneTwister,
+        filing_run::RunSettings,
+        amb::Int,
+    )::Nothing
+    isempty(candidates) && return nothing
+    T_long = slice_traces(
+        G, L, master[candidates], chart, rng, filing_run;
+        alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
+    )
+    if !isempty(T_long.traces)
+        for (j, k) in enumerate(candidates)
+            scale = T_long.norms[j]
+            bound = 100 * (T_long.errors[j] / scale + eps())
+            res = trace_residual(T_long.traces[j], scale)
+            if isfinite(bound) && isfinite(res) && res < min(alg.trace_tol, bound)
+                push!(
+                    decomposition,
+                    WitnessSet(
+                        G, L, [master[k]];
+                        ambient_vars = amb,
+                        irreducibility = Irreducibility.IRREDUCIBLE,
+                    ),
+                )
+                done[k] = true
+            end
+        end
+        return nothing
+    end
+    for k in candidates
+        T_k = slice_traces(
+            G, L, [master[k]], chart, rng, filing_run;
+            alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
+        )
+        passes_long = if isempty(T_k.traces)
+            true
+        else
+            scale = T_k.norms[1]
+            bound = 100 * (T_k.errors[1] / scale + eps())
+            res = trace_residual(T_k.traces[1], scale)
+            isfinite(bound) && isfinite(res) && res < min(alg.trace_tol, bound)
+        end
+        if passes_long
+            push!(
+                decomposition,
+                WitnessSet(
+                    G, L, [master[k]];
+                    ambient_vars = amb,
+                    irreducibility = Irreducibility.IRREDUCIBLE,
+                ),
+            )
+            done[k] = true
+        end
+    end
+    return nothing
+end
+
+function certify_orbit_unions!(
+        decomposition::Vector{WitnessSet},
+        done::BitVector,
+        orbit_of::Dict{Int, Vector{Int}},
+        G::System,
+        L::AffineSubspace{ComplexF64},
+        master::Vector{Vector{ComplexF64}},
+        chart::Vector{ComplexF64},
+        pt::PointTraces,
+        alg::IrreducibleDecomposition,
+        rng::Random.MersenneTwister,
+        filing_run::RunSettings,
+        amb::Int,
+    )::Nothing
+    remaining = Vector{Vector{Int}}()
+    for orbit in values(orbit_of)
+        o = [k for k in orbit if !done[k]]
+        isempty(o) && continue
+        t = cached_trace_residual(pt, o)
+        (isfinite(t) && t >= alg.trace_tol) || continue
+        push!(remaining, o)
+    end
+    m = length(remaining)
+    (2 <= m <= MAX_COMBINATORIAL_ORBITS) || return nothing
+    masks = Int[mask for mask in 1:((1 << m) - 1) if count_ones(mask) >= 2]
+    sort!(masks; by = count_ones)
+    used = 0
+    union_idx = Int[]
+    for mask in masks
+        (mask & used) == 0 || continue
+        empty!(union_idx)
+        for j in 1:m
+            ((mask >> (j - 1)) & 1) == 1 && append!(union_idx, remaining[j])
+        end
+        cached_trace_passes(pt, union_idx, alg.trace_tol) || continue
+        idx_copy = copy(union_idx)
+        status = certify_orbit_pieces!(
+            decomposition, done, idx_copy, G, L, master, chart,
+            slice_traces_view(pt, idx_copy), alg, rng, filing_run, amb;
+            cached = true,
+        )
+        status == 1 && (used |= mask)
+    end
+    return nothing
+end
 
 # An orbit's points on parallel translates of its slice, with the random linear forms
 # whose power sums are taken along them.
@@ -526,8 +863,12 @@ function decompose_with_monodromy(
     absorb_monodromy_result!(identity, res, atol, rtol)
     master = identity.master
     done = identity.done
+    looped = identity.looped
     running_degree = length(master)
-    res_covers_active = rejected == 0 && ninput == statistics(res).valid_starts
+    filing_run = without_progress(run)
+    pt = isempty(master) ?
+        PointTraces(ComplexF64[], 1.0, Matrix{ComplexF64}[], Float64[], Float64[], BitVector()) :
+        PointTraces(L, master, identity.chart, rng, amb)
 
     iter = 0
     inconclusive = 0
@@ -535,6 +876,7 @@ function decompose_with_monodromy(
     while any(!, done)
         iter += 1
         iter > max_iters && break
+        certified_before = length(decomposition)
 
         if iter > 1
             active = [master[k] for k in eachindex(master) if !done[k]]
@@ -542,8 +884,11 @@ function decompose_with_monodromy(
             res = breakup_run(G, active, L, alg, rng, run, amb)
             absorb_monodromy_result!(identity, res, atol, rtol)
             running_degree += length(master) - n_before
-            res_covers_active = statistics(res).valid_starts == length(active)
         end
+
+        update_point_traces!(
+            pt, G, L, master, identity.chart, rng, filing_run, alg.tracker_options, amb,
+        )
 
         orbit_of = Dict{Int, Vector{Int}}()
         for k in eachindex(master)
@@ -551,32 +896,51 @@ function decompose_with_monodromy(
             push!(get!(orbit_of, identity_root!(identity, k), Int[]), k)
         end
 
+        # Fast-path degree-1 identification: batch all single-point orbits whose
+        # monodromy loop succeeded and whose cached trace passes.
+        deg1_candidates = Int[]
         for orbit in values(orbit_of)
-            # An earlier orbit in this pass may already have certified these points.
+            length(orbit) == 1 || continue
+            k = orbit[1]
+            looped[k] || continue
+            cached_trace_passes(pt, orbit, alg.trace_tol) && push!(deg1_candidates, k)
+        end
+        certify_degree1_orbits!(
+            decomposition, done, deg1_candidates, G, L, master, identity.chart,
+            alg, rng, filing_run, amb,
+        )
+
+        for orbit in values(orbit_of)
+            # An earlier orbit or the degree-1 pass may already have certified these points.
             live_orbit = [k for k in orbit if !done[k]]
             isempty(live_orbit) && continue
 
-            if res_covers_active && amb == n && !discovered_new_points(res) &&
-                    length(live_orbit) == statistics(res).valid_starts &&
-                    trace_gate(res) < alg.trace_tol
-                res_orbit = res
-                res_covers_active = false
-                grown_orbit = live_orbit
-            else
-                res_covers_active = false
-                P_orbit = master[live_orbit]
-                n_before = length(master)
-                res_orbit = breakup_run(G, P_orbit, L, alg, rng, run, amb)
-
-                # The trace-test run may discover points and connections; fold them in first.
-                absorb_monodromy_result!(identity, res_orbit, atol, rtol)
-                running_degree += length(master) - n_before
-                root = identity_root!(identity, first(live_orbit))
-                grown_orbit = [
-                    k for k in eachindex(master)
-                        if !done[k] && identity_root!(identity, k) == root
-                ]
+            t_cached = cached_trace_residual(pt, live_orbit)
+            if isfinite(t_cached)
+                # Single-point orbits with valid cached traces were already checked above.
+                length(live_orbit) == 1 && continue
+                t_cached < alg.trace_tol || continue
+                status = certify_orbit_pieces!(
+                    decomposition, done, live_orbit, G, L, master, identity.chart,
+                    slice_traces_view(pt, live_orbit), alg, rng, filing_run, amb;
+                    cached = true,
+                )
+                status == -1 && (inconclusive += 1)
+                status == 0 && (unproven += 1)
+                continue
             end
+
+            # Fallback when a point in the orbit has no cached trace.
+            P_orbit = master[live_orbit]
+            n_before = length(master)
+            res_orbit = breakup_run(G, P_orbit, L, alg, rng, run, amb)
+            absorb_monodromy_result!(identity, res_orbit, atol, rtol)
+            running_degree += length(master) - n_before
+            root = identity_root!(identity, first(live_orbit))
+            grown_orbit = [
+                k for k in eachindex(master)
+                    if !done[k] && identity_root!(identity, k) == root
+            ]
 
             if amb == n && !(trace_gate(res_orbit) < alg.trace_tol)
                 (statistics(res_orbit).trace_collected || discovered_new_points(res_orbit)) ||
@@ -587,7 +951,6 @@ function decompose_with_monodromy(
             end
 
             P_grown = master[grown_orbit]
-            filing_run = without_progress(run)
             T = slice_traces(
                 G, L, P_grown, identity.chart, rng, filing_run;
                 alg.tracker_options, trace_vars = amb,
@@ -596,38 +959,28 @@ function decompose_with_monodromy(
                 inconclusive += 1
                 continue
             end
-            tests = [T]
-            T_long = slice_traces(
-                G, L, P_grown, identity.chart, rng, filing_run;
-                alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
+            status = certify_orbit_pieces!(
+                decomposition, done, grown_orbit, G, L, master, identity.chart,
+                T, alg, rng, filing_run, amb,
             )
-            isempty(T_long.traces) || push!(tests, T_long)
-            pencil = trace_pencil(G, L, P_grown, identity.chart, rng, filing_run, alg.tracker_options, amb)
-            if isempty(pencil.translates)
-                inconclusive += 1
-                continue
-            end
-            pieces = irreducible_pieces(tests, pencil, alg.trace_tol)
-            if isempty(pieces)
-                unproven += 1
-                continue
-            end
-            for piece in pieces
-                push!(
-                    decomposition,
-                    WitnessSet(
-                        G, L, master[grown_orbit[piece]];
-                        ambient_vars = amb,
-                        irreducibility = Irreducibility.IRREDUCIBLE,
-                    ),
-                )
-            end
-            for k in grown_orbit
-                done[k] = true
-            end
+            status == -1 && (inconclusive += 1)
+            status == 0 && (unproven += 1)
         end
+
+        if any(!, done)
+            certify_orbit_unions!(
+                decomposition, done, orbit_of, G, L, master, identity.chart,
+                pt, alg, rng, filing_run, amb,
+            )
+        end
+
         if sum(degree, decomposition; init = 0) == running_degree
             break
+        end
+        # Refresh the cached pencil when an iteration certifies nothing, so a
+        # path swap on one pencil direction cannot stall subsequent iterations.
+        if length(decomposition) == certified_before && !isempty(master)
+            pt = PointTraces(L, master, identity.chart, rng, amb)
         end
     end
 
