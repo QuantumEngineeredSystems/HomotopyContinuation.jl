@@ -443,10 +443,32 @@ function trace_pencil(
             end
             return false
         end
-        extend!(0.0) || continue
         rank = 0
         stalls = 0
         m = 0
+        if n >= 2
+            P_init = pencil_points(
+                G, L, points, chart, direction, [0.0, step(1), step(2), step(3)], rng, run;
+                tracker_options, trace_vars,
+            )
+            if !isempty(P_init)
+                r2 = trace_rank(power_sum_differences(P_init[1:3], forms, n, trace_vars))
+                if r2 >= n - 1
+                    append!(pencil.translates, P_init)
+                    return pencil
+                end
+                stalls = r2 == 0 ? 1 : 0
+                rank = r2
+                r3 = trace_rank(power_sum_differences(P_init, forms, n, trace_vars))
+                stalls = r3 == rank ? stalls + 1 : 0
+                rank = r3
+                m = 3
+                append!(pencil.translates, P_init)
+            end
+        end
+        if isempty(pencil.translates)
+            extend!(0.0) || continue
+        end
         while rank < n - 1 && stalls < 2 && m <= n + 2
             m += 1
             extend!(step(m)) || break
@@ -505,6 +527,7 @@ function decompose_with_monodromy(
     master = identity.master
     done = identity.done
     running_degree = length(master)
+    res_covers_active = rejected == 0 && ninput == statistics(res).valid_starts
 
     iter = 0
     inconclusive = 0
@@ -519,6 +542,7 @@ function decompose_with_monodromy(
             res = breakup_run(G, active, L, alg, rng, run, amb)
             absorb_monodromy_result!(identity, res, atol, rtol)
             running_degree += length(master) - n_before
+            res_covers_active = statistics(res).valid_starts == length(active)
         end
 
         orbit_of = Dict{Int, Vector{Int}}()
@@ -532,18 +556,27 @@ function decompose_with_monodromy(
             live_orbit = [k for k in orbit if !done[k]]
             isempty(live_orbit) && continue
 
-            P_orbit = master[live_orbit]
-            n_before = length(master)
-            res_orbit = breakup_run(G, P_orbit, L, alg, rng, run, amb)
+            if res_covers_active && amb == n && !discovered_new_points(res) &&
+                    length(live_orbit) == statistics(res).valid_starts &&
+                    trace_gate(res) < alg.trace_tol
+                res_orbit = res
+                res_covers_active = false
+                grown_orbit = live_orbit
+            else
+                res_covers_active = false
+                P_orbit = master[live_orbit]
+                n_before = length(master)
+                res_orbit = breakup_run(G, P_orbit, L, alg, rng, run, amb)
 
-            # The trace-test run may discover points and connections; fold them in first.
-            absorb_monodromy_result!(identity, res_orbit, atol, rtol)
-            running_degree += length(master) - n_before
-            root = identity_root!(identity, first(live_orbit))
-            grown_orbit = [
-                k for k in eachindex(master)
-                    if !done[k] && identity_root!(identity, k) == root
-            ]
+                # The trace-test run may discover points and connections; fold them in first.
+                absorb_monodromy_result!(identity, res_orbit, atol, rtol)
+                running_degree += length(master) - n_before
+                root = identity_root!(identity, first(live_orbit))
+                grown_orbit = [
+                    k for k in eachindex(master)
+                        if !done[k] && identity_root!(identity, k) == root
+                ]
+            end
 
             if amb == n && !(trace_gate(res_orbit) < alg.trace_tol)
                 (statistics(res_orbit).trace_collected || discovered_new_points(res_orbit)) ||

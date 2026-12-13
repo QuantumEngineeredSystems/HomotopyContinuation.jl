@@ -118,22 +118,18 @@ function admit!(
         count_trace_dropped!(MS)
     end
 
-    res = r.result
-    if !is_success(res) || res.singular
+    if !r.succeeded || r.singular
         loop_failed!(stats)
         opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, 0)
         return nothing
     end
     loop_tracked!(stats)
 
-    candidate = certify_candidate(MS, res)
+    candidate = certify_candidate(MS, r)
     # An interrupt lands before or after this block, never between the stored
     # endpoint, its result and its permutation entry.
     got_added = disable_sigint() do
-        slot, added, accepted = add_tracked_result!(
-            MS, ws, res, length(results) + 1, candidate,
-        )
-        added && push!(results, accepted)
+        slot, added = add_tracked_result!(MS, ws, results, r, candidate)
         opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
         slot != 0 && count_track!(stats, r.loop_id, r.id, slot)
         added
@@ -175,12 +171,7 @@ path_worker(work::LoopWork) = work.builder()
 function (::LoopWork)(
         ws::MonodromyWorkerState{P}, job::MonodromyJob{P},
     )::MonodromyJobResult where {P}
-    sink = TraceColumns()
-    res = track_loop!(
-        ws, job.loop, job.x, job.ω, job.μ, job.extended_precision,
-        job.collect_trace, sink,
-    )
-    return MonodromyJobResult(job.id, job.loop_id, res, sink.columns)
+    return track_loop!(ws, job)
 end
 
 mutable struct LoopAdmission{P, S <: MonodromySolver{P}, PR}
@@ -228,6 +219,15 @@ function with_loop_trackers(f, exec::DistributedExecutor, work, J)
     return distributed_ext_missing()
 end
 
+function generation_max_jobs(MS::MonodromySolver, initial_jobs::Int)::Int
+    opts = MS.options
+    if opts.single_loop_per_start_solution && !opens_second_loop(MS) &&
+            (nloops(MS) <= 1 || opts.monodromy_options.reuse_loops == ReuseLoops.NONE)
+        return initial_jobs
+    end
+    return typemax(Int)
+end
+
 # Results are admitted in job order on one random stream, so the draws, the
 # filing order and the stop do not depend on the executor.
 function run_generations!(
@@ -252,7 +252,8 @@ function run_generations!(
         admission = LoopAdmission(
             MS, results, jobs, rng, t₀, progress, MonodromyCode.IN_PROGRESS,
         )
-        map_queue!(trackers, MS.pool, MS.work, jobs, admission)
+        max_jobs = generation_max_jobs(MS, length(jobs))
+        map_queue!(trackers, MS.pool, MS.work, jobs, admission, max_jobs)
         retcode = admission.code
     end
     update_progress!(progress, MS.statistics, 0, length(results), true)
@@ -426,6 +427,11 @@ function solve(
     # A tagged stream, uncorrelated with the loop draws `monodromy_solve!` seeds from
     # `seed`.
     rng = tagged_rng(run.seed, 0x0000_0001)
+    if G isa System
+        ev = system_evaluator(G)
+        start_pair = monodromy_start_pair(G, rng, ev)
+        return monodromy_parameters(F, G, [start_pair.x], start_pair.p, alg, run, rng, ev)
+    end
     start_pair = monodromy_start_pair(G, rng)
     return monodromy_parameters(F, G, [start_pair.x], start_pair.p, alg, run, rng)
 end
@@ -460,6 +466,7 @@ end
 function monodromy_parameters(
         F::FS, G::SystemLike, S::AbstractVector{<:AbstractVector}, p, alg::Monodromy,
         run::RunSettings{E}, rng::Random.AbstractRNG,
+        ev::SystemEvaluator = system_evaluator(G),
     )::MonodromyResult{FS, Vector{ComplexF64}} where {
         FS, E <: AbstractExecutor,
     }
@@ -481,7 +488,7 @@ function monodromy_parameters(
         ArgumentError("Each start solution must have length $n."),
     )
     return with_monodromy_solver(
-        G, cp, alg.options, algorithm_tracker_options(alg), rng, S,
+        G, cp, alg.options, algorithm_tracker_options(alg), rng, S, ev,
     ) do MS
         monodromy_solve!(MS, F, S, cp, alg, run)
     end
@@ -494,7 +501,7 @@ function monodromy_subspace(
         FS, E <: AbstractExecutor,
     }
     check_parameter_free(F, "`Monodromy` over a subspace")
-    cp = convert(AffineSubspace{ComplexF64}, L)
+    cp = as_complex_subspace(L)
     n = nvariables(G)
     ambient_dim(cp) == n || throw(
         ArgumentError(

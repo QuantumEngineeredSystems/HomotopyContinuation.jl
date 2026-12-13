@@ -34,7 +34,7 @@ rebuild_sliced(
 
 # Every route that charts a projective system draws it here, so one guard covers all.
 function random_affine_chart(
-        rng::Random.MersenneTwister, F::CloneableSystem,
+        rng::Random.AbstractRNG, F::CloneableSystem,
     )::Vector{ComplexF64}
     check_single_group(F)
     return randn(rng, ComplexF64, nvariables(F))

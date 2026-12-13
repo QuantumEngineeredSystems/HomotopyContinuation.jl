@@ -1225,16 +1225,19 @@ be a `System`.
 The keywords are those of `certify(F, X)`, and `cache` is a
 [`CertificationCache`](@ref) of the certified system, which it determines.
 """
+struct DefaultCertificationCache end
+
 function certify(
         R::MonodromyResult, alg::Certification = Certification();
         executor::AbstractExecutor = ThreadedExecutor(),
         show_progress::Bool = true,
-        cache::CertificationCache = CertificationCache(certified_system(R)),
+        cache::Union{CertificationCache, DefaultCertificationCache} = DefaultCertificationCache(),
     )
     F = certified_system(R)
+    resolved_cache = cache isa DefaultCertificationCache ? CertificationCache(F) : cache
     return certify(
         F, solutions(R), certified_parameters(R), alg;
-        executor, show_progress, cache,
+        executor, show_progress, cache = resolved_cache,
     )
 end
 

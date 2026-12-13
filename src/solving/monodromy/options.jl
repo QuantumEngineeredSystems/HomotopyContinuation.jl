@@ -207,12 +207,16 @@ Creates a random linear subspace by calling [`rand_subspace`](@ref).
 Usable as the `parameter_sampler` of [`Monodromy`](@ref), whose contract
 is `sampler(rng, p)`.
 """
+as_complex_subspace(L::AffineSubspace{ComplexF64})::AffineSubspace{ComplexF64} = L
+as_complex_subspace(L::AffineSubspace)::AffineSubspace{ComplexF64} =
+    convert(AffineSubspace{ComplexF64}, L)
+
 independent_normal(rng::Random.AbstractRNG, p::AbstractVector)::Vector{ComplexF64} =
     p .+ randn(rng, ComplexF64, length(p))
 independent_normal(
     rng::Random.AbstractRNG, L::AffineSubspace,
-)::AffineSubspace{ComplexF64} = convert(
-    AffineSubspace{ComplexF64}, rand_subspace(rng, ambient_dim(L); dim = dim(L)),
+)::AffineSubspace{ComplexF64} = as_complex_subspace(
+    rand_subspace(rng, ambient_dim(L); dim = dim(L)),
 )
 
 """
@@ -241,7 +245,7 @@ function weighted_normal(
     B, b = E.A, E.b
     A = randn(rng, ComplexF64, size(B)...) .* abs.(B)
     a = randn(rng, ComplexF64, length(b)) .* abs.(b)
-    return convert(AffineSubspace{ComplexF64}, AffineSubspace(A, a))
+    return as_complex_subspace(AffineSubspace(A, a))
 end
 
 """
@@ -474,7 +478,7 @@ struct NoBase end
 monodromy_base(::NoBase)::NoBase = NoBase()
 monodromy_base(p::AbstractVector{<:Number})::Vector{ComplexF64} = Vector{ComplexF64}(p)
 monodromy_base(L::AffineSubspace)::AffineSubspace{ComplexF64} =
-    copy(convert(AffineSubspace{ComplexF64}, L))
+    copy(as_complex_subspace(L))
 
 monodromy_starts(x::AbstractVector{<:Number})::Vector{Vector{ComplexF64}} =
     [Vector{ComplexF64}(x)]
