@@ -528,10 +528,19 @@ function track_loop!(
     retarget!(ws, loop.p₂, loop.p)
     u = tracker_input!(ws)
     eg = ws.tracker
-    eg_code = resume_track!(
-        eg, u, complex(1.0), complex(0.0), tr.state.ω, tr.state.μ,
-        tr.state.extended_prec,
-    )
+    eg_code = if iszero(eg.options.endgame_start)
+        tr_code = resume_track!(
+            tr, u, complex(1.0), complex(0.0), tr.state.ω, tr.state.μ,
+            tr.state.extended_prec,
+        )
+        tr_code == TrackerCode.SUCCESS || return failed_job_result(job, trace)
+        finish_monodromy_endpoint!(eg)
+    else
+        resume_track!(
+            eg, u, complex(1.0), complex(0.0), tr.state.ω, tr.state.μ,
+            tr.state.extended_prec,
+        )
+    end
     eg_code == EndgameCode.SUCCESS || return failed_job_result(job, trace)
     state = eg.state
     ts = tr.state

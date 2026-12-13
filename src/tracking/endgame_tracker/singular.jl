@@ -12,11 +12,6 @@ const REGULAR_ROOT_ALPHA = 0.03
 # of a cluster that another path reaches.
 const GAMMA_THEOREM_RADIUS = (3 - sqrt(7)) / 2
 
-# The start of the inverse iteration for the near-null direction has entries on the unit
-# circle with phases advancing by the golden angle, which never repeat or line up with
-# any structure of the system. It is fixed, so serial and parallel runs probe alike.
-const GOLDEN_ANGLE = π * (3 - sqrt(5))
-
 # What Newton from the tracker's point shows about its endpoint: a regular root whose
 # γ-theorem ball holds the point, a regular root outside that ball, so the point sits in
 # a cluster of regular roots it has not resolved, or nothing.
@@ -34,8 +29,9 @@ end
 # that the accuracy reported for the root is the one Newton reaches there; at `4 * eps()`,
 # `x` is already at double-precision rounding where a step on non-dyadic coordinates cannot
 # shrink by a sixteenth, so `x` and the already-factorized workspace at `x` are kept intact.
-# Returns `(Inf, false)` if Newton does not get there.
-function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool}
+# Returns `(Inf, false, false)` if Newton does not get there; the third flag marks whether
+# `ws` was linearized at the unmutated `tracker.state.x`.
+function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool, Bool}
     tracker = eg.tracker
     ws = tracker.state.jacobian.workspace
     x = eg.alpha.root
@@ -55,16 +51,16 @@ function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool}
             xi_new = x[i] - Δx[i]
             δ = max(δ, fast_abs(Δx[i]) / max(1.0, fast_abs(xi_new)))
         end
-        isfinite(δ) || return (Inf, false)
-        δ <= 4 * eps() && return (δ, true)
+        isfinite(δ) || return (Inf, false, false)
+        δ <= 4 * eps() && return (δ, true, k == 1)
         for i in eachindex(x, Δx)
             x[i] -= Δx[i]
         end
-        converged && return (δ, false)
+        converged && return (δ, false, false)
         converged = k >= 2 && δ <= REGULAR_ROOT_STEP && δ <= previous / 16
         previous = δ
     end
-    return (Inf, false)
+    return (Inf, false, false)
 end
 
 # Smale's β and γ at the root, in the 2-norm of the unscaled coordinates. β is the Newton
@@ -99,19 +95,45 @@ function smale_beta_gamma!(
     β = LA.norm(Δx)
     if tracker.options.extended_precision
         evaluate!(B.rounded_residual, H, x, complex(0.0))
-        for i in eachindex(r)
-            B.rounded_residual[i] -= r[i]
+        m_r = length(r)
+        length(B.rounded_residual) == m_r || throw_linalg_dim_mismatch()
+        rmem = r.mem
+        brmem = B.rounded_residual.mem
+        @inbounds @simd for i in 1:m_r
+            rmem[i] = brmem[i] - rmem[i]
         end
-        LA.ldiv!(Δx, ws, B.rounded_residual)
+        LA.ldiv!(Δx, ws, r)
         β = max(β, LA.norm(Δx))
+    elseif already_linearized
+        copyto!(B.rounded_residual, r)
     end
 
-    for i in eachindex(r)
-        row² = 0.0
-        for j in axes(ws.A, 2)
-            row² += abs2(ws.A[i, j])
+    m_A, n_A = size(ws.A)
+    (length(r) == m_A && length(B.row_norms2) == m_A && length(B.golden_phases) == m_A) ||
+        throw_linalg_dim_mismatch()
+    rmem = r.mem
+    Amem = ws.A.mem
+    rnmem = B.row_norms2.mem
+    gmem = B.golden_phases.mem
+    if n_A == 0
+        @inbounds @simd for i in 1:m_A
+            rmem[i] = zero(ComplexF64)
         end
-        r[i] = sqrt(row²) * cis(GOLDEN_ANGLE * i)
+    else
+        @inbounds begin
+            @simd ivdep for i in 1:m_A
+                rnmem[i] = abs2(Amem[i])
+            end
+            for j in 2:n_A
+                col = (j - 1) * m_A
+                @simd ivdep for i in 1:m_A
+                    rnmem[i] += abs2(Amem[col + i])
+                end
+            end
+            @simd ivdep for i in 1:m_A
+                rmem[i] = sqrt(rnmem[i]) * gmem[i]
+            end
+        end
     end
     LA.ldiv!(v, ws, r)
     norm_v = LA.norm(v)
@@ -128,14 +150,7 @@ function smale_beta_gamma!(
     evaluate_and_jacobian!(r, B.shifted_jacobian, H, B.shifted, complex(0.0))
 
     inv_h = inv(h)
-    γ² = 0.0
-    for j in axes(ws.A, 2)
-        for i in axes(ws.A, 1)
-            r[i] = (B.shifted_jacobian[i, j] - ws.A[i, j]) * inv_h
-        end
-        LA.ldiv!(Δx, ws, r)
-        γ² += sum(abs2, Δx)
-    end
+    γ² = frobenius_ldiv_diff_norm2!(ws, B.shifted_jacobian, inv_h, r, Δx)
     return (β, 0.5 * sqrt(γ²))
 end
 
@@ -143,15 +158,16 @@ end
 # through `x₀` at `t₀`, and returns the classification with the accuracy Newton reached.
 # Whether `x₀` lies in the root's γ-theorem ball is checked after shifting by a bound
 # `t₀‖ẋ(0)‖` on how far the path can have moved since `t₀`, where `ẋ(0) = -J⁻¹ ∂ₜH` is
-# the root's velocity at t = 0. Also returns γ, Inf when the probe is inconclusive.
+# the root's velocity at t = 0. Also returns γ, Inf when the probe is inconclusive, and
+# whether `ws` and `rounded_residual` remain linearized at `tracker.state.x`.
 function locate_root!(
         eg::EndgameTracker, x₀::FSVec{ComplexF64}, t₀::Float64,
-    )::Tuple{EndpointProbe.T, Float64, Float64}
+    )::Tuple{EndpointProbe.T, Float64, Float64, Bool}
     ensure_endgame_scaling!(eg.state, eg.tracker)
-    δ, already_linearized = newton_to_regular_root!(eg)
-    isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
+    δ, already_linearized, at_tracker_x = newton_to_regular_root!(eg)
+    isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf, false)
     β, γ = smale_beta_gamma!(eg, already_linearized)
-    β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
+    β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf, at_tracker_x)
     tracker = eg.tracker
     root = eg.alpha.root
     distance = EuclideanNorm()(root, x₀)
@@ -165,9 +181,9 @@ function locate_root!(
     end
     total = distance + drift
     if !isfinite(total) || (γ > 0.0 && !(total * γ <= GAMMA_THEOREM_RADIUS))
-        return (EndpointProbe.CLUSTER, δ, γ)
+        return (EndpointProbe.CLUSTER, δ, γ, at_tracker_x)
     end
-    return (EndpointProbe.REGULAR_ROOT, δ, γ)
+    return (EndpointProbe.REGULAR_ROOT, δ, γ, at_tracker_x)
 end
 
 # On `REGULAR_ROOT` makes the root the endpoint, classified as any regular endpoint is.
@@ -176,7 +192,7 @@ end
 # overwritten.
 function probe_endpoint!(eg::EndgameTracker)::EndpointProbe.T
     state = eg.state
-    probe, δ, _ = locate_root!(eg, eg.tracker.state.x, 0.0)
+    probe, δ, _, _ = locate_root!(eg, eg.tracker.state.x, 0.0)
     if probe == EndpointProbe.CLUSTER
         state.cluster = true
     end
@@ -201,9 +217,13 @@ end
 # path heading to infinity cannot end at a finite root. Inside a cluster a valuation
 # swings negative while the coordinate stays short of the root.
 function landed_on_path(eg::EndgameTracker, t₀::Float64)::Bool
+    eg.state.endpoint_linearized = false
     was_unscaled = iszero(eg.state.col_scaling[1])
-    probe, _, γ = locate_root!(eg, eg.alpha.previous, t₀)
-    probe == EndpointProbe.REGULAR_ROOT && return true
+    probe, _, γ, at_tracker_x = locate_root!(eg, eg.alpha.previous, t₀)
+    if probe == EndpointProbe.REGULAR_ROOT
+        eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
+        return true
+    end
     if probe == EndpointProbe.CLUSTER
         κ = scaled_cond(eg.tracker.state.jacobian.workspace, eg.state.col_scaling)
         resolution = eps() * κ * max(1.0, LA.norm(eg.alpha.root))
@@ -212,7 +232,10 @@ function landed_on_path(eg::EndgameTracker, t₀::Float64)::Bool
             return false
         end
     end
-    eg.val.samples >= 2 || return true
+    if eg.val.samples < 2
+        eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
+        return true
+    end
     tol = eg.options.val_finite_tol
     x₀ = eg.alpha.previous
     root = probe == EndpointProbe.CLUSTER ? eg.alpha.root : eg.tracker.state.x
@@ -222,6 +245,7 @@ function landed_on_path(eg::EndgameTracker, t₀::Float64)::Bool
             return false
         end
     end
+    eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
     return true
 end
 

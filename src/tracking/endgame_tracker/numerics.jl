@@ -4,17 +4,52 @@
         col_scaling::FSVec{Float64},
     )::Float64
     m, n = size(A)
+    (length(r) == m && length(col_scaling) == n) || throw_linalg_dim_mismatch()
+    rmem = r.mem
+    Amem = A.mem
+    cmem = col_scaling.mem
     worst = 0.0
     @inbounds for i in 1:m
         scale = 0.0
         for j in 1:n
-            scale += fast_abs(A[i, j]) * col_scaling[j]
+            scale += fast_abs(Amem[(j - 1) * m + i]) * cmem[j]
         end
-        rᵢ = fast_abs(r[i])
+        rᵢ = fast_abs(rmem[i])
         row_res = isfinite(scale) ? rᵢ / max(scale, 1.0) : NaN
         worst = max(worst, row_res)
     end
     return worst
+end
+
+@inline function scaled_inf_norm_square!(
+        A::FSMat{ComplexF64},
+        col_scaling::FSVec{Float64},
+        row_sums::Memory{Float64},
+    )::Float64
+    n = size(A, 1)
+    (size(A, 2) == n && length(col_scaling) == n && length(row_sums) == n) ||
+        throw_linalg_dim_mismatch()
+    n == 0 && return -Inf
+    Amem = A.mem
+    cmem = col_scaling.mem
+    @inbounds begin
+        c1 = cmem[1]
+        @simd ivdep for i in 1:n
+            row_sums[i] = fast_abs(Amem[i]) * c1
+        end
+        for j in 2:n
+            cj = cmem[j]
+            col = (j - 1) * n
+            @simd ivdep for i in 1:n
+                row_sums[i] += fast_abs(Amem[col + i]) * cj
+            end
+        end
+        norm_val = -Inf
+        for i in 1:n
+            norm_val = max(norm_val, row_sums[i])
+        end
+        return norm_val
+    end
 end
 
 function scaled_cond(ws::MatrixWorkspace, col_scaling::FSVec{Float64})::Float64
@@ -33,14 +68,10 @@ function scaled_cond(ws::MatrixWorkspace, col_scaling::FSVec{Float64})::Float64
         (isnan(rmax) || isnan(rmin)) && return NaN
         return iszero(rmin) ? Inf : rmax / rmin
     else
-        norm_A = inf_norm_matrix(ws.A, j -> @inbounds(col_scaling[j]))
+        norm_A = scaled_inf_norm_square!(ws.A, col_scaling, ws.inf_norm_est_rwork.mem)
         isnan(norm_A) && return NaN
         iszero(norm_A) && return Inf
-        lu = synced_lu!(ws)
-        return norm_A * scaled_inverse_inf_norm_est(
-            lu, col_scaling, ws.row_scaling, ws.scaled,
-            ws.inf_norm_est_work, ws.inf_norm_est_rwork,
-        )
+        return norm_A * scaled_inverse_inf_norm_est!(ws, col_scaling)
     end
 end
 
@@ -131,6 +162,7 @@ function reset_state!(state::EndgameState)::Nothing
     state.best_singular_accuracy = Inf
     state.best_singular_winding = 0
     fill!(state.col_scaling, 0.0)
+    state.endpoint_linearized = false
     return nothing
 end
 

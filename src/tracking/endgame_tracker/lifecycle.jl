@@ -31,9 +31,14 @@ end
 function verify_endpoint_residual!(eg::EndgameTracker)::Float64
     state = eg.state
     tracker = eg.tracker
+    was_linearized = state.endpoint_linearized
+    state.endpoint_linearized = false
     isfinite(InfNorm()(state.solution)) || return NaN
     ensure_endgame_scaling!(state, tracker)
     ws = tracker.state.jacobian.workspace
+    if was_linearized
+        return max_relative_residual(eg.alpha.rounded_residual, ws.A, state.col_scaling)
+    end
     evaluate_and_jacobian!(
         tracker.corrector.r, ws.A, tracker.homotopy,
         state.solution, state.target,
@@ -69,6 +74,7 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
 
     regular_accuracy = ts.accuracy
     if regular_accuracy > 1.0e-14
+        state.endpoint_linearized = false
         regular_accuracy = refine!(
             eg.tracker, ts.x, ts.segment.t, regular_accuracy, 1.0e-14, opts.refine_steps,
         )
@@ -87,6 +93,7 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
     # Newton from the prediction may have converged to a neighbouring root.
     if !state.cluster && state.best_singular_accuracy < regular_accuracy &&
             (state.best_singular_winding > 1 || !(regular_accuracy <= opts.singular_accuracy))
+        state.endpoint_linearized = false
         copyto!(state.solution, state.best_singular)
         state.accuracy = state.best_singular_accuracy
         state.winding_number = state.best_singular_winding
