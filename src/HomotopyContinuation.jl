@@ -87,7 +87,7 @@ export write_solutions, read_solutions, write_parameters, read_parameters
 
 public TaylorVector
 public evaluate!, evaluate_and_jacobian!, taylor!, taylor_prefix!
-public system_evaluator, EMPTY_PARAMS, FSVec, FSMat
+public system_evaluator, EMPTY_PARAMS, FSVec, FSMat, ComplexDF64
 public StraightLineHomotopy, SubspaceTracker
 public SlicedSystem, chart
 public MatrixWorkspace, updated!, factorize!, iterative_refinement!

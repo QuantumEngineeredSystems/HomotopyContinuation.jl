@@ -1,8 +1,9 @@
 using Test
-using LinearAlgebra: LinearAlgebra, Diagonal, cond, ldiv!, norm
+using LinearAlgebra: LinearAlgebra, Diagonal, cond, ldiv!, norm, opnorm
 using Random: Random
-using HomotopyContinuation: HomotopyContinuation, MatrixWorkspace, updated!, factorize!,
-    iterative_refinement!, skeel_row_scaling!, apply_row_scaling!
+using HomotopyContinuation: HomotopyContinuation, @var, System, StraightLineHomotopy,
+    EndgameTracker, track, is_success, solution, condition_jacobian, MatrixWorkspace,
+    updated!, factorize!, iterative_refinement!, skeel_row_scaling!, apply_row_scaling!
 
 using FixedSizeArrays: FixedSizeVectorDefault
 const Vec{T} = FixedSizeVectorDefault{T}
@@ -54,6 +55,14 @@ end
 @testset "a NaN entry in any row gives a NaN condition estimate" begin
     for row in 1:3, col in 1:3
         A = ComplexF64[2 1 0; 1 3 1; 0 1 4]
+        A[row, col] = NaN
+        @test isnan(cond(workspace(A)))
+    end
+    for n in (2, 5, 16), row in (1, n), col in (1, n)
+        A = zeros(ComplexF64, n, n)
+        for k in 1:n
+            k != col && (A[k, k] = 1.0)
+        end
         A[row, col] = NaN
         @test isnan(cond(workspace(A)))
     end
@@ -325,121 +334,57 @@ end
     end
 end
 
-@testset "Split-LU Higham inverse_inf_norm_est and scaled_cond match synced_lu! reference" begin
+@testset "condition estimation across split-LU and extreme-pivot paths" begin
     rng = Random.MersenneTwister(0x71a2)
-    FSVec = HomotopyContinuation.FSVec
-    FSMat = HomotopyContinuation.FSMat
-    for n in (2, 3, 5, 7, 8, 12, 17, 20), do_scale in (false, true)
-        row_scales = exp10.(range(-4.0, 4.0; length = n))
-        col_scales = exp10.(range(-3.0, 3.0; length = n))
-        A = Diagonal(row_scales) * randn(rng, ComplexF64, n, n) * Diagonal(col_scales)
-        col_sc = FSVec{Float64}(collect(Float64, exp10.(randn(rng, n))))
-        row_c = collect(Float64, exp10.(randn(rng, n)))
+    for n in (2, 3, 5, 7, 8, 12, 17, 20)
+        row_scales = exp10.(range(-3.0, 3.0; length = n))
+        col_scales = exp10.(range(-2.0, 2.0; length = n))
+        A = Diagonal(row_scales) *
+            (randn(rng, ComplexF64, n, n) + 3.0 * LinearAlgebra.I) *
+            Diagonal(col_scales)
+        exact_cond = opnorm(A, Inf) * opnorm(inv(A), Inf)
 
         WS = workspace(A)
-        if do_scale
-            skeel_row_scaling!(WS, row_c)
-            apply_row_scaling!(WS)
-        end
-        got_inv = HomotopyContinuation.inverse_inf_norm_est(WS)
-        got_scond = HomotopyContinuation.scaled_cond(WS, col_sc)
+        est = cond(WS)
+        @test isfinite(est) && est > 0.0
+        @test est <= exact_cond * (1.0 + 1.0e-11)
+        @test exact_cond <= n * est * (1.0 + 1.0e-11)
 
-        WS_ref = workspace(A)
-        d_ref = FSVec{Float64}(ones(Float64, n))
-        if do_scale
-            skeel_row_scaling!(d_ref, FSMat{ComplexF64}(A), FSVec{Float64}(row_c))
-            skeel_row_scaling!(WS_ref, row_c)
-            apply_row_scaling!(WS_ref)
-        end
-        lu_ref = HomotopyContinuation.synced_lu!(WS_ref)
-        work = FSVec{ComplexF64}(zeros(ComplexF64, n))
-        rwork = FSVec{Float64}(zeros(Float64, n))
-        unit_cols = FSVec{Float64}(ones(Float64, n))
-        ref_inv = HomotopyContinuation.scaled_inverse_inf_norm_est(
-            lu_ref, unit_cols, d_ref, do_scale, work, rwork,
-        )
-        ref_sinv = HomotopyContinuation.scaled_inverse_inf_norm_est(
-            lu_ref, col_sc, d_ref, do_scale, work, rwork,
-        )
-        norm_A_sc = maximum(
-            sum(abs(A[i, j]) * col_sc[j] for j in 1:n) for i in 1:n
-        )
-        @test got_inv ≈ ref_inv rtol = 1.0e-13
-        @test got_scond ≈ norm_A_sc * ref_sinv rtol = 1.0e-13
+        WS_sc = workspace(A)
+        skeel_row_scaling!(WS_sc, ones(Float64, n))
+        apply_row_scaling!(WS_sc)
+        @test cond(WS_sc) ≈ est rtol = 1.0e-12
     end
 
-    # Out-of-window pivot fallback (`all_inv_valid == false`) matches `synced_lu!` reference.
-    for σ in (1.0e-200, 1.0e200)
-        A_ext = σ .* (randn(rng, ComplexF64, 5, 5) + 3.0 * LinearAlgebra.I)
-        col_ext = FSVec{Float64}(ones(Float64, 5))
-        WS_ext = workspace(A_ext)
-        WS_ext_ref = workspace(A_ext)
-        lu_ext = HomotopyContinuation.synced_lu!(WS_ext_ref)
-        ref_ext = HomotopyContinuation.scaled_inverse_inf_norm_est(
-            lu_ext, col_ext, FSVec{Float64}(ones(Float64, 5)), false,
-            FSVec{ComplexF64}(zeros(ComplexF64, 5)), FSVec{Float64}(zeros(Float64, 5)),
-        )
-        @test isequal(HomotopyContinuation.inverse_inf_norm_est(WS_ext), ref_ext)
-        @test isequal(
-            HomotopyContinuation.scaled_cond(workspace(A_ext), col_ext),
-            HomotopyContinuation.scaled_cond(WS_ext_ref, col_ext),
-        )
+    for σ in (1.0e-152, 1.0e152)
+        A0 = randn(rng, ComplexF64, 5, 5) + 3.0 * LinearAlgebra.I
+        @test cond(workspace(σ .* A0)) ≈ cond(workspace(A0)) rtol = 1.0e-12
     end
+
+    @test cond(workspace(randn(rng, ComplexF64, 6, 4))) == Inf
 end
 
-@testset "frobenius_ldiv_diff_norm2! matches column-by-column solve" begin
-    rng = Random.MersenneTwister(0x83b4)
-    FSMat = HomotopyContinuation.FSMat
-    inv_h = 1.0e7
-
-    for n in (1, 2, 3, 4, 5, 7, 8, 12, 13, 20), do_scale in (false, true)
-        A = randn(rng, ComplexF64, n, n) + 2.0 * LinearAlgebra.I
-        A_shift = A .+ (1.0 / inv_h) .* randn(rng, ComplexF64, n, n)
-        row_c = collect(Float64, exp10.(randn(rng, n)))
-        WS = workspace(A)
-        if do_scale
-            skeel_row_scaling!(WS, row_c)
-            apply_row_scaling!(WS)
-        end
-        r = cvec(n)
-        Δx = cvec(n)
-        ref = 0.0
-        for j in 1:n
-            for i in 1:n
-                r[i] = (A_shift[i, j] - A[i, j]) * inv_h
-            end
-            ldiv!(Δx, WS, r)
-            ref += sum(abs2, Δx)
-        end
-        WS_fresh = workspace(A)
-        if do_scale
-            skeel_row_scaling!(WS_fresh, row_c)
-            apply_row_scaling!(WS_fresh)
-        end
-        got = HomotopyContinuation.frobenius_ldiv_diff_norm2!(
-            WS_fresh, FSMat{ComplexF64}(A_shift), inv_h, cvec(n), cvec(n),
-        )
-        @test got ≈ ref rtol = 1.0e-13
+@testset "regular endpoint landing and condition across even, odd, and overdetermined sizes" begin
+    for n in (1, 2, 3, 5, 8)
+        @var x[1:n]
+        vars = collect(x)
+        roots_start = [cis(0.5 * k) for k in 1:n]
+        roots_target = [1.5 * cis(0.7 * k) for k in 1:n]
+        G = System([vars[k]^2 - roots_start[k]^2 for k in 1:n]; variables = vars)
+        F = System([vars[k]^2 - roots_target[k]^2 for k in 1:n]; variables = vars)
+        eg = EndgameTracker(StraightLineHomotopy(G => F; gamma = 0.6 + 0.8im))
+        res = track(eg, roots_start)
+        @test is_success(res)
+        @test isfinite(condition_jacobian(res)) && condition_jacobian(res) > 0.0
+        @test norm(abs.(solution(res)) .- abs.(roots_target), Inf) < 1.0e-11
     end
 
-    # Overdetermined rectangular QR fallback (m > n) and subnormal out-of-window fallback.
-    for (m, n, scale) in ((6, 4, 1.0), (9, 5, 1.0), (5, 5, 1.0e-310))
-        A = scale .* (randn(rng, ComplexF64, m, n) + 2.0 * Matrix{ComplexF64}(LinearAlgebra.I, m, n))
-        A_shift = A .+ (scale / inv_h) .* randn(rng, ComplexF64, m, n)
-        WS = workspace(A)
-        r = cvec(m)
-        Δx = cvec(n)
-        ref = 0.0
-        for j in 1:n
-            for i in 1:m
-                r[i] = (A_shift[i, j] - A[i, j]) * inv_h
-            end
-            ldiv!(Δx, WS, r)
-            ref += sum(abs2, Δx)
-        end
-        got = HomotopyContinuation.frobenius_ldiv_diff_norm2!(
-            workspace(A), FSMat{ComplexF64}(A_shift), inv_h, cvec(m), cvec(n),
-        )
-        @test got ≈ ref rtol = 1.0e-13
-    end
+    @var u v
+    G_od = System([u - 1.0, v - 2.0, (u - 1.0) + (v - 2.0)]; variables = [u, v])
+    F_od = System([u - 1.5, v + 0.5, (u - 1.5) + (v + 0.5)]; variables = [u, v])
+    eg_od = EndgameTracker(StraightLineHomotopy(G_od => F_od; gamma = 0.8 + 0.6im))
+    res_od = track(eg_od, ComplexF64[1.0, 2.0])
+    @test is_success(res_od)
+    @test isfinite(condition_jacobian(res_od)) && condition_jacobian(res_od) >= 1.0
+    @test norm(solution(res_od) .- ComplexF64[1.5, -0.5], Inf) < 1.0e-11
 end

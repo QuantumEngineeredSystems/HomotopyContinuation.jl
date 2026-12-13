@@ -90,8 +90,15 @@ input and output type of [`taylor!`](@ref). `tv[i] = (x₀, x₁, …)` sets the
 coefficients of entry `i`, and `tv[i][k]` returns its order-`k` coefficient for
 `k = 0, …, N-1`. A new `TaylorVector` is zero.
 """
+@noinline throw_taylor_vector_rows() =
+    throw(DimensionMismatch("TaylorVector backing matrix has fewer than N rows"))
+
 struct TaylorVector{N, T} <: AbstractVector{TTS{N, T}}
     data::FSMat{T}
+    function TaylorVector{N, T}(data::FSMat{T}) where {N, T}
+        size(data, 1) >= N || throw_taylor_vector_rows()
+        return new{N, T}(data)
+    end
 end
 
 function TaylorVector{N, T}(n::Integer) where {N, T}
@@ -359,7 +366,15 @@ end
 The truncated series of `a^r`.
 """
 @inline function taylor_op_pow_int(a::TTS{N, T}, r::I) where {N, T, I <: Integer}
-    if N > 1 && iszero(a.val[1]) && r > 0
+    if iszero(r)
+        w0 = isnan(a.val[1]) ? a.val[1] : one(T)
+        return TTS(
+            ntuple(
+                k -> k == 1 ? w0 : (isnan(w0) ? w0 : zero(T) * a.val[k]),
+                Val(N),
+            ),
+        )
+    elseif N > 1 && iszero(a.val[1]) && r > 0
         return taylor_pow_by_squaring(a, r)
     end
     return taylor_op_pow_int_recurrence(a, r)
@@ -1020,7 +1035,16 @@ end
 @inline function taylor_step_op_pow_int(
         vK::Val{K}, vL::Val{L}, prev, a::TTS{4, T}, r::I,
     ) where {K, L, T, I <: Integer}
-    if iszero(a.val[1]) && r > 0
+    if iszero(r)
+        w0 = isnan(a.val[1]) ? a.val[1] : one(T)
+        res = TTS(
+            ntuple(
+                k -> k == 1 ? w0 : (isnan(w0) ? w0 : zero(T) * a.val[k]),
+                Val(K + 1),
+            ),
+        )
+        return splice_taylor4(vK, vL, prev, res)
+    elseif iszero(a.val[1]) && r > 0
         res = taylor_pow_by_squaring(truncate_tts(Val(K + 1), a), r)
         return splice_taylor4(vK, vL, prev, res)
     end

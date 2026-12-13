@@ -3,6 +3,7 @@ using Random: MersenneTwister
 using StraightLinePrograms: @var, Expression, TaylorVector, CompileMode
 using StraightLinePrograms: SystemSpec, Evaluator, lower, EMPTY_PARAMS
 using StraightLinePrograms: evaluate!, evaluate_and_jacobian!, taylor!, taylor_pair!
+using StraightLinePrograms: evaluate_once!, evaluate_and_jacobian_once!, taylor_op_pow_int
 using StraightLinePrograms: FSVec, FSMat
 
 @testset "incremental taylor! and taylor_pair! across modes" begin
@@ -394,10 +395,8 @@ end
     kernels_np_i = lower(spec_np, CompileMode.INTERPRETED)
     kernels_np_ca = lower(spec_np, CompileMode.COMPILED_ALL)
 
-    # Independent evaluators built from the same kernels must own distinct compiled tapes.
     ev1 = Evaluator(kernels_p_ca)
     ev2 = Evaluator(kernels_p_ca)
-    @test ev1.compiled_tape !== ev2.compiled_tape
 
     rng = MersenneTwister(0x4b02)
     x0 = ComplexF64[1.3 + 0.2im, -0.7 + 0.9im, 1.8 - 0.3im]
@@ -536,4 +535,71 @@ end
     taylor!(u_hit, Val(3), ev_ap, tx3_hit, tp1)
     taylor!(u_i, Val(3), Evaluator(kernels_p_i), tx3_hit, tp1)
     @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+
+    # 5. Evaluator instances built from shared kernels do not clobber each other's state
+    taylor!(u_hit, Val(2), ev1, tx2_z, tp1)
+    taylor!(u_cold, Val(2), ev2, tx2_nan, tp1)
+    @test all(isnan, u_cold)
+    taylor!(u_hit, Val(3), ev1, tx3_hit, tp1)
+    @test u_hit ≈ u_i rtol = 1.0e-13 atol = 1.0e-14
+end
+
+@testset "taylor_op_pow_int zero exponent and boundary dimension checks" begin
+    tv0 = TaylorVector{4, ComplexF64}(1)
+    tv0[1] = (zero(ComplexF64), 2.0 - 1.0im, -0.5 + 0.25im, 1.25 + 0.0im)
+    p0 = taylor_op_pow_int(tv0[1], 0)
+    @test p0[0] == one(ComplexF64)
+    @test iszero(p0[1]) && iszero(p0[2]) && iszero(p0[3])
+
+    tv_nan = TaylorVector{3, ComplexF64}(1)
+    tv_nan[1] = (zero(ComplexF64), ComplexF64(NaN, 0.0), one(ComplexF64))
+    p_nan = taylor_op_pow_int(tv_nan[1], 0)
+    @test p_nan[0] == one(ComplexF64)
+    @test isnan(p_nan[1])
+
+    tv_nan0 = TaylorVector{3, ComplexF64}(1)
+    tv_nan0[1] = (ComplexF64(NaN, 0.0), one(ComplexF64), one(ComplexF64))
+    p_nan0 = taylor_op_pow_int(tv_nan0[1], 0)
+    @test isnan(p_nan0[0]) && isnan(p_nan0[1]) && isnan(p_nan0[2])
+
+    @test_throws DimensionMismatch TaylorVector{3, ComplexF64}(
+        FSMat{ComplexF64}(zeros(ComplexF64, 2, 4)),
+    )
+
+    @var x y a
+    spec = SystemSpec(Expression[x * y + a, x^2 - a], Expression[x, y], Expression[a])
+    for mode in (CompileMode.INTERPRETED, CompileMode.COMPILED_ALL)
+        kernels = lower(spec, mode)
+        ev = Evaluator(kernels)
+        u_ok = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+        u_short = FSVec{ComplexF64}(zeros(ComplexF64, 1))
+        U_ok = FSMat{ComplexF64}(zeros(ComplexF64, 2, 2))
+        U_short_r = FSMat{ComplexF64}(zeros(ComplexF64, 1, 2))
+        U_short_c = FSMat{ComplexF64}(zeros(ComplexF64, 2, 1))
+        x_ok = FSVec{ComplexF64}(ones(ComplexF64, 2))
+        x_short = FSVec{ComplexF64}(ones(ComplexF64, 1))
+        p_ok = FSVec{ComplexF64}(ones(ComplexF64, 1))
+        p_short = EMPTY_PARAMS
+        tx2_ok = TaylorVector{3, ComplexF64}(2)
+        tx2_short = TaylorVector{3, ComplexF64}(1)
+        tp2_ok = TaylorVector{3, ComplexF64}(1)
+        tp2_short = TaylorVector{3, ComplexF64}(0)
+
+        @test_throws DimensionMismatch evaluate!(u_short, ev, x_ok, p_ok)
+        @test_throws DimensionMismatch evaluate!(u_ok, ev, x_short, p_ok)
+        @test_throws DimensionMismatch evaluate!(u_ok, ev, x_ok, p_short)
+        @test_throws DimensionMismatch evaluate_once!(u_short, kernels, x_ok, p_ok)
+        @test_throws DimensionMismatch evaluate_and_jacobian!(u_short, U_ok, ev, x_ok, p_ok)
+        @test_throws DimensionMismatch evaluate_and_jacobian!(u_ok, U_short_r, ev, x_ok, p_ok)
+        @test_throws DimensionMismatch evaluate_and_jacobian!(u_ok, U_short_c, ev, x_ok, p_ok)
+        @test_throws DimensionMismatch evaluate_and_jacobian_once!(
+            u_ok, U_short_c, kernels, x_ok, p_ok,
+        )
+        @test_throws DimensionMismatch taylor!(u_short, Val(2), ev, tx2_ok, tp2_ok)
+        @test_throws DimensionMismatch taylor!(u_ok, Val(2), ev, tx2_short, tp2_ok)
+        @test_throws DimensionMismatch taylor!(u_ok, Val(2), ev, tx2_ok, tp2_short)
+        @test_throws DimensionMismatch taylor_pair!(
+            u_short, u_ok, Val(2), ev, tx2_ok, tp2_ok,
+        )
+    end
 end

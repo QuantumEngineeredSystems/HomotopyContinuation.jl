@@ -1519,7 +1519,6 @@ function instruction_sequence_to_taylor_23_exprs(
     out_mask_2 = is_pair ? 0x06 : 0x04
     node_avail_2, needed_2 = compute_taylor_liveness(seq, g, 3, out_mask_2, cached_ids)
 
-    # Find exact ancestor inputs of `cached_ids`.
     dep = falses(g.n_total)
     for id in cached_ids
         dep[id] = true
@@ -1562,7 +1561,6 @@ function instruction_sequence_to_taylor_23_exprs(
 
     tag_val = ComplexF64(tag_id, 0.0)
 
-    # Build Val(2) body.
     node_sym_2 = fill(:_, g.n_total)
     node_const_2 = zeros(ComplexF64, g.n_total)
     node_is_const_2 = falses(g.n_total)
@@ -1635,7 +1633,6 @@ function instruction_sequence_to_taylor_23_exprs(
         )
     end
 
-    # Build Val(3) body.
     input_sym_3 = fill(:_, g.n_total)
     input_const_3 = zeros(ComplexF64, g.n_total)
     input_is_const_3 = falses(g.n_total)

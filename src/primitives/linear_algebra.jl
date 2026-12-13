@@ -141,11 +141,14 @@ const LU_FAST_WINDOW_SPAN = reinterpret(UInt64, 0x1p996) - LU_FAST_WINDOW_LOW
         if iszero(amax) || !isfinite(amax)
             kp = k
             amax = hypot(R[col_k + k], I[col_k + k])
-            for i in (k + 1):n
-                a = hypot(R[col_k + i], I[col_k + i])
-                if a > amax
-                    kp = i
-                    amax = a
+            if !isnan(amax)
+                for i in (k + 1):n
+                    a = hypot(R[col_k + i], I[col_k + i])
+                    if a > amax || isnan(a)
+                        kp = i
+                        amax = a
+                        isnan(a) && break
+                    end
                 end
             end
         end
@@ -1712,8 +1715,9 @@ function scaled_inverse_inf_norm_est!(
         WS::MatrixWorkspace,
         col_scaling::FSVec{Float64},
     )::Float64
-    n = size(WS, 2)
+    m, n = size(WS)
     length(col_scaling) == n || throw_linalg_dim_mismatch()
+    m == n || return Inf
     WS.factorized || factorize!(WS)
     if WS.all_inv_valid
         return split_higham_inverse_inf_norm_est!(WS, col_scaling.mem, true)

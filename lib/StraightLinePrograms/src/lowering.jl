@@ -406,10 +406,56 @@ end
 [`evaluate!`](@ref) without an [`Evaluator`](@ref): builds the one tape it needs,
 for a single evaluation.
 """
+@noinline throw_slp_dim_mismatch() =
+    throw(DimensionMismatch("buffer dimensions do not match program dimensions"))
+
+@inline function check_eval_dims(
+        u::AbstractVector, spec::SystemSpec, x::AbstractVector, p::AbstractVector,
+    )::Nothing
+    m, n = spec.size
+    (length(u) >= m && length(x) >= n && length(p) >= spec.nparameters) ||
+        throw_slp_dim_mismatch()
+    return nothing
+end
+
+@inline function check_jac_dims(
+        u::AbstractVector, U::AbstractMatrix, spec::SystemSpec,
+        x::AbstractVector, p::AbstractVector,
+    )::Nothing
+    m, n = spec.size
+    (
+        length(u) >= m && size(U, 1) >= m && size(U, 2) >= n &&
+            length(x) >= n && length(p) >= spec.nparameters
+    ) || throw_slp_dim_mismatch()
+    return nothing
+end
+
+@inline function check_taylor_dims(
+        u::FSVec{ComplexF64}, spec::SystemSpec, x_len::Int, p_len::Int,
+    )::Nothing
+    m, n = spec.size
+    (length(u) >= m && x_len >= n && p_len >= spec.nparameters) ||
+        throw_slp_dim_mismatch()
+    return nothing
+end
+
+@inline function check_taylor_pair_dims(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64},
+        spec::SystemSpec, x_len::Int, p_len::Int,
+    )::Nothing
+    m, n = spec.size
+    (
+        length(u_prev) >= m && length(u_curr) >= m &&
+            x_len >= n && p_len >= spec.nparameters
+    ) || throw_slp_dim_mismatch()
+    return nothing
+end
+
 function evaluate_once!(
         u::FSVec{ComplexF64}, kernels::EvaluatorKernels,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
+    check_eval_dims(u, kernels.spec, x, p)
     if kernels.mode == CompileMode.INTERPRETED
         interp = Interpreter(
             Vector{ComplexF64}, kernels.spec.eval_sequence, kernels.eval_runs,
@@ -434,6 +480,7 @@ function evaluate_and_jacobian_once!(
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, kernels::EvaluatorKernels,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
+    check_jac_dims(u, U, kernels.spec, x, p)
     if kernels.mode == CompileMode.INTERPRETED
         interp = Interpreter(
             Vector{ComplexF64}, kernels.spec.jacobian_sequence,
@@ -528,6 +575,7 @@ EvaluatorKernels(E::Evaluator)::EvaluatorKernels = E.kernels
         u::FSVec{ComplexF64}, kernels::EvaluatorKernels,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Bool
+    check_eval_dims(u, kernels.spec, x, p)
     return GC.@preserve u x p kernels.evaluate(
         pointer(u.mem), pointer(x.mem), pointer(p.mem),
     )
@@ -537,6 +585,7 @@ end
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, kernels::EvaluatorKernels,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Bool
+    check_jac_dims(u, U, kernels.spec, x, p)
     return GC.@preserve u U x p kernels.jacobian(
         pointer(u.mem), pointer(U.mem), size(U, 1), pointer(x.mem), pointer(p.mem),
     )
@@ -545,6 +594,7 @@ end
 @noinline function execute_eval_evaluator!(
         u::FSVec{ComplexF64}, E::Evaluator, x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
+    check_eval_dims(u, E.kernels.spec, x, p)
     execute_eval_fw!(u, E.interp_f64, x, p)
     return nothing
 end
@@ -553,6 +603,7 @@ end
         u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, E::Evaluator,
         x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
     )::Nothing
+    check_eval_dims(u, E.kernels.spec, x, p)
     execute_eval_fw!(u, E.interp_df64, x, p)
     return nothing
 end
@@ -561,6 +612,7 @@ end
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, E::Evaluator,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
+    check_jac_dims(u, U, E.kernels.spec, x, p)
     execute_jac_fw!(u, U, E.interp_jac, x, p)
     return nothing
 end
@@ -569,6 +621,7 @@ end
         u::FSVec{ComplexF64}, v::Val{1}, E::Evaluator,
         x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64}, is_aff::Bool,
     )::Nothing
+    check_taylor_dims(u, E.kernels.spec, length(x), length(tp))
     inc = E.interp_taylor
     inc.order = execute_taylor!(
         u, v, inc.interpreter, inc.order, inc.affine_params, x, tp,
@@ -583,6 +636,7 @@ end
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
         is_aff::Bool,
     )::Nothing where {K, N}
+    check_taylor_dims(u, E.kernels.spec, length(tx), length(p))
     inc = E.interp_taylor
     inc.order = execute_taylor!(
         u, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
@@ -596,6 +650,7 @@ end
         tx::TaylorVector{N, ComplexF64},
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
     )::Nothing where {K, N}
+    check_taylor_pair_dims(u_prev, u_curr, E.kernels.spec, length(tx), length(p))
     inc = E.interp_taylor
     inc.order = execute_taylor_pair!(
         u_prev, u_curr, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
@@ -634,6 +689,7 @@ end
         u::FSVec{ComplexF64}, ::Val{1}, kernels::EvaluatorKernels,
         x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
     )::Nothing
+    check_taylor_dims(u, kernels.spec, length(x), length(tp))
     GC.@preserve u x tp kernels.taylor[13](
         pointer(u.mem), pointer(x.mem), pointer(tp.data.mem), size(tp.data, 1),
     )
@@ -645,6 +701,7 @@ end
         x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
     )::Nothing
     if !E.has_params
+        check_taylor_dims(u, E.kernels.spec, length(x), 0)
         fill!(u, zero(ComplexF64))
     elseif E.kernels.mode == CompileMode.COMPILED_ALL
         taylor_compiled!(u, v, E.kernels, x, tp)
@@ -659,6 +716,7 @@ end
         tx::TaylorVector{2, ComplexF64}, p::FSVec{ComplexF64},
         ::Memory{ComplexF64},
     )::Nothing
+    check_taylor_dims(u, kernels.spec, length(tx), length(p))
     GC.@preserve u tx p kernels.taylor[1](
         pointer(u.mem), pointer(tx.data.mem), size(tx.data, 1), pointer(p.mem),
     )
@@ -670,6 +728,7 @@ end
         tx::TaylorVector{2, ComplexF64}, tp::TaylorVector{2, ComplexF64},
         ::Memory{ComplexF64},
     )::Nothing
+    check_taylor_dims(u, kernels.spec, length(tx), length(tp))
     GC.@preserve u tx tp kernels.taylor[4](
         pointer(u.mem), pointer(tx.data.mem), size(tx.data, 1),
         pointer(tp.data.mem), size(tp.data, 1),
@@ -684,6 +743,7 @@ for (K, N, idx, pidx) in ((2, 3, 2, 5), (3, 4, 3, 6))
                 tx::TaylorVector{$N, ComplexF64}, p::FSVec{ComplexF64},
                 tape::Memory{ComplexF64},
             )::Nothing
+            check_taylor_dims(u, kernels.spec, length(tx), length(p))
             GC.@preserve u tx p tape kernels.taylor[$idx](
                 pointer(u.mem), pointer(tx.data.mem), size(tx.data, 1),
                 pointer(p.mem), tape_pointer(tape),
@@ -696,6 +756,7 @@ for (K, N, idx, pidx) in ((2, 3, 2, 5), (3, 4, 3, 6))
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{$N, ComplexF64},
                 tape::Memory{ComplexF64},
             )::Nothing
+            check_taylor_dims(u, kernels.spec, length(tx), length(tp))
             GC.@preserve u tx tp tape kernels.taylor[$pidx](
                 pointer(u.mem), pointer(tx.data.mem), size(tx.data, 1),
                 pointer(tp.data.mem), size(tp.data, 1), tape_pointer(tape),
@@ -747,6 +808,7 @@ for (K, N, apidx) in ((2, 3, 11), (3, 4, 12))
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{2, ComplexF64},
                 tape::Memory{ComplexF64},
             )::Nothing
+            check_taylor_dims(u, kernels.spec, length(tx), length(tp))
             GC.@preserve u tx tp tape kernels.taylor[$apidx](
                 pointer(u.mem), pointer(tx.data.mem), size(tx.data, 1),
                 pointer(tp.data.mem), size(tp.data, 1), tape_pointer(tape),
@@ -782,6 +844,7 @@ for (K, N, idx, pidx) in ((2, 3, 7, 9), (3, 4, 8, 10))
                 tx::TaylorVector{$N, ComplexF64}, p::FSVec{ComplexF64},
                 tape::Memory{ComplexF64},
             )::Nothing
+            check_taylor_pair_dims(u_prev, u_curr, kernels.spec, length(tx), length(p))
             GC.@preserve u_prev u_curr tx p tape kernels.taylor[$idx](
                 pointer(u_prev.mem), pointer(u_curr.mem),
                 pointer(tx.data.mem), size(tx.data, 1),
@@ -796,6 +859,7 @@ for (K, N, idx, pidx) in ((2, 3, 7, 9), (3, 4, 8, 10))
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{$N, ComplexF64},
                 tape::Memory{ComplexF64},
             )::Nothing
+            check_taylor_pair_dims(u_prev, u_curr, kernels.spec, length(tx), length(tp))
             GC.@preserve u_prev u_curr tx tp tape kernels.taylor[$pidx](
                 pointer(u_prev.mem), pointer(u_curr.mem),
                 pointer(tx.data.mem), size(tx.data, 1),
