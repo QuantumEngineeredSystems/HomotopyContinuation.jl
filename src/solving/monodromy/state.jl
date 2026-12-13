@@ -38,9 +38,12 @@ function MonodromyLoop(
     return MonodromyLoop(L, L₀₁, L₁, L₂)
 end
 
-trace_step(::Vector{ComplexF64}, ::Vector{PathResult})::Float64 = 0.0
-trace_step(::AffineSubspace, results::Vector{PathResult})::Float64 =
-    trace_step(map(solution, results))
+trace_step(::Vector{ComplexF64}, ::Vector{PathResult}, ::Int = 0)::Float64 = 0.0
+function trace_step(::AffineSubspace, results::Vector{PathResult}, trace_vars::Int = 0)::Float64
+    return trace_vars > 0 ?
+        trace_step([view(solution(r), 1:trace_vars) for r in results]) :
+        trace_step(map(solution, results))
+end
 
 # The distance between the parallel slices of a trace test through the points `xs`:
 # their median norm, and `1.0` when none has a finite positive norm.

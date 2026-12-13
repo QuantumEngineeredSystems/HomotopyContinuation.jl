@@ -250,8 +250,8 @@ function opts_cse_visit!(
     push!(seen, expr)
     k = node_kind(g, expr)
     if k == SKind.S_ADD
-        for a in get_args(g, expr)
-            opts_cse_visit!(g, a, adds, muls, opt_subs, seen)
+        for idx in 1:node_nargs(g, expr)
+            opts_cse_visit!(g, node_arg(g, expr, idx), adds, muls, opt_subs, seen)
         end
         push!(adds, expr)
     elseif k == SKind.S_MUL
@@ -260,7 +260,7 @@ function opts_cse_visit!(
             opts_cse_visit!(g, a, adds, muls, opt_subs, seen)
         end
         if !isempty(args) && is_kind(g, args[1], SKind.S_CONST) &&
-                isreal(node_exact(g, args[1])) && real(node_exact(g, args[1])) < 0
+                is_real_negative(node_exact(g, args[1]))
             pos_coeff = -node_exact(g, args[1])
             if length(args) == 2 && isone(pos_coeff)
                 neg_expr = args[2]
@@ -292,8 +292,8 @@ function opts_cse_visit!(
         # `S_NEG` stands for SymEngine's `Mul(-1, x)`.
         opts_cse_visit!(g, node_arg(g, expr, 1), adds, muls, opt_subs, seen)
     elseif k == SKind.S_FUNCSYM
-        for a in get_args(g, expr)
-            opts_cse_visit!(g, a, adds, muls, opt_subs, seen)
+        for idx in 1:node_nargs(g, expr)
+            opts_cse_visit!(g, node_arg(g, expr, idx), adds, muls, opt_subs, seen)
         end
     end
     return nothing
@@ -426,7 +426,7 @@ function find_repeated!(
 
     actual = get(opt_subs, expr, expr)
 
-    for arg in get_args(g, actual)
+    for arg in view_args(g, actual)
         find_repeated!(g, arg, seen, to_eliminate, opt_subs)
     end
 

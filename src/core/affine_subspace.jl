@@ -1,6 +1,6 @@
 const LKK19_REFERENCE = """Lim, Lek-Heng, Ken Sze-Wai Wong, and Ke Ye. "Numerical algorithms on the affine Grassmannian." SIAM Journal on Matrix Analysis and Applications 40.2 (2019): 371-393"""
 
-abstract type AbstractSubspace{T} end
+abstract type AbstractSubspace{T <: Number} end
 
 """
     ExtrinsicDescription(A, b)
@@ -9,7 +9,7 @@ Extrinsic description of an ``m``-dimensional (affine) linear subspace ``L`` in
 ``n``-dimensional space. That is ``L = \\{ x | A x = b \\}``. Note that
 internally `A` and `b` are stored such that the rows of `A` are orthonormal.
 """
-struct ExtrinsicDescription{T}
+struct ExtrinsicDescription{T <: Number}
     A::Matrix{T}
     b::Vector{T}
 
@@ -17,13 +17,17 @@ struct ExtrinsicDescription{T}
             A::Matrix{T},
             b::Vector{T};
             orthonormal::Bool = false,
-        )::ExtrinsicDescription{T} where {T}
-        return if orthonormal || size(A, 1) == 0
-            new{T}(A, b)
-        else
-            svd = LA.svd(A)
-            new{T}(svd.Vt, (inv.(svd.S) .* (svd.U' * b)))
+        )::ExtrinsicDescription{T} where {T <: Number}
+        if orthonormal
+            return new{T}(A, b)
         end
+        (all(isfinite, A) && all(isfinite, b)) ||
+            throw(ArgumentError("Affine subspace equations must be finite."))
+        size(A, 1) == 0 && return new{T}(A, b)
+        svd = LA.svd(A)
+        (!iszero(svd.S[1]) && svd.S[end] > svd.S[1] * eps(real(float(T))) * max(size(A)...)) ||
+            throw(ArgumentError("Extrinsic matrix A must have full row rank."))
+        return new{T}(svd.Vt, (inv.(svd.S) .* (svd.U' * b)))
     end
 end
 (A::ExtrinsicDescription)(x::AbstractVector) = A.A * x - A.b
@@ -97,7 +101,7 @@ Intrinsic description of an ``m``-dimensional (affine) linear subspace ``L`` in
 are in orthogonal coordinates: the columns of ``A`` are orthonormal and
 ``A' b = 0``.
 """
-struct IntrinsicDescription{T}
+struct IntrinsicDescription{T <: Number}
     A::Matrix{T}
     b::Vector{T}
     # stiefel coordinates for A
@@ -105,9 +109,9 @@ struct IntrinsicDescription{T}
     # stiefel coordinates for [A b]
     Y::Matrix{T}
 end
-function IntrinsicDescription(A::Matrix{T}, b::Vector{T}) where {T}
-    X = stiefel_coordinates_intrinsic(A)
-    Y = stiefel_coordinates_intrinsic(A, b)
+function IntrinsicDescription(A::Matrix{T}, b::Vector{T}; orthonormal::Bool = false) where {T <: Number}
+    X = orthonormal ? copy(A) : stiefel_coordinates_intrinsic(A)
+    Y = stiefel_coordinates_intrinsic(X, b)
     return IntrinsicDescription{T}(A, b, X, Y)
 end
 
@@ -130,20 +134,58 @@ function stiefel_coordinates_intrinsic!(X::Matrix{T}, A::Matrix{T})::Matrix{T} w
     X .= SVD.U
     return X
 end
-function stiefel_coordinates_intrinsic(A::Matrix{T}, b::Vector{T})::Matrix{T} where {T}
-    n, k = size(A)
-    Y = fill!(Matrix{T}(undef, n + 1, k + 1), zero(T))
-    stiefel_coordinates_intrinsic!(Y, A, b)
+function stiefel_coordinates_intrinsic(X::Matrix{T}, b::Vector{T})::Matrix{T} where {T}
+    n, k = size(X)
+    Y = Matrix{T}(undef, n + 1, k + 1)
+    stiefel_coordinates_intrinsic!(Y, X, b)
     return Y
 end
-function stiefel_coordinates_intrinsic!(Y::Matrix{T}, A::Matrix{T}, b::Vector{T})::Matrix{T} where {T}
-    γ = hypot(1, LA.norm(b))
-    n, k = size(A)
-    Y[1:n, 1:k] .= A
-    Y[1:n, k + 1] .= b ./ γ
-    Y[n + 1, k + 1] = 1 / γ
-    SVD = LA.svd!(Y)
-    Y .= SVD.U
+
+# `X` has orthonormal columns (`X' * X = I`), so projecting `[b; 1]` orthogonal to `[X; 0]`
+# produces an exact orthonormal Stiefel basis for `span([X b; 0 1])` without an `(n+1)×(k+1)` SVD.
+function stiefel_coordinates_intrinsic!(Y::Matrix{T}, X::Matrix{T}, b::Vector{T})::Matrix{T} where {T}
+    n, k = size(X)
+    fill!(Y, zero(T))
+    @inbounds for j in 1:k, i in 1:n
+        Y[i, j] = X[i, j]
+    end
+    @inbounds for i in 1:n
+        Y[i, k + 1] = b[i]
+    end
+    col = @view(Y[1:n, k + 1])
+    norm_before = k > 0 ? LA.norm(col) : zero(real(T))
+    @inbounds for j in 1:k
+        dot = zero(T)
+        for i in 1:n
+            dot = muladd(conj(X[i, j]), Y[i, k + 1], dot)
+        end
+        if !iszero(dot)
+            for i in 1:n
+                Y[i, k + 1] -= X[i, j] * dot
+            end
+        end
+    end
+    norm_after = LA.norm(col)
+    if k > 0 && norm_after < real(T)(0.7) * norm_before
+        @inbounds for j in 1:k
+            dot = zero(T)
+            for i in 1:n
+                dot = muladd(conj(X[i, j]), Y[i, k + 1], dot)
+            end
+            if !iszero(dot)
+                for i in 1:n
+                    Y[i, k + 1] -= X[i, j] * dot
+                end
+            end
+        end
+        norm_after = LA.norm(col)
+    end
+    γ = hypot(one(real(T)), norm_after)
+    inv_γ = inv(γ)
+    @inbounds for i in 1:n
+        Y[i, k + 1] *= inv_γ
+    end
+    @inbounds Y[n + 1, k + 1] = inv_γ
     return Y
 end
 
@@ -187,20 +229,26 @@ Base.copy(A::IntrinsicDescription{T}) where {T} =
 Base.broadcastable(A::IntrinsicDescription) = Ref(A)
 
 IntrinsicDescription(E::ExtrinsicDescription{T}) where {T} =
-    solution_space(E.A, E.b)
+    solution_space(E.A, E.b; orthonormal = true)
 
 # The SVD gives an orthonormal kernel basis and the minimum-norm offset whether or not
 # the rows of `M` are orthonormal.
-function solution_space(M::Matrix{T}, c::Vector{T})::IntrinsicDescription{T} where {T}
+function solution_space(M::Matrix{T}, c::Vector{T}; orthonormal::Bool = false)::IntrinsicDescription{T} where {T}
+    m, n = size(M)
+    if m == 0
+        I_n = Matrix{T}(LA.I, n, n)
+        return IntrinsicDescription{T}(I_n, zeros(T, n), copy(I_n), Matrix{T}(LA.I, n + 1, n + 1))
+    end
     svd = LA.svd(M; full = true)
-    m = size(M, 1)
     A = Matrix((@view svd.Vt[(m + 1):end, :])')
     b = if all_entries_zero(c)
         zeros(eltype(c), size(A, 1))
+    elseif orthonormal
+        M' * c
     else
         svd \ c
     end
-    return IntrinsicDescription(A, b)
+    return IntrinsicDescription(A, b; orthonormal = true)
 end
 
 function ExtrinsicDescription(I::IntrinsicDescription{T})::ExtrinsicDescription{T} where {T}
@@ -228,7 +276,7 @@ An `AffineSubspace` always holds both its [`extrinsic`](@ref) description, see
 `A x - b`, and `L(u, SubspaceCoords.INTRINSIC)` gives the point of `L` with
 intrinsic coordinates `u`. [`coord_change`](@ref) converts between them.
 """
-struct AffineSubspace{T} <: AbstractSubspace{T}
+struct AffineSubspace{T <: Number} <: AbstractSubspace{T}
     extrinsic::ExtrinsicDescription{T}
     intrinsic::IntrinsicDescription{T}
 end
@@ -249,10 +297,28 @@ function AffineSubspace(
         ),
     )
 
+    (all(isfinite, A) && all(isfinite, b)) ||
+        throw(ArgumentError("Affine subspace equations must be finite."))
+
     F = float(T)
-    return AffineSubspace(
-        ExtrinsicDescription(Matrix{F}(A), Vector{F}(b)),
-    )
+    m, n = size(A)
+    if m == 0
+        E = ExtrinsicDescription(Matrix{F}(undef, 0, n), F[]; orthonormal = true)
+        I_n = Matrix{F}(LA.I, n, n)
+        I_desc = IntrinsicDescription{F}(I_n, zeros(F, n), copy(I_n), Matrix{F}(LA.I, n + 1, n + 1))
+        return AffineSubspace{F}(E, I_desc)
+    end
+    b_F = Vector{F}(b)
+    svd = LA.svd(Matrix{F}(A); full = true)
+    (!iszero(svd.S[1]) && svd.S[end] > svd.S[1] * eps(real(F)) * max(m, n)) ||
+        throw(ArgumentError("Extrinsic matrix A must have full row rank."))
+    E_A = Matrix(@view svd.Vt[1:m, :])
+    E_b = inv.(svd.S) .* (svd.U' * b_F)
+    E = ExtrinsicDescription(E_A, E_b; orthonormal = true)
+    I_A = Matrix((@view svd.Vt[(m + 1):end, :])')
+    I_b = all_entries_zero(E_b) ? zeros(F, n) : (E_A' * E_b)
+    I_desc = IntrinsicDescription(I_A, I_b; orthonormal = true)
+    return AffineSubspace{F}(E, I_desc)
 end
 
 Base.convert(::Type{AffineSubspace{T}}, A::AffineSubspace{T}) where {T} = A
@@ -597,11 +663,53 @@ coordinates, so a translate of `V` is at a positive distance from it.
 """
 geodesic_distance(A::AffineSubspace, B::AffineSubspace) =
     geodesic_distance(A.intrinsic, B.intrinsic)
-function geodesic_distance(A::IntrinsicDescription, B::IntrinsicDescription)
-    # The principal angles of `grassmannian_svd` keep small angles accurate,
-    # so equal or nearly equal subspaces have a distance near eps, not sqrt(eps).
-    _, Θ, _ = grassmannian_svd(A.Y, B.Y)
-    return LA.norm(Θ)
+function geodesic_distance(A::IntrinsicDescription{T1}, B::IntrinsicDescription{T2}) where {T1 <: Number, T2 <: Number}
+    # The columns of `(I - A A') B V` are orthogonal with norms `sin(θⱼ)`, keeping small
+    # angles accurate so equal or nearly equal subspaces have distance near eps, not sqrt(eps).
+    T = float(promote_type(T1, T2))
+    AY, BY = A.Y, B.Y
+    m, k = size(AY)
+    AB = Matrix{T}(undef, k, k)
+    LA.mul!(AB, AY', BY)
+    _, Σ, V = LA.svd!(AB)
+    MV = Matrix{T}(undef, m, k)
+    LA.mul!(MV, BY, V)
+    LA.mul!(AB, AY', MV)
+    LA.mul!(MV, AY, AB, -one(T), one(T))
+    acc = 0.0
+    @inbounds for j in 1:k
+        sinθ = LA.norm(@view(MV[:, j]))
+        θ = atan(sinθ, Σ[j])
+        acc = muladd(θ, θ, acc)
+    end
+    return sqrt(acc)
+end
+
+function thin_qr_Q(F::LA.QRPivoted{T})::Matrix{T} where {T}
+    m, k = size(F.factors)
+    r = min(m, k)
+    Q = zeros(T, m, k)
+    @inbounds for j in 1:r
+        Q[j, j] = one(T)
+    end
+    fac = F.factors
+    τ = F.τ
+    @inbounds for col in r:-1:1
+        τc = τ[col]
+        iszero(τc) && continue
+        for j in col:k
+            dot = Q[col, j]
+            for i in (col + 1):m
+                dot = muladd(conj(fac[i, col]), Q[i, j], dot)
+            end
+            dot *= τc
+            Q[col, j] -= dot
+            for i in (col + 1):m
+                Q[i, j] -= fac[i, col] * dot
+            end
+        end
+    end
+    return Q
 end
 
 # The factors Q, Θ and U of Corollary 4.3 in LKK19 for the geodesic from `A`
@@ -609,23 +717,30 @@ end
 grassmannian_svd(A::AffineSubspace, B::AffineSubspace) =
     grassmannian_svd(extrinsic(A), extrinsic(B))
 grassmannian_svd(A::E1, B::E2) where {E1 <: ExtrinsicDescription, E2 <: ExtrinsicDescription} =
-    grassmannian_svd(transpose(A.A), transpose(B.A))
+    grassmannian_svd(Matrix(transpose(A.A)), Matrix(transpose(B.A)))
 grassmannian_svd(A::I1, B::I2) where {I1 <: IntrinsicDescription, I2 <: IntrinsicDescription} =
     grassmannian_svd(A.X, B.X)
 
-function grassmannian_svd(A::AbstractMatrix, B::AbstractMatrix)
+function grassmannian_svd(A::Matrix{T1}, B::Matrix{T2}) where {T1 <: Number, T2 <: Number}
     # Here A and B are assumed to be Stiefel matrices representing linear spaces.
+    T = float(promote_type(T1, T2))
     n, k = size(A)
     # The columns of (I - A A') B V are orthogonal with norms sin(θⱼ), so pivoted QR gives
     # |R[i, i]| = sin(θ_{p[i]}) and `p` maps back to SVD order even for equal angles.
-    U, Σ, V = LA.svd!(A' * B)
-    MV = (LA.I - A * A') * B * V
+    AB = Matrix{T}(undef, k, k)
+    LA.mul!(AB, A', B)
+    U, Σ, V = LA.svd!(AB)
+    MV = Matrix{T}(undef, n, k)
+    LA.mul!(MV, B, V)
+    ABV = Matrix{T}(undef, k, k)
+    LA.mul!(ABV, A', MV)
+    LA.mul!(MV, A, ABV, -one(T), one(T))
     F = LA.qr!(MV, LA.ColumnNorm())
-    Q = Matrix(F.Q)
-    R = F.R
+    Q = thin_qr_Q(F)
+    R = F.factors
     Q′ = similar(Q)
     Θ = Vector{Float64}(undef, k)
-    for (i, j) in enumerate(F.p)
+    @inbounds for (i, j) in enumerate(F.p)
         r = R[i, i]
         sinθ = abs(r)
         phase = iszero(sinθ) ? one(r) : r / sinθ
@@ -661,7 +776,8 @@ function geodesic(A::IntrinsicDescription, B::IntrinsicDescription)
     return t -> AffineSubspace(
         IntrinsicDescription(
             B.X * U * LA.diagm(cos.(t .* Θ)) * U' + Q * LA.diagm(sin.(t .* Θ)) * U',
-            t .* A.b + (1 - t) .* B.b,
+            t .* A.b + (1 - t) .* B.b;
+            orthonormal = true,
         ),
     )
 end
@@ -689,7 +805,7 @@ function translate!(L::AffineSubspace, δb)
     ext.b .+= δb
     int = intrinsic(L)
     LA.mul!(int.b, ext.A', δb, true, true)
-    stiefel_coordinates_intrinsic!(int.Y, int.A, int.b)
+    stiefel_coordinates_intrinsic!(int.Y, int.X, int.b)
     return L
 end
 

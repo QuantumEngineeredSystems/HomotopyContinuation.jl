@@ -276,4 +276,15 @@ end
     @test Random.default_rng() == before
     @test_throws ArgumentError rand_subspace(4; dim = 2, seed = -1)
     @test_throws ArgumentError rand_subspace!(A, b; seed = typemax(UInt32) + 1)
+    @test_throws ArgumentError AffineSubspace([0.0 0.0], [0.0])
+    @test_throws ArgumentError AffineSubspace([1.0 1.0; 1.0 1.0], [0.0, 0.0])
+    @test_throws ArgumentError AffineSubspace([1.0 0.0], [NaN])
+    @test_throws ArgumentError AffineSubspace([1.0 Inf], [0.0])
+
+    # Geodesic midpoint stays orthogonal even when offsets have a large component
+    # along the interpolated tangent directions.
+    L_far1 = AffineSubspace([1.0 0.0 0.0], [1.0e8])
+    L_far2 = AffineSubspace([0.0 1.0 0.0], [1.0e8])
+    mid_far = geodesic(L_far1, L_far2)(0.5)
+    @test geodesic_distance(mid_far, mid_far) < 1.0e-13
 end

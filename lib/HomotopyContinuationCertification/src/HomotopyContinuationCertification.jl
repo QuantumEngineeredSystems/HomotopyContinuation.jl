@@ -22,6 +22,7 @@ using Arblib: Arblib, AcbMatrix, AcbRef, AcbRefVector, AcbRefMatrix, ArbRef, Mag
 using EnumX: @enumx
 using IntervalTrees: IntervalTrees
 using Moshi.Match: @match
+using PrecompileTools: @compile_workload
 
 using HomotopyContinuation:
     HomotopyContinuation,
@@ -30,7 +31,7 @@ using HomotopyContinuation:
     nparameters, parameters, base_point,
     instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,
-    PathResult, MonodromyResult, AbstractSolutionResult,
+    PathResult, MonodromyResult, AbstractSolutionResult, TotalDegree, Monodromy, solve,
     AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
     CertifiedDuplicates, ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
@@ -41,7 +42,7 @@ using HomotopyContinuation:
 # The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
 using StraightLinePrograms: InstructionSequence, Instruction, Interpreter, execute!,
     ExecRun, ExecRunT, OpType, op_call, generate_run_arms,
-    compile_exec_runs, has_real_coefficients
+    compile_exec_runs, has_real_coefficients, variable
 import StraightLinePrograms: tape_constant
 
 import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions, clusters,
@@ -56,6 +57,7 @@ include("iterator_certification.jl")
 include("statistics.jl")
 include("monodromy_certification.jl")
 include("membership.jl")
+include("precompile.jl")
 
 export certify, Certification, IteratorCertification,
     CertificationResult, IteratorCertificationResult, DistinctCertifiedSolutions,

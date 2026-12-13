@@ -1,22 +1,3 @@
-# The exact value of a numeric constant of an expression or a tape.
-const ExactConstant = Complex{Rational{BigInt}}
-
-# Most constants are real or one, and a complex rational product costs four rational
-# products and two sums.
-function exact_mul(a::ExactConstant, b::ExactConstant)::ExactConstant
-    isone(a) && return b
-    isone(b) && return a
-    isreal(a) && isreal(b) && return ExactConstant(real(a) * real(b))
-    return a * b
-end
-
-function exact_add(a::ExactConstant, b::ExactConstant)::ExactConstant
-    iszero(a) && return b
-    iszero(b) && return a
-    isreal(a) && isreal(b) && return ExactConstant(real(a) + real(b))
-    return a + b
-end
-
 struct Instruction
     input::NTuple{4, Int32}
     op::OpType.T
@@ -39,6 +20,13 @@ end
     )
 end
 
+struct JacobianAssignment
+    linear::Int32
+    row::Int32
+    col::Int32
+    slot::Int32
+end
+
 """
     InstructionSequence
 
@@ -52,14 +40,14 @@ struct InstructionSequence
     # The exact values beside their `ComplexF64` roundings: an interpreter whose
     # number type encloses values loads the exact ones.
     constants::Vector{ComplexF64}
-    exact_constants::Vector{ExactConstant}
+    exact_constants::Vector{BigExactConstant}
     constants_range::UnitRange{Int}
     parameters_range::UnitRange{Int}
     variables_range::UnitRange{Int}
     output_dim::Int
     tape_space_needed::Int
     u_assignments::Vector{Tuple{Int, Int}}
-    U_assignments::Vector{Tuple{Int, Int}}
+    U_assignments::Vector{JacobianAssignment}
     all_u_assigned::Bool
     all_U_assigned::Bool
 end

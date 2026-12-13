@@ -188,9 +188,8 @@ Base.@propagate_inbounds function acb_extract_u!(u, I::AcbInterpreter)::Nothing
 end
 Base.@propagate_inbounds function acb_extract_U!(U, I::AcbInterpreter)::Nothing
     I.sequence.all_U_assigned || Arblib.zero!(U)
-    idx = CartesianIndices((I.sequence.output_dim, size(U, 2)))
-    @inbounds for (j, k) in I.sequence.U_assignments
-        Arblib.set!(U[idx[j]], I.tape[k])
+    @inbounds for a in I.sequence.U_assignments
+        Arblib.set!(U[a.row, a.col], I.tape[a.slot])
     end
     return nothing
 end

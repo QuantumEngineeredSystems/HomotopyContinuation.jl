@@ -600,6 +600,7 @@ mutable struct CertificationCache
     const newton_cache::NewtonCache
     const J_C64::Matrix{ComplexF64}
     const C_C64::Matrix{ComplexF64}   # in-place approximate inverse of J_C64
+    const ipiv::Vector{Int}
     const u_C64::Vector{ComplexF64}
     const r₀::Vector{IComplexF64}
     const Δx₀::Vector{IComplexF64}
@@ -619,13 +620,13 @@ mutable struct CertificationCache
 
     function CertificationCache(
             system, eval_F64, jac_F64, jac_C64, newton_cache,
-            J_C64, C_C64, u_C64, r₀, Δx₀, ix̃₀, u_scratch, Jx₀, M, δx, x₀, x₁,
+            J_C64, C_C64, ipiv, u_C64, r₀, Δx₀, ix̃₀, u_scratch, Jx₀, M, δx, x₀, x₁,
             seq_eval, seq_jac, m,
         )
         # `arb` is intentionally left undefined here (lazy).
         return new(
             system, eval_F64, jac_F64, jac_C64, newton_cache,
-            J_C64, C_C64, u_C64, r₀, Δx₀, ix̃₀, u_scratch, Jx₀, M, δx, x₀, x₁,
+            J_C64, C_C64, ipiv, u_C64, r₀, Δx₀, ix̃₀, u_scratch, Jx₀, M, δx, x₀, x₁,
             seq_eval, seq_jac, m,
         )
     end
@@ -643,6 +644,7 @@ function CertificationCache(F::System)
         NewtonCache(F),
         zeros(ComplexF64, m, m),
         zeros(ComplexF64, m, m),
+        zeros(Int, m),
         zeros(ComplexF64, m),
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
@@ -867,6 +869,74 @@ uncertified_certificate(::Type{ExtendedSolutionCertificate}, candidate::Vector{C
     empty_acb(), empty_acb(), empty_acb(), empty_acb(), empty_acb(), ComplexF64[],
 )
 
+@inline complex_inf_mag(z::ComplexF64)::Float64 = max(abs(real(z)), abs(imag(z)))
+
+# Allocation-free LU inversion of `J` (overwritten in place with its LU factors) into `C`,
+# avoiding LAPACK `getri!` ~7 KiB workspace allocation per candidate. Returns `false` when
+# a zero or non-finite pivot is encountered.
+function invert_preconditioner!(
+        C::Matrix{ComplexF64}, J::Matrix{ComplexF64}, ipiv::Vector{Int},
+    )::Bool
+    n = size(J, 1)
+    @inbounds for k in 1:n
+        kp = k
+        amax = complex_inf_mag(J[k, k])
+        for i in (k + 1):n
+            absi = complex_inf_mag(J[i, k])
+            if isnan(absi)
+                return false
+            elseif absi > amax
+                kp = i
+                amax = absi
+            end
+        end
+        (iszero(amax) || !isfinite(amax)) && return false
+        ipiv[k] = kp
+        if k != kp
+            for col in 1:n
+                J[k, col], J[kp, col] = J[kp, col], J[k, col]
+            end
+        end
+        inv_piv = inv(J[k, k])
+        isfinite(inv_piv) || return false
+        for i in (k + 1):n
+            J[i, k] *= inv_piv
+        end
+        for col in (k + 1):n
+            J_kcol = J[k, col]
+            for i in (k + 1):n
+                J[i, col] -= J[i, k] * J_kcol
+            end
+        end
+    end
+    fill!(C, zero(ComplexF64))
+    @inbounds for col in 1:n
+        C[col, col] = one(ComplexF64)
+        for k in 1:n
+            kp = ipiv[k]
+            if kp != k
+                C[k, col], C[kp, col] = C[kp, col], C[k, col]
+            end
+        end
+        for j in 1:n
+            cj = C[j, col]
+            iszero(cj) && continue
+            for i in (j + 1):n
+                C[i, col] -= J[i, j] * cj
+            end
+        end
+        for j in n:-1:1
+            cj = C[j, col] / J[j, j]
+            isfinite(cj) || return false
+            C[j, col] = cj
+            for i in 1:(j - 1)
+                C[i, col] -= J[i, j] * cj
+            end
+        end
+    end
+    return true
+end
+
 function certify_solution(
         F::System,
         solution_candidate::AbstractVector,
@@ -900,13 +970,10 @@ function certify_solution(
     # In place into `C_C64`, since `inv(J)` would allocate per solution.
     execute!(cert_cache.u_C64, cert_cache.J_C64, cert_cache.jac_interpreter_C64, x̃₀, params_c64)
     C = cert_cache.C_C64
-    copyto!(C, cert_cache.J_C64)
-    J_lu = LinearAlgebra.lu!(C; check = false)
     # A numerically singular Jacobian (an exact zero pivot past condition 1/eps) makes the
     # candidate uncertifiable rather than an error.
-    LinearAlgebra.issuccess(J_lu) ||
+    invert_preconditioner!(C, cert_cache.J_C64, cert_cache.ipiv) ||
         return uncertified_certificate(CertT, candidate, index, 53)
-    LinearAlgebra.inv!(J_lu)
 
     if start_precision <= 53
         certified, x₁, x₀, is_real = ε_inflation_krawczyk(x̃₀, cert_params, C, cert_cache)

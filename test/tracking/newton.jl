@@ -122,4 +122,23 @@ using LinearAlgebra: cond
         @test solution(positive) ≈ ComplexF64[root, root] atol = 1.0e-8
         @test solution(negative) ≈ ComplexF64[-root, -root] atol = 1.0e-8
     end
+
+    @testset "underdetermined Newton handles non-finite and ill-conditioned Jacobians" begin
+        @var u v w
+        # Non-finite evaluation at u = 0 returns REJECTED instead of a LAPACK exception.
+        S_inv = System([inv(u) - 1.0]; variables = [u, v])
+        res_inv = newton(S_inv, [0.0, 1.0]; max_iters = 2)
+        @test !is_success(res_inv)
+        @test return_code(res_inv) == NewtonCode.REJECTED
+
+        # Numerically rank-deficient wide Jacobian `J = [1 0 0; 1e17 1 0]` (parameter `p`
+        # prevents compile-time equation scaling) pivots columns and falls back to SVD,
+        # picking the minimum-norm step (`‖x₁‖ ≈ 1`) rather than `[2, -1e17, 0]`.
+        @var p
+        S_wide = System([u - 2.0, p * (u - 1.0) + v]; variables = [u, v, w], parameters = [p])
+        res_wide = newton(S_wide, [0.0, 0.0, 0.0], [1.0e17]; max_iters = 1)
+        @test all(isfinite, solution(res_wide))
+        @test abs(solution(res_wide)[1] - 1.0) < 1.0e-6
+        @test abs(solution(res_wide)[2]) < 1.0e-6
+    end
 end

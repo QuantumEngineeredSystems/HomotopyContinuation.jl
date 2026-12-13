@@ -180,7 +180,9 @@ function monodromy_solver_from_builder(
         P, B, GA <: GroupActions, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
     unique_points = UniquePoints(n, options.distance, group_actions, orbit_chart)
-    trace = zeros(ComplexF64, n, 3)
+    tv = options.trace_vars
+    0 <= tv <= n || throw(ArgumentError("`trace_vars` must be in 0:$n, got $tv."))
+    trace = zeros(ComplexF64, tv == 0 ? n : tv, 3)
     return MonodromySolver(
         LoopWork(builder),
         WorkerPool([worker]),
@@ -392,7 +394,8 @@ function add_loop!(
     push!(
         MS.loops,
         MonodromyLoop(
-            base, MS.options.parameter_sampler, rng, trace_step(base, results),
+            base, MS.options.parameter_sampler, rng,
+            trace_step(base, results, size(MS.trace, 1)),
         ),
     )
     Threads.atomic_add!(MS.statistics.generated_loops, 1)
@@ -478,11 +481,12 @@ function count_trace_dropped!(MS::MonodromySolver)::Nothing
 end
 
 function accumulate_trace!(MS::MonodromySolver, columns::Matrix{ComplexF64})::Nothing
-    for j in 1:3, i in axes(columns, 1)
+    tv = size(MS.trace, 1)
+    @inbounds for j in 1:3, i in 1:tv
         MS.trace[i, j] += columns[i, j]
     end
     for j in 1:3
-        MS.trace_scale += LA.norm(view(columns, :, j))
+        MS.trace_scale += LA.norm(view(columns, 1:tv, j))
     end
     MS.trace_paths += 1
     return nothing

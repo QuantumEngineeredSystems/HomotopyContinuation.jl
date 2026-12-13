@@ -182,10 +182,8 @@ function instruction_sequence_to_jac_expr(seq::InstructionSequence)::Expr
     if !seq.all_U_assigned
         push!(body, :(fill!(U, zero(eltype(U)))))
     end
-    for (j, k) in seq.U_assignments
-        row = ((j - 1) % seq.output_dim) + 1
-        col = ((j - 1) ÷ seq.output_dim) + 1
-        push!(body, :(U[$row, $col] = $(ref(Int32(k)))))
+    for a in seq.U_assignments
+        push!(body, :(U[$(Int(a.row)), $(Int(a.col))] = $(ref(a.slot))))
     end
 
     if !seq.all_u_assigned

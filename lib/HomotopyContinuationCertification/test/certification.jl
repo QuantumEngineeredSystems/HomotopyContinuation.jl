@@ -162,6 +162,10 @@ end
             cert = only(certificates(certify(H, [[0.0im]], [-2.0]; show_progress = false)))
             @test !is_real(cert)
         end
+        # Small real argument inside (-1, 1) keeps `asin` real, and tiny nonzero Jacobian
+        # magnitude (`2e-197`, whose square underflows Float64) still certifies as real.
+        @test is_real(only(certificates(certify(System([x - asin(Expression(1.0e-20))]), [[1.0e-20]]; show_progress = false))))
+        @test is_real(only(certificates(certify(System([x^200 - 1.0e-200]), [[0.1]]; show_progress = false))))
     end
 
     @testset "complex parameters make no root real" begin

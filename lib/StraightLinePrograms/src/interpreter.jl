@@ -67,7 +67,7 @@ program, given as its `ComplexF64` rounding and its exact value. Every number ty
 the rounding, so that all floating-point evaluations of one system agree; a number type
 whose values are enclosures adds a method that encloses `exact`.
 """
-tape_constant(::Type{T}, rounded::ComplexF64, ::ExactConstant) where {T} = convert(T, rounded)
+tape_constant(::Type{T}, rounded::ComplexF64, ::BigExactConstant) where {T} = convert(T, rounded)
 
 function create_tape(::Type{V}, seq::InstructionSequence) where {V <: AbstractVector}
     T = eltype(V)
@@ -189,10 +189,16 @@ Base.@propagate_inbounds function extract_u!(u::AbstractVector, I::Interpreter):
 end
 
 Base.@propagate_inbounds function extract_U!(U::AbstractMatrix, I::Interpreter)::Nothing
-    I.sequence.all_U_assigned || fill!(U, zero(eltype(U)))
-    idx = CartesianIndices((I.sequence.output_dim, size(U, 2)))
-    @inbounds for (j, k) in I.sequence.U_assignments
-        U[idx[j]] = I.tape[k]
+    seq = I.sequence
+    seq.all_U_assigned || fill!(U, zero(eltype(U)))
+    if IndexStyle(U) === IndexLinear() && size(U, 1) == seq.output_dim
+        @inbounds for a in seq.U_assignments
+            U[a.linear] = I.tape[a.slot]
+        end
+    else
+        @inbounds for a in seq.U_assignments
+            U[a.row, a.col] = I.tape[a.slot]
+        end
     end
     return nothing
 end

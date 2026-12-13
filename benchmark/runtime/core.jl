@@ -81,8 +81,7 @@ function benchmark_core!(SUITE::BenchmarkGroup)
         @benchmarkable evaluate_and_jacobian!($u_c7, $U_c7, $seval_c7, $xv_c7, $p_c7)
 
     # ── StraightLineHomotopy (katsura-3) — end-to-end homotopy cost ─────
-    @polyvar y0 y1 y2 y3
-    G_k3 = [y0 - 1, y1^2 - 1, y2^2 - 1, y3^2 - 1]
+    G_k3 = [x0 - 1, x1^2 - 1, x2^2 - 1, x3^2 - 1]
     sys_G_k3 = System(G_k3)
     sys_F_k3 = System(F_k3)
 

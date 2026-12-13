@@ -118,9 +118,8 @@ function factorize!(WS::MatrixWorkspace)
     return WS
 end
 
-# Pivots on `abs2` and divides with `@fastmath` (`|Akk|²`), valid for pivot
-# magnitudes roughly in `(1e-150, 1e150)`; outside that band `abs2` underflows
-# or overflows and callers must rescale beforehand.
+# Pivots on `abs2` and scales column entries by `op_inv(Akk)`,
+# which uses the windowed reciprocal inside `[2^-996, 2^996)` and `Base.inv` outside it.
 function lu!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{Int64})
     m, n = size(A)
     minmn = min(m, n)
@@ -142,9 +141,9 @@ function lu!(A::AbstractMatrix{ComplexF64}, ipiv::Vector{Int64})
                         A[kp, i] = tmp
                     end
                 end
-                Akk = A[k, k]
+                inv_Akk = op_inv(A[k, k])
                 for i in (k + 1):m
-                    @fastmath A[i, k] = A[i, k] / Akk
+                    A[i, k] *= inv_Akk
                 end
             end
             for j in (k + 1):n
@@ -243,9 +242,9 @@ end
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
     )
-    n = size(A, 2)
+    n = length(x)
     @inbounds for j in n:-1:1
-        xj = x[j] = (@fastmath A[j, j] \ b[j])
+        xj = x[j] = b[j] * op_inv(A[j, j])
         for i in 1:(j - 1)
             b[i] -= A[i, j] * xj
         end
@@ -257,7 +256,7 @@ end
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
     )
-    n = size(A, 2)
+    n = length(x)
     @inbounds for j in 1:n
         xj = x[j] = b[j]
         for i in (j + 1):n
@@ -341,7 +340,7 @@ end
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
     )
-    n = size(A, 1)
+    n = length(x)
     @inbounds for j in n:-1:1
         z = b[j]
         for i in n:-1:(j + 1)
@@ -356,13 +355,13 @@ end
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
     )
-    n = size(A, 1)
+    n = length(x)
     @inbounds for j in 1:n
         z = b[j]
         for i in 1:(j - 1)
             z -= conj(A[i, j]) * x[i]
         end
-        @fastmath x[j] = conj(A[j, j]) \ z
+        x[j] = z * op_inv(conj(A[j, j]))
     end
     return x
 end
@@ -375,6 +374,20 @@ function lu_ldiv_adj!(
     ldiv_adj_unit_lower!(LU.factors, x)
     inverse_ipiv!(LU, x)
     return x
+end
+
+@inline function fast_frexp_exp(x::Float64)::Int
+    iszero(x) && return 0
+    bits = reinterpret(UInt64, x)
+    e = Int((bits >> 52) & 0x07ff)
+    e > 0 && return e - 1022
+    return -1021 - (leading_zeros(bits & 0x000f_ffff_ffff_ffff) - 11)
+end
+
+@inline function fast_exp2_int(e::Int)::Float64
+    -1022 <= e <= 1023 && return reinterpret(Float64, UInt64(e + 1023) << 52)
+    -1074 <= e < -1022 && return reinterpret(Float64, UInt64(1) << (e + 1074))
+    return e > 1023 ? Inf : 0.0
 end
 
 """
@@ -395,7 +408,7 @@ function skeel_row_scaling!(
         scaling_threshold::Float64 = -30.0,
     )
     n = length(c)
-    @inbounds d .= zero(Float64)
+    @inbounds fill!(d, zero(Float64))
     @inbounds for j in 1:n
         cj = c[j]
         for i in 1:n
@@ -408,9 +421,18 @@ function skeel_row_scaling!(
     @inbounds for i in 2:n
         dmax = max(dmax, d[i])
     end
-    s = scaling_threshold + last(frexp(dmax))
-    @inbounds for i in 1:n
-        d[i] = exp2(-max(Float64(last(frexp(d[i]))), s))
+    if isfinite(dmax) && isinteger(scaling_threshold) &&
+            typemin(Int) ÷ 2 < scaling_threshold < typemax(Int) ÷ 2
+        s_int = Int(scaling_threshold) + fast_frexp_exp(dmax)
+        @inbounds for i in 1:n
+            di = d[i]
+            d[i] = isfinite(di) ? fast_exp2_int(-max(fast_frexp_exp(di), s_int)) : exp2(-max(Float64(last(frexp(di))), Float64(s_int)))
+        end
+    else
+        s = scaling_threshold + last(frexp(dmax))
+        @inbounds for i in 1:n
+            d[i] = exp2(-max(Float64(last(frexp(d[i]))), s))
+        end
     end
 
     return d

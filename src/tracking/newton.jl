@@ -100,7 +100,8 @@ by [`newton`](@ref). Call `newton(cache, x₀, p)` for repeated solves of `F` wi
 re-allocating; a cache belongs to one task at a time.
 Square and overdetermined systems (`m ≥ n`) use the LU-based `MatrixWorkspace`;
 underdetermined systems (`m < n`) store the Jacobian in `J_wide` and solve each
-Newton step with an allocating column-pivoted QR.
+Newton step with a minimum-norm column-pivoted QR (falling back to SVD when
+rank-deficient).
 Empty-size sentinels mark the unused branch: `J_wide` is `0×0` when `m ≥ n`,
 and `workspace` is a `1×1` placeholder when `m < n`.
 """
@@ -145,13 +146,76 @@ function newton_cache(S::SystemEvaluator)::NewtonCache
     )
 end
 
-# Cold path: allocates the factorization freely.
+# Minimum-norm solution of underdetermined `J * Δx = r` (`m < n`): column-pivoted
+# Householder QR of `J'` (`n × m`), falling back to `svd!` when rank-deficient.
+# Permuting columns of `J'` permutes rows of `J * Δx = r`, preserving `min ‖Δx‖₂`
+# while avoiding LAPACK's ~145 KiB `gelsy!` work query per step.
 function solve_wide!(
         Δx::FSVec{ComplexF64}, J::FSMat{ComplexF64}, r::FSVec{ComplexF64},
     )::Nothing
-    M = Matrix{ComplexF64}(J)
-    b = Vector{ComplexF64}(r)
-    copyto!(Δx, LA.qr!(M, LA.ColumnNorm()) \ b)
+    m, n = size(J)
+    if m == 0
+        fill!(Δx, zero(ComplexF64))
+        return nothing
+    end
+    if !(all(isfinite, J) && all(isfinite, r))
+        fill!(Δx, ComplexF64(NaN, NaN))
+        return nothing
+    end
+    A = Matrix{ComplexF64}(undef, n, m)
+    @inbounds for j in 1:n, i in 1:m
+        A[j, i] = conj(J[i, j])
+    end
+    @inbounds for i in 1:m
+        Δx[i] = r[i]
+    end
+    @inbounds for i in (m + 1):n
+        Δx[i] = zero(ComplexF64)
+    end
+    τ = Vector{ComplexF64}(undef, m)
+    @inbounds for k in 1:m
+        kp = k
+        max_norm = LA.norm(@view(A[k:n, k]))
+        for j in (k + 1):m
+            nj = LA.norm(@view(A[k:n, j]))
+            if nj > max_norm
+                kp = j
+                max_norm = nj
+            end
+        end
+        if kp != k
+            for row in 1:n
+                A[row, k], A[row, kp] = A[row, kp], A[row, k]
+            end
+            Δx[k], Δx[kp] = Δx[kp], Δx[k]
+        end
+        x_view = @view(A[k:n, k])
+        τk = LA.reflector!(x_view)
+        τ[k] = τk
+        if k < m
+            LA.reflectorApply!(x_view, τk, @view(A[k:n, (k + 1):m]))
+        end
+    end
+    r1 = abs(@inbounds(A[1, 1]))
+    rm = abs(@inbounds(A[m, m]))
+    if iszero(r1) || !(rm > r1 * eps(Float64) * max(m, n))
+        copyto!(Δx, LA.svd!(Matrix{ComplexF64}(J)) \ Vector{ComplexF64}(r))
+        return nothing
+    end
+    ldiv_adj_upper!(A, @view(Δx[1:m]))
+    @inbounds for k in m:-1:1
+        τk = τ[k]
+        iszero(τk) && continue
+        dot = Δx[k]
+        for i in (k + 1):n
+            dot += conj(A[i, k]) * Δx[i]
+        end
+        dot *= τk
+        Δx[k] -= dot
+        for i in (k + 1):n
+            Δx[i] -= A[i, k] * dot
+        end
+    end
     return nothing
 end
 
@@ -166,9 +230,9 @@ empty for a parameter-free system, as in [`evaluate`](@ref). The second form run
 on the system `cache` was built from and allocates no workspace. For an
 overdetermined `F` (m > n) the Newton step solves the linear least-squares
 problem, so the method converges to a common zero when one exists. For an
-underdetermined `F` (m < n) each step solves the rank-revealing least-squares
-problem via column-pivoted QR and converges to a nearby point on the solution
-variety. Computations
+underdetermined `F` (m < n) each step computes the minimum-norm solution via
+column-pivoted QR (falling back to SVD when rank-deficient) and converges to a
+nearby point on the solution variety. Computations
 are in `Complex{Float64}`; `extended_precision` optionally evaluates the residual
 in double-double precision to push the achievable accuracy toward machine eps.
 A non-finite Newton update returns `REJECTED` with the iterate it was

@@ -50,6 +50,14 @@ end
 function coeff_mul_slot!(c::TapeCompiler, coeff::ExactConstant, slot::Int32)::Int32
     isone(coeff) && return slot
     is_one_slot(c, slot) && return get_constant_slot!(c, coeff)
+    is_minus_one(coeff) && return tape_neg!(c, slot)
+    is_two(coeff) && return tape_add!(c, slot, slot)
+    return tape_mul!(c, get_constant_slot!(c, coeff), slot)
+end
+
+function coeff_mul_slot!(c::TapeCompiler, coeff::Int, slot::Int32)::Int32
+    coeff == 1 && return slot
+    is_one_slot(c, slot) && return get_constant_slot!(c, coeff)
     coeff == -1 && return tape_neg!(c, slot)
     coeff == 2 && return tape_add!(c, slot, slot)
     return tape_mul!(c, get_constant_slot!(c, coeff), slot)
@@ -76,7 +84,7 @@ function support_term_parts!(
         cache::MonomialCache, parameter::Int, key::MonomialKey, multiplier::Int = 1,
     )::Tuple{Int32, Int32}
     monomial_slot = cached_monomial_slot!(cache, key)
-    monomial_slot = coeff_mul_slot!(cache.compiler, ExactConstant(multiplier), monomial_slot)
+    monomial_slot = coeff_mul_slot!(cache.compiler, multiplier, monomial_slot)
     return cache.compiler.param_slots[parameter], monomial_slot
 end
 

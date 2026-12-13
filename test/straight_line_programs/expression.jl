@@ -282,5 +282,7 @@ using LinearAlgebra: det, dot
         @test Expression(-1)^(10^6 + 1) == Expression(-1)
         @test Expression(im)^(10^6 + 1) == Expression(im)
         @test isfinite(ComplexF64(to_number(Expression(1 + im)^2046)))
+        @test_throws ArgumentError Expression(Inf)
+        @test_throws ArgumentError Expression(NaN)
     end
 end

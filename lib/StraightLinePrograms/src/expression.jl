@@ -39,10 +39,13 @@ end
 
 @derive SymExpr[Eq]
 
-const SymExprT = typeof(SymExpr.ENum(zero(ExactConstant)))
-# Functions, not constants: a `BigInt` does not survive in a precompile image.
-zero_node()::SymExprT = SymExpr.ENum(zero(ExactConstant))
-one_node()::SymExprT = SymExpr.ENum(one(ExactConstant))
+const SymExprT = typeof(SymExpr.ENum(ZERO_EXACT))
+const ZERO_NODE = SymExpr.ENum(ZERO_EXACT)
+const ONE_NODE = SymExpr.ENum(ONE_EXACT)
+const MINUS_ONE_NODE = SymExpr.ENum(MINUS_ONE_EXACT)
+const HALF_NODE = SymExpr.ENum(HALF_EXACT)
+@inline zero_node()::SymExprT = ZERO_NODE
+@inline one_node()::SymExprT = ONE_NODE
 
 """
     Expression
@@ -113,7 +116,7 @@ end
 @inline function expr_number(e::SymExprT)::ExprNumber
     return @match e begin
         SymExpr.ENum(val) => ExprNumber(true, val)
-        _ => ExprNumber(false, zero(ExactConstant))
+        _ => ExprNumber(false, ZERO_EXACT)
     end
 end
 
@@ -188,7 +191,7 @@ checked_constant(x::AbstractIrrational) = throw(
 function checked_constant(x::Number)::ExactConstant
     isfinite(ComplexF64(x)) ||
         throw(ArgumentError("a constant must be finite in ComplexF64, got $x"))
-    return ExactConstant(x)
+    return exact_constant(x)
 end
 
 # Beyond this many distinct keys a linear scan stops beating a hash lookup.
@@ -266,12 +269,12 @@ function split_coefficient(e::SymExprT)::Tuple{SymExprT, ExactConstant}
         end
         _ => nothing
     end
-    return e, one(ExactConstant)
+    return e, ONE_EXACT
 end
 
 function eadd_node(args::Vector{SymExprT})::SymExprT
     terms = SymExprT[]
-    const_sum = zero(ExactConstant)
+    const_sum = ZERO_EXACT
     for a in args
         const_sum = flatten_eadd!(terms, const_sum, a)
     end
@@ -323,15 +326,15 @@ end
 
 @inline function split_power(e::SymExprT)::Tuple{SymExprT, ExactConstant}
     return @match e begin
-        SymExpr.EPow(base, exp) => (base, ExactConstant(exp))
+        SymExpr.EPow(base, exp) => (base, exact_constant(exp))
         SymExpr.ERPow(base, exp) => (base, exp)
-        _ => (e, one(ExactConstant))
+        _ => (e, ONE_EXACT)
     end
 end
 
 function emul_node(args::Vector{SymExprT})::SymExprT
     factors = SymExprT[]
-    coeff = one(ExactConstant)
+    coeff = ONE_EXACT
     for a in args
         coeff = flatten_emul!(factors, coeff, a)
     end
@@ -396,17 +399,17 @@ const MAX_CONSTANT_BITS = 1 << 16
 
 function exact_power(val::ExactConstant, k::Int)::ExactConstant
     k < 0 && iszero(val) && throw(ArgumentError("a negative power of zero is not finite"))
-    (iszero(val) || isone(val) || k == 0) && return k == 0 ? one(ExactConstant) : val
-    if val == ExactConstant(-1)
-        return isodd(k) ? val : one(ExactConstant)
-    elseif val == ExactConstant(0, 1) || val == ExactConstant(0, -1)
-        r = mod(val == ExactConstant(0, 1) ? k : -k, 4)
-        r == 0 && return one(ExactConstant)
-        r == 1 && return ExactConstant(0, 1)
-        r == 2 && return ExactConstant(-1)
-        return ExactConstant(0, -1)
+    (iszero(val) || isone(val) || k == 0) && return k == 0 ? ONE_EXACT : val
+    if is_minus_one(val)
+        return isodd(k) ? val : ONE_EXACT
+    elseif val == IM_EXACT || val == MINUS_IM_EXACT
+        r = mod(val == IM_EXACT ? k : -k, 4)
+        r == 0 && return ONE_EXACT
+        r == 1 && return IM_EXACT
+        r == 2 && return MINUS_ONE_EXACT
+        return MINUS_IM_EXACT
     end
-    scale = log2(abs(ComplexF64(val)))
+    scale = log2(abs(to_complex_f64(val)))
     k * scale > 1025 && throw(
         ArgumentError("the constant $(show_number_string(val))^$k is not finite in ComplexF64"),
     )
@@ -416,17 +419,14 @@ function exact_power(val::ExactConstant, k::Int)::ExactConstant
                 "$MAX_CONSTANT_BITS bits and is not kept exactly",
         ),
     )
-    res = k < 0 ? inv(val)^(-widen(k)) : val^widen(k)
-    isfinite(ComplexF64(res)) || throw(
+    big_val = to_big_exact(val)
+    big_res = k < 0 ? inv(big_val)^(-widen(k)) : big_val^widen(k)
+    res = exact_from_big(big_res)
+    isfinite(to_complex_f64(res)) || throw(
         ArgumentError("the constant $(show_number_string(val))^$k is not finite in ComplexF64"),
     )
     return res
 end
-
-constant_bits(val::ExactConstant)::Int = max(
-    ndigits(numerator(real(val)); base = 2), ndigits(denominator(real(val)); base = 2),
-    ndigits(numerator(imag(val)); base = 2), ndigits(denominator(imag(val)); base = 2),
-)
 
 show_number_string(val::ExactConstant)::String = sprint(show_number, val, 3)
 
@@ -434,7 +434,7 @@ show_number_string(val::ExactConstant)::String = sprint(show_number, val, 3)
 function erpow_node(base::SymExprT, r::ExactConstant)::SymExprT
     # An integer-valued exponent belongs in `EPow`, which the degree, numerator
     # and power-collection paths all read.
-    iszero(imag(r)) && isinteger(real(r)) && return epow_node(base, checked_exponent(real(r)))
+    is_real_integer(r) && return epow_node(base, checked_real_int(r))
     return SymExpr.ERPow(base, r)
 end
 
@@ -464,19 +464,16 @@ end
 
 function exact_unary(kind::SUnaryKind.T, val::ExactConstant)::ExprNumber
     if kind == SUnaryKind.UNARY_SQRT
-        isreal(val) && real(val) >= 0 || return ExprNumber(false, val)
-        n, d = numerator(real(val)), denominator(real(val))
-        rn, rd = isqrt(n), isqrt(d)
-        rn^2 == n && rd^2 == d || return ExprNumber(false, val)
-        return ExprNumber(true, ExactConstant(rn // rd))
+        ok, root = exact_sqrt_real(val)
+        return ExprNumber(ok, root)
     end
     if iszero(val)
         kind in (SUnaryKind.UNARY_COS, SUnaryKind.UNARY_COSH, SUnaryKind.UNARY_EXP) &&
-            return ExprNumber(true, one(ExactConstant))
+            return ExprNumber(true, ONE_EXACT)
         kind in (SUnaryKind.UNARY_LOG, SUnaryKind.UNARY_ACOS) || return ExprNumber(true, val)
     end
     isone(val) && kind in (SUnaryKind.UNARY_LOG, SUnaryKind.UNARY_ACOS) &&
-        return ExprNumber(true, zero(ExactConstant))
+        return ExprNumber(true, ZERO_EXACT)
     return ExprNumber(false, val)
 end
 
@@ -485,7 +482,7 @@ Base.:+(a::Expression, b::Expression)::Expression =
 Base.:*(a::Expression, b::Expression)::Expression =
     Expression(emul_node(SymExprT[a.node, b.node]))
 Base.:-(a::Expression)::Expression =
-    Expression(emul_node(SymExprT[SymExpr.ENum(-one(ExactConstant)), a.node]))
+    Expression(emul_node(SymExprT[MINUS_ONE_NODE, a.node]))
 Base.:-(a::Expression, b::Expression)::Expression =
     Expression(eadd_node(SymExprT[a.node, (-b).node]))
 Base.:/(a::Expression, b::Expression)::Expression =
@@ -769,7 +766,7 @@ function differentiate_node(e::SymExprT, v::Symbol)::SymExprT
             b = base
             db = differentiate_node(b, v)
             iszero_node(db) && return zero_node()
-            emul_node(SymExprT[SymExpr.ENum(ExactConstant(exp)), epow_node(b, exp - 1), db])
+            emul_node(SymExprT[SymExpr.ENum(exact_constant(exp)), epow_node(b, exp - 1), db])
         end
         SymExpr.ERPow(base, exp) => begin
             b = base
@@ -777,7 +774,7 @@ function differentiate_node(e::SymExprT, v::Symbol)::SymExprT
             iszero_node(db) && return zero_node()
             emul_node(
                 SymExprT[
-                    SymExpr.ENum(exp), erpow_node(b, exp - one(ExactConstant)), db,
+                    SymExpr.ENum(exp), erpow_node(b, exact_sub(exp, ONE_EXACT)), db,
                 ],
             )
         end
@@ -794,11 +791,11 @@ differentiate_expression(e::Expression, v::Symbol)::Expression =
     Expression(differentiate_node(e.node, v))
 
 function unary_derivative(kind::SUnaryKind.T, a::SymExprT)::SymExprT
-    neg_one = SymExpr.ENum(-one(ExactConstant))
+    neg_one = MINUS_ONE_NODE
     if kind == SUnaryKind.UNARY_SQRT
         return emul_node(
             SymExprT[
-                SymExpr.ENum(ExactConstant(1 // 2)), epow_node(efn_node(SUnaryKind.UNARY_SQRT, a), -1),
+                HALF_NODE, epow_node(efn_node(SUnaryKind.UNARY_SQRT, a), -1),
             ],
         )
     elseif kind == SUnaryKind.UNARY_SIN
@@ -836,7 +833,7 @@ function unary_derivative(kind::SUnaryKind.T, a::SymExprT)::SymExprT
 end
 
 one_minus_square(a::SymExprT)::SymExprT =
-    eadd_node(SymExprT[one_node(), emul_node(SymExprT[SymExpr.ENum(-one(ExactConstant)), epow_node(a, 2)])])
+    eadd_node(SymExprT[ONE_NODE, emul_node(SymExprT[MINUS_ONE_NODE, epow_node(a, 2)])])
 
 """
     differentiate(f::Expression, v::Expression) -> Expression
@@ -936,7 +933,7 @@ end
 # Denominators built here are products of integer powers of atomic factors (including
 # non-integer powers like `x^1.5`), so only `EPow` splits into `base^k`.
 function den_powers(d::SymExprT)::Tuple{ExactConstant, Dict{SymExprT, Int}}
-    coeff = one(ExactConstant)
+    coeff = ONE_EXACT
     powers = Dict{SymExprT, Int}()
     factors = @match d begin
         SymExpr.EMul(args) => args
@@ -1156,13 +1153,13 @@ end
 
 function has_real_coefficients_node(e::SymExprT)::Bool
     return @match e begin
-        SymExpr.ENum(val) => iszero(imag(val))
+        SymExpr.ENum(val) => isreal(val)
         SymExpr.EVar(_) => true
         SymExpr.EAdd(args) => all(has_real_coefficients_node, args)
         SymExpr.EMul(args) => all(has_real_coefficients_node, args)
         SymExpr.EPow(base, _) => has_real_coefficients_node(base)
         SymExpr.ERPow(base, exp) => isreal(exp) && (
-            is_constant_node(base) ? number_in(base, >(0)) :
+            is_constant_node(base) ? number_in(base, is_real_positive) :
                 has_real_coefficients_node(base)
         )
         SymExpr.EFn(kind, arg) => is_constant_node(arg) ?
@@ -1174,15 +1171,15 @@ end
 # real only where its argument provably lies in the function's real domain; a
 # nested constant is not decided and counts as not real.
 function real_function_of_constant(kind::SUnaryKind.T, arg::SymExprT)::Bool
-    kind == SUnaryKind.UNARY_SQRT && return number_in(arg, >=(0))
-    kind == SUnaryKind.UNARY_LOG && return number_in(arg, >(0))
+    kind == SUnaryKind.UNARY_SQRT && return number_in(arg, is_real_nonnegative)
+    kind == SUnaryKind.UNARY_LOG && return number_in(arg, is_real_positive)
     (kind == SUnaryKind.UNARY_ASIN || kind == SUnaryKind.UNARY_ACOS) &&
-        return number_in(arg, v -> -1 <= v <= 1)
+        return number_in(arg, is_real_in_unit_interval)
     return has_real_coefficients_node(arg)
 end
 
 number_in(e::SymExprT, accepts::F) where {F} = @match e begin
-    SymExpr.ENum(val) => isreal(val) && accepts(real(val))
+    SymExpr.ENum(val) => accepts(val)
     _ => false
 end
 
@@ -1207,7 +1204,7 @@ end
 # Bounds the ℓ1 norm of the coefficients of a polynomial from above, exactly when nothing cancels.
 function expression_scale_node(e::SymExprT)::Float64
     return @match e begin
-        SymExpr.ENum(val) => abs(ComplexF64(val))
+        SymExpr.ENum(val) => abs(to_complex_f64(val))
         SymExpr.EVar(_) => 1.0
         SymExpr.EAdd(args) => begin
             s = 0.0
@@ -1224,7 +1221,7 @@ function expression_scale_node(e::SymExprT)::Float64
             s
         end
         SymExpr.EPow(base, exp) => expression_scale_node(base)^exp
-        SymExpr.ERPow(base, exp) => expression_scale_node(base)^Float64(real(exp))
+        SymExpr.ERPow(base, exp) => expression_scale_node(base)^real_to_f64(exp)
         SymExpr.EFn(kind, arg) =>
             kind == SUnaryKind.UNARY_SQRT ? sqrt(expression_scale_node(arg)) : 1.0
     end
@@ -1238,12 +1235,13 @@ An upper bound on the ℓ¹ norm of the coefficients of `e`, exact when no terms
 expression_scale(e::Expression)::Float64 = expression_scale_node(e.node)
 
 function divide_coefficient_node(term::SymExprT, scale::Float64)::SymExprT
+    scale_exact = exact_constant(scale)
     @match term begin
-        SymExpr.ENum(val) => return SymExpr.ENum(val / ExactConstant(scale))
+        SymExpr.ENum(val) => return SymExpr.ENum(exact_div(val, scale_exact))
         _ => nothing
     end
     base, c = split_coefficient(term)
-    return emul_node(SymExprT[SymExpr.ENum(c / ExactConstant(scale)), base])
+    return emul_node(SymExprT[SymExpr.ENum(exact_div(c, scale_exact)), base])
 end
 
 """
@@ -1252,6 +1250,8 @@ end
 `e` with the coefficient of every term divided by `scale`.
 """
 function divide_coefficients(e::Expression, scale::Float64)::Expression
+    (isfinite(scale) && !iszero(scale)) ||
+        throw(ArgumentError("scale must be finite and nonzero, got $scale"))
     isone(scale) && return e
     terms = @match e.node begin
         SymExpr.EAdd(args) => args::Vector{SymExprT}
@@ -1263,13 +1263,14 @@ end
 # `prec` is the binding of the surrounding operator, as in `show_expr`: a power's base
 # or exponent (3) parenthesizes a negative or a quotient.
 function show_number(io::IO, val::ExactConstant, prec::Int = 0)::Nothing
-    if iszero(imag(val))
-        show_real(io, real(val), prec)
+    z = to_big_exact(val)
+    if iszero(imag(z))
+        show_real(io, real(z), prec)
     else
         print(io, "(")
-        show_real(io, real(val), 1)
+        show_real(io, real(z), 1)
         print(io, " + ")
-        show_real(io, imag(val), 2)
+        show_real(io, imag(z), 2)
         print(io, "*im)")
     end
     return nothing

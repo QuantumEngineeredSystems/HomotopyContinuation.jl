@@ -287,6 +287,8 @@ struct MonodromySettings{D, GA <: GroupActions, CB, PS, DC <: AbstractDuplicateC
     equivalence_classes::Bool
     stop_on_trace_test::Bool
     trace_tol::Float64
+    # `0` sums all variables; `1..n` sums the first `trace_vars` ambient coordinates.
+    trace_vars::Int
     # `typemax(Int)` is the no-target sentinel, which no solution count reaches.
     target_solutions_count::Int
     min_solutions::Int
@@ -427,6 +429,8 @@ Stopping:
 * `trace_tol = 1e-6`: the trace test passes when the trace residual, the second
   difference of the traces relative to the norms of the points, is below this
   tolerance. Positive and finite.
+* `trace_vars = 0`: when positive, sums the trace test over the first `trace_vars`
+  ambient coordinates rather than all variables (for lifted or deflated systems).
 
 Deduplication:
 * `duplicate_check = HeuristicDuplicates()`: how a new solution is recognized as
@@ -556,12 +560,14 @@ function Monodromy(
         min_solutions::Int = 0,
         stop_on_trace_test::Bool = true,
         trace_tol::Real = 1.0e-6,
+        trace_vars::Int = 0,
         duplicate_check::AbstractDuplicateCheck = HeuristicDuplicates(),
         distance = InfNorm(),
         atol::Real = 1.0e-14,
         rtol = EndpointRtol(),
     )
     check_option(0 < trace_tol < Inf, :trace_tol, trace_tol, "positive and finite")
+    check_option(trace_vars >= 0, :trace_vars, trace_vars, "non-negative")
     check_option(
         target_solutions_count >= 1, :target_solutions_count, target_solutions_count,
         "at least 1",
@@ -585,6 +591,7 @@ function Monodromy(
         equivalence_classes & has_actions(actions),
         stop_on_trace_test,
         Float64(trace_tol),
+        trace_vars,
         target_solutions_count,
         min_solutions,
         max_loops_no_progress,

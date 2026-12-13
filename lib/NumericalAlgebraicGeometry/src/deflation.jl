@@ -372,26 +372,32 @@ function deflate(
             [z₀], L_def;
             tracker_options, monodromy_options,
             parameter_sampler = sampler,
-            stop_on_trace_test = false,
+            stop_on_trace_test = true,
+            trace_tol = 1.0e-10,
+            trace_vars = n,
         ),
         nested_run(rs, rand(rng, UInt32)),
     )
     pts = solutions(mr)
     isempty(pts) && (pts = [z₀])
-    tt_opts, tt_run = trace_test_settings(;
-        trace_tol = 1.0e-10,
-        tracker_options,
-        monodromy_options,
-        executor = executor(rs),
-        seed = rand(rng, UInt32),
-        show_progress = false,
-    )
-    tt = trace_test_on_slice(F_def, L_def, pts, ComplexF64[], rng, tt_opts, tt_run; trace_vars = n)
-    stopped = return_code(tt) != TraceTestCode.COMPLETE
-    !is_nested(rs) && stopped && @warn(
-        "Deflated witness-set monodromy finished without passing its ambient trace test " *
-            "(residual $(trace_residual(tt))): the witness set may be incomplete."
-    )
+    if return_code(mr) == MonodromyCode.SUCCESS
+        stopped = false
+    else
+        tt_opts, tt_run = trace_test_settings(;
+            trace_tol = 1.0e-10,
+            tracker_options,
+            monodromy_options,
+            executor = executor(rs),
+            seed = rand(rng, UInt32),
+            show_progress = false,
+        )
+        tt = trace_test_on_slice(F_def, L_def, pts, ComplexF64[], rng, tt_opts, tt_run; trace_vars = n)
+        stopped = return_code(tt) != TraceTestCode.COMPLETE
+        !is_nested(rs) && stopped && @warn(
+            "Deflated witness-set monodromy finished without passing its ambient trace test " *
+                "(residual $(trace_residual(tt))): the witness set may be incomplete."
+        )
+    end
     return as_run_output(
         WitnessSet(
             F_def, L_def, pts;
