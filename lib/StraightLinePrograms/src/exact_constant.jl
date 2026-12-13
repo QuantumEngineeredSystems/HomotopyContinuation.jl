@@ -422,11 +422,11 @@ function small_part_mul(
         return (false, Int64(0), Int64(1), Int32(0))
     g1 = d2 == 1 ? Int64(1) : gcd(abs(n1), d2)
     g2 = d1 == 1 ? Int64(1) : gcd(abs(n2), d1)
-    pn = widemul(g1 == 1 ? n1 : div(n1, g1), g2 == 1 ? n2 : div(n2, g2))
-    pd = widemul(g2 == 1 ? d1 : div(d1, g2), g1 == 1 ? d2 : div(d2, g1))
+    prod_n = widemul(g1 == 1 ? n1 : div(n1, g1), g2 == 1 ? n2 : div(n2, g2))
+    prod_d = widemul(g2 == 1 ? d1 : div(d1, g2), g1 == 1 ? d2 : div(d2, g1))
     lim = Int128(typemax(Int64))
-    (abs(pn) <= lim && pd <= lim) || return (false, Int64(0), Int64(1), Int32(0))
-    return (true, Int64(pn), Int64(pd), Int32(sum_e))
+    (abs(prod_n) <= lim && prod_d <= lim) || return (false, Int64(0), Int64(1), Int32(0))
+    return (true, Int64(prod_n), Int64(prod_d), Int32(sum_e))
 end
 
 function small_part_add(

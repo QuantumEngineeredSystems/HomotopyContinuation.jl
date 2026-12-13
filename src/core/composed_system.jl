@@ -163,6 +163,20 @@ end
 end
 
 function taylor!(
+        u::FSVec{ComplexF64}, v::Val{1}, C::ComposedSystem,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    evaluate!(C.f_u, C.f, x, order0_parameters(tp, C.p0))
+    unscale_values!(C.f_u, C.f_scale)
+    store_taylor_order!(C.tu, 0, C.f_u)
+    taylor!(C.f_u, v, C.f, x, tp)
+    unscale_values!(C.f_u, C.f_scale)
+    store_taylor_order!(C.tu, 1, C.f_u)
+    taylor!(u, v, C.g, truncate_series(C.tu, Val(2)), tp)
+    return nothing
+end
+
+function taylor!(
         u::FSVec{ComplexF64}, v::Val{K}, C::ComposedSystem,
         tx::TaylorVector{N, ComplexF64},
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},

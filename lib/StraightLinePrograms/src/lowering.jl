@@ -143,6 +143,11 @@ const SysTaylor3AffineParamFW = FunctionWrapper{
         FSVec{ComplexF64}, TaylorVector{4, ComplexF64}, TaylorVector{2, ComplexF64},
     },
 }
+const SysTaylor1ScalarXParamFW = FunctionWrapper{
+    Nothing, Tuple{
+        FSVec{ComplexF64}, FSVec{ComplexF64}, TaylorVector{2, ComplexF64},
+    },
+}
 
 """
     SystemSpec(exprs, variables, parameters)
@@ -191,6 +196,7 @@ const TaylorKernels = Tuple{
     SysTaylorPair2FW, SysTaylorPair3FW,
     SysTaylorPair2ParamFW, SysTaylorPair3ParamFW,
     SysTaylor2AffineParamFW, SysTaylor3AffineParamFW,
+    SysTaylor1ScalarXParamFW,
 }
 
 """
@@ -200,17 +206,17 @@ The kernels [`lower`](@ref) builds from a [`SystemSpec`](@ref): the executable
 instructions and, in the compiled modes, the generated code. Immutable and shared by
 every [`Evaluator`](@ref) built from it.
 """
-struct EvaluatorKernels
-    spec::SystemSpec
-    taylor_sequence::InstructionSequence
-    mode::CompileMode.T
-    eval_runs::Vector{ExecRunT}
-    jacobian_runs::Vector{ExecRunT}
-    evaluate::SysEvalFW
-    jacobian::SysEvalJacFW
-    taylor::TaylorKernels
-    eval_has_inv::Bool
-    jac_has_inv::Bool
+mutable struct EvaluatorKernels
+    const spec::SystemSpec
+    const taylor_sequence::InstructionSequence
+    const mode::CompileMode.T
+    const eval_runs::Vector{ExecRunT}
+    const jacobian_runs::Vector{ExecRunT}
+    const evaluate::SysEvalFW
+    const jacobian::SysEvalJacFW
+    const taylor::TaylorKernels
+    const eval_has_inv::Bool
+    const jac_has_inv::Bool
 end
 
 Base.size(kernels::EvaluatorKernels)::Tuple{Int, Int} = kernels.spec.size
@@ -275,6 +281,7 @@ function compiled_taylor_kernels(
         _fp3p = @RuntimeGeneratedFunction(instruction_sequence_to_taylor_pair_param_expr(seq_eval, Val(3)))
         _f2ap = @RuntimeGeneratedFunction(instruction_sequence_to_taylor_affine_param_expr(seq_eval, Val(2)))
         _f3ap = @RuntimeGeneratedFunction(instruction_sequence_to_taylor_affine_param_expr(seq_eval, Val(3)))
+        _f1sxp = @RuntimeGeneratedFunction(instruction_sequence_to_taylor_scalar_x_param_expr(seq_eval, Val(1)))
         return (
             SysTaylor1FW(uncompiled_kernel!),
             SysTaylor2FW(uncompiled_kernel!),
@@ -288,6 +295,7 @@ function compiled_taylor_kernels(
             SysTaylorPair3ParamFW(_fp3p),
             SysTaylor2AffineParamFW(_f2ap),
             SysTaylor3AffineParamFW(_f3ap),
+            SysTaylor1ScalarXParamFW(_f1sxp),
         )
     else
         _f1 = @RuntimeGeneratedFunction(instruction_sequence_to_taylor_expr(seq_eval, Val(1)))
@@ -308,6 +316,7 @@ function compiled_taylor_kernels(
             SysTaylorPair3ParamFW(uncompiled_kernel!),
             SysTaylor2AffineParamFW(uncompiled_kernel!),
             SysTaylor3AffineParamFW(uncompiled_kernel!),
+            SysTaylor1ScalarXParamFW(uncompiled_kernel!),
         )
     end
 end
@@ -328,6 +337,7 @@ uncompiled_taylor_kernels()::TaylorKernels = (
     SysTaylorPair2ParamFW(uncompiled_kernel!), SysTaylorPair3ParamFW(uncompiled_kernel!),
     SysTaylor2AffineParamFW(uncompiled_kernel!),
     SysTaylor3AffineParamFW(uncompiled_kernel!),
+    SysTaylor1ScalarXParamFW(uncompiled_kernel!),
 )
 
 @noinline function execute_eval_fw!(
@@ -419,13 +429,13 @@ by one task. Runs the generated kernels of `kernels` where its mode compiled the
 the interpreter otherwise, also when a compiled kernel leaves the window of its
 divisors.
 """
-struct Evaluator
-    kernels::EvaluatorKernels
-    interp_f64::Interpreter{Vector{ComplexF64}}
-    interp_jac::Interpreter{Vector{ComplexF64}}
-    interp_df64::Interpreter{Vector{ComplexDF64}}
-    interp_taylor::IncrementalTaylorInterpreter
-    has_params::Bool
+mutable struct Evaluator
+    const kernels::EvaluatorKernels
+    const interp_f64::Interpreter{Vector{ComplexF64}}
+    const interp_jac::Interpreter{Vector{ComplexF64}}
+    const interp_df64::Interpreter{Vector{ComplexDF64}}
+    const interp_taylor::IncrementalTaylorInterpreter
+    const has_params::Bool
 end
 
 function Evaluator(kernels::EvaluatorKernels)::Evaluator
@@ -479,16 +489,14 @@ end
     return kernels.jacobian(u, U, x, p)
 end
 
-function evaluate!(
-        u::FSVec{ComplexF64}, E::Evaluator,
-        x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
+@noinline function execute_eval_evaluator!(
+        u::FSVec{ComplexF64}, E::Evaluator, x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
-    (E.kernels.mode != CompileMode.INTERPRETED && eval_compiled!(u, E.kernels, x, p)) ||
-        execute_eval_fw!(u, E.interp_f64, x, p)
+    execute_eval_fw!(u, E.interp_f64, x, p)
     return nothing
 end
 
-function evaluate!(
+@noinline function execute_eval_df64_evaluator!(
         u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, E::Evaluator,
         x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
     )::Nothing
@@ -496,12 +504,98 @@ function evaluate!(
     return nothing
 end
 
-function evaluate_and_jacobian!(
+@noinline function execute_jac_evaluator!(
+        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, E::Evaluator,
+        x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing
+    execute_jac_fw!(u, U, E.interp_jac, x, p)
+    return nothing
+end
+
+@noinline function execute_taylor_evaluator!(
+        u::FSVec{ComplexF64}, v::Val{1}, E::Evaluator,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64}, is_aff::Bool,
+    )::Nothing
+    inc = E.interp_taylor
+    inc.order = execute_taylor!(
+        u, v, inc.interpreter, inc.order, inc.affine_params, x, tp,
+    )
+    inc.affine_params = is_aff
+    return nothing
+end
+
+@noinline function execute_taylor_evaluator!(
+        u::FSVec{ComplexF64}, v::Val{K}, E::Evaluator,
+        tx::TaylorVector{N, ComplexF64},
+        p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
+        is_aff::Bool,
+    )::Nothing where {K, N}
+    inc = E.interp_taylor
+    inc.order = execute_taylor!(
+        u, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
+    )
+    inc.affine_params = is_aff
+    return nothing
+end
+
+@noinline function execute_taylor_pair_evaluator!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K}, E::Evaluator,
+        tx::TaylorVector{N, ComplexF64},
+        p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
+    )::Nothing where {K, N}
+    inc = E.interp_taylor
+    inc.order = execute_taylor_pair!(
+        u_prev, u_curr, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
+    )
+    inc.affine_params = false
+    return nothing
+end
+
+@inline function evaluate!(
+        u::FSVec{ComplexF64}, E::Evaluator,
+        x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing
+    (E.kernels.mode != CompileMode.INTERPRETED && eval_compiled!(u, E.kernels, x, p)) ||
+        execute_eval_evaluator!(u, E, x, p)
+    return nothing
+end
+
+@inline function evaluate!(
+        u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, E::Evaluator,
+        x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
+    )::Nothing
+    execute_eval_df64_evaluator!(u, E, x, p)
+    return nothing
+end
+
+@inline function evaluate_and_jacobian!(
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, E::Evaluator,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
     (E.kernels.mode != CompileMode.INTERPRETED && eval_jac_compiled!(u, U, E.kernels, x, p)) ||
-        execute_jac_fw!(u, U, E.interp_jac, x, p)
+        execute_jac_evaluator!(u, U, E, x, p)
+    return nothing
+end
+
+@noinline function taylor_compiled!(
+        u::FSVec{ComplexF64}, ::Val{1}, kernels::EvaluatorKernels,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    kernels.taylor[13](u, x, tp)
+    return nothing
+end
+
+@inline function taylor!(
+        u::FSVec{ComplexF64}, v::Val{1}, E::Evaluator,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    if !E.has_params
+        fill!(u, zero(ComplexF64))
+    elseif E.kernels.mode == CompileMode.COMPILED_ALL
+        taylor_compiled!(u, v, E.kernels, x, tp)
+    else
+        execute_taylor_evaluator!(u, v, E, x, tp, true)
+    end
     return nothing
 end
 
@@ -524,23 +618,19 @@ for (K, N, idx, pidx) in ((1, 2, 1, 4), (2, 3, 2, 5), (3, 4, 3, 6))
             return nothing
         end
 
-        function taylor!(
+        @inline function taylor!(
                 u::FSVec{ComplexF64}, v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, p::FSVec{ComplexF64},
             )::Nothing
             if E.kernels.mode == CompileMode.COMPILED_ALL && !E.has_params
                 taylor_compiled!(u, v, E.kernels, tx, p)
             else
-                inc = E.interp_taylor
-                inc.order = execute_taylor!(
-                    u, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
-                )
-                inc.affine_params = false
+                execute_taylor_evaluator!(u, v, E, tx, p, false)
             end
             return nothing
         end
 
-        function taylor!(
+        @inline function taylor!(
                 u::FSVec{ComplexF64}, v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{$N, ComplexF64},
             )::Nothing
@@ -551,17 +641,9 @@ for (K, N, idx, pidx) in ((1, 2, 1, 4), (2, 3, 2, 5), (3, 4, 3, 6))
                     taylor_compiled!(u, v, E.kernels, tx, EMPTY_PARAMS)
                 end
             elseif E.has_params
-                inc = E.interp_taylor
-                inc.order = execute_taylor!(
-                    u, v, inc.interpreter, inc.order, inc.affine_params, tx, tp,
-                )
-                inc.affine_params = $is_aff
+                execute_taylor_evaluator!(u, v, E, tx, tp, $is_aff)
             else
-                inc = E.interp_taylor
-                inc.order = execute_taylor!(
-                    u, v, inc.interpreter, inc.order, inc.affine_params, tx, EMPTY_PARAMS,
-                )
-                inc.affine_params = false
+                execute_taylor_evaluator!(u, v, E, tx, EMPTY_PARAMS, false)
             end
             return nothing
         end
@@ -578,7 +660,7 @@ for (K, N, apidx) in ((2, 3, 11), (3, 4, 12))
             return nothing
         end
 
-        function taylor!(
+        @inline function taylor!(
                 u::FSVec{ComplexF64}, v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{2, ComplexF64},
             )::Nothing
@@ -589,17 +671,9 @@ for (K, N, apidx) in ((2, 3, 11), (3, 4, 12))
                     taylor_compiled!(u, v, E.kernels, tx, EMPTY_PARAMS)
                 end
             elseif E.has_params
-                inc = E.interp_taylor
-                inc.order = execute_taylor!(
-                    u, v, inc.interpreter, inc.order, inc.affine_params, tx, tp,
-                )
-                inc.affine_params = true
+                execute_taylor_evaluator!(u, v, E, tx, tp, true)
             else
-                inc = E.interp_taylor
-                inc.order = execute_taylor!(
-                    u, v, inc.interpreter, inc.order, inc.affine_params, tx, EMPTY_PARAMS,
-                )
-                inc.affine_params = false
+                execute_taylor_evaluator!(u, v, E, tx, EMPTY_PARAMS, false)
             end
             return nothing
         end
@@ -626,7 +700,7 @@ for (K, N, idx, pidx) in ((2, 3, 7, 9), (3, 4, 8, 10))
             return nothing
         end
 
-        function taylor_pair!(
+        @inline function taylor_pair!(
                 u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64},
                 v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, p::FSVec{ComplexF64},
@@ -634,16 +708,12 @@ for (K, N, idx, pidx) in ((2, 3, 7, 9), (3, 4, 8, 10))
             if E.kernels.mode == CompileMode.COMPILED_ALL && !E.has_params
                 taylor_compiled!(u_prev, u_curr, v, E.kernels, tx, p)
             else
-                inc = E.interp_taylor
-                inc.order = execute_taylor_pair!(
-                    u_prev, u_curr, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
-                )
-                inc.affine_params = false
+                execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, p)
             end
             return nothing
         end
 
-        function taylor_pair!(
+        @inline function taylor_pair!(
                 u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64},
                 v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{$N, ComplexF64},
@@ -655,18 +725,9 @@ for (K, N, idx, pidx) in ((2, 3, 7, 9), (3, 4, 8, 10))
                     taylor_compiled!(u_prev, u_curr, v, E.kernels, tx, EMPTY_PARAMS)
                 end
             elseif E.has_params
-                inc = E.interp_taylor
-                inc.order = execute_taylor_pair!(
-                    u_prev, u_curr, v, inc.interpreter, inc.order, inc.affine_params, tx, tp,
-                )
-                inc.affine_params = false
+                execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, tp)
             else
-                inc = E.interp_taylor
-                inc.order = execute_taylor_pair!(
-                    u_prev, u_curr, v, inc.interpreter, inc.order, inc.affine_params,
-                    tx, EMPTY_PARAMS,
-                )
-                inc.affine_params = false
+                execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, EMPTY_PARAMS)
             end
             return nothing
         end

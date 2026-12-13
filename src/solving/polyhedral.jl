@@ -271,7 +271,25 @@ function with_polyhedral_system(
     return f(S, chart)
 end
 
+function polyhedral_support_kernels(
+        F::System, only_torus::Bool,
+    )::PolyhedralSupportCache
+    cache = polyhedral_support_cache(F, only_torus)
+    if !is_installed(cache)
+        source_support, _ = support_coefficients(F)
+        support = Matrix{Int32}[padded_support(A, only_torus) for A in source_support]
+        install!(cache, (support, lower(SystemSpec(support), compile_mode(F))))
+    end
+    return cache[]
+end
+
 function polyhedral_support(F::System, alg::Polyhedral, seed::UInt32)::Vector{Matrix{Int32}}
+    if !is_overdetermined(F)
+        cache = polyhedral_support_cache(F, alg.only_torus)
+        is_installed(cache) && return first(cache[])
+        source_support, _ = support_coefficients(F)
+        return Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
+    end
     rng = Random.MersenneTwister(seed)
     source_support, _, _ = polyhedral_source_data(rng, F, alg.excess_residual_tol)
     return Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
@@ -314,12 +332,18 @@ function init_polyhedral(
         ]
     end
 
-    support = Vector{Matrix{Int32}}(undef, length(source_support))
+    overdet = is_overdetermined(F)
+    support, support_kernels = if overdet
+        s = Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
+        (s, lower(SystemSpec(s), compile_mode(F)))
+    else
+        polyhedral_support_kernels(F, alg.only_torus)
+    end
+
     target_coeffs = Vector{Vector{ComplexF64}}(undef, length(source_coeffs))
     start_coeffs = Vector{Vector{ComplexF64}}(undef, length(source_coeffs))
     for (i, A) in enumerate(source_support)
-        pad = !alg.only_torus && !has_zero_column(A)
-        support[i] = padded_support(A, alg.only_torus)
+        pad = size(support[i], 2) > size(A, 2)
         target_coeffs[i] = pad ?
             push!(copy(source_coeffs[i]), zero(ComplexF64)) : source_coeffs[i]
         start_coeffs[i] = pad ?
@@ -344,7 +368,7 @@ function init_polyhedral(
     end
 
     route = PolyhedralRoute(
-        lower(SystemSpec(support), compile_mode(F)), support, lifting, start_coeffs, target_coeffs,
+        support_kernels, support, lifting, start_coeffs, target_coeffs,
     )
     return SolveCache(run, TrackingPlan(route, all_starts, groups, alg.common, run, excess_checkers), alg)
 end

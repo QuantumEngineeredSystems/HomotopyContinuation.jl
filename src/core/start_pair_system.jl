@@ -109,21 +109,15 @@ function parameter_jacobian!(
         U::FSMat{ComplexF64}, S::StartPairSystem,
     )::Nothing
     n = S.nvars
-    dx = S.tx.data
     dp = S.tp.data
-    @inbounds for i in 1:n
-        dx[1, i] = S.x[i]
-        dx[2, i] = zero(ComplexF64)
-    end
     @inbounds for j in 1:S.nparams
         dp[1, j] = S.p[j]
         dp[2, j] = zero(ComplexF64)
     end
-    tx = TaylorVector{2, ComplexF64}(dx)
     tp = TaylorVector{2, ComplexF64}(dp)
     @inbounds for j in 1:S.nparams
         dp[2, j] = one(ComplexF64)
-        taylor!(S.du, Val(1), S.F, tx, tp)
+        taylor!(S.du, Val(1), S.F, S.x, tp)
         dp[2, j] = zero(ComplexF64)
         for i in axes(U, 1)
             U[i, n + j] = S.du[i]
@@ -145,6 +139,14 @@ end
     @inbounds for j in 1:S.nparams, r in 1:(K + 1)
         dp[r, j] = d[r, n + j]
     end
+    return nothing
+end
+
+function taylor!(
+        u::FSVec{ComplexF64}, ::Val{1}, ::StartPairSystem,
+        ::FSVec{ComplexF64}, ::TaylorVector{2, ComplexF64},
+    )::Nothing
+    fill!(u, zero(ComplexF64))
     return nothing
 end
 

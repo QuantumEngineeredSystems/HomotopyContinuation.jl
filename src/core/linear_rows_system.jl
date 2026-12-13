@@ -111,6 +111,20 @@ end
 end
 
 function taylor!(
+        u::FSVec{ComplexF64}, v::Val{1}, S::LinearRowsSystem,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    taylor!(u, v, S.system, x, tp)
+    m = size(S.system)[1]
+    k = nlinear(S)
+    @inbounds for i in 1:k
+        u[m + i] = zero(ComplexF64)
+    end
+    isempty(S.chart) || (u[m + k + 1] = zero(ComplexF64))
+    return nothing
+end
+
+function taylor!(
         u::FSVec{ComplexF64}, v::Val{K}, S::LinearRowsSystem,
         tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing where {K, N}
