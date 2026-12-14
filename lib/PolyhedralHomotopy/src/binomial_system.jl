@@ -149,6 +149,7 @@ end
 
 checked_mul_int(x::Int64, y::Int64)::Int64 = Base.checked_mul(x, y)
 checked_add_int(x::Int64, y::Int64)::Int64 = Base.checked_add(x, y)
+checked_neg_int(x::Int64)::Int64 = x == typemin(Int64) ? throw(OverflowError("checked_neg overflow")) : -x
 
 # Hermite normal form (Kannan-Bachem 1979).
 function hnf!(H::Matrix{Int64}, U::Matrix{Int64}, A::Matrix{Int32})::Nothing
@@ -160,23 +161,38 @@ function hnf!(H::Matrix{Int64}, U::Matrix{Int64}, A::Matrix{Int32})::Nothing
         U[i, i] = one(Int64)
     end
 
+    if n >= 1 && H[1, 1] < 0
+        @inbounds for k in 1:n
+            H[k, 1] = -H[k, 1]
+            U[k, 1] = -U[k, 1]
+        end
+    end
+
     @inbounds for i in 1:(n - 1)
         ii = i + 1
         for j in 1:i
-            if !iszero(H[j, j]) || !iszero(H[j, ii])
+            if !iszero(H[j, ii])
                 r, p, q = gcdx(H[j, j], H[j, ii])
-                d_j = -(H[j, ii] ÷ r)
+                d_j = checked_neg_int(H[j, ii] ÷ r)
                 d_ii = H[j, j] ÷ r
-                for k in 1:n
+                for k in j:n
                     h_kj, h_kii = H[k, j], H[k, ii]
                     H[k, j] = checked_add_int(checked_mul_int(h_kj, p), checked_mul_int(h_kii, q))
                     H[k, ii] =
                         checked_add_int(checked_mul_int(h_kj, d_j), checked_mul_int(h_kii, d_ii))
-
+                end
+                for k in 1:n
                     u_kj, u_kii = U[k, j], U[k, ii]
                     U[k, j] = checked_add_int(checked_mul_int(u_kj, p), checked_mul_int(u_kii, q))
                     U[k, ii] =
                         checked_add_int(checked_mul_int(u_kj, d_j), checked_mul_int(u_kii, d_ii))
+                end
+            elseif H[j, j] < 0
+                for k in j:n
+                    H[k, j] = checked_neg_int(H[k, j])
+                end
+                for k in 1:n
+                    U[k, j] = checked_neg_int(U[k, j])
                 end
             end
             if j > 1
@@ -184,13 +200,6 @@ function hnf!(H::Matrix{Int64}, U::Matrix{Int64}, A::Matrix{Int32})::Nothing
             end
         end
         reduce_off_diagonal!(H, U, ii)
-    end
-
-    if n == 1
-        if H[1, 1] < 0
-            H[1, 1] = -H[1, 1]
-            U[1, 1] = -U[1, 1]
-        end
     end
 
     return nothing
@@ -204,21 +213,36 @@ function hnf_big!(H::Matrix{BigInt}, U::Matrix{BigInt}, A::Matrix{Int32})::Nothi
         U[i, j] = i == j ? big(1) : big(0)
     end
 
+    if n >= 1 && H[1, 1] < 0
+        @inbounds for k in 1:n
+            H[k, 1] = -H[k, 1]
+            U[k, 1] = -U[k, 1]
+        end
+    end
+
     @inbounds for i in 1:(n - 1)
         ii = i + 1
         for j in 1:i
-            if !iszero(H[j, j]) || !iszero(H[j, ii])
+            if !iszero(H[j, ii])
                 r, p, q = gcdx(H[j, j], H[j, ii])
                 d_j = -(H[j, ii] ÷ r)
                 d_ii = H[j, j] ÷ r
-                for k in 1:n
+                for k in j:n
                     h_kj, h_kii = H[k, j], H[k, ii]
                     H[k, j] = h_kj * p + h_kii * q
                     H[k, ii] = h_kj * d_j + h_kii * d_ii
-
+                end
+                for k in 1:n
                     u_kj, u_kii = U[k, j], U[k, ii]
                     U[k, j] = u_kj * p + u_kii * q
                     U[k, ii] = u_kj * d_j + u_kii * d_ii
+                end
+            elseif H[j, j] < 0
+                for k in j:n
+                    H[k, j] = -H[k, j]
+                end
+                for k in 1:n
+                    U[k, j] = -U[k, j]
                 end
             end
             if j > 1
@@ -226,13 +250,6 @@ function hnf_big!(H::Matrix{BigInt}, U::Matrix{BigInt}, A::Matrix{Int32})::Nothi
             end
         end
         reduce_off_diagonal_big!(H, U, ii)
-    end
-
-    if n == 1
-        if H[1, 1] < 0
-            H[1, 1] = -H[1, 1]
-            U[1, 1] = -U[1, 1]
-        end
     end
 
     return nothing
@@ -243,18 +260,25 @@ end
     )::Nothing
     n = size(H, 1)
     @inbounds if H[k, k] < 0
-        for i in 1:n
+        for i in k:n
             H[i, k] = -H[i, k]
+        end
+        for i in 1:n
             U[i, k] = -U[i, k]
         end
     end
+    h_kk = @inbounds H[k, k]
+    iszero(h_kk) && return nothing
+    neg_h_kk = -h_kk
     @inbounds for z in 1:(k - 1)
-        if !iszero(H[z, z])
-            r = -cld(H[k, z], H[z, z])
-            for i in 1:n
-                U[i, z] = U[i, z] + r * U[i, k]
-                H[i, z] = H[i, z] + r * H[i, k]
-            end
+        h_kz = H[k, z]
+        (h_kz <= 0 && h_kz > neg_h_kk) && continue
+        r = -cld(h_kz, h_kk)
+        for i in k:n
+            H[i, z] = H[i, z] + r * H[i, k]
+        end
+        for i in 1:n
+            U[i, z] = U[i, z] + r * U[i, k]
         end
     end
     return nothing
@@ -265,18 +289,25 @@ ceil_div(x::Int64, y::Int64)::Int64 = cld(x, y)
 @inline function reduce_off_diagonal!(H::Matrix{Int64}, U::Matrix{Int64}, k::Int)::Nothing
     n = size(H, 1)
     @inbounds if H[k, k] < 0
+        for i in k:n
+            H[i, k] = checked_neg_int(H[i, k])
+        end
         for i in 1:n
-            H[i, k] = -H[i, k]
-            U[i, k] = -U[i, k]
+            U[i, k] = checked_neg_int(U[i, k])
         end
     end
+    h_kk = @inbounds H[k, k]
+    iszero(h_kk) && return nothing
+    neg_h_kk = -h_kk
     @inbounds for z in 1:(k - 1)
-        if !iszero(H[z, z])
-            r = -ceil_div(H[k, z], H[z, z])
-            for i in 1:n
-                U[i, z] = checked_add_int(U[i, z], checked_mul_int(r, U[i, k]))
-                H[i, z] = checked_add_int(H[i, z], checked_mul_int(r, H[i, k]))
-            end
+        h_kz = H[k, z]
+        (h_kz <= 0 && h_kz > neg_h_kk) && continue
+        r = checked_neg_int(ceil_div(h_kz, h_kk))
+        for i in k:n
+            H[i, z] = checked_add_int(H[i, z], checked_mul_int(r, H[i, k]))
+        end
+        for i in 1:n
+            U[i, z] = checked_add_int(U[i, z], checked_mul_int(r, U[i, k]))
         end
     end
     return nothing
@@ -345,17 +376,33 @@ function compute_angular_part!(
     end
 
     @inbounds for i in 1:d_hat, j in n:-1:1
-        α = (μ_df64[j] + DoubleF64(Int(unit_roots_table[j, i]))) / DoubleF64(Int(H[j, j]))
-        α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
-        for k in n:-1:(j + 1)
-            αk = (αs[k] * DoubleF64(Int(H[k, j]))) / DoubleF64(Int(H[j, j]))
-            αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
-            α = α - αk
+        h_jj = H[j, j]
+        if h_jj == 1
+            α = μ_df64[j] + DoubleF64(Int(unit_roots_table[j, i]))
+            α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
+            for k in n:-1:(j + 1)
+                h_kj = H[k, j]
+                iszero(h_kj) && continue
+                αk = αs[k] * DoubleF64(h_kj)
+                αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
+                α = α - αk
+            end
+        else
+            inv_h_jj = inv(DoubleF64(h_jj))
+            α = (μ_df64[j] + DoubleF64(Int(unit_roots_table[j, i]))) * inv_h_jj
+            α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
+            for k in n:-1:(j + 1)
+                h_kj = H[k, j]
+                iszero(h_kj) && continue
+                αk = (αs[k] * DoubleF64(h_kj)) * inv_h_jj
+                αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
+                α = α - αk
+            end
         end
         α = rem(α, DoubleF64(2.0), RoundNearest)
-        # sinpi and cospi rather than cis(2π * α) for accuracy.
-        α_f64 = Float64(α)
-        X[j, i] = complex(cospi(2.0 * α_f64), sinpi(2.0 * α_f64))
+        # sincospi rather than cis(2π * α) for accuracy.
+        s, c = sincospi(2.0 * Float64(α))
+        X[j, i] = complex(c, s)
         αs[j] = α
     end
 
@@ -398,17 +445,20 @@ function compute_angular_part!(
         end
 
         @inbounds for i in 1:d_hat, j in n:-1:1
-            α = (μ[j] + Int(unit_roots_table[j, i])) / H[j, j]
+            h_jj = H[j, j]
+            α = (μ[j] + Int(unit_roots_table[j, i])) / h_jj
             for k in n:-1:(j + 1)
-                αk = (αs[k] * H[k, j]) / H[j, j]
+                h_kj = H[k, j]
+                iszero(h_kj) && continue
+                αk = (αs[k] * h_kj) / h_jj
                 α -= αk
                 if α < -1 || α > 1
                     α = rem(α, two, RoundNearest)
                 end
             end
             α = rem(α, two, RoundNearest)
-            α_f64 = Float64(α)
-            X[j, i] = complex(cospi(2.0 * α_f64), sinpi(2.0 * α_f64))
+            s, c = sincospi(2.0 * Float64(α))
+            X[j, i] = complex(c, s)
             αs[j] = α
         end
     end

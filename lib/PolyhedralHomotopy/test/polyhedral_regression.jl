@@ -164,4 +164,34 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
             [return_code(p) for p in path_results(rt)]
         @test total_steps.(path_results(rs)) == total_steps.(path_results(rt))
     end
+
+    @testset "non-unimodular 10-variable binomial cell stays exact in HNF (#354)" begin
+        @polyvar z[1:10]
+        A = [
+            1 -2 0 0 0 0 0 2 1 1;
+            0 0 0 0 0 0 -1 0 0 1;
+            1 0 0 0 -1 -2 -1 0 0 -2;
+            0 -1 0 2 0 0 0 0 1 0;
+            0 -2 -1 2 2 1 0 0 0 0;
+            0 -1 1 0 2 0 2 0 1 0;
+            0 0 0 0 2 0 0 0 0 0;
+            0 0 -1 0 0 -2 2 2 0 1;
+            0 0 2 -1 0 0 0 -1 1 0;
+            0 0 0 -1 0 -2 0 -1 0 0
+        ]
+        eqs = [
+            prod(z[i]^max(A[i, j], 0) for i in 1:10) -
+                (0.7 + 0.05 * j) * prod(z[i]^max(-A[i, j], 0) for i in 1:10)
+                for j in 1:10
+        ]
+        F = System(eqs)
+        @test mixed_volume(F) == 44
+        r = solve(F, Polyhedral(; only_torus = true); seed = UInt32(42), show_progress = false)
+        @test npaths(r) == 44
+        @test nsolutions(r) == 44
+        @test statistics(r).failed == 0
+        for sol in solutions(r)
+            @test max_residual(F, sol) < 1.0e-10
+        end
+    end
 end
