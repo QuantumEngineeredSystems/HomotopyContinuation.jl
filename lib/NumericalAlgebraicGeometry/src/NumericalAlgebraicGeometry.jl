@@ -43,6 +43,7 @@ import MultivariatePolynomials: degree
 
 include("utils.jl")
 include("witness_set.jl")
+include("witness_data.jl")
 include("regeneration.jl")
 include("u_homotopy.jl")
 include("membership.jl")
@@ -68,7 +69,7 @@ solve(::SlicedSystem, ::Union{Witness, Regeneration, IrreducibleDecomposition}, 
 export Witness, Regeneration, IrreducibleDecomposition, EquationSorting
 export WitnessSet, move_slice, membership, MembershipCode, WitnessSetCode
 export deflate, DeflationResult, deflations, is_regular
-public MembershipResult
+public MembershipResult, read_witness_data
 export inconclusive_points
 export irreducibility, Irreducibility
 export NumericalIrreducibleDecomposition, witness_set, decomposed_dims
