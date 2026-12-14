@@ -9,6 +9,7 @@ on:
       - 'src/**'
       - 'ext/**'
       - 'lib/DoubleDoubles/**'
+      - 'lib/DenseNumericKernels/**'
       - 'lib/StraightLinePrograms/**'
       - 'benchmark/**'
       - 'workloads/**'

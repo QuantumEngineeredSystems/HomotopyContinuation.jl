@@ -2,11 +2,6 @@
 # odd sizes from n = 16 upward.
 const SPLIT_LU_RANK2_MIN = 16
 
-const LU_FAST_WINDOW_LOW = reinterpret(UInt64, 0x1p-996)
-const LU_FAST_WINDOW_SPAN = reinterpret(UInt64, 0x1p996) - LU_FAST_WINDOW_LOW
-@inline in_lu_fast_window(d::Float64)::Bool =
-    reinterpret(UInt64, d) - LU_FAST_WINDOW_LOW < LU_FAST_WINDOW_SPAN
-
 # A cached reciprocal is usable by multiplication only when finite and normal;
 # subnormal or non-finite reciprocals mark `inv_re` with NaN to trigger exact division.
 @inline valid_split_inv(ir::Float64, ii::Float64)::Bool =
@@ -55,7 +50,7 @@ const LU_FAST_WINDOW_SPAN = reinterpret(UInt64, 0x1p996) - LU_FAST_WINDOW_LOW
             end
         end
         pivot = complex(R[col_k + k], I[col_k + k])
-        ir, ii = reim(op_inv(pivot))
+        ir, ii = reim(fast_inv(pivot))
         if valid_split_inv(ir, ii)
             inv_re[k] = ir
             inv_im[k] = ii
@@ -101,7 +96,7 @@ end
             kp = ifelse(gt, i, kp)
             amax = ifelse(gt, a, amax)
         end
-        in_lu_fast_window(amax) ||
+        in_fast_window(amax) ||
             return split_lu_pivot_slow_mem!(R, I, ipiv, inv_re, inv_im, k, n, kp, amax)
         ipiv[k] = kp
         if kp != k
@@ -304,7 +299,7 @@ end
             push!(stmts, :($kp = ifelse($gt, $i, $kp)))
             push!(stmts, :($amax = ifelse($gt, $a, $amax)))
         end
-        push!(stmts, :(in_lu_fast_window($amax) || return false))
+        push!(stmts, :(in_fast_window($amax) || return false))
         push!(stmts, :(ipiv[$j] = $kp))
         if j < N
             push!(stmts, :($(p[j]) = $kp))
@@ -569,7 +564,7 @@ function split_qr_mem!(WS::MatrixWorkspace, m::Int, n::Int)
                 ii = I[col_k + i]
                 normu2 += ri * ri + ii * ii
             end
-            if in_lu_fast_window(normu2)
+            if in_fast_window(normu2)
                 normu = sqrt(normu2)
                 ν = copysign(normu, ξr)
                 ξr += ν
@@ -687,7 +682,12 @@ end
 
 # `@fastmath` division by ξ1 forms |ξ1|², valid for 1e-150 < ‖x‖ < 1e150 since
 # |ξ1| ∈ [‖x‖, 2‖x‖]; other columns scale by one reciprocal of ξ1 / ‖x‖, as zlarfg.
+"""
+    reflector!(x::AbstractVector{ComplexF64}) -> ComplexF64
 
+Compute an elementary Householder reflector in place on `x`, storing the essential
+vector components in `x[2:end]`, `-ν` in `x[1]`, and returning the reflector scalar `τ`.
+"""
 @inline function reflector!(x::AbstractVector{ComplexF64})
     n = length(x)
     @inbounds begin
@@ -714,6 +714,12 @@ end
     return ξ1 / ν
 end
 
+"""
+    reflectorApply!(x, τ, A) -> A
+
+Apply the adjoint Householder reflector `(I - conj(τ) * v * v')` represented by
+`x` and `τ` from [`reflector!`](@ref) to the matrix `A` from the left in place.
+"""
 @inline function reflectorApply!(
         x::AbstractVector{ComplexF64}, τ::ComplexF64, A::StridedMatrix{ComplexF64},
     )

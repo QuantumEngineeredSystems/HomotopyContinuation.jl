@@ -1,4 +1,5 @@
 [deps]
+DenseNumericKernels = "0a989429-a022-48c2-86b4-ead0af21b5d9"
 DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
 HomotopyContinuation = "f213a82b-91d6-5c5d-acf7-10f1c761b327"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
@@ -8,6 +9,7 @@ StrictModeTest = "a64655d1-1e86-453c-b761-1219f9f51c2b"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
+DenseNumericKernels = {path = "../../../lib/DenseNumericKernels"}
 DoubleDoubles = {path = "../../../lib/DoubleDoubles"}
 StraightLinePrograms = {path = "../../../lib/StraightLinePrograms"}
 HomotopyContinuation = {path = "../../.."}

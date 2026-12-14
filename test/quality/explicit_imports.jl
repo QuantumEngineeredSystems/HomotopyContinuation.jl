@@ -2,6 +2,7 @@ using Test
 using ExplicitImports: ExplicitImports
 using HomotopyContinuation
 using DoubleDoubles: DoubleDoubles
+using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using Distributed: Distributed
 using SemialgebraicSets: SemialgebraicSets
@@ -69,5 +70,5 @@ test_explicit_imports(
     qualified_ignore = QUALIFIED_ACCESS_IGNORE,
     extensions = EXTENSIONS,
     test_dir = dirname(@__DIR__),
-    public_api_modules = (HomotopyContinuation, StraightLinePrograms, DoubleDoubles),
+    public_api_modules = (HomotopyContinuation, StraightLinePrograms, DenseNumericKernels, DoubleDoubles),
 )

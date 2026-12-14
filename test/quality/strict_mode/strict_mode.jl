@@ -2,6 +2,7 @@ using Test
 using JET: JET
 using HomotopyContinuation
 using DoubleDoubles: DoubleDoubles
+using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using StrictMode: StrictMode
 using StrictModeTest
@@ -12,7 +13,7 @@ include(joinpath(@__DIR__, "..", "..", "helpers", "strict_mode_analysis.jl"))
 include(joinpath(@__DIR__, "..", "exemptions.jl"))
 
 const HC = HomotopyContinuation
-const PACKAGE = (HC, StraightLinePrograms, DoubleDoubles)
+const PACKAGE = (HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
 
 test_strict_mode_workloads(
     Workloads.run, Workloads.workloads(), PACKAGE, EXEMPTIONS;
@@ -32,14 +33,15 @@ const STATIC_CORE = Set(
         "interpreter.jl",
         "taylor.jl",
         "double_f64.jl",
-        "primitives/linear_algebra/workspace.jl",
-        "primitives/linear_algebra/factorize.jl",
-        "primitives/linear_algebra/solve.jl",
-        "primitives/linear_algebra/scaling.jl",
-        "primitives/linear_algebra/refinement.jl",
-        "primitives/linear_algebra/condition.jl",
-        "primitives/linear_algebra/jacobian.jl",
-        "primitives/norms.jl",
+        "DenseNumericKernels.jl",
+        "linear_algebra/workspace.jl",
+        "linear_algebra/factorize.jl",
+        "linear_algebra/solve.jl",
+        "linear_algebra/scaling.jl",
+        "linear_algebra/refinement.jl",
+        "linear_algebra/condition.jl",
+        "linear_algebra/jacobian.jl",
+        "norms.jl",
         "tracking/endgame_tracker/numerics.jl",
         "tracking/endgame_tracker/precision_linalg.jl",
         "tracking/endgame_tracker/prediction.jl",
@@ -61,7 +63,8 @@ function in_static_core(f)
 end
 
 function static_core_exemptions(mod)
-    return haskey(NOT_KERNELS, mod) ? collect(keys(NOT_KERNELS[mod])) : Symbol[]
+    key = nameof(mod)
+    return haskey(NOT_KERNELS, key) ? collect(keys(NOT_KERNELS[key])) : Symbol[]
 end
 
 # Pure methods of functions (`init!`, `update!`) whose other methods live outside

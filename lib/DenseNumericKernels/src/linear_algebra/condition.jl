@@ -142,6 +142,12 @@ function inverse_inf_norm_est(WS::MatrixWorkspace)::Float64
     end
 end
 
+"""
+    scaled_inverse_inf_norm_est!(WS::MatrixWorkspace, col_scaling) -> Float64
+
+Estimate `‖diagm(col_scaling)⁻¹ * WS⁻¹‖_∞` using Higham's (1988) 1-norm estimator on
+the factorized square workspace `WS`. Returns `Inf` for non-square workspaces.
+"""
 function scaled_inverse_inf_norm_est!(
         WS::MatrixWorkspace,
         col_scaling::FSVec{Float64},
@@ -161,6 +167,7 @@ function scaled_inverse_inf_norm_est!(
 end
 
 @inline unscaled(v, ::Int) = v
+
 @inline unit_weight(::Int) = 1.0
 
 # Higham (1988) lower-bound estimate of the infinity norm of a scaled inverse of `lu`.
@@ -287,7 +294,15 @@ end
 
 # A NaN entry gives a NaN norm, since the IEEE `max` propagates it where
 # `@fastmath max` may drop it.
-function inf_norm_matrix(A::AbstractMatrix{ComplexF64}, col_weight::F)::Float64 where {F}
+"""
+    inf_norm_matrix(A, col_weight = j -> 1.0) -> Float64
+
+Compute the induced infinity norm `max_i ∑_j |A[i, j]| * col_weight(j)`, propagating
+`NaN` entries faithfully.
+"""
+function inf_norm_matrix(
+        A::AbstractMatrix{ComplexF64}, col_weight::F = unit_weight,
+    )::Float64 where {F}
     m, n = size(A)
     norm_val = -Inf
     @inbounds for i in 1:m

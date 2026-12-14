@@ -2,6 +2,7 @@ using Test
 using JET: JET
 using HomotopyContinuation: HomotopyContinuation
 using DoubleDoubles: DoubleDoubles
+using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using Distributed: Distributed
 using SemialgebraicSets: SemialgebraicSets
@@ -14,7 +15,7 @@ include(joinpath(@__DIR__, "exemptions.jl"))
 
 const HC = HomotopyContinuation
 const EXTENSIONS = (:DistributedExt, :SemialgebraicSetsExt)
-const PACKAGE = (HC, StraightLinePrograms, DoubleDoubles)
+const PACKAGE = (HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
 const TARGETS = (PACKAGE..., map(ext -> Base.get_extension(HC, ext), EXTENSIONS)...)
 
 # `FixedParameterHomotopy` forwards to methods the wrapped user homotopy must define.
