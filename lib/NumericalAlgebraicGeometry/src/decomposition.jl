@@ -321,7 +321,7 @@ function update_point_traces!(
             tracker_options, trace_vars,
         )
     else
-        PencilPoint[]
+        PencilTranslate[]
     end
     if !isempty(P)
         C₁, C₋₁, C₀ = (T.points for T in P)
@@ -944,17 +944,22 @@ function decompose_with_monodromy(
 
             t_cached = cached_trace_residual(pt, live_orbit)
             if isfinite(t_cached)
-                # Single-point orbits with valid cached traces were already checked above.
-                length(live_orbit) == 1 && continue
-                t_cached < alg.trace_tol || continue
-                status = certify_orbit_pieces!(
-                    decomposition, done, live_orbit, G, L, master, identity.chart,
-                    slice_traces_view(pt, live_orbit), alg, rng, filing_run, amb;
-                    cached = true,
-                )
-                status == -1 && (inconclusive += 1)
-                status == 0 && (unproven += 1)
-                continue
+                if t_cached < alg.trace_tol
+                    # Single-point orbits with valid cached traces were already checked above.
+                    length(live_orbit) == 1 && continue
+                    status = certify_orbit_pieces!(
+                        decomposition, done, live_orbit, G, L, master, identity.chart,
+                        slice_traces_view(pt, live_orbit), alg, rng, filing_run, amb;
+                        cached = true,
+                    )
+                    status == -1 && (inconclusive += 1)
+                    status == 0 && (unproven += 1)
+                    continue
+                end
+                # If other unresolved points remain, another monodromy step can still merge
+                # them into this orbit; if this orbit already holds every unresolved point,
+                # fall through to `breakup_run` to discover missing points.
+                length(live_orbit) < count(!, done) && continue
             end
 
             # Fallback when a point in the orbit has no cached trace.

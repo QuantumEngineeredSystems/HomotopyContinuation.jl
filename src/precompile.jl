@@ -24,16 +24,9 @@
                 executor = SerialExecutor(), seed = 1, show_progress = false,
             )
         end
-        monodromy_threaded = () -> begin
-            @polyvar z[1:2] p[1:2]
-            F = System(
-                [z[1]^2 + z[2]^2 - p[1], z[1] + z[2] - p[2]]; variables = z, parameters = p,
-            )
-            solve(F, Monodromy(; target_solutions_count = 2); seed, show_progress = false)
-        end
         for route in (
                 default_solve, total_degree_serial, polyhedral_serial,
-                parameter_homotopy_solve, monodromy_threaded,
+                parameter_homotopy_solve,
             )
             precompile(route, ()) || @warn "cannot precompile $route"
         end
