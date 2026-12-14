@@ -57,6 +57,12 @@ jobs:
             project: lib/DoubleDoubles/test
             script: lib/DoubleDoubles/test/runtests.jl
             develop: 'Pkg.develop(PackageSpec(path="lib/DoubleDoubles"))'
+          - package: DenseNumericKernels
+            is_root: false
+            timeout: 30
+            project: lib/DenseNumericKernels/test
+            script: lib/DenseNumericKernels/test/runtests.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels")])'
           - package: StraightLinePrograms
             is_root: false
             timeout: 60
@@ -68,19 +74,19 @@ jobs:
             timeout: 120
             project: lib/HomotopyContinuationCertification/test
             script: lib/HomotopyContinuationCertification/test/runtests.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
           - package: NumericalAlgebraicGeometry
             is_root: false
             timeout: 120
             project: lib/NumericalAlgebraicGeometry/test
             script: lib/NumericalAlgebraicGeometry/test/runtests.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
           - package: SagbiHomotopy
             is_root: false
             timeout: 120
             project: lib/SagbiHomotopy/test
             script: lib/SagbiHomotopy/test/runtests.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
     steps:
       - uses: actions/checkout@v7
         with:

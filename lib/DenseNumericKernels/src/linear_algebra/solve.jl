@@ -28,7 +28,7 @@ end
     )
     j = length(x)
     @inbounds while j >= 1
-        xj = x[j] = b[j] * op_inv(A[j, j])
+        xj = x[j] = b[j] * fast_inv(A[j, j])
         for i in 1:(j - 1)
             b[i] -= A[i, j] * xj
         end
@@ -614,6 +614,11 @@ end
     return x
 end
 
+"""
+    ldiv_adj_upper!(A, b, x = b) -> x
+
+Solve `UpperTriangular(A)' * x = b` in place by forward substitution.
+"""
 @inline function ldiv_adj_upper!(
         A::AbstractMatrix{ComplexF64}, b::AbstractVector{ComplexF64},
         x::AbstractVector{ComplexF64} = b,
@@ -624,7 +629,7 @@ end
         for i in 1:(j - 1)
             z -= conj(A[i, j]) * x[i]
         end
-        x[j] = z * op_inv(conj(A[j, j]))
+        x[j] = z * fast_inv(conj(A[j, j]))
     end
     return x
 end
@@ -763,6 +768,12 @@ end
 
 # Squared Frobenius norm of `ws \ ((shifted_A - ws.A) * inv_h)`, solving two
 # right-hand columns per pass over the split LU factors on square in-window workspaces.
+"""
+    frobenius_ldiv_diff_norm2!(ws::MatrixWorkspace, shifted_A, inv_h, r, Δx) -> Float64
+
+Return the squared Frobenius norm `‖ws \\ ((shifted_A - ws.A) * inv_h)‖_F^2` using
+the preallocated scratch vectors `r` and `Δx`.
+"""
 function frobenius_ldiv_diff_norm2!(
         ws::MatrixWorkspace,
         shifted_A::FSMat{ComplexF64},

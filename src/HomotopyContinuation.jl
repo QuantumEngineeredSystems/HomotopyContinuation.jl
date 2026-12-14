@@ -114,8 +114,18 @@ public algorithm_tracker_options, algorithm_endgame_options
 public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
 
 const MP = MultivariatePolynomials
+const LA = LinearAlgebra
 
 using DoubleDoubles: DoubleF64, ComplexDF64
+using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
+    satisfies_triangle_inequality,
+    MatrixWorkspace, Jacobian, updated!, factorize!, iterative_refinement!,
+    skeel_row_scaling!, apply_row_scaling!,
+    fast_abs, nanmin,
+    copy_df64!, residual!, refinement_step!, refinement_step_with_norm!,
+    reflector!, reflectorApply!, ldiv_adj_upper!,
+    frobenius_ldiv_diff_norm2!, inf_norm_matrix, scaled_inverse_inf_norm_est!
+import DenseNumericKernels: init!, update!
 using StraightLinePrograms: @var, Expression, subs, to_number,
     expand, is_polynomial,
     exponents_coefficients,
@@ -137,8 +147,6 @@ import StraightLinePrograms: evaluate, variables, evaluate!, evaluate_and_jacobi
     evaluate_once!, evaluate_and_jacobian_once!, support_coefficients
 
 include("utils.jl")
-include("primitives/norms.jl")
-include("primitives/linear_algebra.jl")
 
 include("core/abstract_types.jl")
 include("core/affine_subspace.jl")

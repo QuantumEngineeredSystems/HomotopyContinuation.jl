@@ -76,20 +76,22 @@ const ALLOCATING = "allocating convenience that returns a new array"
 const CONSTRUCTION = "constructor or setup helper that allocates workspace buffers"
 
 const NOT_KERNELS = Dict(
-    HomotopyContinuation => Dict(
+    :HomotopyContinuation => Dict(
         :evaluate => ALLOCATING,
         :jacobian => ALLOCATING,
         :as_homotopy => "argument conversion for the allocating `evaluate` and `jacobian`",
         :evaluation_arguments => "argument conversion for the allocating `evaluate` and `jacobian`",
         :path_parameters => "argument conversion for the allocating `evaluate` and `jacobian`",
         :Homotopy => "the symbolic constructor builds its system through the dispatch exemptions",
-        :MatrixWorkspace => CONSTRUCTION,
-        :make_matrix_workspace => CONSTRUCTION,
-        :Jacobian => CONSTRUCTION,
         :Predictor => CONSTRUCTION,
         :Valuation => CONSTRUCTION,
     ),
-    StraightLinePrograms => Dict(
+    :DenseNumericKernels => Dict(
+        :MatrixWorkspace => CONSTRUCTION,
+        :make_matrix_workspace => CONSTRUCTION,
+        :Jacobian => CONSTRUCTION,
+    ),
+    :StraightLinePrograms => Dict(
         :cauchy_product_exprs => CODE_GENERATION,
         :expr_sum => CODE_GENERATION,
         :taylor_hyperbolic_stmts => CODE_GENERATION,

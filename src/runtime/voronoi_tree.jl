@@ -34,23 +34,6 @@ mutable struct VoronoiTree{T, M}
     const triangle_inequality::Bool
 end
 
-"""
-    satisfies_triangle_inequality(distance) -> Bool
-
-Whether `distance` is a metric, so that a `VoronoiTree` may prune with
-the triangle inequality. `false` unless declared, since pruning with a distance
-that violates it can discard genuine near-duplicates. Add a method for a custom
-metric:
-
-```julia
-HomotopyContinuation.satisfies_triangle_inequality(::MyMetric) = true
-```
-"""
-satisfies_triangle_inequality(_)::Bool = false
-satisfies_triangle_inequality(::InfNorm)::Bool = true
-satisfies_triangle_inequality(::EuclideanNorm)::Bool = true
-satisfies_triangle_inequality(::WeightedNorm)::Bool = true
-
 function VoronoiTree{T}(
         d::Int;
         distance = InfNorm(),

@@ -1,10 +1,3 @@
-@inline function fast_abs(z::Complex{T}) where {T <: AbstractFloat}
-    d = abs2(z)
-    return d < zero(T) ? T(NaN) : sqrt(d)
-end
-fast_abs(z::Complex) = sqrt(abs2(z))
-fast_abs(x::Real) = abs(x)
-
 """
     DEFAULT_REAL_TOL
 
@@ -27,6 +20,9 @@ end
 @inline install!(cache::LazyRef{T}, value::T) where {T} =
     (@atomic :release cache.value = value; nothing)
 @inline Base.getindex(cache::LazyRef{T}) where {T} = @atomic :acquire cache.value
+
+@noinline throw_linalg_dim_mismatch() =
+    throw(DimensionMismatch("workspace and vector dimensions do not match"))
 
 @noinline invalid_option(name::Symbol, value, requirement::String) =
     throw(ArgumentError("`$name` must be $requirement, got $value."))
@@ -79,8 +75,6 @@ const DEFAULT_GAMMA = random_gamma(UInt32(0))
 # `MersenneTwister(seed)` builds, so the two never share draws.
 tagged_rng(seed::UInt32, tag::UInt32)::Random.MersenneTwister =
     Random.MersenneTwister(UInt32[seed, tag])
-
-nanmin(a, b) = isnan(a) ? b : (isnan(b) ? a : min(a, b))
 
 function nthroot(x::Real, N::Integer)
     return if N == 4

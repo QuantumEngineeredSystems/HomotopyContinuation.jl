@@ -287,7 +287,7 @@ function accept_singular!(eg::EndgameTracker, strict::Bool)::Bool
     verify_endpoint!(eg) == EndgameCode.SUCCESS || return false
 
     κ_0 = state.cond
-    J0_norm = inf_norm_matrix(ws.A, unit_weight)
+    J0_norm = inf_norm_matrix(ws.A)
     κ_end = max(κ_0, inv(J0_norm))
 
     if strict
@@ -305,7 +305,7 @@ function accept_singular!(eg::EndgameTracker, strict::Bool)::Bool
     else
         refine_prediction!(eg)
         verify_endpoint!(eg) == EndgameCode.SUCCESS || return false
-        state.cond = max(state.cond, inv(inf_norm_matrix(ws.A, unit_weight)))
+        state.cond = max(state.cond, inv(inf_norm_matrix(ws.A)))
         classify_endpoint!(eg, ws)
         # Newton from a winding-number-one prediction may reach a neighbouring root, so
         # a regular endpoint is left to the tracker, which finds the path's own root.
