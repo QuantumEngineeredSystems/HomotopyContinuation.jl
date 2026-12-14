@@ -493,7 +493,7 @@ function check_sagbi_compiled(
     end
 
     # 4. Compute full Markov basis of the toric ideal I_{A_hat} and subduce.
-    markov = toric_ideal_generators(A_hat)
+    markov = toric_ideal_generators_from_binomials(lat_bins, size(A_hat, 2))
     for (u, v) in markov
         subduce_tete_a_tete(u, v, polys, lead_coeffs, alphas, block_ranges, w, n, tol) || return false
     end

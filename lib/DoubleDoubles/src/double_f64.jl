@@ -278,7 +278,8 @@ function Base.inv(z::ComplexDF64)::ComplexDF64
     k = exponent(m)
     xs, ys = ldexp(x, -k), ldexp(y, -k)
     d = square(xs) + square(ys)
-    return ComplexDF64(ldexp(xs / d, -k), ldexp(-ys / d, -k))
+    inv_d = inv(d)
+    return ComplexDF64(ldexp(xs * inv_d, -k), ldexp(-ys * inv_d, -k))
 end
 
 function Base.divrem(a::DoubleF64, b::DoubleF64)

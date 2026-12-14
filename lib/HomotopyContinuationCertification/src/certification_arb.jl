@@ -70,7 +70,7 @@ function arb_ε_inflation_krawczyk(
         Arblib.approx_inv!(C, J_x₀)
     end
 
-    return certified, AcbMatrix(x₁), AcbMatrix(x₀), is_real
+    return certified, is_real
 end
 
 function extended_prec_certify_solution(
@@ -102,11 +102,13 @@ function extended_prec_certify_solution(
     # Precision is raised only while the next step fits `max_precision`, so a failed
     # certificate reports the precision last attempted and the cache never overshoots.
     while true
-        certified, x₁, x₀, is_real =
+        certified, is_real =
             arb_ε_inflation_krawczyk(arb, cert_params; prec = prec)
         is_real_system || (is_real = false)
 
         if certified
+            x₁ = AcbMatrix(arb.x₁)
+            x₀ = AcbMatrix(arb.x₀)
             is_complex_sol = any(
                 i -> !Bool(Arblib.contains_zero(Arblib.imagref(Arblib.ref(x₁, i, 1)))),
                 1:n,

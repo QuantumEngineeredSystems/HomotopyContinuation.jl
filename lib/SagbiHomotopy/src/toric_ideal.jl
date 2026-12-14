@@ -14,16 +14,16 @@
 struct Binomial
     lead::Vector{Int}
     tail::Vector{Int}
-    mask::UInt64
+    mask::UInt128
     deg::Int
 end
 
-@inline function support_mask(v::Vector{Int})::UInt64
-    m = UInt64(0)
-    lim = min(length(v), 64)
+@inline function support_mask(v::Vector{Int})::UInt128
+    m = UInt128(0)
+    lim = min(length(v), 128)
     @inbounds for i in 1:lim
         if v[i] > 0
-            m |= UInt64(1) << (i - 1)
+            m |= UInt128(1) << (i - 1)
         end
     end
     return m
@@ -73,7 +73,7 @@ function make_binomial(u::Vector{Int}, v::Vector{Int}, last_var::Int)::Tuple{Boo
     uu = copy(u)
     vv = copy(v)
     nz, u_leads, deg = make_binomial!(uu, vv, last_var)
-    nz || return false, Binomial(uu, vv, UInt64(0), 0)
+    nz || return false, Binomial(uu, vv, UInt128(0), 0)
     if u_leads
         return true, Binomial(uu, vv, support_mask(uu), deg)
     else
@@ -88,16 +88,16 @@ end
     return true
 end
 
-@inline function divides_lead(g::Binomial, m::Vector{Int}, m_mask::UInt64, K::Int)::Bool
-    if K <= 64 && (g.mask & ~m_mask) != UInt64(0)
+@inline function divides_lead(g::Binomial, m::Vector{Int}, m_mask::UInt128, K::Int)::Bool
+    if K <= 128 && (g.mask & ~m_mask) != UInt128(0)
         return false
     end
     return divides_vec(g.lead, m)
 end
 
 @inline function are_coprime_lead(g1::Binomial, g2::Binomial, K::Int)::Bool
-    if K <= 64
-        return (g1.mask & g2.mask) == UInt64(0)
+    if K <= 128
+        return (g1.mask & g2.mask) == UInt128(0)
     end
     @inbounds for i in 1:K
         (g1.lead[i] > 0 && g2.lead[i] > 0) && return false
@@ -116,9 +116,9 @@ end
 end
 
 @inline function divides_lcm(
-        gk::Binomial, gi::Binomial, gj::Binomial, lcm_mask::UInt64, K::Int,
+        gk::Binomial, gi::Binomial, gj::Binomial, lcm_mask::UInt128, K::Int,
     )::Bool
-    if K <= 64 && (gk.mask & ~lcm_mask) != UInt64(0)
+    if K <= 128 && (gk.mask & ~lcm_mask) != UInt128(0)
         return false
     end
     lk = gk.lead
@@ -142,7 +142,7 @@ function is_chain_redundant(
     )::Bool
     gi = G[i]
     gj = G[j]
-    lcm_mask = K <= 64 ? (gi.mask | gj.mask) : UInt64(0)
+    lcm_mask = K <= 128 ? (gi.mask | gj.mask) : UInt128(0)
     @inbounds for k in eachindex(G)
         (k == i || k == j || !active[k]) && continue
         gk = G[k]
@@ -161,7 +161,7 @@ end
 function reduce_monomial!(
         m::Vector{Int}, G::Vector{Binomial}, active::BitVector, K::Int,
     )::Nothing
-    m_mask = K <= 64 ? support_mask(m) : UInt64(0)
+    m_mask = K <= 128 ? support_mask(m) : UInt128(0)
     changed = true
     while changed
         changed = false
@@ -172,7 +172,7 @@ function reduce_monomial!(
                 for i in 1:K
                     m[i] = m[i] - g.lead[i] + g.tail[i]
                 end
-                if K <= 64
+                if K <= 128
                     m_mask = support_mask(m)
                 end
                 changed = true
@@ -184,7 +184,7 @@ function reduce_monomial!(
 end
 
 function reduce_monomial!(m::Vector{Int}, G::Vector{Binomial}, K::Int)::Nothing
-    m_mask = K <= 64 ? support_mask(m) : UInt64(0)
+    m_mask = K <= 128 ? support_mask(m) : UInt128(0)
     changed = true
     while changed
         changed = false
@@ -193,7 +193,7 @@ function reduce_monomial!(m::Vector{Int}, G::Vector{Binomial}, K::Int)::Nothing
                 @inbounds for i in 1:K
                     m[i] = m[i] - g.lead[i] + g.tail[i]
                 end
-                if K <= 64
+                if K <= 128
                     m_mask = support_mask(m)
                 end
                 changed = true
@@ -397,16 +397,9 @@ function propagate_saturated!(saturated::BitVector, G::Vector{Binomial}, K::Int)
     return nothing
 end
 
-"""
-    toric_ideal_generators(A::AbstractMatrix{<:Integer}) -> Vector{Tuple{Vector{Int}, Vector{Int}}}
-
-Compute a generating set (Markov basis) of the homogeneous toric ideal
-`I_A = ker(C[z_1,...,z_K] -> C[x], z_i -> x^{A[:, i]})`. Each element `(u, v)`
-represents the binomial `z^u - z^v` with `u, v >= 0` and disjoint support.
-"""
-function toric_ideal_generators(A::AbstractMatrix{<:Integer})::Vector{Tuple{Vector{Int}, Vector{Int}}}
-    K = size(A, 2)
-    lat_bins = reduced_kernel_binomials(A)
+function toric_ideal_generators_from_binomials(
+        lat_bins::Vector{Tuple{Vector{Int}, Vector{Int}}}, K::Int,
+    )::Vector{Tuple{Vector{Int}, Vector{Int}}}
     isempty(lat_bins) && return Tuple{Vector{Int}, Vector{Int}}[]
 
     G = Binomial[]
@@ -449,4 +442,15 @@ function toric_ideal_generators(A::AbstractMatrix{<:Integer})::Vector{Tuple{Vect
     end
 
     return Tuple{Vector{Int}, Vector{Int}}[(g.lead, g.tail) for g in G]
+end
+
+"""
+    toric_ideal_generators(A::AbstractMatrix{<:Integer}) -> Vector{Tuple{Vector{Int}, Vector{Int}}}
+
+Compute a generating set (Markov basis) of the homogeneous toric ideal
+`I_A = ker(C[z_1,...,z_K] -> C[x], z_i -> x^{A[:, i]})`. Each element `(u, v)`
+represents the binomial `z^u - z^v` with `u, v >= 0` and disjoint support.
+"""
+function toric_ideal_generators(A::AbstractMatrix{<:Integer})::Vector{Tuple{Vector{Int}, Vector{Int}}}
+    return toric_ideal_generators_from_binomials(reduced_kernel_binomials(A), size(A, 2))
 end

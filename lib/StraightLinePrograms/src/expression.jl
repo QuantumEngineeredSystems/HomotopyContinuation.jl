@@ -677,8 +677,10 @@ function variable_sort_key(e::Expression)::Tuple{String, Vector{Int}}
     return (base, indices)
 end
 
-variable_lt(a::Expression, b::Expression)::Bool =
-    isless(variable_sort_key(a), variable_sort_key(b))
+variable_key_lt(
+    a::Tuple{Tuple{String, Vector{Int}}, Expression},
+    b::Tuple{Tuple{String, Vector{Int}}, Expression},
+)::Bool = isless(a[1], b[1])
 
 function collect_expr_variables!(
         acc::Vector{Expression}, seen::Set{Symbol}, e::SymExprT,
@@ -728,7 +730,15 @@ function variables(
         param_names = Set{Symbol}(Symbol(p) for p in parameters)
         filter!(v -> !(Symbol(v) in param_names), acc)
     end
-    stable_sort!(acc, variable_lt)
+    if length(acc) > 1
+        keyed = Tuple{Tuple{String, Vector{Int}}, Expression}[
+            (variable_sort_key(v), v) for v in acc
+        ]
+        stable_sort!(keyed, variable_key_lt)
+        for i in eachindex(acc)
+            acc[i] = keyed[i][2]
+        end
+    end
     return acc
 end
 
