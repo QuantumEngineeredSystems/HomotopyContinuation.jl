@@ -43,7 +43,7 @@ function randomize_values!(
         u::FSVec{ComplexF64}, A::FSMat{ComplexF64}, perm::Vector{Int},
         v::FSVec{ComplexF64},
     )::Nothing
-    n = length(u)
+    n = size(A, 1)
     @inbounds for i in 1:n
         u[i] = v[perm[i]]
     end
@@ -62,7 +62,7 @@ function randomize_values!(
         u::FSVec{ComplexF64}, A::FSMat{ComplexF64}, perm::Vector{Int},
         v::FSVec{ComplexDF64},
     )::Nothing
-    n = length(u)
+    n = size(A, 1)
     @inbounds for i in 1:n
         acc = v[perm[i]]
         for j in axes(A, 2)
@@ -77,7 +77,7 @@ function randomize_values!(
         u::FSVec{ComplexDF64}, A::FSMat{ComplexF64}, perm::Vector{Int},
         v::FSVec{ComplexDF64},
     )::Nothing
-    n = length(u)
+    n = size(A, 1)
     @inbounds for i in 1:n
         acc = v[perm[i]]
         for j in axes(A, 2)

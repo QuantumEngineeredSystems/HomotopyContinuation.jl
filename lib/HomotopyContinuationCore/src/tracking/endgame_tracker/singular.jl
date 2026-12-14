@@ -56,7 +56,7 @@ function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool, Bool}
         for i in eachindex(x, Δx)
             x[i] -= Δx[i]
         end
-        converged && return (δ, false, false)
+        converged && return (δ <= REGULAR_ROOT_STEP ? δ : Inf, false, false)
         converged = k >= 2 && δ <= REGULAR_ROOT_STEP && δ <= previous / 16
         previous = δ
     end
@@ -169,7 +169,8 @@ function locate_root!(
     δ, already_linearized, at_tracker_x = newton_to_regular_root!(eg)
     isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf, Inf, false)
     β, γ = smale_beta_gamma!(eg, already_linearized)
-    β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf, Inf, at_tracker_x)
+    (β * γ < REGULAR_ROOT_ALPHA && β < REGULAR_ROOT_ALPHA * max(1.0, LA.norm(eg.alpha.root))) ||
+        return (EndpointProbe.INCONCLUSIVE, δ, Inf, Inf, at_tracker_x)
     tracker = eg.tracker
     root = eg.alpha.root
     distance = EuclideanNorm()(root, x₀)

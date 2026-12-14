@@ -88,7 +88,6 @@ function update_stall!(state::TrackerState, opts::TrackerOptions)::Bool
         state.stall_steps = 0
         return false
     end
-    state.last_steps_failed > 0 && return false
     dist = dist_to_target(state.segment)
     if state.stall_steps == 0
         # Capture the distance before this accepted step so progress is measured over
@@ -106,9 +105,11 @@ function update_stall!(state::TrackerState, opts::TrackerOptions)::Bool
 end
 
 function check_terminated!(
-        state::TrackerState, opts::TrackerOptions, consts::TrackerConstants,
+        state::TrackerState,
+        opts::TrackerOptions,
+        consts::TrackerConstants,
+        stalled::Bool = false,
     )::Nothing
-    stalled = update_stall!(state, opts)
     if is_done(state.segment)
         state.code = TrackerCode.SUCCESS
     elseif state.accepted_steps + state.rejected_steps >= opts.max_steps

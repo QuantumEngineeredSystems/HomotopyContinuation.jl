@@ -884,6 +884,11 @@ function Base.atan(z::ComplexDF64)::ComplexDF64
     x, y = real(z), imag(z)
     iszero(y) && return ComplexDF64(atan(x), y)
     if iszero(x)
+        isnan(y) && return ComplexDF64(double_nan, double_nan)
+        isinf(y) && return ComplexDF64(
+            signbit(x.hi) ? -double_pi2 : double_pi2,
+            DoubleF64(copysign(0.0, y.hi)),
+        )
         ay = abs(y)
         re_part = ay > one(DoubleF64) ? (signbit(x.hi) ? -double_pi2 : double_pi2) : x
         im_part = ay == one(DoubleF64) ? DoubleF64(copysign(Inf, y.hi)) :

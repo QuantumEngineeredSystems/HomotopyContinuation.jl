@@ -175,6 +175,22 @@ end
         r_one = track(Tracker(H; options = one_step_ok), [0.5, 0.5])
         @test is_success(r_one)
         @test solution(r_one) ≈ ComplexF64[0.0, 1.0] atol = 1.0e-12
+
+        # Jump-to-zero rewind in EndgameTracker must not trigger a spurious stall with m == 1.
+        @var z
+        res_eg = solve(
+            System([(z - 10)^5]),
+            TotalDegree(;
+                tracker_options = TrackerOptions(;
+                    extended_precision_stall_steps = 1,
+                    extended_precision_stall_progress = 1.0e-4,
+                ),
+            );
+            seed = UInt32(1), executor = SerialExecutor(), show_progress = false,
+        )
+        paths_eg = path_results(res_eg)
+        @test length(paths_eg) == 5
+        @test all(r -> is_singular(r) && winding_number(r) == 5, paths_eg)
     end
 
     @testset "Unsupported custom homotopy and overdetermined system guards" begin

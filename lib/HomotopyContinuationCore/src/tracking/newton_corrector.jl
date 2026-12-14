@@ -324,6 +324,9 @@ function newton!(
                 LA.ldiv!(Δx, J, r)
                 if extended_precision
                     refine_newton_correction!(NC, H, x̄, t, J, norm, ā^2)
+                    if !full_ext_branch && NC.full_extended_precision
+                        μ_low = Inf
+                    end
                 end
                 norm_Δx_next = norm(Δx)
             end
@@ -353,6 +356,9 @@ function newton!(
 
                 if norm_Δx_next > 2.0 * μ && extended_precision
                     solve_newton_residual!(NC, H, x̄, t, J, norm, true, ā^2)
+                    if !full_ext_branch && NC.full_extended_precision
+                        μ_low = Inf
+                    end
                     μ = norm(Δx)
                 elseif norm_Δx_next > 2.0 * μ || accurate_μ
                     if extended_precision && NC.full_extended_precision

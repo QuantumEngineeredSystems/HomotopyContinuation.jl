@@ -15,6 +15,7 @@ exact zero pivot.
 """
 function dd_lu_factor!(J::FSMat{ComplexDF64}, piv::Vector{Int})::Bool
     n = size(J, 1)
+    (size(J, 2) == n && length(piv) >= n) || throw_linalg_dim_mismatch()
     @inbounds for k in 1:n
         p = k
         amax = dd_abs(J[k, k])
@@ -56,6 +57,7 @@ function dd_lu_solve!(
         b::FSVec{ComplexDF64}, J::FSMat{ComplexDF64}, piv::Vector{Int},
     )::Nothing
     n = size(J, 1)
+    (size(J, 2) == n && length(b) >= n && length(piv) >= n) || throw_linalg_dim_mismatch()
     @inbounds begin
         for k in 1:n
             p = piv[k]

@@ -477,16 +477,22 @@ end
     end
 
     # Imaginary axis and branch cut signs of ComplexDF64 atan match Base.atan(::ComplexF64).
-    for x in (0.0, -0.0), y in (-2.0, -1.0, -0.5, 0.5, 1.0, 2.0)
+    for x in (0.0, -0.0), y in (-Inf, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, Inf, NaN)
         z = ComplexDF64(DoubleF64(x), DoubleF64(y))
         r = atan(z)
         ref = atan(complex(x, y))
-        @test signbit(real(r)) == signbit(real(ref))
-        @test signbit(imag(r)) == signbit(imag(ref))
-        if abs(y) == 1.0
-            @test iszero(real(r)) && isinf(imag(r))
+        if isnan(y)
+            @test isnan(real(r)) && isnan(imag(r))
         else
-            @test ComplexF64(r) ≈ ref rtol = 1.0e-15 atol = 1.0e-15
+            @test signbit(real(r)) == signbit(real(ref))
+            @test signbit(imag(r)) == signbit(imag(ref))
+            if abs(y) == 1.0
+                @test iszero(real(r)) && isinf(imag(r))
+            elseif isinf(y)
+                @test ComplexF64(r) == ref
+            else
+                @test ComplexF64(r) ≈ ref rtol = 1.0e-15 atol = 1.0e-15
+            end
         end
     end
 

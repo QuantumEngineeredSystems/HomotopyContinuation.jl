@@ -597,14 +597,16 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
     predict!(state.x̂, pred, state.segment.Δt)
     update!(state.norm, state.x̂)
 
+    ran_extended = opts.extended_precision && state.extended_prec
     result = newton!(
         state.x̄, tracker.corrector, H, state.x̂, state.segment.t′,
         state.jacobian, state.norm,
         state.ω, state.μ, state.accepted_steps == 0,
-        opts.extended_precision && state.extended_prec,
+        ran_extended,
     )
 
     accepted = result.return_code == CorrectorCode.NEWT_CONVERGED
+    stalled = false
 
     if accepted
         state.Δs_prev = abs(state.segment.Δs)
@@ -635,6 +637,12 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
         state.accepted_steps += 1
         state.ext_accepted_steps += Int(state.extended_prec || pred.used_extended_precision)
         state.last_steps_failed = 0
+        stalled = if ran_extended
+            update_stall!(state, opts)
+        else
+            state.stall_steps = 0
+            false
+        end
     else
         state.rejected_steps += 1
         state.ext_rejected_steps += Int(state.extended_prec)
@@ -655,7 +663,7 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
     state.norm_Δx₀ = result.norm_Δx₀
     state.code == TrackerCode.TRACKING || return accepted
     update_stepsize!(state, result, pred, opts, consts)
-    check_terminated!(state, opts, consts)
+    check_terminated!(state, opts, consts, stalled)
 
     return accepted
 end
@@ -750,6 +758,7 @@ end
 # precision if double precision cannot start there.
 function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64, Float64}
     state = tracker.state
+    was_full = tracker.corrector.full_extended_precision
     use_ext = state.extended_prec && tracker.options.extended_precision
     valid, ω, μ = init_newton!(
         state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
@@ -766,7 +775,7 @@ function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64,
     # A Float64 Jacobian with κ ~ 1e16 can yield a finite but inaccurate Float64 LU
     # that defeats residual-only refinement; retry with full double-double Jacobians.
     if !valid && tracker.options.extended_precision &&
-            !tracker.corrector.full_extended_precision &&
+            !was_full &&
             extended_supported(tracker.homotopy, length(state.x))
         tracker.corrector.full_extended_precision = true
         valid, ω, μ = init_newton!(
@@ -776,9 +785,10 @@ function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64,
         if valid
             state.extended_prec = true
             state.used_extended_prec = true
-        else
-            tracker.corrector.full_extended_precision = false
         end
+    end
+    if !valid
+        tracker.corrector.full_extended_precision = was_full
     end
     return (valid, ω, μ)
 end
