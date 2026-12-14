@@ -6,6 +6,7 @@ module GeometryWorkloads
 
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore
+using MonodromyHomotopy
 using NumericalAlgebraicGeometry
 using NumericalAlgebraicGeometry: read_witness_data
 

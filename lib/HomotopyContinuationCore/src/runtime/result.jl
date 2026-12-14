@@ -161,6 +161,11 @@ only the deduplicated successful solutions.
 """
 path_results(r::Result)::Vector{PathResult} = r.path_results
 
+"""
+    solution_indices(r::Result)
+
+Generator of representative path indices (the first index of each solution cluster) in `r`.
+"""
 solution_indices(r::Result) = (first(c) for c in r.clusters)
 
 """

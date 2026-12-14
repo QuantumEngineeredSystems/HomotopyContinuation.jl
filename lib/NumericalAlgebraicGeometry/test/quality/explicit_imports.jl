@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
+using MonodromyHomotopy: MonodromyHomotopy
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
@@ -15,10 +16,10 @@ test_explicit_imports(
         NAG.Irreducibility, NAG.Geometry, NAG.WitnessSetCode, NAG.DimensionSpec,
         NAG.EquationSorting, NAG.MembershipCode, NAG.DecompositionCode, NAG.UOutcome,
     ),
-    qualified_owners = (HomotopyContinuationCore,),
+    qualified_owners = (HomotopyContinuationCore, MonodromyHomotopy),
     test_dir = dirname(@__DIR__),
     public_api_modules = (
-        NAG, HomotopyContinuationCore, PolyhedralHomotopy, DenseNumericKernels,
-        StraightLinePrograms,
+        NAG, HomotopyContinuationCore, PolyhedralHomotopy, MonodromyHomotopy,
+        DenseNumericKernels, StraightLinePrograms,
     ),
 )

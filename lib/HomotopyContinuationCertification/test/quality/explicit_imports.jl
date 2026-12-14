@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
+using MonodromyHomotopy: MonodromyHomotopy
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
@@ -16,11 +17,12 @@ test_explicit_imports(
     allow_unanalyzable = (
         Cert.IteratorCertificationPhase, Cert.SolutionRelation, Cert.CertifiedMembershipCode,
     ),
-    qualified_owners = (HomotopyContinuationCore,),
+    qualified_owners = (HomotopyContinuationCore, MonodromyHomotopy),
     extensions = (Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),),
     extension_qualified_owners = (HomotopyContinuationCore, NAG),
     test_dir = dirname(@__DIR__),
     public_api_modules = (
-        Cert, HomotopyContinuationCore, PolyhedralHomotopy, StraightLinePrograms, NAG,
+        Cert, HomotopyContinuationCore, PolyhedralHomotopy, MonodromyHomotopy,
+        StraightLinePrograms, NAG,
     ),
 )

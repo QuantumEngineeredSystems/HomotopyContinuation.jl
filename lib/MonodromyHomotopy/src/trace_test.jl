@@ -370,39 +370,12 @@ function path_worker(w::PencilExtrinsicWork)::PencilExtrinsicState
     return PencilExtrinsicState(H, eg, w.projective_groups, 1)
 end
 
-function retarget_pencil!(
-        H::IntrinsicSubspaceHomotopy, target::AffineSubspace{ComplexF64},
-    )::Nothing
-    H.target = target
-    H.path = cached_geodesic!(H.geodesics, intrinsic(H.start), intrinsic(target))
-    H.a_minus_b .= intrinsic(H.start).b .- intrinsic(target).b
-    H.offset .= intrinsic(target).b
-    H.t_cache[] = complex(NaN)
-    H.offset_t_cache[] = complex(NaN)
-    H.taylor_t_cache[] = complex(NaN)
-    return nothing
-end
-
-function retarget_pencil!(
-        H::ExtrinsicSubspaceHomotopy, target::AffineSubspace{ComplexF64},
-    )::Nothing
-    H.target = target
-    H.path = cached_geodesic!(H.geodesics, extrinsic(H.start), extrinsic(target))
-    LA.mul!(H.b0, H.path.B_target, extrinsic(target).b)
-    H.a_minus_b .= H.a0 .- H.b0
-    H.offset .= H.b0
-    H.t_cache[] = complex(NaN)
-    H.offset_t_cache[] = complex(NaN)
-    H.taylor_t_cache[] = complex(NaN)
-    return nothing
-end
-
 function (w::PencilIntrinsicWork)(ws::PencilIntrinsicState, item::Int)::PathResult
     m = length(w.starts)
     t_idx = (item - 1) ÷ m + 1
     p_idx = (item - 1) % m + 1
     if ws.current_target != t_idx
-        retarget_pencil!(ws.homotopy, w.targets[t_idx])
+        target_parameters!(ws.homotopy, w.targets[t_idx])
         ws.current_target = t_idx
     end
     x₀ = w.starts[p_idx]
@@ -417,7 +390,7 @@ function (w::PencilExtrinsicWork)(ws::PencilExtrinsicState, item::Int)::PathResu
     t_idx = (item - 1) ÷ m + 1
     p_idx = (item - 1) % m + 1
     if ws.current_target != t_idx
-        retarget_pencil!(ws.homotopy, w.targets[t_idx])
+        target_parameters!(ws.homotopy, w.targets[t_idx])
         ws.current_target = t_idx
     end
     x₀ = w.starts[p_idx]

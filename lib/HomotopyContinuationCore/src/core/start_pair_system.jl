@@ -1,3 +1,9 @@
+"""
+    StartPairSystem{S} <: AbstractSystem
+
+System wrapper exposing both variables and parameters of `S` as a joint variable vector
+for finding parameter-solution start pairs.
+"""
 struct StartPairSystem{S} <: AbstractSystem
     F::S
     nvars::Int

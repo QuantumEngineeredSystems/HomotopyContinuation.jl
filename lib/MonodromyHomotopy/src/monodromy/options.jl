@@ -390,7 +390,7 @@ generation.
 
 Symmetry:
 * `group_actions = ()`: one function or a tuple of functions, each mapping a
-  solution to a solution, that generate a symmetry group, see [`orbit`](@ref).
+  solution to a solution, that generate a symmetry group, see `orbit`.
   Empty means none. A group must map the fiber over the base to itself, so group
   actions on a subspace base are an `ArgumentError`.
 * `max_orbit_size = 10_000`: an orbit of more points is an `ArgumentError`.
@@ -449,7 +449,7 @@ Deduplication:
   `using HomotopyContinuationCertification`, and without it the constructor throws
   an `ArgumentError`.
 * `distance = InfNorm()`: the distance `distance(x, y)` of the deduplication.
-  A distance that declares [`satisfies_triangle_inequality`](@ref) is searched
+  A distance that declares `satisfies_triangle_inequality` is searched
   faster.
 * `atol = 1e-14`: absolute distance below which two solutions are the same.
   Non-negative.

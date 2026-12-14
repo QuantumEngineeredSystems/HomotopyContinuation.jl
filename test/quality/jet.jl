@@ -3,6 +3,7 @@ using JET: JET
 using HomotopyContinuation: HomotopyContinuation
 using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
+using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -22,7 +23,8 @@ const EXTENSION_MODULES = (
     Base.get_extension(HC, :SemialgebraicSetsExt),
 )
 const PACKAGE = (
-    HC, CORE, PolyhedralHomotopy, StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+    HC, CORE, PolyhedralHomotopy, MonodromyHomotopy,
+    StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
 )
 const TARGETS = (PACKAGE..., EXTENSION_MODULES...)
 
@@ -79,6 +81,7 @@ end
         test_no_reports(errors(JET.report_package(HC; target_modules = PACKAGE)))
         test_no_reports(errors(JET.report_package(CORE; target_modules = PACKAGE)))
         test_no_reports(errors(JET.report_package(PolyhedralHomotopy; target_modules = PACKAGE)))
+        test_no_reports(errors(JET.report_package(MonodromyHomotopy; target_modules = PACKAGE)))
         @testset "$(nameof(m))" for m in EXTENSION_MODULES
             @test m isa Module
             test_no_reports(errors(JET.report_package(m; target_modules = (m,))))

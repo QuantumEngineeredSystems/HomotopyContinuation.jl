@@ -3,6 +3,7 @@ DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
 HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
 HomotopyContinuationCertification = "c5a0faa6-2749-4b24-8533-d01374868c85"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
+MonodromyHomotopy = "64b1f89b-9cf3-42f8-aaf4-c4a38d604982"
 NumericalAlgebraicGeometry = "93180191-5297-4537-963c-9118d4f8ff76"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 StrictMode = "0e98b4f4-d0e6-42ac-af0a-707c24852f32"
@@ -12,6 +13,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 [sources]
 StraightLinePrograms = {path = "../../../../StraightLinePrograms"}
 HomotopyContinuationCore = {path = "../../../../HomotopyContinuationCore"}
+MonodromyHomotopy = {path = "../../../../MonodromyHomotopy"}
 HomotopyContinuationCertification = {path = "../../.."}
 NumericalAlgebraicGeometry = {path = "../../../../NumericalAlgebraicGeometry"}
 

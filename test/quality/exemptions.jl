@@ -39,8 +39,8 @@ const EXEMPTIONS = Dict(
     (:next_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.next!") => PROGRESS,
     (:update_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
     (:update_many_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
-    (:update_progress!, "lib/HomotopyContinuationCore/src/solvers/monodromy/solve.jl", "ProgressMeter.update!") => PROGRESS,
-    (:update_progress!, "lib/HomotopyContinuationCore/src/solvers/monodromy/solve.jl", "ProgressMeter.finish!") => PROGRESS,
+    (:update_progress!, "lib/MonodromyHomotopy/src/monodromy/solve.jl", "ProgressMeter.update!") => PROGRESS,
+    (:update_progress!, "lib/MonodromyHomotopy/src/monodromy/solve.jl", "ProgressMeter.finish!") => PROGRESS,
     (:support_mixed_volume, "lib/PolyhedralHomotopy/src/polyhedral.jl", ":self") => "MixedSubdivisions reports progress through ProgressMeter",
     (
         :support_mixed_volume, "lib/PolyhedralHomotopy/src/polyhedral.jl",

@@ -645,6 +645,12 @@ track!(
 
 # Starts from the step-size state `ω`, `μ`, `extended_precision` of a previous
 # path, as the monodromy loop does across its segments; `NaN` estimates it anew.
+"""
+    resume_track!(tracker::Tracker, x₀, t₁, t₀, ω, μ, extended_precision) -> TrackerCode.T
+
+Track from `x₀` along `t₁ => t₀` seeded with step-size state `(ω, μ, extended_precision)`
+from a prior segment (`NaN` estimates `ω` or `μ` anew).
+"""
 function resume_track!(
         tracker::Tracker,
         x₀::AbstractVector{<:Number},

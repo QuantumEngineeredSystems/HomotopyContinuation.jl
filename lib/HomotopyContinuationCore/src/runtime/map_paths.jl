@@ -149,6 +149,12 @@ end
 
 (r::StepReport)(::Int, _)::Nothing = next_progress!(r.progress)
 
+"""
+    path_report(progress)
+
+Wrap a progress object from [`make_progress`](@ref) (or [`NoProgress`](@ref)) into a
+per-path reporter for [`map_paths`](@ref).
+"""
 path_report(::NoProgress)::NoReport = NoReport()
 path_report(progress::ProgressBar)::PathReport{ProgressBar} = PathReport(progress)
 
@@ -591,4 +597,20 @@ function deliver!(
         notify(ledger.cond)
     end
     return nothing
+end
+
+"""
+    with_loop_trackers(f, exec, work::PathWork, ::Type{J})
+
+`f(trackers)` with the trackers that [`map_queue!`](@ref) runs queues of jobs of
+type `J` on for the executor `exec`: the executor itself for `SerialExecutor` and
+`ThreadedExecutor`. An executor that tracks elsewhere extends this function to set up its
+processes for the duration of `f`.
+"""
+with_loop_trackers(f::F, exec::Union{SerialExecutor, ThreadedExecutor}, ::PathWork, ::Type) where {F} =
+    f(exec)
+
+function with_loop_trackers(f, exec::DistributedExecutor, work, J)
+    Base.@nospecialize f exec work J
+    return distributed_ext_missing()
 end

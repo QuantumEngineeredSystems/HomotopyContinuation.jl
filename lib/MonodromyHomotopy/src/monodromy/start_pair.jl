@@ -95,10 +95,7 @@ end
     cache = NewtonCache(C)
     for _ in 1:max_tries
         xp₀ = randn(rng, ComplexF64, n + np)
-        res = newton_iterate(
-            joint_cache, xp₀, EMPTY_PARAMS, 1.0e-8, 1.0e-8, 20, false,
-            1.0, typemax(Int), Inf, Inf,
-        )
+        res = newton(joint_cache, xp₀)
         if res.return_code == NewtonCode.SUCCESS
             x = res.x[1:n]
             p = res.x[(n + 1):end]

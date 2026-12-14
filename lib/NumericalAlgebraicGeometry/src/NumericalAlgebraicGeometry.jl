@@ -16,15 +16,18 @@ using PrecompileTools: @compile_workload
 
 using DenseNumericKernels: InfNorm, EuclideanNorm
 using PolyhedralHomotopy: Polyhedral
+using MonodromyHomotopy: Monodromy, MonodromyCode, MonodromyOptions,
+    HeuristicDuplicates, CertifiedDuplicates,
+    MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
+    TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces,
+    pencil_points, PencilTranslate, arrived_points, find_start_pair, rebase
+import MonodromyHomotopy: trace_test, trace_tol, incomplete_tol
 using HomotopyContinuationCore: HomotopyContinuationCore,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,
     expressions, nvariables, jacobian, newton,
     AffineSubspace, SubspaceCoords, ExtrinsicDescription, IntrinsicDescription, extrinsic, is_linear,
     ambient_dim, rand_subspace, set_parameters!, slice,
-    TotalDegree, Continuation, Monodromy, MonodromyCode, MonodromyOptions,
-    HeuristicDuplicates, CertifiedDuplicates,
-    MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
-    TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate, arrived_points,
+    TotalDegree, Continuation,
     Result, PathResult, Singularity, results, nsolutions,
     is_failed, is_nonsingular, is_singular, path_results,
     last_path_point, accuracy, UniquePoints, add_point!, clusters,
@@ -34,12 +37,12 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     AbstractAlgorithm, AbstractResult,
     PathWork, WorkerPool, map_paths, NoReport, StepReport, NoStop,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
-    find_start_pair, rebase, chart
+    chart
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
     is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable, subs
-import HomotopyContinuationCore: solve, trace_test, system, subspace, solutions, solution,
+import HomotopyContinuationCore: solve, system, subspace, solutions, solution,
     dim, codim, return_code, statistics, is_success, path_worker, algorithm_tracker_options,
-    algorithm_endgame_options, trace_tol, incomplete_tol
+    algorithm_endgame_options
 using MultivariatePolynomials: differentiate
 import MultivariatePolynomials: degree
 

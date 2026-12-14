@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuationCore, NumericalAlgebraicGeometry
+using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 using Distributed: addprocs, rmprocs, remotecall_eval
 using Random: Xoshiro
@@ -9,7 +9,7 @@ using Random: Xoshiro
     F_curve = System([x^2 + y^2 + z^2 - 1, x + y + z])
 
     pids = addprocs(2; exeflags = ["--project=$(Base.active_project())", "-t2"])
-    remotecall_eval(Main, pids, :(using HomotopyContinuationCore, NumericalAlgebraicGeometry))
+    remotecall_eval(Main, pids, :(using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry))
 
     try
         lockstep = DistributedExecutor([pids[1]]; ntasks = 1)

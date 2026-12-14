@@ -1,6 +1,7 @@
 using Test
 using DynamicPolynomials: @polyvar
-using HomotopyContinuationCore: System, SerialExecutor, Singularity, solve, rand_subspace, trace_test
+using HomotopyContinuationCore: System, SerialExecutor, Singularity, solve, rand_subspace
+using MonodromyHomotopy: trace_test
 using NumericalAlgebraicGeometry: Witness, Regeneration, IrreducibleDecomposition,
     EquationSorting, WitnessSet, move_slice, membership, deflate,
     NumericalIrreducibleDecomposition, read_witness_data

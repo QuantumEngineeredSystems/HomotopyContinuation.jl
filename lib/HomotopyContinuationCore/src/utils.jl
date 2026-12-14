@@ -6,7 +6,20 @@ realness filters, the relative size of an imaginary part below which a
 coordinate counts as real.
 """
 const DEFAULT_REAL_TOL = 1.0e-6
+"""
+    DEFAULT_CLUSTER_ATOL
+
+Default absolute tolerance used when clustering nearby solutions in [`UniquePoints`](@ref)
+and [`recluster`](@ref).
+"""
 const DEFAULT_CLUSTER_ATOL = 1.0e-14
+
+"""
+    DEFAULT_CLUSTER_RTOL
+
+Default relative tolerance used when clustering nearby solutions in [`UniquePoints`](@ref)
+and [`recluster`](@ref).
+"""
 const DEFAULT_CLUSTER_RTOL = 1.0e-8
 
 # Stored and loaded as one atomic unit, so a reader sees an empty slot or a complete
@@ -27,6 +40,12 @@ end
 @noinline invalid_option(name::Symbol, value, requirement::String) =
     throw(ArgumentError("`$name` must be $requirement, got $value."))
 
+"""
+    check_option(ok::Bool, name::Symbol, value, requirement::String)
+
+Throw an `ArgumentError` reporting that option `name` violates `requirement` when `ok`
+is `false`.
+"""
 check_option(ok::Bool, name::Symbol, value, requirement::String)::Nothing =
     ok ? nothing : invalid_option(name, value, requirement)
 
@@ -80,11 +99,6 @@ random_gamma(seed::UInt32)::ComplexF64 = random_gamma(Random.MersenneTwister(see
 # The γ of a homotopy constructed without one, fixed so that construction is
 # reproducible and leaves the global generator alone.
 const DEFAULT_GAMMA = random_gamma(UInt32(0))
-
-# A second stream from the same seed: the seed vector differs from the one
-# `MersenneTwister(seed)` builds, so the two never share draws.
-tagged_rng(seed::UInt32, tag::UInt32)::Random.MersenneTwister =
-    Random.MersenneTwister(UInt32[seed, tag])
 
 function nthroot(x::Real, N::Integer)
     return if N == 4

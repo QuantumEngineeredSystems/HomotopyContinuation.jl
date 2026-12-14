@@ -1,6 +1,6 @@
 using Test
 using LinearAlgebra: norm, svdvals
-using HomotopyContinuationCore, NumericalAlgebraicGeometry
+using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 
 @testset "Deflation" begin

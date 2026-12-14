@@ -3,6 +3,7 @@ using ExplicitImports: ExplicitImports
 using HomotopyContinuation
 using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
+using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -23,6 +24,6 @@ test_explicit_imports(
     test_dir = dirname(@__DIR__),
     public_api_modules = (
         HomotopyContinuation, HomotopyContinuationCore, PolyhedralHomotopy,
-        StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+        MonodromyHomotopy, StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
     ),
 )

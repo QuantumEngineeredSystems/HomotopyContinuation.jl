@@ -65,6 +65,11 @@ function record_trace!(MS::MonodromySolver, n::Int)::Nothing
     return nothing
 end
 
+# A second stream from the same seed: the seed vector differs from the one
+# `MersenneTwister(seed)` builds, so the two never share draws.
+tagged_rng(seed::UInt32, tag::UInt32)::Random.MersenneTwister =
+    Random.MersenneTwister(UInt32[seed, tag])
+
 # The in-run trace is taken on unrefined loop endpoints, so only the error-bounded
 # `trace_test` of the returned points proves a point missing.
 function confirm_incomplete!(
@@ -201,22 +206,6 @@ function (a::LoopAdmission{P})(
         a.code = MonodromyCode.TIMEOUT
     end
     return a.code != MonodromyCode.IN_PROGRESS
-end
-
-"""
-    with_loop_trackers(f, exec, work::PathWork, ::Type{J})
-
-`f(trackers)` with the trackers that [`map_queue!`](@ref) runs queues of jobs of
-type `J` on for the executor `exec`: the executor itself for `SerialExecutor` and
-`ThreadedExecutor`. An executor that tracks elsewhere extends this function to set up its
-processes for the duration of `f`.
-"""
-with_loop_trackers(f::F, exec::Union{SerialExecutor, ThreadedExecutor}, ::PathWork, ::Type) where {F} =
-    f(exec)
-
-function with_loop_trackers(f, exec::DistributedExecutor, work, J)
-    Base.@nospecialize f exec work J
-    return distributed_ext_missing()
 end
 
 function generation_max_jobs(MS::MonodromySolver, initial_jobs::Int)::Int
@@ -399,10 +388,10 @@ solved instead. To start from neither points nor `L`, compute a witness set with
 `Witness(; solver = Monodromy(), dim)` of NumericalAlgebraicGeometry. See also [`Continuation`](@ref) for the `coords`
 option.
 
-The `executor` is a [`SerialExecutor`](@ref), [`ThreadedExecutor`](@ref) or
-[`DistributedExecutor`](@ref). Only the loop tracking is handed out; loop
+The `executor` is a [`SerialExecutor`](@ref), `ThreadedExecutor` or
+`DistributedExecutor`. Only the loop tracking is handed out; loop
 generation, deduplication and the trace test always run in the calling process.
-[`ThreadedExecutor`](@ref) is the default and the faster of the two on one
+`ThreadedExecutor` is the default and the faster of the two on one
 machine, since a loop costs about as much to hand to another process as to track.
 
 See [`Monodromy`](@ref) for the options.

@@ -1,5 +1,5 @@
 using Test, Random
-using HomotopyContinuationCore, NumericalAlgebraicGeometry
+using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 
