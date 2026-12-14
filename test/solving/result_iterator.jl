@@ -63,7 +63,7 @@ using LinearAlgebra: norm
         @test length(w) == 2
         @test w isa Vector{PathResult}
         E = extrinsic(L)
-        @test maximum(pr -> maximum(abs, E.A * solution(pr) - E.b), w) < 1.0e-10
+        @test maximum(pr -> maximum(abs, E(solution(pr))), w) < 1.0e-10
     end
 
     @testset "subspace to subspace, and iterator as start solutions" begin
@@ -76,7 +76,7 @@ using LinearAlgebra: norm
         w₂ = collect(r₂)
         @test length(w₂) == 2
         E = extrinsic(l₂)
-        @test maximum(pr -> maximum(abs, E.A * solution(pr) - E.b), w₂) < 1.0e-10
+        @test maximum(pr -> maximum(abs, E(solution(pr))), w₂) < 1.0e-10
         # also usable as start solutions for an eager solve and a sweep
         @test nsolutions(solve(F, Continuation(S₁, l₁ => l₂); show_progress = false)) == 2
         sweep = solve(F, ParameterSweep(S₁, l₁ => [l₂]); executor = SerialExecutor(), show_progress = false)

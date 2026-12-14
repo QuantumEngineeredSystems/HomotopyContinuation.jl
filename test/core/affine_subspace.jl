@@ -161,8 +161,8 @@ end
     for (t, L) in ((1.0, A), (0.0, B))
         G = γ(t)
         u = randn(ComplexF64, 1)
-        x = intrinsic(L).A * u + intrinsic(L).b
-        @test norm(extrinsic(G).A * x - extrinsic(G).b) < 1.0e-8
+        x = intrinsic(L)(u)
+        @test norm(extrinsic(G)(x)) < 1.0e-8
     end
     @test geodesic_distance(A, B) ≈ geodesic_distance(B, A) atol = 1.0e-12
 end

@@ -1,14 +1,14 @@
 using Test
 using Random: Random
+using Arblib: Arblib
 using HomotopyContinuation:
     @var, System, Polyhedral, SerialExecutor, ThreadedExecutor, fix_parameters, init,
     restrict, selection, is_success, solve, solutions, slice, rand_subspace,
     ParameterHomotopy, select_paths, Continuation, solution, is_singular
 using HomotopyContinuationCertification:
     IteratorCertification, IteratorCertificationResult, BSPPartition,
-    Certification, certify, bsp, nsolutions, real_solutions, statistics,
-    certificates, clusters, certificate_index,
-    BSPLeafEntry, build_partition, ensure_leaf!, inside
+    Certification, IComplexF64, certify, bsp, nsolutions, real_solutions, statistics,
+    certificates, clusters, certificate_index, enclosure
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Certification of a `ResultIterator`: the solutions are filed into a binary
@@ -266,18 +266,32 @@ end
 end
 
 @testset "iterator certification: an enclosure ending on a cut merges" begin
-    # Two enclosures touching exactly at a cut can enclose the same solution, so
-    # that cut may not separate them: filing either one merges the leaves it
-    # touches, and both end up in the leaf that is certified jointly.
-    bsp = build_partition([0.0])
-    by_leaf = Dict{Float64, Vector{BSPLeafEntry}}()
+    # A leaf owns its lower cut only, so an enclosure ending right on a cut merges
+    # the two adjacent leaves into one, whereas one starting on a cut stays in the
+    # upper leaf.
+    @var x y
+    F = System([x^2 - 2, y - 1]; variables = [x, y])
+    ri = init(F; executor = SerialExecutor(), seed = 0x17, show_progress = false)
+    base = certify(F, ri, quiet(; leaf_size_bound = 2))
+    pos = only(
+        filter(c -> real(IComplexF64(Arblib.ref(enclosure(c), 1, 1))).lo > 0, certificates(base)),
+    )
+    re = real(IComplexF64(Arblib.ref(enclosure(pos), 1, 1)))
+    @test re.lo < re.hi
 
-    @test ensure_leaf!(bsp, by_leaf, -1.0, 0.0) == 1
-    @test ensure_leaf!(bsp, by_leaf, 0.0, 1.0) == 1
-    @test length(bsp) == 1
-    # The check a re-tracked leaf is held to is the same convention.
-    @test !inside(BSPLeafEntry(1, -1.0, 0.0), -1.0, 0.0)
-    @test inside(BSPLeafEntry(1, -1.0, 0.0), -1.0, 1.0)
+    # Cut at the upper endpoint: the enclosure ends on the cut and merges both leaves.
+    merged = certify(F, ri, quiet(; leaf_size_bound = 2, boundaries = [re.hi]))
+    @test nsolutions(merged) == 2
+    @test statistics(merged).certified == 2
+    @test length(bsp(merged)) == 1
+    leaf = only(bsp(merged))
+    @test leaf.lo == -Inf && leaf.hi == Inf
+
+    # Cut at the lower endpoint: the enclosure starts on the cut and does not merge.
+    kept = certify(F, ri, quiet(; leaf_size_bound = 2, boundaries = [re.lo]))
+    @test nsolutions(kept) == 2
+    @test statistics(kept).certified == 2
+    @test length(bsp(kept)) == 2
 end
 
 @testset "iterator certification: threaded agrees with serial" begin

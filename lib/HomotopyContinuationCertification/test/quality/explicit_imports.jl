@@ -1,11 +1,14 @@
 using Test
 using HomotopyContinuation: HomotopyContinuation
+using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
 using ExplicitImports: ExplicitImports,
     check_no_implicit_imports, check_no_stale_explicit_imports,
     check_all_explicit_imports_via_owners, check_all_qualified_accesses_via_owners,
     check_all_explicit_imports_are_public, check_no_self_qualified_accesses
+
+include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "public_api_tests.jl"))
 
 const NAG_EXT = Base.get_extension(Cert, :NumericalAlgebraicGeometryExt)
 
@@ -47,5 +50,14 @@ const NAG_EXT = Base.get_extension(Cert, :NumericalAlgebraicGeometryExt)
             end
         end
         @test isempty(ext_offenders)
+    end
+
+    @testset "tests use public API only" begin
+        test_offenders = check_tests_use_public_api(
+            dirname(@__DIR__),
+            (Cert, HomotopyContinuation, StraightLinePrograms, NAG),
+        )
+        isempty(test_offenders) || foreach(println, test_offenders)
+        @test isempty(test_offenders)
     end
 end

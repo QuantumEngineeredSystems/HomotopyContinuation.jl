@@ -5,7 +5,7 @@ using DynamicPolynomials: @polyvar
 using LinearAlgebra: norm
 
 subspace_residual(L, x) =
-    (E = extrinsic(L); isempty(E.b) ? 0.0 : maximum(abs, E.A * x - E.b))
+    (r = extrinsic(L)(x); isempty(r) ? 0.0 : maximum(abs, r))
 
 @testset "Subspace to subspace solve" begin
     @testset "both coordinate regimes reach the target subspace" begin

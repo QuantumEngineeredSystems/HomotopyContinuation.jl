@@ -118,7 +118,7 @@ using Random: seed!
             @test all(t -> nsolutions(first(t)) == 2, res)
             for (r, L) in res
                 E = extrinsic(L)
-                @test maximum(s -> maximum(abs, E.A * s - E.b), solutions(r)) < 1.0e-10
+                @test maximum(s -> maximum(abs, E(s)), solutions(r)) < 1.0e-10
             end
         end
     end
