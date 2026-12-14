@@ -44,7 +44,8 @@ Hot numerical code should use concrete fields and preallocated storage. Dimensio
 src/primitives/      norms, custom linear algebra
 src/core/            systems, evaluators, homotopies, subspace geometry
 src/tracking/        predictor, Newton, tracker, valuation, endgame
-src/solving/         solver orchestration, execution, results, monodromy, trace test
+src/runtime/         execution runtime, worker pools, results, iterators, options
+src/solvers/         total degree, polyhedral, continuation, sweep, monodromy, trace test
 ext/                 optional distributed and SemialgebraicSets integration
 lib/DoubleDoubles/   double-double arithmetic (DoubleF64, ComplexDF64)
 lib/StraightLinePrograms/

@@ -143,14 +143,6 @@ function init_total_degree_overdetermined(
     return SolveCache(run, plan, alg)
 end
 
-# `start_solution` is copied: the caller's `starts` vector outlives the result.
-function track_path!(
-        eg::EndgameTracker, x₀::Vector{ComplexF64}, k::Int,
-    )::PathResult
-    track!(eg, x₀)
-    return PathResult(eg; path_number = k, start_solution = copy(x₀))
-end
-
 """
     solve(F::System, alg = TotalDegree(); run...)
 
@@ -189,6 +181,59 @@ end
 function solve(F::CloneableSystem, run::RunSettings{E})::Result where {E <: AbstractExecutor}
     return solve(F, TotalDegree(), run)
 end
+
+# The algorithms whose run is a set of independent paths, which a `ResultIterator`
+# hands out one at a time.
+const PathsAlgorithm = Union{TotalDegree, Polyhedral, Continuation}
+
+@noinline function unsupported_paths_algorithm(verb::String, alg::AbstractAlgorithm)
+    Base.@nospecialize alg
+    throw(
+        ArgumentError(
+            "`$verb` takes a `TotalDegree`, `Polyhedral` or `Continuation`, got " *
+                "`$(nameof(typeof(alg)))`; use `solve` for every other algorithm.",
+        ),
+    )
+end
+
+"""
+    HC.init(problem, alg = TotalDegree(); executor, seed, show_progress) -> ResultIterator
+
+Set up the run of `solve(problem, alg; executor, seed, show_progress)` without
+tracking any path, and return a [`ResultIterator`](@ref) over its paths. `alg` is
+a [`TotalDegree`](@ref), [`Polyhedral`](@ref) or [`Continuation`](@ref), and
+`problem` anything `solve` takes with it; any other algorithm is an
+`ArgumentError`.
+
+Iterating the result tracks one path at a time, serially and without progress;
+`HC.solve!` tracks every selected path with the run's `executor` and
+`show_progress`. The nonsingular endpoints start another `Continuation` as
+`[solution(p) for p in ri if is_success(p) && !is_singular(p)]`.
+
+# Example
+```julia
+@polyvar x y
+F = System([x^2 + y^2 - 5])
+L = rand_subspace(2; codim = 1)
+ri = HC.init(slice(F, L))
+first(ri)                  # tracks exactly one path
+real_paths = filter(is_real, ri)
+
+# Record which paths are worth tracking, then run only those.
+keep = select_paths(is_success, ri)
+HC.solve!(restrict(ri, keep))
+```
+"""
+CommonSolve.init(F::CloneableSystem, run::RunSettings)::ResultIterator =
+    CommonSolve.init(F, TotalDegree(), run)
+
+CommonSolve.init(
+    problem::Union{CloneableSystem, HomotopyLike}, alg::PathsAlgorithm, run::RunSettings,
+)::ResultIterator = ResultIterator(solve_cache(problem, alg, run))
+
+CommonSolve.init(
+    ::Union{CloneableSystem, HomotopyLike}, alg::AbstractAlgorithm, ::RunSettings,
+) = unsupported_paths_algorithm("HC.init", alg)
 
 """
     npaths(F, alg = TotalDegree(); seed) -> Int
