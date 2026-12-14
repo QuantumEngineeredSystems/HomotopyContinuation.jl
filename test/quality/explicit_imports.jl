@@ -1,8 +1,12 @@
 using Test
 using ExplicitImports
 using HomotopyContinuation
+using DoubleDoubles: DoubleDoubles
+using StraightLinePrograms: StraightLinePrograms
 using Distributed: Distributed
 using SemialgebraicSets: SemialgebraicSets
+
+include(joinpath(@__DIR__, "..", "helpers", "public_api_tests.jl"))
 
 # Both extensions are loaded here, so the checks below cover them too: an extension
 # uses the main package through its public interface only.
@@ -108,5 +112,14 @@ const QUALIFIED_ACCESS_IGNORE = (
         end
         isempty(ext_offenders) || foreach(println, ext_offenders)
         @test isempty(ext_offenders)
+    end
+
+    @testset "tests use public API only" begin
+        test_offenders = check_tests_use_public_api(
+            dirname(@__DIR__),
+            (HomotopyContinuation, StraightLinePrograms, DoubleDoubles),
+        )
+        isempty(test_offenders) || foreach(println, test_offenders)
+        @test isempty(test_offenders)
     end
 end

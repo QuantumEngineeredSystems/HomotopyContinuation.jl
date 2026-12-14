@@ -69,7 +69,7 @@ end
 
     @test sprint(show, info) ==
         "PathInfo($(steps(info)) steps, $(accepted_steps(info)) ✓ / " *
-        "$(rejected_steps(info)) ✗, $(info.return_code))"
+        "$(rejected_steps(info)) ✗, $(return_code(info)))"
 
     out = sprint(show, MIME("text/plain"), info)
     @test occursin("PathInfo:", out)

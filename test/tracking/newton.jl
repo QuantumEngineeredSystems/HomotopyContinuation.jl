@@ -31,7 +31,7 @@ using LinearAlgebra: cond
         limited = newton(F, [root + 0.05, root - 0.05]; max_iters = 1)
         @test !is_success(limited)
         @test return_code(limited) == NewtonCode.MAX_ITERS
-        @test limited.iters == 1
+        @test occursin("iters = 1", sprint(show, limited))
 
         rejected = newton(
             F, [root + 0.05, root - 0.05]; max_abs_norm_first_update = 1.0e-6,

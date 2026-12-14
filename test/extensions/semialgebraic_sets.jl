@@ -111,12 +111,9 @@ _perturbed_set(x, y, ε::Float64, solver) = algebraicset(
         )
         @test isempty(collect(strict))
 
-        # The knob lives on the algorithm, and the solver carries it unchanged.
+        # The knob lives on the algorithm.
         alg = TotalDegree(; excess_residual_tol = 1.0e-2)
         @test excess_residual_tol(alg) == 1.0e-2
-        @test excess_residual_tol(
-            SemialgebraicSetsHCSolver(alg; show_progress = false).algorithm,
-        ) == 1.0e-2
     end
 
     # The knob lives on the algorithm, so it works without SemialgebraicSets too.

@@ -8,8 +8,8 @@ relerr(got, want) = iszero(want) ? abs(got) : abs((got - want) / want)
 bigc(z::ComplexDF64) = Complex(BigFloat(real(z)), BigFloat(imag(z)))
 
 @testset "construction and conversion" begin
-    @test DoubleF64(1.0).hi == 1.0
-    @test DoubleF64(1.0).lo == 0.0
+    @test Float64(DoubleF64(1.0)) == 1.0
+    @test big(DoubleF64(1.0)) == 1
     @test DoubleF64(Float32(2.0)) == DoubleF64(2.0)
     @test DoubleF64(Float16(2.0)) == DoubleF64(2.0)
     @test DoubleF64(2) == DoubleF64(2.0)
@@ -229,7 +229,7 @@ end
 @testset "integers convert exactly" begin
     for n in (2^53 + 1, -(2^53 + 1), typemax(Int64), typemin(Int64), typemax(UInt64), big(2)^70 + 1, Int128(2)^90 - 1)
         d = DoubleF64(n)
-        @test big(d.hi) + big(d.lo) == n
+        @test big(d) == n
         @test d == n && isequal(d, n)
         @test !(d < n) && !(n < d)
     end
@@ -363,10 +363,10 @@ end
             @test relerr(BigFloat(f(DoubleF64(x))), f(BigFloat(x))) < 1.0e-29
         end
         for x in (1000.0, Inf)
-            @test sinh(DoubleF64(x)).hi == Inf
-            @test sinh(DoubleF64(-x)).hi == -Inf
-            @test cosh(DoubleF64(x)).hi == Inf
-            @test cosh(DoubleF64(-x)).hi == Inf
+            @test Float64(sinh(DoubleF64(x))) == Inf
+            @test Float64(sinh(DoubleF64(-x))) == -Inf
+            @test Float64(cosh(DoubleF64(x))) == Inf
+            @test Float64(cosh(DoubleF64(-x))) == Inf
         end
         @test isnan(sinh(DoubleF64(NaN)))
         @test isnan(cosh(DoubleF64(NaN)))
@@ -381,7 +381,7 @@ end
             @test abs(BigFloat(log(DoubleF64(x))) - log(BigFloat(x))) < 1.0e-31
         end
         @test iszero(log(DoubleF64(1.0)))
-        @test log(DoubleF64(0.0)).hi == -Inf
+        @test Float64(log(DoubleF64(0.0))) == -Inf
         @test isinf(log(DoubleF64(Inf)))
         @test isnan(log(DoubleF64(NaN)))
         @test_throws DomainError log(DoubleF64(-1.0))

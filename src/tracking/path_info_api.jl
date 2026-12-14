@@ -37,6 +37,13 @@ function path_info(
 end
 
 """
+    return_code(info::PathInfo) -> TrackerCode.T
+
+How single-path diagnostic tracking stopped.
+"""
+return_code(info::PathInfo)::TrackerCode.T = info.return_code
+
+"""
     is_success(info::PathInfo) -> Bool
 
 Whether single-path diagnostic tracking reached its requested target.

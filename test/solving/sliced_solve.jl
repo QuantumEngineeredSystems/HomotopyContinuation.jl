@@ -9,8 +9,8 @@ same_points(a, b) =
 
 # Largest residual of the linear equations of `L` at `x`.
 function subspace_residual(L, x)
-    E = extrinsic(L)
-    return isempty(E.b) ? 0.0 : maximum(abs, E.A * x - E.b)
+    r = extrinsic(L)(x)
+    return isempty(r) ? 0.0 : maximum(abs, r)
 end
 
 @testset "Sliced solve public behavior" begin
