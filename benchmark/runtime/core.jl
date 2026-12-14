@@ -1,16 +1,14 @@
 # Core types benchmarks
-# Measures FunctionWrapper overhead vs raw interpreter, homotopy evaluation,
-# and scaling behavior across system sizes.
+# Measures FunctionWrapper evaluation overhead on medium systems, system build
+# scaling, and homotopy evaluation / parameter retargeting.
 
 using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
     System, system_evaluator, evaluate!, evaluate_and_jacobian!, taylor!,
-    StraightLineHomotopy, HomotopyEvaluator,
-    TaylorVector, instruction_sequences
-using StraightLinePrograms: Interpreter, execute!
-using StraightLinePrograms: TruncatedTaylorSeries
+    StraightLineHomotopy, ParameterHomotopy, HomotopyEvaluator,
+    set_parameters!
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}
 const FSMat{T} = FixedSizeArray{T, 2, Memory{T}}
@@ -18,39 +16,7 @@ const FSMat{T} = FixedSizeArray{T, 2, Memory{T}}
 function benchmark_core!(SUITE::BenchmarkGroup)
     SUITE["core"] = BenchmarkGroup()
 
-    # ── Katsura-3 (4 eqs, 4 vars) ───────────────────────────────────────
-    @polyvar x0 x1 x2 x3
-    F_k3 = [
-        x0 + 2x1 + 2x2 + 2x3 - 1,
-        x0^2 + 2x1^2 + 2x2^2 + 2x3^2 - x0,
-        2x0 * x1 + 2x1 * x2 + 2x2 * x3 - x1,
-        x1^2 + 2x0 * x2 + 2x1 * x3 - x2,
-    ]
-
-    # FW-wrapped vs raw: quantify FunctionWrapper overhead
-    sys_k3 = System(F_k3)
-    seval_k3 = system_evaluator(sys_k3)
-    xv_k3 = FSVec{ComplexF64}(randn(ComplexF64, 4))
-    p_k3 = FSVec{ComplexF64}(ComplexF64[])
-    u_k3 = FSVec{ComplexF64}(zeros(ComplexF64, 4))
-    U_k3 = FSMat{ComplexF64}(zeros(ComplexF64, 4, 4))
-
-    I_eval_k3 = Interpreter(Vector{ComplexF64}, instruction_sequences(sys_k3).evaluate)
-    I_jac_k3 = Interpreter(Vector{ComplexF64}, instruction_sequences(sys_k3).jacobian)
-    u_raw_k3 = zeros(ComplexF64, 4)
-    U_raw_k3 = zeros(ComplexF64, 4, 4)
-    x_raw_k3 = ComplexF64.(randn(4))
-
-    SUITE["core"]["eval_raw_katsura3"] =
-        @benchmarkable execute!($u_raw_k3, $I_eval_k3, $x_raw_k3)
-    SUITE["core"]["eval_fw_katsura3"] =
-        @benchmarkable evaluate!($u_k3, $seval_k3, $xv_k3, $p_k3)
-    SUITE["core"]["jac_raw_katsura3"] =
-        @benchmarkable execute!($u_raw_k3, $U_raw_k3, $I_jac_k3, $x_raw_k3)
-    SUITE["core"]["jac_fw_katsura3"] =
-        @benchmarkable evaluate_and_jacobian!($u_k3, $U_k3, $seval_k3, $xv_k3, $p_k3)
-
-    # ── Cyclic-7 (7 eqs, 7 vars) — scaling check ────────────────────────
+    # ── Cyclic-7 (7 eqs, 7 vars): FunctionWrapper + build scaling ──────
     @polyvar c1 c2 c3 c4 c5 c6 c7
     cv = [c1, c2, c3, c4, c5, c6, c7]
     F_c7 = [
@@ -65,22 +31,21 @@ function benchmark_core!(SUITE::BenchmarkGroup)
     u_c7 = FSVec{ComplexF64}(zeros(ComplexF64, 7))
     U_c7 = FSMat{ComplexF64}(zeros(ComplexF64, 7, 7))
 
-    I_eval_c7 = Interpreter(Vector{ComplexF64}, instruction_sequences(sys_c7).evaluate)
-    I_jac_c7 = Interpreter(Vector{ComplexF64}, instruction_sequences(sys_c7).jacobian)
-    u_raw_c7 = zeros(ComplexF64, 7)
-    U_raw_c7 = zeros(ComplexF64, 7, 7)
-    x_raw_c7 = ComplexF64.(randn(7))
-
-    SUITE["core"]["eval_raw_cyclic7"] =
-        @benchmarkable execute!($u_raw_c7, $I_eval_c7, $x_raw_c7)
     SUITE["core"]["eval_fw_cyclic7"] =
         @benchmarkable evaluate!($u_c7, $seval_c7, $xv_c7, $p_c7)
-    SUITE["core"]["jac_raw_cyclic7"] =
-        @benchmarkable execute!($u_raw_c7, $U_raw_c7, $I_jac_c7, $x_raw_c7)
     SUITE["core"]["jac_fw_cyclic7"] =
         @benchmarkable evaluate_and_jacobian!($u_c7, $U_c7, $seval_c7, $xv_c7, $p_c7)
+    SUITE["core"]["build_cyclic7"] =
+        @benchmarkable System($F_c7)
 
-    # ── StraightLineHomotopy (katsura-3) — end-to-end homotopy cost ─────
+    # ── StraightLineHomotopy (katsura-3): end-to-end homotopy cost ─────
+    @polyvar x0 x1 x2 x3
+    F_k3 = [
+        x0 + 2x1 + 2x2 + 2x3 - 1,
+        x0^2 + 2x1^2 + 2x2^2 + 2x3^2 - x0,
+        2x0 * x1 + 2x1 * x2 + 2x2 * x3 - x1,
+        x1^2 + 2x0 * x2 + 2x1 * x3 - x2,
+    ]
     G_k3 = [x0 - 1, x1^2 - 1, x2^2 - 1, x3^2 - 1]
     sys_G_k3 = System(G_k3)
     sys_F_k3 = System(F_k3)
@@ -99,11 +64,27 @@ function benchmark_core!(SUITE::BenchmarkGroup)
     SUITE["core"]["homotopy_taylor1_katsura3"] =
         @benchmarkable taylor!($u_hom, Val(1), $heval, $x_hom, $t)
 
-    # ── Build time ───────────────────────────────────────────────────────
-    SUITE["core"]["build_katsura3"] =
-        @benchmarkable System($F_k3)
-    SUITE["core"]["build_cyclic7"] =
-        @benchmarkable System($F_c7)
+    # ── ParameterHomotopy retarget + eval ────────────────────────────────
+    @polyvar p0 p1 p2 p3
+    F_param = System(
+        [
+            x0 + 2x1 + 2x2 + 2x3 - p0,
+            x0^2 + 2x1^2 + 2x2^2 + 2x3^2 - p1 * x0,
+            2x0 * x1 + 2x1 * x2 + 2x2 * x3 - p2 * x1,
+            x1^2 + 2x0 * x2 + 2x1 * x3 - p3 * x2,
+        ];
+        variables = [x0, x1, x2, x3],
+        parameters = [p0, p1, p2, p3],
+    )
+    p_start = ComplexF64[1.0, 1.0, 1.0, 1.0]
+    p_target = ComplexF64[1.1, 0.9, 1.05, 0.95]
+    H_param = ParameterHomotopy(F_param, p_start => p_target)
+    heval_param = HomotopyEvaluator(H_param)
+
+    SUITE["core"]["param_homotopy_eval_katsura3"] = @benchmarkable begin
+        set_parameters!($H_param, $p_start => $p_target)
+        evaluate!($u_hom, $heval_param, $x_hom, $t)
+    end
 
     return SUITE
 end

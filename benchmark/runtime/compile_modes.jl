@@ -6,7 +6,7 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
-    System, evaluate!, evaluate_and_jacobian!, CompileMode, system_evaluator
+    System, evaluate!, evaluate_and_jacobian!, taylor!, TaylorVector, CompileMode, system_evaluator
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}
 const FSMat{T} = FixedSizeArray{T, 2, Memory{T}}
@@ -24,13 +24,16 @@ function benchmark_compile_modes!(SUITE::BenchmarkGroup)
 
     sys_i = System(F_k3; compile = CompileMode.INTERPRETED)
     sys_c = System(F_k3; compile = CompileMode.COMPILED)
+    sys_a = System(F_k3; compile = CompileMode.COMPILED_ALL)
 
     xv = FSVec{ComplexF64}(ComplexF64.(randn(4)))
     pv = FSVec{ComplexF64}(ComplexF64[])
     u_i = FSVec{ComplexF64}(zeros(ComplexF64, 4))
     u_c = FSVec{ComplexF64}(zeros(ComplexF64, 4))
+    u_a = FSVec{ComplexF64}(zeros(ComplexF64, 4))
     U_i = FSMat{ComplexF64}(zeros(ComplexF64, 4, 4))
     U_c = FSMat{ComplexF64}(zeros(ComplexF64, 4, 4))
+    tx = TaylorVector{4, ComplexF64}(FSMat{ComplexF64}(randn(ComplexF64, 4, 4)))
 
     SUITE["compile_modes"]["eval_interpreted_katsura3"] =
         @benchmarkable evaluate!($u_i, $(system_evaluator(sys_i)), $xv, $pv)
@@ -40,6 +43,10 @@ function benchmark_compile_modes!(SUITE::BenchmarkGroup)
         @benchmarkable evaluate_and_jacobian!($u_i, $U_i, $(system_evaluator(sys_i)), $xv, $pv)
     SUITE["compile_modes"]["jac_compiled_katsura3"] =
         @benchmarkable evaluate_and_jacobian!($u_c, $U_c, $(system_evaluator(sys_c)), $xv, $pv)
+    SUITE["compile_modes"]["taylor3_interpreted_katsura3"] =
+        @benchmarkable taylor!($u_i, Val(3), $(system_evaluator(sys_i)), $tx, $pv)
+    SUITE["compile_modes"]["taylor3_compiled_all_katsura3"] =
+        @benchmarkable taylor!($u_a, Val(3), $(system_evaluator(sys_a)), $tx, $pv)
     SUITE["compile_modes"]["build_interpreted_katsura3"] =
         @benchmarkable System($F_k3; compile = CompileMode.INTERPRETED)
     SUITE["compile_modes"]["build_compiled_katsura3"] =
