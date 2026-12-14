@@ -231,7 +231,7 @@ end
     @testset "complex exp, log, hyperbolics and inverse trig" begin
         z = IComplexF64(0.7, -1.3)
         zm = 0.7 - 1.3im
-        for f in (exp, sinh, cosh, tan, tanh, log, asin, acos)
+        for f in (exp, sinh, cosh, tan, tanh, log, asin, acos, atan)
             @test f(zm) ≈ mid(f(z))
         end
         @test (zm^1.5) ≈ mid(z^IComplex(Interval(1.5), Interval(0.0)))
@@ -248,6 +248,10 @@ end
             @test isempty(real(f(IComplex(Interval(-2.0, -1.5), Interval(-0.1, 0.1)))))
             @test !isempty(real(f(IComplex(Interval(-0.5, 0.5), Interval(-0.1, 0.1)))))
         end
+        # `atan` is cut along Re = 0, |Im| ≥ 1.
+        @test isempty(real(atan(IComplex(Interval(-0.1, 0.1), Interval(1.5, 2.0)))))
+        @test isempty(real(atan(IComplex(Interval(-0.1, 0.1), Interval(-2.0, -1.5)))))
+        @test !isempty(real(atan(IComplex(Interval(-0.1, 0.1), Interval(-0.5, 0.5)))))
         # A pole inside the box leaves the real denominator straddling zero.
         @test isempty(real(tan(IComplex(Interval(1.5, 1.7), Interval(-0.1, 0.1)))))
         @test isempty(real(tanh(IComplex(Interval(-0.1, 0.1), Interval(1.5, 1.7)))))
@@ -313,7 +317,7 @@ end
         complex_ok = true
         # Each function that can decline a box gets counted, so a sweep that only
         # ever rejects cannot pass as a sweep that only ever encloses.
-        cut_boxes = Dict(f => 0 for f in (sqrt, log, asin, acos, tan, tanh))
+        cut_boxes = Dict(f => 0 for f in (sqrt, log, asin, acos, atan, tan, tanh))
         pow = w -> w^IComplex(Interval(1.5), Interval(0.0))
         for _ in 1:400
             cx, cy = (rand(rng) - 0.5) * 20, (rand(rng) - 0.5) * 20
@@ -324,7 +328,7 @@ end
             complex_ok &= complex_samples_enclosed(rng, sinh, sinh(z), z)
             complex_ok &= complex_samples_enclosed(rng, cosh, cosh(z), z)
             complex_ok &= complex_samples_enclosed(rng, exp, exp(z), z)
-            for f in (sqrt, log, asin, acos, tan, tanh)
+            for f in (sqrt, log, asin, acos, atan, tan, tanh)
                 v = f(z)
                 if isempty(real(v)) || isempty(imag(v))
                     cut_boxes[f] += 1

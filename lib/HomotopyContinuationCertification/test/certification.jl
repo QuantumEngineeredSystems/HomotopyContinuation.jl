@@ -616,6 +616,13 @@ end
         @test statistics(ci).certified == 1
         @test precision(only(certificates(ci))) == 53
 
+        Fa = System([atan(x) - atan(0.25), y^2 - 1])
+        ca = certify(
+            Fa, [ComplexF64[0.25, 1.0]], Certification(); show_progress = false,
+        )
+        @test statistics(ca).certified == 1
+        @test precision(only(certificates(ca))) == 53
+
         Fp = System([(x + 1)^(3 // 2) - 2, y^2 - 4])
         cp = certify(
             Fp, [ComplexF64[2^(2 / 3) - 1, 2.0], ComplexF64[2^(2 / 3) - 1, -2.0]],

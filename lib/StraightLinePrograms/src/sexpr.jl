@@ -15,6 +15,7 @@ end
     UNARY_TAN
     UNARY_ASIN
     UNARY_ACOS
+    UNARY_ATAN
     UNARY_SINH
     UNARY_COSH
     UNARY_TANH
@@ -29,6 +30,7 @@ end
     kind == SUnaryKind.UNARY_TAN && return OpType.OP_TAN
     kind == SUnaryKind.UNARY_ASIN && return OpType.OP_ASIN
     kind == SUnaryKind.UNARY_ACOS && return OpType.OP_ACOS
+    kind == SUnaryKind.UNARY_ATAN && return OpType.OP_ATAN
     kind == SUnaryKind.UNARY_SINH && return OpType.OP_SINH
     kind == SUnaryKind.UNARY_COSH && return OpType.OP_COSH
     return OpType.OP_TANH
@@ -43,6 +45,7 @@ end
     kind == SUnaryKind.UNARY_TAN && return tan(val)
     kind == SUnaryKind.UNARY_ASIN && return asin(val)
     kind == SUnaryKind.UNARY_ACOS && return acos(val)
+    kind == SUnaryKind.UNARY_ATAN && return atan(val)
     kind == SUnaryKind.UNARY_SINH && return sinh(val)
     kind == SUnaryKind.UNARY_COSH && return cosh(val)
     return tanh(val)

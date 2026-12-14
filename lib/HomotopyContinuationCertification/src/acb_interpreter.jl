@@ -23,6 +23,12 @@ function acb_on_inverse_trig_cut(x::Arblib.AcbOrRef)::Bool
     return Arblib.ubound(re) > 1 || Arblib.lbound(re) < -1
 end
 
+function acb_on_atan_cut(x::Arblib.AcbOrRef)::Bool
+    Arblib.contains_zero(Arblib.realref(x)) || return false
+    im = Arblib.imagref(x)
+    return Arblib.ubound(im) >= 1 || Arblib.lbound(im) <= -1
+end
+
 Base.@propagate_inbounds acb_op_sqrt!(t, x::Arblib.AcbOrRef, m) =
     acb_on_negative_axis(x) ? Arblib.indeterminate!(t) : Arblib.sqrt!(t, x)
 Base.@propagate_inbounds acb_op_identity!(t, x, m) = Arblib.set!(t, x)
@@ -37,6 +43,8 @@ Base.@propagate_inbounds acb_op_asin!(t, x::Arblib.AcbOrRef, m) =
     acb_on_inverse_trig_cut(x) ? Arblib.indeterminate!(t) : Arblib.asin!(t, x)
 Base.@propagate_inbounds acb_op_acos!(t, x::Arblib.AcbOrRef, m) =
     acb_on_inverse_trig_cut(x) ? Arblib.indeterminate!(t) : Arblib.acos!(t, x)
+Base.@propagate_inbounds acb_op_atan!(t, x::Arblib.AcbOrRef, m) =
+    acb_on_atan_cut(x) ? Arblib.indeterminate!(t) : Arblib.atan!(t, x)
 
 Base.@propagate_inbounds acb_op_add!(t, x, y, m) = Arblib.add!(t, x, y)
 Base.@propagate_inbounds acb_op_mul!(t, x, y, m) = Arblib.mul!(t, x, y)

@@ -34,6 +34,7 @@ const INSTRUCTION_SET = (
     (:OP_MULMULSUB, 4, 0),
     (:OP_ACOS, 1, 0),
     (:OP_ASIN, 1, 0),
+    (:OP_ATAN, 1, 0),
     (:OP_COSH, 1, 0),
     (:OP_EXP, 1, 0),
     (:OP_LOG, 1, 0), # principal branch
@@ -151,6 +152,7 @@ end
 
 @inline op_acos(x) = acos(x)
 @inline op_asin(x) = asin(x)
+@inline op_atan(x) = atan(x)
 @inline op_cosh(x) = cosh(x)
 @inline op_exp(x) = exp(x)
 @inline op_log(x) = log(x)

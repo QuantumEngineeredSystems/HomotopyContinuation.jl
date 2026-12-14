@@ -587,8 +587,9 @@ end
 
 # `y' · g = a'` with `g = √(1 - a²)`, so
 # y[k] = (k*a[k] - Σ_{j=1}^{k-1} j*y[j]*g[k-j]) / (k*g[0]).
-@generated function taylor_asin_from(a::TTS{N, T}, g::TTS{N, T}) where {N, T}
-    stmts = Expr[:(y1 = asin(a.val[1]))]
+# Solves g·y′ = a′ with initial value y(0) = y0 (used by asin and atan).
+@generated function taylor_ode_inv_deriv(y0::T, a::TTS{N, T}, g::TTS{N, T}) where {N, T}
+    stmts = Expr[:(y1 = y0)]
     N >= 2 && push!(stmts, :(ig1 = op_inv(g.val[1])))
     for k in 2:N
         m = k - 1
@@ -613,7 +614,9 @@ end
 
 @inline function taylor_op_asin(a::TTS{N, T}) where {N, T}
     N == 1 && return TTS((asin(a.val[1]),))
-    return taylor_asin_from(a, taylor_op_sqrt(taylor_op_sub(one(TTS{N, T}), taylor_op_sqr(a))))
+    return taylor_ode_inv_deriv(
+        asin(a.val[1]), a, taylor_op_sqrt(taylor_op_sub(one(TTS{N, T}), taylor_op_sqr(a))),
+    )
 end
 
 # acos = π/2 - asin, so every coefficient past the first is negated.
@@ -628,6 +631,13 @@ end
         y = taylor_op_asin(a)
         TTS($(Expr(:tuple, vars...)))
     end
+end
+
+@inline function taylor_op_atan(a::TTS{N, T}) where {N, T}
+    N == 1 && return TTS((atan(a.val[1]),))
+    return taylor_ode_inv_deriv(
+        atan(a.val[1]), a, taylor_op_add(one(TTS{N, T}), taylor_op_sqr(a)),
+    )
 end
 
 @generated function taylor_op_muladd(a::TTS{N, T}, b::TTS{N, T}, c::TTS{N, T}) where {N, T <: Number}
@@ -1069,7 +1079,7 @@ end
     return taylor_step_exp_body(K, L, is_f64)
 end
 
-for opname in (:sin, :cos, :log, :sinh, :cosh, :tan, :tanh, :asin, :acos)
+for opname in (:sin, :cos, :log, :sinh, :cosh, :tan, :tanh, :asin, :acos, :atan)
     step_fn = Symbol(:taylor_step_op_, opname)
     full_fn = Symbol(:taylor_op_, opname)
     @eval @inline function $step_fn(

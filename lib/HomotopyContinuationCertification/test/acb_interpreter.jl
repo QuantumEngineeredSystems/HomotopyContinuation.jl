@@ -188,7 +188,7 @@ end
             acb_execute!(u, I, [z], ComplexF64[])
             return u[1]
         end
-        for f in (exp, sinh, cosh, tan, tanh, asin, acos, y -> y^1.5)
+        for f in (exp, sinh, cosh, tan, tanh, asin, acos, atan, y -> y^1.5)
             @test ComplexF64(value(f, ball(0.7, -1.3, 0.0))) ≈ f(0.7 - 1.3im) rtol = 1.0e-12
         end
 
@@ -199,6 +199,9 @@ end
             @test !isfinite(value(f, ball(-2.0, 0.0, 1.0e-12)))
             @test isfinite(value(f, ball(0.3, 0.0, 1.0e-12)))
         end
+        @test !isfinite(value(atan, ball(0.0, 2.0, 1.0e-12)))
+        @test !isfinite(value(atan, ball(0.0, -2.0, 1.0e-12)))
+        @test isfinite(value(atan, ball(0.0, 0.3, 1.0e-12)))
         for f in (sqrt, y -> y^1.5)
             @test !isfinite(value(f, ball(-2.0, 0.0, 1.0e-12)))
             @test isfinite(value(f, ball(2.0, 0.0, 1.0e-12)))

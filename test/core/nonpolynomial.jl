@@ -102,7 +102,7 @@ include("../helpers/solution_sets.jl")
     @testset "transcendental differentiation agrees with analysis" begin
         @var x
         expressions = [
-            sin(x), cos(x), exp(x), tan(x), asin(x), acos(x), sinh(x), cosh(x), tanh(x),
+            sin(x), cos(x), exp(x), tan(x), asin(x), acos(x), atan(x), sinh(x), cosh(x), tanh(x),
         ]
         derivatives = [
             cos(x),
@@ -111,20 +111,22 @@ include("../helpers/solution_sets.jl")
             1 + tan(x)^2,
             1 / sqrt(1 - x^2),
             -1 / sqrt(1 - x^2),
+            1 / (1 + x^2),
             cosh(x),
             sinh(x),
             1 - tanh(x)^2,
         ]
-        @test expand.(differentiate(expressions, x) - derivatives) == fill(zero(Expression), 9)
+        @test expand.(differentiate(expressions, x) - derivatives) ==
+            fill(zero(Expression), length(expressions))
 
         x0 = 0.1
         expected = ComplexF64[
-            sin(x0), cos(x0), exp(x0), tan(x0), asin(x0), acos(x0),
+            sin(x0), cos(x0), exp(x0), tan(x0), asin(x0), acos(x0), atan(x0),
             sinh(x0), cosh(x0), tanh(x0),
         ]
         expected_derivative = ComplexF64[
             cos(x0), -sin(x0), exp(x0), 1 + tan(x0)^2,
-            1 / sqrt(1 - x0^2), -1 / sqrt(1 - x0^2),
+            1 / sqrt(1 - x0^2), -1 / sqrt(1 - x0^2), 1 / (1 + x0^2),
             cosh(x0), sinh(x0), 1 - tanh(x0)^2,
         ]
         for mode in NONPOLY_MODES

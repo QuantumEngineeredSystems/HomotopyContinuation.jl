@@ -26,12 +26,12 @@ include("../helpers/solution_sets.jl")
 
 @testset "non-polynomial systems through the public API" begin
     @testset "transcendental parameter continuation follows a known curve" begin
-        @var x[1:9] t
+        @var x[1:10] t
         functions = [
-            sin(t), cos(t), exp(t), tan(t), asin(t), acos(t), sinh(t), cosh(t), tanh(t),
+            sin(t), cos(t), exp(t), tan(t), asin(t), acos(t), atan(t), sinh(t), cosh(t), tanh(t),
         ]
         at(τ) = ComplexF64[
-            sin(τ), cos(τ), exp(τ), tan(τ), asin(τ), acos(τ), sinh(τ), cosh(τ), tanh(τ),
+            sin(τ), cos(τ), exp(τ), tan(τ), asin(τ), acos(τ), atan(τ), sinh(τ), cosh(τ), tanh(τ),
         ]
         F = System(x - functions; variables = x, parameters = [t])
         result = solve(

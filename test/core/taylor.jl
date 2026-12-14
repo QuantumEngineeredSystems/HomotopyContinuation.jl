@@ -58,6 +58,7 @@ const CASES = [
     ("tan", (X, Y, Z, W, E) -> tan(X)),
     ("asin", (X, Y, Z, W, E) -> asin(E)),
     ("acos", (X, Y, Z, W, E) -> acos(E)),
+    ("atan", (X, Y, Z, W, E) -> atan(E)),
     ("sinh", (X, Y, Z, W, E) -> sinh(X)),
     ("cosh", (X, Y, Z, W, E) -> cosh(X)),
     ("tanh", (X, Y, Z, W, E) -> tanh(X)),
@@ -119,7 +120,7 @@ end
     @test covered(r"\^-[2-9]\b")
     @test covered(r"\^-?\d+\.\d")
     @test covered(r"\^\(-\d+\.\d")
-    for fname in ("sqrt", "exp", "log", "sin", "cos", "tan", "asin", "acos", "sinh", "cosh", "tanh")
+    for fname in ("sqrt", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh")
         @test covered(fname * "(")
     end
 end
