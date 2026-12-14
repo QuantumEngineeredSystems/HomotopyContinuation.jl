@@ -33,19 +33,54 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
+env:
+  JULIA_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+
 jobs:
-  static-contracts:
-    name: Static contracts - Julia 1.13
+  contracts:
+    name: Contracts (${{ matrix.package }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     if: ${{ !github.event.pull_request.draft }}
     permissions:
       actions: write
       contents: read
-    env:
-      JULIA_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      OMP_NUM_THREADS: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: HomotopyContinuation
+            project: test
+            dir: test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path=".")])'
+            contracts: 'aqua allocations budgets concrete_types explicit_imports inference invalidations jet'
+          - package: DoubleDoubles
+            project: lib/DoubleDoubles/test
+            dir: lib/DoubleDoubles/test/quality
+            develop: 'Pkg.develop(PackageSpec(path="lib/DoubleDoubles"))'
+            contracts: 'aqua explicit_imports'
+          - package: StraightLinePrograms
+            project: lib/StraightLinePrograms/test
+            dir: lib/StraightLinePrograms/test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms")])'
+            contracts: 'aqua explicit_imports instruction_count'
+          - package: HomotopyContinuationCertification
+            project: lib/HomotopyContinuationCertification/test
+            dir: lib/HomotopyContinuationCertification/test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            contracts: 'aqua allocations concrete_types explicit_imports inference jet'
+          - package: NumericalAlgebraicGeometry
+            project: lib/NumericalAlgebraicGeometry/test
+            dir: lib/NumericalAlgebraicGeometry/test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+            contracts: 'aqua concrete_types explicit_imports inference jet'
+          - package: SagbiHomotopy
+            project: lib/SagbiHomotopy/test
+            dir: lib/SagbiHomotopy/test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
+            contracts: 'aqua concrete_types explicit_imports inference jet'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -54,86 +89,46 @@ jobs:
         with:
           show-versioninfo: true
           version: '1.13'
+          arch: x64
       - uses: julia-actions/cache@v3
-      - name: Set up test environment
-        run: julia --project=test -e 'using Pkg; Pkg.develop(PackageSpec(path=".")); Pkg.instantiate()'
-      - name: Run package and compiler contracts
+      - name: Set up ${{ matrix.package }} test environment
+        run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
+      - name: Run ${{ matrix.package }} quality contracts
         run: |
-          julia --project=test test/quality/aqua.jl
-          julia --project=test test/quality/allocations.jl
-          julia --project=test test/quality/budgets.jl
-          julia --project=test test/quality/concrete_types.jl
-          julia --project=test test/quality/explicit_imports.jl
-          julia --project=test test/quality/inference.jl
-          julia --project=test test/quality/invalidations.jl
-      - name: Set up DoubleDoubles test environment
-        run: >-
-          julia --project=lib/DoubleDoubles/test -e
-          'using Pkg; Pkg.develop(PackageSpec(path="lib/DoubleDoubles")); Pkg.instantiate()'
-      - name: Run DoubleDoubles package contracts
-        run: |
-          julia --project=lib/DoubleDoubles/test lib/DoubleDoubles/test/quality/aqua.jl
-          julia --project=lib/DoubleDoubles/test lib/DoubleDoubles/test/quality/explicit_imports.jl
-      - name: Set up StraightLinePrograms test environment
-        run: >-
-          julia --project=lib/StraightLinePrograms/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms")]); Pkg.instantiate()'
-      - name: Run StraightLinePrograms package contracts
-        run: |
-          julia --project=lib/StraightLinePrograms/test lib/StraightLinePrograms/test/quality/aqua.jl
-          julia --project=lib/StraightLinePrograms/test lib/StraightLinePrograms/test/quality/explicit_imports.jl
-          julia --project=lib/StraightLinePrograms/test lib/StraightLinePrograms/test/quality/instruction_count.jl
-      - name: Set up certification test environment
-        run: >-
-          julia --project=lib/HomotopyContinuationCertification/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms"),
-          PackageSpec(path="."),
-          PackageSpec(path="lib/NumericalAlgebraicGeometry"),
-          PackageSpec(path="lib/HomotopyContinuationCertification")]); Pkg.instantiate()'
-      - name: Run certification package contracts
-        run: |
-          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/aqua.jl
-          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/allocations.jl
-          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/concrete_types.jl
-          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/explicit_imports.jl
-          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/inference.jl
-          julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/jet.jl
-      - name: Set up NumericalAlgebraicGeometry test environment
-        run: >-
-          julia --project=lib/NumericalAlgebraicGeometry/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms"),
-          PackageSpec(path="."),
-          PackageSpec(path="lib/NumericalAlgebraicGeometry")]); Pkg.instantiate()'
-      - name: Run NumericalAlgebraicGeometry package contracts
-        run: |
-          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/aqua.jl
-          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/concrete_types.jl
-          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/explicit_imports.jl
-          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/inference.jl
-          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/jet.jl
-      - name: Set up SagbiHomotopy test environment
-        run: >-
-          julia --project=lib/SagbiHomotopy/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms"),
-          PackageSpec(path="."),
-          PackageSpec(path="lib/SagbiHomotopy")]); Pkg.instantiate()'
-      - name: Run SagbiHomotopy package contracts
-        run: |
-          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/aqua.jl
-          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/concrete_types.jl
-          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/explicit_imports.jl
-          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/inference.jl
-          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/jet.jl
+          set -uo pipefail
+          pkg="${{ matrix.package }}"
+          project="${{ matrix.project }}"
+          dir="${{ matrix.dir }}"
+          {
+            echo "### Quality Contracts: \`${pkg}\`"
+            echo ""
+            echo "| Contract | Status | Duration |"
+            echo "| --- | --- | ---: |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          for name in ${{ matrix.contracts }}; do
+            echo "::group::${pkg} / ${name}.jl"
+            start=$(date +%s)
+            if julia --project="${project}" "${dir}/${name}.jl"; then
+              status="PASS"
+            else
+              status="FAIL"
+              failed=1
+            fi
+            elapsed=$(( $(date +%s) - start ))
+            echo "::endgroup::"
+            echo "| \`${name}\` | ${status} | ${elapsed}s |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "${failed}"
 
   strict-mode:
-    name: StrictMode (${{ matrix.package }}) - Julia 1.13
+    name: StrictMode (${{ matrix.package }})
     runs-on: ubuntu-latest
     timeout-minutes: 180
     if: ${{ !github.event.pull_request.draft }}
+    permissions:
+      actions: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -142,7 +137,7 @@ jobs:
             project: test/quality/strict_mode
             script: test/quality/strict_mode/strict_mode.jl
             develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path=".")])'
-          - package: Certification
+          - package: HomotopyContinuationCertification
             project: lib/HomotopyContinuationCertification/test/quality/strict_mode
             script: lib/HomotopyContinuationCertification/test/quality/strict_mode/strict_mode.jl
             develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
@@ -154,13 +149,6 @@ jobs:
             project: lib/SagbiHomotopy/test/quality/strict_mode
             script: lib/SagbiHomotopy/test/quality/strict_mode/strict_mode.jl
             develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
-    permissions:
-      actions: write
-      contents: read
-    env:
-      JULIA_NUM_THREADS: '1'
-      OPENBLAS_NUM_THREADS: '1'
-      OMP_NUM_THREADS: '1'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -171,7 +159,25 @@ jobs:
           version: '1.13'
           arch: x64
       - uses: julia-actions/cache@v3
-      - name: Instantiate quality environment
+      - name: Instantiate StrictMode environment
         run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
       - name: Prove compiled type stability
-        run: julia --project=${{ matrix.project }} --threads=1 --color=yes ${{ matrix.script }}
+        run: |
+          set -uo pipefail
+          start=$(date +%s)
+          if julia --project=${{ matrix.project }} --threads=1 --color=yes ${{ matrix.script }}; then
+            status="PASS"
+            rc=0
+          else
+            status="FAIL"
+            rc=1
+          fi
+          elapsed=$(( $(date +%s) - start ))
+          {
+            echo "### StrictMode: \`${{ matrix.package }}\`"
+            echo ""
+            echo "| Package | Status | Duration |"
+            echo "| --- | --- | ---: |"
+            echo "| \`${{ matrix.package }}\` | ${status} | ${elapsed}s |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "${rc}"

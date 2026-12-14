@@ -18,8 +18,8 @@ make budgets
 
 ## CI Regression Policy
 
-- **TTFX (`.github/workflows/TTFX.yml`)**: Runs `julia-actions/julia-ttfx-check` on `benchmark/ttfx/ttfx_check.jl` (total degree, polyhedral, and parameter continuation).
-- **Static, invalidation, and allocation gates (`.github/workflows/Quality.yml`)**: Runs per-package `aqua`, `allocations`, `budgets`, `concrete_types`, `explicit_imports`, `inference`, `instruction_count` (in `StraightLinePrograms`), `invalidations`, and `StrictMode`.
+- **Performance (`.github/workflows/Performance.yml`)**: Runs steady-state microbenchmarks (`benchmark/runtime/runbenchmarks.jl`) on `main` and PRs, and `julia-actions/julia-ttfx-check` on `benchmark/ttfx/ttfx_check.jl` (total degree, polyhedral, and parameter continuation) on PRs.
+- **Static, invalidation, and allocation gates (`.github/workflows/Quality.yml`)**: Runs parallel per-package `aqua`, `allocations`, `budgets`, `concrete_types`, `explicit_imports`, `inference`, `instruction_count` (in `StraightLinePrograms`), `invalidations`, `jet`, and `StrictMode`.
 
 ## Frozen Compiler, Invalidation, and Allocation Budgets
 
