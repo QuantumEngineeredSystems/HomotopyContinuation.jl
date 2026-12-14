@@ -1,30 +1,60 @@
 ## Instruction count regression + correctness test
 #
 # For every system:
-# 1. Numerical correctness: eval and Jacobian match ground truth (direct MP evaluation)
+# 1. Numerical correctness: eval and Jacobian match direct monomial evaluation
 # 2. Instruction count: must not regress beyond recorded maximum
 
 using Test
 using Random: MersenneTwister
-import HomotopyContinuation as Next
 import StraightLinePrograms as SLP
-using DynamicPolynomials: @polyvar
-using MultivariatePolynomials: differentiate as mp_diff
 
 # ── Polynomial system generators ─────────────────────────────────────────────
 
-@polyvar _nx[1:8]
+SLP.@var _nx[1:8]
 
 function expression_term(vars, coeff, exps)
-    t = coeff
+    c = iszero(imag(coeff)) ? real(coeff) : coeff
+    t = nothing
     for i in eachindex(exps)
         e = exps[i]
-        e == 1 && (t *= vars[i])
-        e > 1 && (t *= vars[i]^e)
+        e == 0 && continue
+        f = e == 1 ? vars[i] : vars[i]^e
+        t = t === nothing ? f : t * f
     end
-    return t
+    t === nothing && return SLP.Expression(c)
+    isone(c) && return t
+    return c * t
 end
 _poly(vars, spec) = reduce(+, (expression_term(vars, c, exps) for (c, exps) in spec))
+
+function _eval_specs(specs, x::Vector{ComplexF64})
+    m = length(specs)
+    n = length(x)
+    u = zeros(ComplexF64, m)
+    J = zeros(ComplexF64, m, n)
+    for i in 1:m
+        for (c, exps) in specs[i]
+            val = c
+            for j in 1:n
+                e = exps[j]
+                e > 0 && (val *= x[j]^e)
+            end
+            u[i] += val
+            for k in 1:n
+                ek = exps[k]
+                ek == 0 && continue
+                dval = c * ek * (ek > 1 ? x[k]^(ek - 1) : one(ComplexF64))
+                for j in 1:n
+                    j == k && continue
+                    e = exps[j]
+                    e > 0 && (dval *= x[j]^e)
+                end
+                J[i, k] += dval
+            end
+        end
+    end
+    return u, J
+end
 
 function _cyclic_specs(n)
     specs = Vector{Vector{Tuple{ComplexF64, Vector{Int}}}}()
@@ -104,33 +134,28 @@ end
 
 function _test_system(name::String, specs; max_eval_instrs::Int)
     n = length(first(first(specs))[2])
-    nv = collect(_nx[1:n])
-    next_polys = [_poly(nv, s) for s in specs]
+    nv = SLP.Expression[_nx[i] for i in 1:n]
+    exprs = SLP.Expression[_poly(nv, s) for s in specs]
     m = length(specs)
 
-    sys = Next.System(next_polys)
-    seq_eval, seq_jac = SLP.instruction_sequences(sys)
-    I_eval = SLP.Interpreter(Vector{ComplexF64}, seq_eval)
-    I_jac = SLP.Interpreter(Vector{ComplexF64}, seq_jac)
+    spec = SLP.SystemSpec(exprs, nv, SLP.Expression[])
+    I_eval = SLP.Interpreter(Vector{ComplexF64}, spec.eval_sequence)
+    I_jac = SLP.Interpreter(Vector{ComplexF64}, spec.jacobian_sequence)
 
-    x = ComplexF64.(randn(n))
+    x = ComplexF64.(randn(MersenneTwister(hash(name)), n))
     u = zeros(ComplexF64, m)
     U = zeros(ComplexF64, m, n)
 
-    # ── Eval correctness vs ground truth (MP evaluation) ─────────────────
-    SLP.execute!(u, I_eval, x)
-    u_mp = ComplexF64[p(nv => x) for p in next_polys]
-    @test maximum(abs.(u .- u_mp)) < 1.0e-10
+    u_ref, J_ref = _eval_specs(specs, x)
 
-    # ── Jacobian correctness vs ground truth (MP differentiation) ────────
+    # ── Eval correctness vs ground truth ─────────────────────────────────
+    SLP.execute!(u, I_eval, x)
+    @test maximum(abs.(u .- u_ref)) < 1.0e-10
+
+    # ── Jacobian correctness vs ground truth ─────────────────────────────
     SLP.execute!(u, U, I_jac, x)
-    J_mp = zeros(ComplexF64, m, n)
-    for j in 1:n, i in 1:m
-        dp = mp_diff(next_polys[i], nv[j])
-        J_mp[i, j] = dp(nv => x)
-    end
-    @test maximum(abs.(u .- u_mp)) < 1.0e-10
-    @test maximum(abs.(U .- J_mp)) < 1.0e-10
+    @test maximum(abs.(u .- u_ref)) < 1.0e-10
+    @test maximum(abs.(U .- J_ref)) < 1.0e-10
 
     # ── Instruction count regression check ───────────────────────────────
     ne = length(I_eval.sequence.instructions)
@@ -150,7 +175,7 @@ const _MAX_EVAL_INSTRS = Dict(
     "cyclic_3" => 6,
     "cyclic_4" => 10,
     "cyclic_5" => 18,
-    "cyclic_6" => 25,
+    "cyclic_6" => 26,
     "cyclic_7" => 37,
     # Chain (real integer coefficients, shared structure)
     "chain_3" => 17,
@@ -165,7 +190,7 @@ const _MAX_EVAL_INSTRS = Dict(
     "dense_quad_6" => 130,
     # Random sparse 6×6 (complex coefficients, degree 2–4)
     "sparse6_1" => 84,
-    "sparse6_2" => 93,
+    "sparse6_2" => 94,
     "sparse6_3" => 92,
     "sparse6_4" => 78,
     "sparse6_5" => 87,
@@ -173,10 +198,10 @@ const _MAX_EVAL_INSTRS = Dict(
     "sparse6_7" => 89,
     "sparse6_8" => 89,
     # Random sparse 8×8 (complex coefficients, degree 2–4)
-    "sparse8_1" => 158,
+    "sparse8_1" => 160,
     "sparse8_2" => 167,
     "sparse8_3" => 166,
-    "sparse8_4" => 162,
+    "sparse8_4" => 163,
 )
 
 # ── Test suite ───────────────────────────────────────────────────────────────

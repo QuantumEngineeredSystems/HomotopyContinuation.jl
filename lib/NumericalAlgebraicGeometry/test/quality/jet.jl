@@ -10,10 +10,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "quality", "exemption
 
 const TARGETS = (NAG,)
 
-# Call sites of this package allowed to dispatch at runtime, as in
-# `test/quality/exemptions.jl`, whose entries cover the calls into
-# HomotopyContinuation.
-const GEOMETRY_EXEMPTIONS = Dict{Tuple{Symbol, String, String}, String}()
+include(joinpath(@__DIR__, "exemptions.jl"))
 
 foreach(name -> GeometryWorkloads.run(Val(name)), GeometryWorkloads.workloads())
 const SPECIALIZATIONS = compiled_specializations(TARGETS)

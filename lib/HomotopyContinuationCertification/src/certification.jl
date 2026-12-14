@@ -24,20 +24,19 @@ struct Certification{C <: AbstractSolutionCertificate}
     refine::Bool
 end
 
-function Certification(;
+Base.@constprop :aggressive function Certification(;
         max_precision::Int = 256,
         refine::Bool = true,
         extended_certificate::Bool = false,
     )
     check_max_precision(max_precision)
-    return Certification{certificate_type(extended_certificate)}(max_precision, refine)
+    return extended_certificate ?
+        Certification{ExtendedSolutionCertificate}(max_precision, refine) :
+        Certification{SolutionCertificate}(max_precision, refine)
 end
 
 check_max_precision(max_precision::Int)::Nothing = max_precision >= 53 ? nothing :
     throw(ArgumentError("`max_precision` must be at least 53, got $max_precision."))
-
-certificate_type(extended_certificate::Bool) =
-    extended_certificate ? ExtendedSolutionCertificate : SolutionCertificate
 
 """
     SolutionCertificate
@@ -747,7 +746,9 @@ function ε_inflation_krawczyk(
     x₁ = cert_cache.x₁
     ip = complexF64_interval_params(p)
 
-    ix̃₀ .= IComplexF64.(x̃₀)
+    @inbounds for i in eachindex(ix̃₀, x̃₀)
+        ix̃₀[i] = IComplexF64(x̃₀[i])
+    end
     execute!(r₀, cert_cache.eval_interpreter_F64, ix̃₀, ip)
     sqr_mul!(Δx₀, C, r₀)
 

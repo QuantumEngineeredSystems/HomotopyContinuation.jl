@@ -150,7 +150,7 @@ struct IteratorCertification{C <: AbstractSolutionCertificate}
     certify_oversized_leaves::Bool
 end
 
-function IteratorCertification(;
+Base.@constprop :aggressive function IteratorCertification(;
         max_precision::Int = 256,
         refine::Bool = true,
         extended_certificate::Bool = false,
@@ -172,10 +172,15 @@ function IteratorCertification(;
         throw(ArgumentError("`max_depth` must be nonnegative, got $max_depth."))
     cuts = unique!(sort!(Vector{Float64}(boundaries)))
     all(isfinite, cuts) || throw(ArgumentError("`boundaries` must be finite."))
-    return IteratorCertification{certificate_type(extended_certificate)}(
-        max_precision, refine, leaf_size_bound, coordinate, cuts, ε, max_depth,
-        certify_oversized_leaves,
-    )
+    return extended_certificate ?
+        IteratorCertification{ExtendedSolutionCertificate}(
+            max_precision, refine, leaf_size_bound, coordinate, cuts, ε, max_depth,
+            certify_oversized_leaves,
+        ) :
+        IteratorCertification{SolutionCertificate}(
+            max_precision, refine, leaf_size_bound, coordinate, cuts, ε, max_depth,
+            certify_oversized_leaves,
+        )
 end
 
 @enumx IteratorCertificationPhase assignment refinement finished

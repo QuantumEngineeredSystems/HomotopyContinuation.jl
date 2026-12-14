@@ -1,4 +1,5 @@
 [deps]
+AllocCheck = "9b6a8646-10ed-4001-bbdc-1d2f46dfbb1a"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 Arblib = "fb37089c-8514-4489-9461-98f9c8763369"
 CheckConcreteStructs = "73c92db5-9da6-4938-911a-6443a7e94a58"

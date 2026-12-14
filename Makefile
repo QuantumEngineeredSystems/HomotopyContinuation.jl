@@ -62,7 +62,7 @@ ttfx: ## Measure first-call latency per workload in fresh Julia sessions
 	$(JULIA) --project=benchmark benchmark/ttfx/runttfx.jl $(WORKLOADS)
 
 format: ## Format Julia sources, tests, benchmarks, and quality scripts with Runic
-	runic --inplace src/ ext/ test/ benchmark/ workloads/ $(SLP)/src/ $(SLP)/test/ $(CERT)/src/ $(CERT)/ext/ $(CERT)/test/ $(NAG)/src/ $(NAG)/test/ $(NAG)/workloads.jl
+	runic --inplace src/ ext/ test/ benchmark/ workloads/ $(SLP)/src/ $(SLP)/test/ $(CERT)/src/ $(CERT)/ext/ $(CERT)/test/ $(CERT)/workloads.jl $(NAG)/src/ $(NAG)/test/ $(NAG)/workloads.jl
 
 deps: ## Instantiate all development environments
 	$(JULIA) --project -e 'using Pkg; Pkg.instantiate()'
@@ -70,8 +70,10 @@ deps: ## Instantiate all development environments
 	$(JULIA) --project=test -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
 	$(JULIA) --project=test/quality/strict_mode -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
 	$(JULIA) --project=$(CERT) -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
-	$(JULIA) --project=$(CERT)/test -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(CERT)")]); Pkg.instantiate()'
+	$(JULIA) --project=$(CERT)/test -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(NAG)"), Pkg.PackageSpec(path="$(CERT)")]); Pkg.instantiate()'
+	$(JULIA) --project=$(CERT)/test/quality/strict_mode -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(NAG)"), Pkg.PackageSpec(path="$(CERT)")]); Pkg.instantiate()'
 	$(JULIA) --project=$(NAG)/test -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(NAG)")]); Pkg.instantiate()'
+	$(JULIA) --project=$(NAG)/test/quality/strict_mode -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="$(SLP)"), Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(NAG)")]); Pkg.instantiate()'
 	$(JULIA) --project=test/extensive -e 'using Pkg; Pkg.develop([Pkg.PackageSpec(path="."), Pkg.PackageSpec(path="$(CERT)")]); Pkg.instantiate()'
 	$(JULIA) --project=benchmark -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
 
@@ -82,6 +84,8 @@ update: ## Update all development environments
 	$(JULIA) --project=test/quality/strict_mode -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=$(CERT) -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=$(CERT)/test -e 'using Pkg; Pkg.update()'
+	$(JULIA) --project=$(CERT)/test/quality/strict_mode -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=$(NAG)/test -e 'using Pkg; Pkg.update()'
+	$(JULIA) --project=$(NAG)/test/quality/strict_mode -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=test/extensive -e 'using Pkg; Pkg.update()'
 	$(JULIA) --project=benchmark -e 'using Pkg; Pkg.update()'
