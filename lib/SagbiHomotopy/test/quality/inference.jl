@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation: SerialExecutor, solve
+using HomotopyContinuationCore: SerialExecutor, solve
 using StraightLinePrograms: @var, Expression
 using SagbiHomotopy: SagbiSystem, Sagbi, SagbiResult, SagbiWeightResult,
     detect_sagbi_weight, is_sagbi_basis, grassmannian_sagbi,

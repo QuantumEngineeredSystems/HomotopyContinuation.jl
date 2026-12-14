@@ -1208,7 +1208,7 @@ struct DefaultCertificationCache end
 Certify the nonsingular solutions of the monodromy run `R` as solutions of the
 square system they solve: `system(R)` at the parameters `base_point(R)`, sliced by
 the subspace `base_point(R)` of a subspace run, and on the affine chart
-`HomotopyContinuation.chart(R)` when the run drew one. The parameters of a
+`HomotopyContinuationCore.chart(R)` when the run drew one. The parameters of a
 parameter run are enclosed as `R` stores them, in `ComplexF64`; `system(R)` must
 be a `System`.
 

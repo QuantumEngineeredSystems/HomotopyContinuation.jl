@@ -142,7 +142,8 @@ Base.show(io::IO, exec::DistributedExecutor) =
         ArgumentError(
             "`DistributedExecutor` needs the Distributed extension. Run " *
                 "`using Distributed` (and `@everywhere using " *
-                "HomotopyContinuation` on the worker processes).",
+                "HomotopyContinuation` or `@everywhere using " *
+                "HomotopyContinuationCore` on the worker processes).",
         ),
     )
 end

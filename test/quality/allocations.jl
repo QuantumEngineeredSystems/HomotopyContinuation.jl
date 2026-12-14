@@ -1,18 +1,18 @@
 using Test
 using AllocCheck: check_allocs
 import HomotopyContinuation
-import HomotopyContinuation as HC
+import HomotopyContinuationCore as HC
 using DoubleDoubles: DoubleDoubles, ComplexDF64
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms, FSVec, FSMat
-using HomotopyContinuation: System, StraightLineHomotopy, HomotopyEvaluator,
+using HomotopyContinuationCore: System, StraightLineHomotopy, HomotopyEvaluator,
     Tracker, TrackerCode, TrackerOptions,
     NewtonCorrector, CorrectorCode, NewtonCorrectorResult,
     Predictor, PredictionMethod,
     Jacobian, MatrixWorkspace, WeightedNorm,
     TaylorVector, EndgameTracker, EndgameCode, EndgameOptions,
     EndgameState, Valuation
-using HomotopyContinuation: ParameterHomotopy, evaluate!,
+using HomotopyContinuationCore: ParameterHomotopy, evaluate!,
     evaluate_and_jacobian!, taylor!, updated!
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: cond, ldiv!
@@ -22,7 +22,7 @@ using FixedSizeArrays: FixedSizeVectorDefault, FixedSizeMatrixDefault
 include(joinpath(@__DIR__, "exemptions.jl"))
 
 const REPOSITORY = dirname(dirname(@__DIR__))
-const PACKAGE = (HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
+const PACKAGE = (HomotopyContinuation, HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
 const FUNCTION_WRAPPERS_DIR = dirname(pathof(parentmodule(HC.FunctionWrapper)))
 
 # ---------------------------------------------------------------------------
@@ -88,7 +88,7 @@ end
 # ---------------------------------------------------------------------------
 
 module AllocCheckNegativeControl
-    import HomotopyContinuation as HC
+    import HomotopyContinuationCore as HC
 
     allocating_vec(n::Int) = zeros(Float64, n)
     # Takes a FunctionWrapper argument so the old string-substring filter would

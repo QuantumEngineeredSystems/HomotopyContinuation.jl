@@ -1,5 +1,6 @@
 [deps]
-HomotopyContinuation = "f213a82b-91d6-5c5d-acf7-10f1c761b327"
+DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
+HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
 HomotopyContinuationCertification = "c5a0faa6-2749-4b24-8533-d01374868c85"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 NumericalAlgebraicGeometry = "93180191-5297-4537-963c-9118d4f8ff76"
@@ -10,7 +11,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
 StraightLinePrograms = {path = "../../../../StraightLinePrograms"}
-HomotopyContinuation = {path = "../../../../.."}
+HomotopyContinuationCore = {path = "../../../../HomotopyContinuationCore"}
 HomotopyContinuationCertification = {path = "../../.."}
 NumericalAlgebraicGeometry = {path = "../../../../NumericalAlgebraicGeometry"}
 

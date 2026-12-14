@@ -2,8 +2,8 @@ module DistributedExt
 
 import Distributed
 
-using HomotopyContinuation: HomotopyContinuation
-const HCN = HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
+const HCN = HomotopyContinuationCore
 
 include("DistributedExt/distributed_map.jl")
 include("DistributedExt/monodromy.jl")

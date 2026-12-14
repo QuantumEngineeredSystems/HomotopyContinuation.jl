@@ -54,7 +54,7 @@ jobs:
           - package: HomotopyContinuation
             project: test
             dir: test/quality
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path=".")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path=".")])'
             contracts: 'aqua allocations budgets concrete_types explicit_imports inference invalidations jet'
           - package: DoubleDoubles
             project: lib/DoubleDoubles/test
@@ -71,20 +71,25 @@ jobs:
             dir: lib/StraightLinePrograms/test/quality
             develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms")])'
             contracts: 'aqua explicit_imports instruction_count'
+          - package: HomotopyContinuationCore
+            project: lib/HomotopyContinuationCore/test
+            dir: lib/HomotopyContinuationCore/test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore")])'
+            contracts: 'aqua explicit_imports'
           - package: HomotopyContinuationCertification
             project: lib/HomotopyContinuationCertification/test
             dir: lib/HomotopyContinuationCertification/test/quality
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
             contracts: 'aqua allocations concrete_types explicit_imports inference jet'
           - package: NumericalAlgebraicGeometry
             project: lib/NumericalAlgebraicGeometry/test
             dir: lib/NumericalAlgebraicGeometry/test/quality
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
             contracts: 'aqua concrete_types explicit_imports inference jet'
           - package: SagbiHomotopy
             project: lib/SagbiHomotopy/test
             dir: lib/SagbiHomotopy/test/quality
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/SagbiHomotopy")])'
             contracts: 'aqua concrete_types explicit_imports inference jet'
     steps:
       - uses: actions/checkout@v7
@@ -96,6 +101,9 @@ jobs:
           version: '1.13'
           arch: x64
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};package=${{ matrix.package }}
+          include-matrix: false
       - name: Set up ${{ matrix.package }} test environment
         run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
       - name: Run ${{ matrix.package }} quality contracts
@@ -141,19 +149,19 @@ jobs:
           - package: HomotopyContinuation
             project: test/quality/strict_mode
             script: test/quality/strict_mode/strict_mode.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path=".")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path=".")])'
           - package: HomotopyContinuationCertification
             project: lib/HomotopyContinuationCertification/test/quality/strict_mode
             script: lib/HomotopyContinuationCertification/test/quality/strict_mode/strict_mode.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
           - package: NumericalAlgebraicGeometry
             project: lib/NumericalAlgebraicGeometry/test/quality/strict_mode
             script: lib/NumericalAlgebraicGeometry/test/quality/strict_mode/strict_mode.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
           - package: SagbiHomotopy
             project: lib/SagbiHomotopy/test/quality/strict_mode
             script: lib/SagbiHomotopy/test/quality/strict_mode/strict_mode.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/SagbiHomotopy")])'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -164,6 +172,9 @@ jobs:
           version: '1.13'
           arch: x64
       - uses: julia-actions/cache@v3
+        with:
+          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};package=${{ matrix.package }}
+          include-matrix: false
       - name: Instantiate StrictMode environment
         run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
       - name: Prove compiled type stability

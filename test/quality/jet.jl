@@ -1,6 +1,7 @@
 using Test
 using JET: JET
 using HomotopyContinuation: HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -14,9 +15,13 @@ include(joinpath(dirname(@__DIR__), "helpers", "jet_analysis.jl"))
 include(joinpath(@__DIR__, "exemptions.jl"))
 
 const HC = HomotopyContinuation
-const EXTENSIONS = (:DistributedExt, :SemialgebraicSetsExt)
-const PACKAGE = (HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
-const TARGETS = (PACKAGE..., map(ext -> Base.get_extension(HC, ext), EXTENSIONS)...)
+const CORE = HomotopyContinuationCore
+const EXTENSION_MODULES = (
+    Base.get_extension(CORE, :DistributedExt),
+    Base.get_extension(HC, :SemialgebraicSetsExt),
+)
+const PACKAGE = (HC, CORE, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
+const TARGETS = (PACKAGE..., EXTENSION_MODULES...)
 
 # `FixedParameterHomotopy` forwards to methods the wrapped user homotopy must define.
 function extension_contract(report)
@@ -69,8 +74,8 @@ end
 
     @testset "JET report_package" begin
         test_no_reports(errors(JET.report_package(HC; target_modules = PACKAGE)))
-        @testset "$ext" for ext in EXTENSIONS
-            m = Base.get_extension(HC, ext)
+        test_no_reports(errors(JET.report_package(CORE; target_modules = PACKAGE)))
+        @testset "$(nameof(m))" for m in EXTENSION_MODULES
             @test m isa Module
             test_no_reports(errors(JET.report_package(m; target_modules = (m,))))
         end

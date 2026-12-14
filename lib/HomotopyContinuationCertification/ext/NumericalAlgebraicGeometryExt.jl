@@ -4,7 +4,7 @@ using LinearAlgebra: LinearAlgebra
 using Random: Random
 using Arblib: Arblib
 using PrecompileTools: @compile_workload
-using HomotopyContinuation: System, Expression, SerialExecutor, degrees, nvariables,
+using HomotopyContinuationCore: System, Expression, SerialExecutor, degrees, nvariables,
     instruction_sequences, system, subspace, solutions, dim, codim, extrinsic, expressions,
     variables, differentiate, equation_scales, solve
 using NumericalAlgebraicGeometry: Witness, WitnessSet

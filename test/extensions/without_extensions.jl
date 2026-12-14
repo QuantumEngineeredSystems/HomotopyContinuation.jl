@@ -5,9 +5,9 @@ using Test
 @testset "loads and solves without its extensions" begin
     script = """
     using HomotopyContinuation
-    for ext in (:DistributedExt, :SemialgebraicSetsExt)
-        Base.get_extension(HomotopyContinuation, ext) === nothing || error("\$ext loaded")
-    end
+    using HomotopyContinuationCore: HomotopyContinuationCore
+    Base.get_extension(HomotopyContinuationCore, :DistributedExt) === nothing || error("DistributedExt loaded")
+    Base.get_extension(HomotopyContinuation, :SemialgebraicSetsExt) === nothing || error("SemialgebraicSetsExt loaded")
     @var x y
     R = solve(System([x^2 + y^2 - 5, x - y + 1]); seed = UInt32(1), show_progress = false)
     nsolutions(R) == 2 || error("found \$(nsolutions(R)) solutions")

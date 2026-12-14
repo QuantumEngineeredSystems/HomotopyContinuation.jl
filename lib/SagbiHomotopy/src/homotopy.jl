@@ -1,4 +1,4 @@
-# SAGBI homotopy algorithm and solver integration with HomotopyContinuation.
+# SAGBI homotopy algorithm and solver integration with HomotopyContinuationCore.
 
 """
     SagbiCode
@@ -98,7 +98,7 @@ end
 """
     homotopy_result(r::SagbiResult) -> Result
 
-Return the underlying `HomotopyContinuation.Result` from tracking the SAGBI homotopy.
+Return the underlying `HomotopyContinuationCore.Result` from tracking the SAGBI homotopy.
 """
 homotopy_result(r::SagbiResult)::Result = r.result
 
@@ -146,7 +146,7 @@ function Base.show(io::IO, r::SagbiResult)
     return nothing
 end
 
-# Run keywords entry point matching HomotopyContinuation and NumericalAlgebraicGeometry.
+# Run keywords entry point matching HomotopyContinuationCore and NumericalAlgebraicGeometry.
 function solve(S::SagbiSystem, alg::Sagbi = Sagbi(); run...)::SagbiResult
     return solve(S, alg, RunSettings(; run...))
 end
@@ -257,7 +257,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
 
     F0 = System(start_eqs; variables = S.variables, compile = alg.compile)
     start_seed = rand(rng, UInt32)
-    start_res = HomotopyContinuation.solve(
+    start_res = HomotopyContinuationCore.solve(
         F0,
         Polyhedral(;
             only_torus = alg.only_torus,
@@ -296,7 +296,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
             end
         end
         H_direct = Homotopy(direct_eqs, t_var; variables = S.variables, compile = alg.compile)
-        HomotopyContinuation.solve(
+        HomotopyContinuationCore.solve(
             H_direct,
             Continuation(
                 start_sols;
@@ -320,7 +320,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
             row_off += nr
         end
         H = SharedSagbiHomotopy(n, γ, kernels, blocks, alg.vary_linear_part)
-        HomotopyContinuation.solve(
+        HomotopyContinuationCore.solve(
             H,
             Continuation(
                 start_sols;
@@ -347,7 +347,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
             length(S.basis[r]) < n && continue
             B_sys = System(S.basis[r]; variables = S.variables)
             bl_seed = rand(rng, UInt32)
-            bl_res = HomotopyContinuation.solve(
+            bl_res = HomotopyContinuationCore.solve(
                 B_sys,
                 Polyhedral(;
                     only_torus = alg.only_torus,

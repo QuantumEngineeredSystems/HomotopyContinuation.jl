@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation: @var, System, instruction_sequences
+using HomotopyContinuationCore: @var, System, instruction_sequences
 using HomotopyContinuationCertification:
     AcbInterpreter, acb_execute!, acb_execute_jacobian!,
     Certification, certify, statistics, certificates, solution

@@ -6,9 +6,14 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
-    System, system_evaluator, evaluate!, evaluate_and_jacobian!, taylor!,
-    StraightLineHomotopy, ParameterHomotopy, HomotopyEvaluator,
-    set_parameters!
+    HomotopyContinuation, System, evaluate!, evaluate_and_jacobian!, taylor!,
+    StraightLineHomotopy, ParameterHomotopy, set_parameters!
+
+const _HC_CORE_CORE = get(
+    Base.loaded_modules,
+    Base.PkgId(Base.UUID("1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"), "HomotopyContinuationCore"),
+    HomotopyContinuation,
+)
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}
 const FSMat{T} = FixedSizeArray{T, 2, Memory{T}}
@@ -25,7 +30,7 @@ function benchmark_core!(SUITE::BenchmarkGroup)
     ]
 
     sys_c7 = System(F_c7)
-    seval_c7 = system_evaluator(sys_c7)
+    seval_c7 = _HC_CORE_CORE.system_evaluator(sys_c7)
     xv_c7 = FSVec{ComplexF64}(randn(ComplexF64, 7))
     p_c7 = FSVec{ComplexF64}(ComplexF64[])
     u_c7 = FSVec{ComplexF64}(zeros(ComplexF64, 7))
@@ -51,7 +56,7 @@ function benchmark_core!(SUITE::BenchmarkGroup)
     sys_F_k3 = System(F_k3)
 
     H = StraightLineHomotopy(sys_G_k3 => sys_F_k3; gamma = cis(1.0))
-    heval = HomotopyEvaluator(H)
+    heval = _HC_CORE_CORE.HomotopyEvaluator(H)
     u_hom = FSVec{ComplexF64}(zeros(ComplexF64, 4))
     U_hom = FSMat{ComplexF64}(zeros(ComplexF64, 4, 4))
     x_hom = FSVec{ComplexF64}(randn(ComplexF64, 4))
@@ -79,7 +84,7 @@ function benchmark_core!(SUITE::BenchmarkGroup)
     p_start = ComplexF64[1.0, 1.0, 1.0, 1.0]
     p_target = ComplexF64[1.1, 0.9, 1.05, 0.95]
     H_param = ParameterHomotopy(F_param, p_start => p_target)
-    heval_param = HomotopyEvaluator(H_param)
+    heval_param = _HC_CORE_CORE.HomotopyEvaluator(H_param)
 
     SUITE["core"]["param_homotopy_eval_katsura3"] = @benchmarkable begin
         set_parameters!($H_param, $p_start => $p_target)

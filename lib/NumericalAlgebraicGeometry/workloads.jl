@@ -4,7 +4,8 @@ module GeometryWorkloads
 # the exported and `public` API only. Each workload builds and solves its own
 # problem first.
 
-using HomotopyContinuation
+using DynamicPolynomials: @polyvar
+using HomotopyContinuationCore
 using NumericalAlgebraicGeometry
 using NumericalAlgebraicGeometry: read_witness_data
 

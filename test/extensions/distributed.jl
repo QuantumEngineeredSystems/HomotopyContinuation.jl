@@ -503,6 +503,7 @@ include("../helpers/solution_sets.jl")
             lost = addprocs(2; exeflags = ["--project=$(Base.active_project())"])
             try
                 remotecall_eval(Main, lost, :(using HomotopyContinuation))
+                worker_os_pid = Distributed.remotecall_fetch(getpid, last(lost))
                 @var u[1:3]
                 parts = [dense_poly(u, 3; coeff_name = Symbol(:k, i)) for i in 1:3]
                 G = System(
@@ -515,7 +516,11 @@ include("../helpers/solution_sets.jl")
                 task = @async solve(G, endless; executor = DistributedExecutor(lost), seed = UInt32(3), show_progress = false)
                 sleep(10.0)
                 @test !istaskdone(task)
-                Distributed.remotecall(exit, last(lost))
+                if Sys.isunix()
+                    ccall(:kill, Cint, (Cint, Cint), worker_os_pid, 9)
+                else
+                    Distributed.remotecall(exit, last(lost))
+                end
                 @test timedwait(() -> istaskdone(task), 60.0) == :ok
                 @test istaskfailed(task)
                 @test task.exception isa Distributed.ProcessExitedException

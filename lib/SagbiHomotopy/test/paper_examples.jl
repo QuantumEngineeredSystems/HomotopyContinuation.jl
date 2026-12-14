@@ -1,6 +1,7 @@
 using Test
 using Random: MersenneTwister
-using HomotopyContinuation
+using DynamicPolynomials: @polyvar
+using HomotopyContinuationCore
 using SagbiHomotopy
 
 const TEST_SEED = UInt32(20260210)

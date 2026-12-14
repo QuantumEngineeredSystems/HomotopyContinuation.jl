@@ -1,6 +1,6 @@
 using Test
 using LinearAlgebra: norm
-using HomotopyContinuation, NumericalAlgebraicGeometry
+using HomotopyContinuationCore, NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 
 @testset "Witness Set Intersection" begin

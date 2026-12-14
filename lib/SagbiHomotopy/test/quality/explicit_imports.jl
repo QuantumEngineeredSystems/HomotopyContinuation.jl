@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation: HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using StraightLinePrograms: StraightLinePrograms
 using SagbiHomotopy: SagbiHomotopy as SH
 using ExplicitImports: ExplicitImports
@@ -10,7 +10,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "explicit_
 test_explicit_imports(
     SH;
     allow_unanalyzable = (SH.SagbiCode, SH.SagbiWeightCode),
-    qualified_owners = (HomotopyContinuation,),
+    qualified_owners = (HomotopyContinuationCore,),
     test_dir = dirname(@__DIR__),
-    public_api_modules = (SH, HomotopyContinuation, StraightLinePrograms),
+    public_api_modules = (SH, HomotopyContinuationCore, StraightLinePrograms),
 )

@@ -6,7 +6,14 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
-    System, evaluate!, evaluate_and_jacobian!, taylor!, TaylorVector, CompileMode, system_evaluator
+    HomotopyContinuation, System, evaluate!, evaluate_and_jacobian!, taylor!, TaylorVector, CompileMode
+
+const _HC_CORE_CM = get(
+    Base.loaded_modules,
+    Base.PkgId(Base.UUID("1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"), "HomotopyContinuationCore"),
+    HomotopyContinuation,
+)
+const system_evaluator = _HC_CORE_CM.system_evaluator
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}
 const FSMat{T} = FixedSizeArray{T, 2, Memory{T}}
