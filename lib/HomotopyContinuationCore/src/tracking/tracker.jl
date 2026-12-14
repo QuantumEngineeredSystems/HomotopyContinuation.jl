@@ -32,8 +32,17 @@ Step lengths are measured in the homotopy parameter `t`.
   Positive.
 * `min_step_size = 1e-48`: a step shorter than this declares the path failed.
   Non-negative.
-* `extended_precision = true`: refine in double-double precision when double
-  precision no longer resolves the path.
+* `extended_precision = true`: switch to double-double precision when double
+  precision no longer resolves the path: residuals in the Newton corrector, and
+  when the double-precision Jacobian is too ill-conditioned, the Jacobian, its
+  LU factorization, and the predictor's Taylor coefficients.
+* `extended_precision_stall_steps = 100`: number of consecutive accepted steps in
+  extended precision over which the remaining distance to the target must shrink
+  by at least `extended_precision_stall_progress`, or tracking stops with
+  `TrackerCode.TERMINATED_STEP_SIZE_TOO_SMALL`. Non-negative; `0` disables the check.
+* `extended_precision_stall_progress = 1e-8`: minimum relative reduction in
+  distance to the target over `extended_precision_stall_steps` consecutive
+  accepted extended-precision steps. In `[0, 1)`.
 * `a = 0.125`: target accuracy of the Newton corrector, in `(0, 1)`; a smaller
   value corrects harder per step.
 * `β_a = 1.0`, `β_ω = 3.0`, `β_τ = 0.4`: dimensionless safety factors trimming the
@@ -51,6 +60,8 @@ struct TrackerOptions
     max_step_size::Float64
     max_initial_step_size::Float64
     extended_precision::Bool
+    extended_precision_stall_steps::Int
+    extended_precision_stall_progress::Float64
     min_step_size::Float64
     a::Float64
     β_a::Float64
@@ -64,6 +75,8 @@ function TrackerOptions(;
         max_step_size::Real = Inf,
         max_initial_step_size::Real = Inf,
         extended_precision::Bool = true,
+        extended_precision_stall_steps::Int = 100,
+        extended_precision_stall_progress::Real = 1.0e-8,
         min_step_size::Real = 1.0e-48,
         a::Real = 0.125,
         β_a::Real = 1.0,
@@ -77,6 +90,14 @@ function TrackerOptions(;
         max_initial_step_size > 0, :max_initial_step_size, max_initial_step_size,
         "positive",
     )
+    check_option(
+        extended_precision_stall_steps >= 0, :extended_precision_stall_steps,
+        extended_precision_stall_steps, "non-negative",
+    )
+    check_option(
+        0 <= extended_precision_stall_progress < 1, :extended_precision_stall_progress,
+        extended_precision_stall_progress, "in [0, 1)",
+    )
     check_option(min_step_size >= 0, :min_step_size, min_step_size, "non-negative")
     check_option(0 < a < 1, :a, a, "in (0, 1)")
     check_option(β_a > 0, :β_a, β_a, "positive")
@@ -85,6 +106,7 @@ function TrackerOptions(;
     check_option(0 < strict_β_τ <= β_τ, :strict_β_τ, strict_β_τ, "in (0, β_τ]")
     return TrackerOptions(
         max_steps, max_step_size, max_initial_step_size, extended_precision,
+        extended_precision_stall_steps, extended_precision_stall_progress,
         min_step_size, a, β_a, β_ω, β_τ, strict_β_τ,
     )
 end
@@ -145,6 +167,8 @@ mutable struct TrackerState
     ext_accepted_steps::Int
     ext_rejected_steps::Int
     last_steps_failed::Int
+    stall_steps::Int
+    stall_dist::Float64
 end
 
 function TrackerState(m::Int, n::Int, segment::SegmentStepper)
@@ -159,7 +183,7 @@ function TrackerState(m::Int, n::Int, segment::SegmentStepper)
         Jacobian(MatrixWorkspace(m, n)),
         NaN,
         TrackerCode.TRACKING,
-        0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, Inf,
     )
 end
 
@@ -192,14 +216,79 @@ function Tracker(
     )::Tracker
     m, n = size(H)
     segment = SegmentStepper(complex(1.0), complex(0.0))
+    ext_n = options.extended_precision && extended_supported(H, n) ? n : 0
+    ext_linear = ExtendedLinearWorkspace(ext_n)
     return Tracker(
         H,
-        Predictor(m, n),
-        NewtonCorrector(options.a, n, m),
+        Predictor(m, n, ext_linear),
+        NewtonCorrector(options.a, n, m, ext_linear),
         TrackerState(m, n, segment),
         options,
         TrackerConstants(options),
     )
+end
+
+# Compute the Taylor coefficients x¹..x^max_order of the path through (x, t) in
+# double-double precision, factoring the Jacobian once for all orders. Commits to
+# `pred.tx3` only when every solve passes the termwise backward-error check.
+function extended_predictor!(
+        pred::Predictor,
+        H::HomotopyEvaluator,
+        x::FSVec{ComplexF64},
+        t::ComplexF64,
+        max_order::Int,
+    )::Bool
+    n = length(x)
+    W = pred.extended
+    L = W.linear
+    (extended_supported(H, n) && size(L.A, 1) == n) || return false
+    fill!(W.tx3.data, zero(ComplexDF64))
+    tx3_mem = W.tx3.data.mem
+    x_mem = x.mem
+    base_mem = W.base.mem
+    @inbounds for i in 1:n
+        z = ComplexDF64(x_mem[i])
+        base_mem[i] = z
+        tx3_mem[4 * i - 3] = z
+    end
+    evaluate_and_jacobian!(L.residual, L.A, H, W.base, t)
+    extended_factorize!(L) || return false
+
+    taylor!(L.residual, Val(1), H, W.base, t)
+    extended_ldiv!(L) || return false
+    corr = L.correction.mem
+    @inbounds for i in 1:n
+        tx3_mem[4 * i - 2] = -corr[i]
+    end
+
+    if max_order >= 2
+        taylor!(L.residual, Val(2), H, W.tv2, t)
+        extended_ldiv!(L) || return false
+        @inbounds for i in 1:n
+            tx3_mem[4 * i - 1] = -corr[i]
+        end
+    end
+
+    if max_order >= 3
+        taylor!(L.residual, Val(3), H, W.tx3, t)
+        extended_ldiv!(L) || return false
+        @inbounds for i in 1:n
+            tx3_mem[4 * i] = -corr[i]
+        end
+    end
+
+    out_mem = pred.tx3.data.mem
+    @inbounds for i in 1:n
+        t_base = 4 * (i - 1)
+        out_mem[t_base + 2] = ComplexF64(tx3_mem[t_base + 2])
+        if max_order >= 2
+            out_mem[t_base + 3] = ComplexF64(tx3_mem[t_base + 3])
+        end
+        if max_order >= 3
+            out_mem[t_base + 4] = ComplexF64(tx3_mem[t_base + 4])
+        end
+    end
+    return true
 end
 
 function update!(
@@ -209,6 +298,8 @@ function update!(
         t::ComplexF64,
         J::Jacobian,
         norm::WeightedNorm,
+        extended_precision::Bool = true,
+        full_extended_precision::Bool = false,
     )::Nothing
     u = pred.u
     xtemp = pred.xtemp
@@ -228,6 +319,7 @@ function update!(
     tv2_mem = pred.tv2.data.mem
     prev_mem = pred.prev_tx1.data.mem
 
+    pred.used_extended_precision = false
     m = pred.winding_number
 
     if !isnan(pred.t)
@@ -246,19 +338,58 @@ function update!(
     end
     n0 = norm(x)
 
-    taylor!(u, Val(1), H, x, t)
-    @inbounds @simd for i in 1:m_u
-        u_mem[i] = -u_mem[i]
-    end
-    LA.ldiv!(xtemp, J, u)
-    δ, n1 = refinement_step_with_norm!(xtemp, J.workspace, u, norm)
-    pred.cond_H_x = δ / eps()
-    if δ > 1.0e-10
-        iterative_refinement!(xtemp, J.workspace, u, InfNorm(), 1.0e-10, 5)
-        n1 = norm(xtemp)
-    end
-    @inbounds for i in 1:n
-        tx3_mem[4 * i - 2] = xtemp_mem[i]
+    extended = extended_precision && full_extended_precision
+    δ = 0.0
+    max_order = m > 1 ? 1 : 3
+    if extended
+        pred.cond_H_x = NaN
+        if extended_predictor!(pred, H, x, t, max_order)
+            pred.used_extended_precision = true
+            J.factorizations += 1
+            J.ldivs += max_order
+            @inbounds for i in 1:n
+                xtemp_mem[i] = tx3_mem[4 * i - 2]
+            end
+            n1 = norm(xtemp)
+        else
+            @inbounds for i in 1:n
+                t_base = 4 * (i - 1)
+                xtemp_mem[i] = complex(NaN, NaN)
+                tx3_mem[t_base + 2] = complex(NaN, NaN)
+                tx3_mem[t_base + 3] = complex(NaN, NaN)
+                tx3_mem[t_base + 4] = complex(NaN, NaN)
+            end
+            n1 = NaN
+        end
+    else
+        taylor!(u, Val(1), H, x, t)
+        @inbounds @simd for i in 1:m_u
+            u_mem[i] = -u_mem[i]
+        end
+        LA.ldiv!(xtemp, J, u)
+        δ, n1 = refinement_step_with_norm!(xtemp, J.workspace, u, norm)
+        pred.cond_H_x = δ / eps()
+        if δ > 1.0e-10 || !all(isfinite, xtemp)
+            ref = iterative_refinement!(xtemp, J.workspace, u, InfNorm(), 1.0e-10, 5)
+            n1 = norm(xtemp)
+            if extended_precision && (ref.diverged || !isfinite(ref.accuracy) || ref.accuracy > 1.0e-10)
+                if extended_predictor!(pred, H, x, t, max_order)
+                    extended = true
+                    pred.used_extended_precision = true
+                    J.factorizations += 1
+                    J.ldivs += max_order
+                    @inbounds for i in 1:n
+                        xtemp_mem[i] = tx3_mem[4 * i - 2]
+                    end
+                    n1 = norm(xtemp)
+                end
+            end
+        end
+        if !extended
+            @inbounds for i in 1:n
+                tx3_mem[4 * i - 2] = xtemp_mem[i]
+            end
+        end
     end
 
     if m > 1
@@ -276,45 +407,95 @@ function update!(
 
     pred.method = PredictionMethod.PADE21
 
-    @inbounds for i in 1:n
-        v_base = 3 * (i - 1)
-        t_base = 4 * (i - 1)
-        tv2_mem[v_base + 1] = tx3_mem[t_base + 1]
-        tv2_mem[v_base + 2] = tx3_mem[t_base + 2]
-        tv2_mem[v_base + 3] = zero(ComplexF64)
-    end
-    taylor!(u, Val(2), H, pred.tv2, t)
-    @inbounds @simd for i in 1:m_u
-        u_mem[i] = -u_mem[i]
-    end
-    LA.ldiv!(xtemp, J, u)
-    if δ > 1.0e-10
-        iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-10, 4)
-    end
-    # tx3 already has [x0, x1, ?, ?]; store x2 in row 3 and zero row 4 for Val(3).
-    @inbounds for i in 1:n
-        t_base = 4 * (i - 1)
-        tx3_mem[t_base + 3] = xtemp_mem[i]
-        tx3_mem[t_base + 4] = zero(ComplexF64)
-    end
-    n2 = norm(xtemp)
+    if !extended
+        @inbounds for i in 1:n
+            v_base = 3 * (i - 1)
+            t_base = 4 * (i - 1)
+            tv2_mem[v_base + 1] = tx3_mem[t_base + 1]
+            tv2_mem[v_base + 2] = tx3_mem[t_base + 2]
+            tv2_mem[v_base + 3] = zero(ComplexF64)
+        end
+        taylor!(u, Val(2), H, pred.tv2, t)
+        @inbounds @simd for i in 1:m_u
+            u_mem[i] = -u_mem[i]
+        end
+        LA.ldiv!(xtemp, J, u)
+        if δ > 1.0e-10
+            iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-10, 4)
+        end
+        # tx3 already has [x0, x1, ?, ?]; store x2 in row 3 and zero row 4 for Val(3).
+        @inbounds for i in 1:n
+            t_base = 4 * (i - 1)
+            tx3_mem[t_base + 3] = xtemp_mem[i]
+            tx3_mem[t_base + 4] = zero(ComplexF64)
+        end
+        n2 = norm(xtemp)
 
-    taylor!(u, Val(3), H, pred.tx3, t)
-    @inbounds @simd for i in 1:m_u
-        u_mem[i] = -u_mem[i]
+        taylor!(u, Val(3), H, pred.tx3, t)
+        @inbounds @simd for i in 1:m_u
+            u_mem[i] = -u_mem[i]
+        end
+        LA.ldiv!(xtemp, J, u)
+        if δ > 1.0e-4
+            iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-4, 3)
+        end
+        @inbounds for i in 1:n
+            tx3_mem[4 * i] = xtemp_mem[i]
+        end
+        n3 = norm(xtemp)
+        if extended_precision && !(isfinite(n2) && isfinite(n3))
+            if extended_predictor!(pred, H, x, t, 3)
+                pred.used_extended_precision = true
+                J.factorizations += 1
+                J.ldivs += 3
+                @inbounds for i in 1:n
+                    xtemp_mem[i] = tx3_mem[4 * i - 2]
+                end
+                n1 = norm(xtemp)
+                @inbounds for i in 1:n
+                    xtemp_mem[i] = tx3_mem[4 * i - 1]
+                end
+                n2 = norm(xtemp)
+                @inbounds for i in 1:n
+                    xtemp_mem[i] = tx3_mem[4 * i]
+                end
+                n3 = norm(xtemp)
+            end
+        end
+    else
+        @inbounds for i in 1:n
+            xtemp_mem[i] = tx3_mem[4 * i - 1]
+        end
+        n2 = norm(xtemp)
+        @inbounds for i in 1:n
+            xtemp_mem[i] = tx3_mem[4 * i]
+        end
+        n3 = norm(xtemp)
     end
-    LA.ldiv!(xtemp, J, u)
-    if δ > 1.0e-4
-        iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-4, 3)
-    end
-    @inbounds for i in 1:n
-        tx3_mem[4 * i] = xtemp_mem[i]
-    end
-    n3 = norm(xtemp)
 
     pred.tx_norm = (n0, n1, n2, n3)
 
     compute_trust_region!(pred)
+    return nothing
+end
+
+function update_predictor!(tracker::Tracker)::Nothing
+    state = tracker.state
+    pred = tracker.predictor
+    opts = tracker.options
+    update!(
+        pred, tracker.homotopy, state.x, state.segment.t, state.jacobian, state.norm,
+        opts.extended_precision, tracker.corrector.full_extended_precision,
+    )
+    if opts.extended_precision && pred.used_extended_precision
+        tracker.corrector.full_extended_precision = true
+        state.extended_prec = true
+    end
+    state.used_extended_prec |= pred.used_extended_precision
+    # Non-finite coefficients mean even the extended predictor failed.
+    if !is_done(state.segment) && !predictor_is_finite(pred)
+        state.code = TrackerCode.TERMINATED_ACCURACY_LIMIT
+    end
     return nothing
 end
 
@@ -348,15 +529,24 @@ function update_precision!(tracker::Tracker, μ_low::Float64)::Bool
     state = tracker.state
     opts = tracker.options
     opts.extended_precision || return false
+    corrector = tracker.corrector
 
     a = opts.a
-    if state.extended_prec && !state.keep_extended_prec && isfinite(μ_low) && μ_low > state.μ
+    if state.extended_prec && !state.keep_extended_prec && isfinite(μ_low)
         if μ_low * state.ω < a^7 * newton_convergence_h(a)
             state.extended_prec = false
-            state.μ = μ_low
+            corrector.full_extended_precision = false
+            state.μ = max(μ_low, state.μ)
         end
     elseif state.μ * state.ω > a^5 * newton_convergence_h(a)
         use_extended_precision!(tracker)
+    end
+
+    # In full extended precision, stay in extended precision unless the Float64
+    # probe `μ_low` above proved we could safely downgrade.
+    if corrector.full_extended_precision
+        state.extended_prec = true
+        state.used_extended_prec = true
     end
 
     return state.extended_prec
@@ -393,6 +583,7 @@ function refine!(
         k += 1
     end
 
+    state.extended_prec |= tracker.corrector.full_extended_precision
     return μ
 end
 
@@ -416,7 +607,8 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
     result = newton!(
         state.x̄, tracker.corrector, H, state.x̂, state.segment.t′,
         state.jacobian, state.norm,
-        state.ω, state.μ, state.accepted_steps == 0, state.extended_prec,
+        state.ω, state.μ, state.accepted_steps == 0,
+        opts.extended_precision && state.extended_prec,
     )
 
     accepted = result.return_code == CorrectorCode.NEWT_CONVERGED
@@ -443,12 +635,12 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
         if !(skip_done_predictor && is_done(state.segment))
             compute_local_error!(pred, state.x̂, state.x, state.norm, state.Δs_prev)
 
-            update!(pred, H, state.x, state.segment.t, state.jacobian, state.norm)
+            update_predictor!(tracker)
             state.τ = pred.trust_region
         end
 
         state.accepted_steps += 1
-        state.ext_accepted_steps += Int(state.extended_prec)
+        state.ext_accepted_steps += Int(state.extended_prec || pred.used_extended_precision)
         state.last_steps_failed = 0
     else
         state.rejected_steps += 1
@@ -456,13 +648,19 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
         state.last_steps_failed += 1
         # `iters > 1`: the correction stopped contracting, so it is precision-limited and a
         # smaller step will not help.
-        if state.last_steps_failed >= 3 && !state.extended_prec &&
+        if state.last_steps_failed >= 3 && opts.extended_precision &&
                 result.return_code == CorrectorCode.NEWT_TERMINATED && result.iters > 1
-            use_extended_precision!(tracker)
+            if !state.extended_prec
+                use_extended_precision!(tracker)
+            elseif !tracker.corrector.full_extended_precision &&
+                    extended_supported(H, length(state.x))
+                tracker.corrector.full_extended_precision = true
+            end
         end
     end
 
     state.norm_Δx₀ = result.norm_Δx₀
+    state.code == TrackerCode.TRACKING || return accepted
     update_stepsize!(state, result, pred, opts, consts)
     check_terminated!(state, opts, consts)
 
@@ -490,6 +688,8 @@ function init!(
     pred = tracker.predictor
     opts = tracker.options
 
+    tracker.corrector.full_extended_precision = false
+    extended_precision &= opts.extended_precision
     reinit!(state.segment, t₁, t₀)
     copyto!(state.x, x₀)
     state.Δs_prev = 0.0
@@ -511,6 +711,8 @@ function init!(
         state.ext_rejected_steps = 0
     end
     state.last_steps_failed = 0
+    state.stall_steps = 0
+    state.stall_dist = Inf
 
     reset_history!(pred)
 
@@ -568,6 +770,23 @@ function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64,
         state.extended_prec = valid
         state.used_extended_prec |= valid
     end
+    # A Float64 Jacobian with κ ~ 1e16 can yield a finite but inaccurate Float64 LU
+    # that defeats residual-only refinement; retry with full double-double Jacobians.
+    if !valid && tracker.options.extended_precision &&
+            !tracker.corrector.full_extended_precision &&
+            extended_supported(tracker.homotopy, length(state.x))
+        tracker.corrector.full_extended_precision = true
+        valid, ω, μ = init_newton!(
+            state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
+            state.jacobian, state.norm, true,
+        )
+        if valid
+            state.extended_prec = true
+            state.used_extended_prec = true
+        else
+            tracker.corrector.full_extended_precision = false
+        end
+    end
     return (valid, ω, μ)
 end
 
@@ -577,8 +796,11 @@ function start_segment!(
     )::TrackerCode.T
     state = tracker.state
     pred = tracker.predictor
-    linearize!(tracker.corrector, tracker.homotopy, state.x, t₁, state.jacobian, false)
-    update!(pred, tracker.homotopy, state.x, t₁, state.jacobian, state.norm)
+    if !tracker.corrector.full_extended_precision
+        linearize!(tracker.corrector, tracker.homotopy, state.x, t₁, state.jacobian, false)
+    end
+    update_predictor!(tracker)
+    state.code == TrackerCode.TRACKING || return state.code
     state.τ = pred.trust_region
     state.cond_J_ẋ = pred.cond_H_x
 
@@ -605,6 +827,8 @@ function restart!(
     state.norm_Δx₀ = NaN
     state.code = TrackerCode.TRACKING
     state.last_steps_failed = 0
+    state.stall_steps = 0
+    state.stall_dist = Inf
     reset_history!(tracker.predictor)
     init!(state.norm, state.x)
     valid, ω, μ = start_newton!(tracker, t₁)

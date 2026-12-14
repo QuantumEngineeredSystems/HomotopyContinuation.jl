@@ -71,7 +71,7 @@ end
 
 function evaluate!(
         u::FSVec{T}, S::LinearRowsSystem,
-        x::FSVec{X}, p::FSVec{ComplexF64},
+        x::FSVec{X}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, X <: Union{T, ComplexDF64}}
     evaluate!(u, S.system, x, p)
     sliced_rows!(u, S, x, size(S.system)[1])
@@ -79,16 +79,16 @@ function evaluate!(
 end
 
 function evaluate_and_jacobian!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, S::LinearRowsSystem,
-        x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing
+        u::FSVec{T}, U::FSMat{T}, S::LinearRowsSystem,
+        x::FSVec{T}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     evaluate_and_jacobian!(u, U, S.system, x, p)
     m = size(S.system)[1]
     sliced_rows!(u, S, x, m)
     k = nlinear(S)
     n = size(S.Aᵗ, 1)
     @inbounds for j in 1:n, i in 1:k
-        U[m + i, j] = S.Aᵗ[j, i]
+        U[m + i, j] = T(S.Aᵗ[j, i])
     end
     isempty(S.chart) || chart_jacobian_rows!(U, S.chart, m + k, n)
     return nothing
@@ -97,17 +97,17 @@ end
 # The order-K coefficient of `A x(t) − b` is `A x_K`, not zero; a straight-line
 # homotopy reads it with a nonzero top row.
 @inline function sliced_taylor_rows!(
-        u::FSVec{ComplexF64}, S::LinearRowsSystem, tx::TaylorVector{N, ComplexF64},
+        u::FSVec{T}, S::LinearRowsSystem, tx::TaylorVector{N, T},
         ::Val{K},
-    )::Nothing where {N, K}
+    )::Nothing where {N, K, T <: Union{ComplexF64, ComplexDF64}}
     x_K = vectors(tx)[K + 1]
     m = size(S.system)[1]
     k = nlinear(S)
     n = size(S.Aᵗ, 1)
     @inbounds for i in 1:k
-        acc = zero(ComplexF64)
+        acc = zero(T)
         for j in 1:n
-            acc = muladd(S.Aᵗ[j, i], x_K[j], acc)
+            acc = muladd(T(S.Aᵗ[j, i]), x_K[j], acc)
         end
         u[m + i] = acc
     end
@@ -116,41 +116,42 @@ end
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, v::Val{1}, S::LinearRowsSystem,
-        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
-    )::Nothing
+        u::FSVec{T}, v::Val{1}, S::LinearRowsSystem,
+        x::FSVec{T}, tp::TaylorVector{2, P},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     taylor!(u, v, S.system, x, tp)
     m = size(S.system)[1]
     k = nlinear(S)
     @inbounds for i in 1:k
-        u[m + i] = zero(ComplexF64)
+        u[m + i] = zero(T)
     end
     isempty(S.chart) || zero_chart_rows!(u, S.chart, m + k)
     return nothing
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, S::LinearRowsSystem,
-        tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing where {K, N}
+        u::FSVec{T}, v::Val{K}, S::LinearRowsSystem,
+        tx::TaylorVector{N, T}, p::FSVec{P},
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     taylor!(u, v, S.system, tx, p)
     sliced_taylor_rows!(u, S, tx, v)
     return nothing
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, S::LinearRowsSystem,
-        tx::TaylorVector{N, ComplexF64}, tp::TaylorVector{M, ComplexF64},
-    )::Nothing where {K, N, M}
+        u::FSVec{T}, v::Val{K}, S::LinearRowsSystem,
+        tx::TaylorVector{N, T}, tp::TaylorVector{M, P},
+    )::Nothing where {K, N, M, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     taylor!(u, v, S.system, tx, tp)
     sliced_taylor_rows!(u, S, tx, v)
     return nothing
 end
 
 function taylor_pair!(
-        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
-        S::LinearRowsSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing where {K, N}
+        u_prev::FSVec{T}, u_curr::FSVec{T}, v::Val{K},
+        S::LinearRowsSystem, tx::TaylorVector{N, T},
+        p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}}
     taylor_pair!(u_prev, u_curr, v, S.system, tx, p)
     sliced_taylor_rows!(u_prev, S, tx, Val(K - 1))
     sliced_taylor_rows!(u_curr, S, tx, v)

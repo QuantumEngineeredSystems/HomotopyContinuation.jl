@@ -107,8 +107,6 @@ function converges_quadratically!(
     return δ₁ <= κ * eps()^2 || norm(B.δ) <= QUADRATIC_CONVERGENCE * δ₁
 end
 
-dd_abs(z::ComplexDF64)::Float64 = abs(ComplexF64(z))
-
 # The condition number `scaled_cond` measures, of the Jacobian at `B.x` with columns
 # scaled by `col_scaling`. Its factorization stays in `B` for `newton_step!`.
 function jacobian_cond!(

@@ -122,7 +122,8 @@ using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
     fast_abs, nanmin,
     copy_df64!, residual!, refinement_step!, refinement_step_with_norm!,
     reflector!, reflectorApply!, ldiv_adj_upper!,
-    frobenius_ldiv_diff_norm2!, inf_norm_matrix, scaled_inverse_inf_norm_est!
+    frobenius_ldiv_diff_norm2!, inf_norm_matrix, scaled_inverse_inf_norm_est!,
+    ExtendedLinearWorkspace, extended_factorize!, extended_ldiv!
 import DenseNumericKernels: init!, update!
 using StraightLinePrograms: @var, Expression, subs, to_number,
     expand, is_polynomial,

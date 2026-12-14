@@ -47,6 +47,7 @@ const STATIC_CORE = Set(
         "linear_algebra/refinement.jl",
         "linear_algebra/condition.jl",
         "linear_algebra/jacobian.jl",
+        "linear_algebra/extended.jl",
         "norms.jl",
         "tracking/endgame_tracker/numerics.jl",
         "tracking/endgame_tracker/precision_linalg.jl",

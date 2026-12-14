@@ -1,5 +1,6 @@
 using Test
 using Random: MersenneTwister
+using DoubleDoubles: DoubleF64, ComplexDF64
 using StraightLinePrograms: @var, Expression, TaylorVector, CompileMode
 using StraightLinePrograms: SystemSpec, Evaluator, lower, EMPTY_PARAMS
 using StraightLinePrograms: evaluate!, evaluate_and_jacobian!, taylor!, taylor_pair!
@@ -621,5 +622,152 @@ end
         @test !constant_param_derivative(lower(spec_xp, mode))
         @test !constant_param_derivative(lower(spec_p2, mode))
         @test !constant_param_derivative(lower(spec_inv_x, mode))
+    end
+end
+
+@testset "ComplexDF64 evaluate_and_jacobian!, taylor!, and taylor_pair! across modes" begin
+    @var x y p q
+    # Cancellation in Float64 near x = 1, p = 1: (x - 1)^2 and (p - 1) vanish in Float64
+    # when δ = 2^-60, but remain exact in double-double.
+    exprs_p = Expression[
+        (x - 1)^2 + (p - 1) * y^2 - q * x * y,
+        x^3 - y^2 + p * x * y + atan(x - 1),
+    ]
+    spec_p = SystemSpec(exprs_p, Expression[x, y], Expression[p, q])
+    exprs_np = Expression[(x - 1)^3 + y^2 - x * y, x^2 * y - 1]
+    spec_np = SystemSpec(exprs_np, Expression[x, y], Expression[])
+
+    δ = DoubleF64(2.0^-60)
+    x1 = ComplexDF64(DoubleF64(1.0) + δ, zero(DoubleF64))
+    y1 = ComplexDF64(DoubleF64(2.0), DoubleF64(0.5))
+    p1 = ComplexDF64(DoubleF64(1.0) + δ, zero(DoubleF64))
+    q1 = ComplexDF64(DoubleF64(-0.25), DoubleF64(0.125))
+    xv = FSVec{ComplexDF64}(ComplexDF64[x1, y1])
+    pv = FSVec{ComplexDF64}(ComplexDF64[p1, q1])
+    pv64 = FSVec{ComplexF64}(ComplexF64[1.0, -0.25 + 0.125im])
+
+    # Analytical values for exprs_p at (x1, y1, p1, q1)
+    u1_exact = (x1 - 1)^2 + (p1 - 1) * y1^2 - q1 * x1 * y1
+    u2_exact = x1^3 - y1^2 + p1 * x1 * y1 + atan(x1 - 1)
+    J11_exact = 2 * (x1 - 1) - q1 * y1
+    J12_exact = 2 * (p1 - 1) * y1 - q1 * x1
+    J21_exact = 3 * x1^2 + p1 * y1 + inv(1 + (x1 - 1)^2)
+    J22_exact = -2 * y1 + p1 * x1
+
+    modes = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPILED_ALL)
+    evs_p = [Evaluator(lower(spec_p, m)) for m in modes]
+    evs_np = [Evaluator(lower(spec_np, m)) for m in modes]
+
+    for ev in evs_p
+        u = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        U = FSMat{ComplexDF64}(zeros(ComplexDF64, 2, 2))
+        evaluate!(u, ev, xv, pv)
+        @test abs(ComplexF64(u[1] - u1_exact)) < 1.0e-30
+        @test abs(ComplexF64(u[2] - u2_exact)) < 1.0e-30
+
+        evaluate_and_jacobian!(u, U, ev, xv, pv)
+        @test abs(ComplexF64(u[1] - u1_exact)) < 1.0e-30
+        @test abs(ComplexF64(u[2] - u2_exact)) < 1.0e-30
+        @test abs(ComplexF64(U[1, 1] - J11_exact)) < 1.0e-30
+        @test abs(ComplexF64(U[1, 2] - J12_exact)) < 1.0e-30
+        @test abs(ComplexF64(U[2, 1] - J21_exact)) < 1.0e-30
+        @test abs(ComplexF64(U[2, 2] - J22_exact)) < 1.0e-30
+
+        # Float64 parameter vector overload also works
+        evaluate_and_jacobian!(u, U, ev, xv, pv64)
+        @test abs(ComplexF64(U[1, 2] - (-q1 * x1))) < 1.0e-30
+    end
+
+    # Exact agreement across modes for incremental Taylor & taylor_pair!
+    # Use x(t) = x1 + v1*t + v2*t^2 + v3*t^3, p(t) = p1 + dp*t
+    v1 = ComplexDF64[ComplexDF64(DoubleF64(0.3), DoubleF64(-0.1)), ComplexDF64(DoubleF64(-0.2), DoubleF64(0.4))]
+    v2 = ComplexDF64[ComplexDF64(DoubleF64(-0.05), DoubleF64(0.02)), ComplexDF64(DoubleF64(0.07), DoubleF64(-0.03))]
+    v3 = ComplexDF64[ComplexDF64(DoubleF64(0.01), DoubleF64(-0.02)), ComplexDF64(DoubleF64(-0.01), DoubleF64(0.04))]
+    dp = ComplexDF64[ComplexDF64(DoubleF64(0.1), DoubleF64(0.05)), ComplexDF64(DoubleF64(-0.2), DoubleF64(0.1))]
+
+    tx1 = TaylorVector{2, ComplexDF64}(2)
+    tx2 = TaylorVector{3, ComplexDF64}(2)
+    tx3 = TaylorVector{4, ComplexDF64}(2)
+    for i in 1:2
+        tx1[i] = (xv[i], v1[i])
+        tx2[i] = (xv[i], v1[i], v2[i])
+        tx3[i] = (xv[i], v1[i], v2[i], v3[i])
+    end
+    tp1 = TaylorVector{2, ComplexDF64}(2)
+    tp2 = TaylorVector{3, ComplexDF64}(2)
+    tp3 = TaylorVector{4, ComplexDF64}(2)
+    for i in 1:2
+        tp1[i] = (pv[i], dp[i])
+        tp2[i] = (pv[i], dp[i], zero(ComplexDF64))
+        tp3[i] = (pv[i], dp[i], zero(ComplexDF64), zero(ComplexDF64))
+    end
+
+    # Analytical 1st, 2nd, 3rd Taylor coefficients of (x(t) - 1)^3 for spec_np
+    a0, a1, a2, a3 = x1 - 1, v1[1], v2[1], v3[1]
+    y0, y1t, y2t, y3t = y1, v1[2], v2[2], v3[2]
+    # f1(t) = (a0 + a1*t + a2*t^2 + a3*t^3)^3 + y(t)^2 - x(t)*y(t)
+    c1_np = 3 * a0^2 * a1 + 2 * y0 * y1t - (x1 * y1t + v1[1] * y0)
+    c2_np = 3 * (a0^2 * a2 + a0 * a1^2) + (2 * y0 * y2t + y1t^2) - (x1 * y2t + v1[1] * y1t + v2[1] * y0)
+    c3_np = (3 * a0^2 * a3 + 6 * a0 * a1 * a2 + a1^3) +
+        (2 * y0 * y3t + 2 * y1t * y2t) - (x1 * y3t + v1[1] * y2t + v2[1] * y1t + v3[1] * y0)
+
+    # Parameterless system across all 3 modes (including COMPILED_ALL without params!)
+    u_ref = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+    for (idx, ev) in enumerate(evs_np)
+        u1 = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        u2 = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        u3 = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        taylor!(u1, Val(1), ev, tx1, EMPTY_PARAMS)
+        taylor!(u2, Val(2), ev, tx2, EMPTY_PARAMS)
+        taylor!(u3, Val(3), ev, tx3, EMPTY_PARAMS)
+        @test abs(ComplexF64(u1[1] - c1_np)) < 1.0e-30
+        @test abs(ComplexF64(u2[1] - c2_np)) < 1.0e-30
+        @test abs(ComplexF64(u3[1] - c3_np)) < 1.0e-30
+
+        up = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        uc = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        taylor_pair!(up, uc, Val(3), ev, tx3, EMPTY_PARAMS)
+        @test up == u2
+        @test uc == u3
+        if idx == 1
+            copyto!(u_ref, u3)
+        else
+            @test u3 == u_ref
+        end
+    end
+
+    # Parameterized system across all 3 modes (with TaylorVector{N, ComplexDF64} params)
+    u_p_ref = [FSVec{ComplexDF64}(zeros(ComplexDF64, 2)) for _ in 1:3]
+    for (idx, ev) in enumerate(evs_p)
+        u1 = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        u2 = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        u3 = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        taylor!(u1, Val(1), ev, tx1, tp1)
+        taylor!(u2, Val(2), ev, tx2, tp2)
+        taylor!(u3, Val(3), ev, tx3, tp3)
+        # Verify incremental reuse equals fresh evaluator
+        fresh = Evaluator(lower(spec_p, modes[idx]))
+        uf = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        taylor!(uf, Val(3), fresh, tx3, tp3)
+        @test u3 == uf
+
+        up = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        uc = FSVec{ComplexDF64}(zeros(ComplexDF64, 2))
+        taylor_pair!(up, uc, Val(2), ev, tx2, tp2)
+        @test up == u1
+        @test uc == u2
+        taylor_pair!(up, uc, Val(3), ev, tx3, tp3)
+        @test up == u2
+        @test uc == u3
+
+        if idx == 1
+            copyto!(u_p_ref[1], u1)
+            copyto!(u_p_ref[2], u2)
+            copyto!(u_p_ref[3], u3)
+        else
+            @test u1 == u_p_ref[1]
+            @test u2 == u_p_ref[2]
+            @test u3 == u_p_ref[3]
+        end
     end
 end

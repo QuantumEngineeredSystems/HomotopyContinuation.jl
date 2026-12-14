@@ -84,6 +84,7 @@ const NOT_KERNELS = Dict(
         :evaluation_arguments => "argument conversion for the allocating `evaluate` and `jacobian`",
         :path_parameters => "argument conversion for the allocating `evaluate` and `jacobian`",
         :Homotopy => "the symbolic constructor builds its system through the dispatch exemptions",
+        :ExtendedPredictorWorkspace => CONSTRUCTION,
         :Predictor => CONSTRUCTION,
         :Valuation => CONSTRUCTION,
     ),
@@ -91,6 +92,7 @@ const NOT_KERNELS = Dict(
         :MatrixWorkspace => CONSTRUCTION,
         :make_matrix_workspace => CONSTRUCTION,
         :Jacobian => CONSTRUCTION,
+        :ExtendedLinearWorkspace => CONSTRUCTION,
     ),
     :StraightLinePrograms => Dict(
         :cauchy_product_exprs => CODE_GENERATION,

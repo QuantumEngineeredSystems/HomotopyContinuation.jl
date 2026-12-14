@@ -81,7 +81,7 @@ end
 
 function evaluate!(
         u::FSVec{ComplexF64}, S::StartPairSystem,
-        xp::FSVec{ComplexDF64}, ::FSVec{ComplexF64},
+        xp::FSVec{ComplexDF64}, ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     split_start_pair!(S, xp)
     evaluate!(u, S.F, S.x̄, S.p)
@@ -90,7 +90,7 @@ end
 
 function evaluate!(
         u::FSVec{ComplexDF64}, S::StartPairSystem,
-        xp::FSVec{ComplexDF64}, ::FSVec{ComplexF64},
+        xp::FSVec{ComplexDF64}, ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     split_start_pair!(S, xp)
     evaluate!(u, S.F, S.x̄, S.p)

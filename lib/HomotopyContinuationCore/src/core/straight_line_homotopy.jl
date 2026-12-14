@@ -11,8 +11,12 @@ mutable struct StraightLineHomotopy <: AbstractHomotopy
     const u_cross_target::FSVec{ComplexF64}
     const ū_start::FSVec{ComplexDF64}
     const ū_target::FSVec{ComplexDF64}
+    const ū_cross_start::FSVec{ComplexDF64}
+    const ū_cross_target::FSVec{ComplexDF64}
     const U_start::FSMat{ComplexF64}
     const U_target::FSMat{ComplexF64}
+    const Ū_start::FSMat{ComplexDF64}
+    const Ū_target::FSMat{ComplexDF64}
 end
 
 function StraightLineHomotopy(
@@ -33,8 +37,12 @@ function StraightLineHomotopy(
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, m)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, m)),
+        FSVec{ComplexDF64}(zeros(ComplexDF64, m)),
+        FSVec{ComplexDF64}(zeros(ComplexDF64, m)),
         FSMat{ComplexF64}(zeros(ComplexF64, m, n)),
         FSMat{ComplexF64}(zeros(ComplexF64, m, n)),
+        FSMat{ComplexDF64}(zeros(ComplexDF64, m, n)),
+        FSMat{ComplexDF64}(zeros(ComplexDF64, m, n)),
     )
 end
 
@@ -67,6 +75,8 @@ function StraightLineHomotopy(
 end
 
 Base.size(H::StraightLineHomotopy) = size(H.target)
+extended_jacobian_supported(H::StraightLineHomotopy)::Bool =
+    extended_jacobian_supported(H.start) && extended_jacobian_supported(H.target)
 
 clone_homotopy(H::StraightLineHomotopy)::StraightLineHomotopy =
     StraightLineHomotopy(
@@ -75,12 +85,13 @@ clone_homotopy(H::StraightLineHomotopy)::StraightLineHomotopy =
 
 @inline function combine_total_degree_eval!(
         u::FSVec{U}, start_sys::TotalDegreeStartSystem, u_target::FSVec{VT},
-        x::FSVec{X}, γt::ComplexF64, t1::T,
+        x::FSVec{X}, γt::GT, t1::T,
     )::Nothing where {
         X <: Union{ComplexF64, ComplexDF64},
         VT <: Union{ComplexF64, ComplexDF64},
         U <: Union{ComplexF64, X},
-        T <: Union{Float64, ComplexF64},
+        GT <: Union{ComplexF64, ComplexDF64},
+        T <: Union{Float64, ComplexF64, DoubleF64, ComplexDF64},
     }
     umem = u.mem
     utmem = u_target.mem
@@ -97,11 +108,12 @@ end
 
 @inline function combine_eval!(
         u::FSVec{U}, u_start::FSVec{VT}, u_target::FSVec{VT},
-        γt::ComplexF64, t1::T,
+        γt::GT, t1::T,
     )::Nothing where {
         VT <: Union{ComplexF64, ComplexDF64},
         U <: Union{ComplexF64, VT},
-        T <: Union{Float64, ComplexF64},
+        GT <: Union{ComplexF64, ComplexDF64},
+        T <: Union{Float64, ComplexF64, DoubleF64, ComplexDF64},
     }
     umem = u.mem
     usmem = u_start.mem
@@ -153,12 +165,8 @@ end
         x::FSVec{ComplexDF64}, t::ComplexF64,
     )::Nothing
     evaluate!(H.ū_start, H.start, x, EMPTY_PARAMS)
-    if isreal(t)
-        tr = real(t)
-        combine_eval!(u, H.ū_start, H.ū_target, H.γ * tr, 1.0 - tr)
-    else
-        combine_eval!(u, H.ū_start, H.ū_target, H.γ * t, one(ComplexF64) - t)
-    end
+    τ = ComplexDF64(t)
+    combine_eval!(u, H.ū_start, H.ū_target, ComplexDF64(H.γ) * τ, one(ComplexDF64) - τ)
     return nothing
 end
 
@@ -171,14 +179,10 @@ end
     evaluate!(H.ū_target, H.target, x, EMPTY_PARAMS)
     @match H.start begin
         SystemBackend.TotalDegreeStart(start_sys) => begin
-            if isreal(t)
-                tr = real(t)
-                combine_total_degree_eval!(u, start_sys, H.ū_target, x, H.γ * tr, 1.0 - tr)
-            else
-                combine_total_degree_eval!(
-                    u, start_sys, H.ū_target, x, H.γ * t, one(ComplexF64) - t,
-                )
-            end
+            τ = ComplexDF64(t)
+            combine_total_degree_eval!(
+                u, start_sys, H.ū_target, x, ComplexDF64(H.γ) * τ, one(ComplexDF64) - τ,
+            )
         end
         _ => evaluate_df64_generic_start!(u, H, x, t)
     end
@@ -186,11 +190,14 @@ end
 end
 
 @inline function combine_total_degree_jac!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
+        u::FSVec{V}, U::FSMat{V},
         start_sys::TotalDegreeStartSystem,
-        u_target::FSVec{ComplexF64}, U_target::FSMat{ComplexF64},
-        x::FSVec{ComplexF64}, γt::ComplexF64, t1::T,
-    )::Nothing where {T <: Union{Float64, ComplexF64}}
+        u_target::FSVec{V}, U_target::FSMat{V},
+        x::FSVec{V}, γt::V, t1::T,
+    )::Nothing where {
+        V <: Union{ComplexF64, ComplexDF64},
+        T <: Union{Float64, ComplexF64, DoubleF64, ComplexDF64},
+    }
     Umem = U.mem
     Utmem = U_target.mem
     m, n = size(U_target)
@@ -225,11 +232,14 @@ end
 end
 
 @inline function combine_jac!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
-        u_start::FSVec{ComplexF64}, U_start::FSMat{ComplexF64},
-        u_target::FSVec{ComplexF64}, U_target::FSMat{ComplexF64},
-        γt::ComplexF64, t1::T,
-    )::Nothing where {T <: Union{Float64, ComplexF64}}
+        u::FSVec{V}, U::FSMat{V},
+        u_start::FSVec{V}, U_start::FSMat{V},
+        u_target::FSVec{V}, U_target::FSMat{V},
+        γt::V, t1::T,
+    )::Nothing where {
+        V <: Union{ComplexF64, ComplexDF64},
+        T <: Union{Float64, ComplexF64, DoubleF64, ComplexDF64},
+    }
     umem = u.mem
     usmem = u_start.mem
     utmem = u_target.mem
@@ -356,10 +366,13 @@ end
 end
 
 @inline function combine_total_degree_taylor2!(
-        u::FSVec{ComplexF64}, start_sys::TotalDegreeStartSystem,
-        u_cross_target::FSVec{ComplexF64}, u_target::FSVec{ComplexF64},
-        tx::TaylorVector{3, ComplexF64}, γ::ComplexF64, t_val::T, t1::T,
-    )::Nothing where {T <: Union{Float64, ComplexF64}}
+        u::FSVec{V}, start_sys::TotalDegreeStartSystem,
+        u_cross_target::FSVec{V}, u_target::FSVec{V},
+        tx::TaylorVector{3, V}, γ::V, t_val::T, t1::T,
+    )::Nothing where {
+        V <: Union{ComplexF64, ComplexDF64},
+        T <: Union{Float64, ComplexF64, DoubleF64, ComplexDF64},
+    }
     umem = u.mem
     uctmem = u_cross_target.mem
     utmem = u_target.mem
@@ -386,8 +399,8 @@ end
             x1 = txmem[base + 2]
             x2 = txmem[base + 3]
             x0_2 = x0 * x0
-            g_cross = (3.0 * s_i) * (x0_2 * x1)
-            g_curr = (3.0 * s_i) * (x0_2 * x2 + x0 * (x1 * x1))
+            g_cross = s_i * (3.0 * (x0_2 * x1))
+            g_curr = s_i * (3.0 * (x0_2 * x2 + x0 * (x1 * x1)))
         else
             p_i = taylor_op_pow_int(tx[i], d)
             g_cross = s_i * p_i[1]
@@ -399,10 +412,13 @@ end
 end
 
 @inline function combine_total_degree_taylor3!(
-        u::FSVec{ComplexF64}, start_sys::TotalDegreeStartSystem,
-        u_cross_target::FSVec{ComplexF64}, u_target::FSVec{ComplexF64},
-        tx::TaylorVector{4, ComplexF64}, γ::ComplexF64, t_val::T, t1::T,
-    )::Nothing where {T <: Union{Float64, ComplexF64}}
+        u::FSVec{V}, start_sys::TotalDegreeStartSystem,
+        u_cross_target::FSVec{V}, u_target::FSVec{V},
+        tx::TaylorVector{4, V}, γ::V, t_val::T, t1::T,
+    )::Nothing where {
+        V <: Union{ComplexF64, ComplexDF64},
+        T <: Union{Float64, ComplexF64, DoubleF64, ComplexDF64},
+    }
     umem = u.mem
     uctmem = u_cross_target.mem
     utmem = u_target.mem
@@ -432,7 +448,7 @@ end
             x3 = txmem[base + 4]
             x0_2 = x0 * x0
             x1_2 = x1 * x1
-            g_cross = (3.0 * s_i) * (x0_2 * x2 + x0 * x1_2)
+            g_cross = s_i * (3.0 * (x0_2 * x2 + x0 * x1_2))
             g_curr = s_i * (3.0 * (x0_2 * x3 + 2.0 * (x0 * x1 * x2)) + x1_2 * x1)
         else
             p_i = taylor_op_pow_int(tx[i], d)
@@ -445,11 +461,14 @@ end
 end
 
 @inline function combine_taylor_pair!(
-        u::FSVec{ComplexF64},
-        u_cross_start::FSVec{ComplexF64}, u_start::FSVec{ComplexF64},
-        u_cross_target::FSVec{ComplexF64}, u_target::FSVec{ComplexF64},
-        γ::ComplexF64, t_val::T, t1::T,
-    )::Nothing where {T <: Union{Float64, ComplexF64}}
+        u::FSVec{V},
+        u_cross_start::FSVec{V}, u_start::FSVec{V},
+        u_cross_target::FSVec{V}, u_target::FSVec{V},
+        γ::V, t_val::T, t1::T,
+    )::Nothing where {
+        V <: Union{ComplexF64, ComplexDF64},
+        T <: Union{Float64, ComplexF64, DoubleF64, ComplexDF64},
+    }
     umem = u.mem
     ucsmem = u_cross_start.mem
     usmem = u_start.mem
@@ -526,6 +545,123 @@ end
             end
         end
         _ => taylor_pair_generic_start!(u, Val(3), H, tx, t)
+    end
+    return nothing
+end
+
+@noinline function evaluate_and_jacobian_df64_generic_start!(
+        u::FSVec{ComplexDF64}, U::FSMat{ComplexDF64},
+        H::StraightLineHomotopy, x::FSVec{ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    evaluate_and_jacobian!(H.ū_start, H.Ū_start, H.start, x, EMPTY_PARAMS)
+    τ = ComplexDF64(t)
+    combine_jac!(
+        u, U, H.ū_start, H.Ū_start, H.ū_target, H.Ū_target,
+        ComplexDF64(H.γ) * τ, one(ComplexDF64) - τ,
+    )
+    return nothing
+end
+
+@noinline function evaluate_and_jacobian!(
+        u::FSVec{ComplexDF64}, U::FSMat{ComplexDF64},
+        H::StraightLineHomotopy, x::FSVec{ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    evaluate_and_jacobian!(H.ū_target, H.Ū_target, H.target, x, EMPTY_PARAMS)
+    @match H.start begin
+        SystemBackend.TotalDegreeStart(start_sys) => begin
+            τ = ComplexDF64(t)
+            combine_total_degree_jac!(
+                u, U, start_sys, H.ū_target, H.Ū_target, x,
+                ComplexDF64(H.γ) * τ, one(ComplexDF64) - τ,
+            )
+        end
+        _ => evaluate_and_jacobian_df64_generic_start!(u, U, H, x, t)
+    end
+    return nothing
+end
+
+@noinline function taylor1_df64_generic_start!(
+        u::FSVec{ComplexDF64}, H::StraightLineHomotopy, x::FSVec{ComplexDF64},
+    )::Nothing
+    evaluate!(H.ū_start, H.start, x, EMPTY_PARAMS)
+    umem = u.mem
+    usmem = H.ū_start.mem
+    utmem = H.ū_target.mem
+    γ = ComplexDF64(H.γ)
+    @inbounds for i in 1:length(utmem)
+        umem[i] = γ * usmem[i] - utmem[i]
+    end
+    return nothing
+end
+
+@noinline function taylor!(
+        u::FSVec{ComplexDF64}, ::Val{1}, H::StraightLineHomotopy,
+        x::FSVec{ComplexDF64}, ::ComplexF64,
+    )::Nothing
+    evaluate!(H.ū_target, H.target, x, EMPTY_PARAMS)
+    @match H.start begin
+        SystemBackend.TotalDegreeStart(start_sys) => begin
+            umem = u.mem
+            utmem = H.ū_target.mem
+            xmem = x.mem
+            smem = start_sys.scales.mem
+            degs = start_sys.degrees
+            γ = ComplexDF64(H.γ)
+            @inbounds for i in 1:length(utmem)
+                g_i = smem[i] * total_degree_value(xmem[i], degs[i])
+                umem[i] = γ * g_i - utmem[i]
+            end
+        end
+        _ => taylor1_df64_generic_start!(u, H, x)
+    end
+    return nothing
+end
+
+@noinline function taylor_pair_df64_generic_start!(
+        u::FSVec{ComplexDF64}, v::Val{K}, H::StraightLineHomotopy,
+        tx::TaylorVector{N, ComplexDF64}, t::ComplexF64,
+    )::Nothing where {K, N}
+    taylor_pair!(H.ū_cross_start, H.ū_start, v, H.start, tx, EMPTY_PARAMS)
+    τ = ComplexDF64(t)
+    combine_taylor_pair!(
+        u, H.ū_cross_start, H.ū_start, H.ū_cross_target, H.ū_target,
+        ComplexDF64(H.γ), τ, one(ComplexDF64) - τ,
+    )
+    return nothing
+end
+
+@noinline function taylor!(
+        u::FSVec{ComplexDF64}, ::Val{2}, H::StraightLineHomotopy,
+        tx::TaylorVector{3, ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    taylor_pair!(H.ū_cross_target, H.ū_target, Val(2), H.target, tx, EMPTY_PARAMS)
+    @match H.start begin
+        SystemBackend.TotalDegreeStart(start_sys) => begin
+            τ = ComplexDF64(t)
+            combine_total_degree_taylor2!(
+                u, start_sys, H.ū_cross_target, H.ū_target, tx,
+                ComplexDF64(H.γ), τ, one(ComplexDF64) - τ,
+            )
+        end
+        _ => taylor_pair_df64_generic_start!(u, Val(2), H, tx, t)
+    end
+    return nothing
+end
+
+@noinline function taylor!(
+        u::FSVec{ComplexDF64}, ::Val{3}, H::StraightLineHomotopy,
+        tx::TaylorVector{4, ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    taylor_pair!(H.ū_cross_target, H.ū_target, Val(3), H.target, tx, EMPTY_PARAMS)
+    @match H.start begin
+        SystemBackend.TotalDegreeStart(start_sys) => begin
+            τ = ComplexDF64(t)
+            combine_total_degree_taylor3!(
+                u, start_sys, H.ū_cross_target, H.ū_target, tx,
+                ComplexDF64(H.γ), τ, one(ComplexDF64) - τ,
+            )
+        end
+        _ => taylor_pair_df64_generic_start!(u, Val(3), H, tx, t)
     end
     return nothing
 end

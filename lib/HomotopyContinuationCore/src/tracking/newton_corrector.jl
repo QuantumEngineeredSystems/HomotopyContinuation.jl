@@ -15,17 +15,22 @@ struct NewtonCorrectorResult
     norm_Δx₀::Float64
 end
 
-struct NewtonCorrector
-    a::Float64
-    h_a::Float64
-    sqrt_1m2ha::Float64
-    Δx::FSVec{ComplexF64}
-    r::FSVec{ComplexF64}
-    r̄::FSVec{ComplexF64}
-    x_ext::FSVec{ComplexDF64}
+mutable struct NewtonCorrector
+    const a::Float64
+    const h_a::Float64
+    const sqrt_1m2ha::Float64
+    const Δx::FSVec{ComplexF64}
+    const r::FSVec{ComplexF64}
+    const r̄::FSVec{ComplexF64}
+    const x_ext::FSVec{ComplexDF64}
+    const extended::ExtendedLinearWorkspace
+    full_extended_precision::Bool
 end
 
-function NewtonCorrector(a::Float64, n::Int, m::Int)
+function NewtonCorrector(
+        a::Float64, n::Int, m::Int,
+        extended::ExtendedLinearWorkspace = ExtendedLinearWorkspace(m == n ? n : 0),
+    )
     h_a = newton_convergence_h(a)
     sqrt_1m2ha = sqrt(1.0 - 2.0 * h_a)
     return NewtonCorrector(
@@ -34,6 +39,8 @@ function NewtonCorrector(a::Float64, n::Int, m::Int)
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
+        extended,
+        false,
     )
 end
 
@@ -69,27 +76,73 @@ end
     return nothing
 end
 
-@inline function mixed_refine!(
-        Δx::FSVec{ComplexF64},
-        J::Jacobian,
-        r::FSVec{ComplexF64},
-        norm::WeightedNorm,
-        tol::Float64,
-        max_iters::Int = 3,
-    )::Float64
-    δ = refinement_step!(Δx, J.workspace, r, norm, true)
-    for _ in 2:max_iters
-        (!isfinite(δ) || δ <= tol) && return δ
-        δ′ = refinement_step!(Δx, J.workspace, r, norm, true)
-        if δ′ <= tol
-            return δ′
-        end
-        if δ′ > 0.5 * δ
-            return δ′
-        end
-        δ = δ′
+# One Newton correction Δx = H_x⁻¹ H computed entirely in double-double precision.
+# `NC.Δx` is poisoned with `NaN` first so a failed solve cannot leak a stale step.
+function extended_newton_correction!(
+        NC::NewtonCorrector, H::HomotopyEvaluator, x::FSVec{ComplexF64}, t::ComplexF64,
+    )::Bool
+    fill!(NC.Δx, complex(NaN, NaN))
+    n = length(x)
+    W = NC.extended
+    (extended_supported(H, n) && size(W.A, 1) == n) || return false
+    copy_df64!(NC.x_ext, x)
+    evaluate_and_jacobian!(W.residual, W.A, H, NC.x_ext, t)
+    extended_factorize!(W) || return false
+    extended_ldiv!(W) || return false
+    Δx_mem = NC.Δx.mem
+    corr_mem = W.correction.mem
+    @inbounds for i in 1:n
+        Δx_mem[i] = ComplexF64(corr_mem[i])
     end
-    return δ
+    NC.full_extended_precision = true
+    return true
+end
+
+# `extended_newton_correction!` plus Float64 workspace bookkeeping so downstream
+# routines in the same step see the rounded Jacobian and residual.
+function full_precision_correction!(
+        NC::NewtonCorrector, H::HomotopyEvaluator, x::FSVec{ComplexF64},
+        t::ComplexF64, J::Jacobian,
+    )::Bool
+    ok = extended_newton_correction!(NC, H, x, t)
+    J.factorizations += 1
+    J.ldivs += 1
+    if ok
+        W = NC.extended
+        A_dst = J.workspace.A.mem
+        A_src = W.A.mem
+        @inbounds for i in eachindex(A_dst, A_src)
+            A_dst[i] = ComplexF64(A_src[i])
+        end
+        r_dst = NC.r.mem
+        r_src = W.residual.mem
+        @inbounds for i in eachindex(r_dst, r_src)
+            r_dst[i] = ComplexF64(r_src[i])
+        end
+        updated!(J)
+    else
+        fill!(NC.Δx, complex(NaN, NaN))
+    end
+    return ok
+end
+
+# Residual-only refinement of `NC.Δx`; escalates to `full_precision_correction!` when
+# refinement diverges, becomes non-finite, or misses `tol` (unless `r == 0` with finite `Δx`).
+function refine_newton_correction!(
+        NC::NewtonCorrector, H::HomotopyEvaluator, x::FSVec{ComplexF64},
+        t::ComplexF64, J::Jacobian, norm::WeightedNorm, tol::Float64,
+    )::Nothing
+    if NC.full_extended_precision
+        full_precision_correction!(NC, H, x, t, J)
+        return nothing
+    end
+    res = iterative_refinement!(NC.Δx, J.workspace, NC.r, norm, tol, 3)
+    extended_supported(H, length(x)) || return nothing
+    if (res.diverged || !isfinite(res.accuracy) || res.accuracy > tol) &&
+            (!all(iszero, NC.r) || !all(isfinite, NC.Δx))
+        full_precision_correction!(NC, H, x, t, J)
+    end
+    return nothing
 end
 
 function extended_prec_refinement_step!(
@@ -104,9 +157,13 @@ function extended_prec_refinement_step!(
     )::Float64
     n = length(x̄)
     (length(x) == n && length(NC.Δx) == n) || throw_linalg_dim_mismatch()
-    linearize!(NC, H, x, t, J, true)
-    LA.ldiv!(NC.Δx, J, NC.r, norm)
-    mixed_refine!(NC.Δx, J, NC.r, norm, 1.0e-8)
+    if NC.full_extended_precision
+        full_precision_correction!(NC, H, x, t, J)
+    else
+        linearize!(NC, H, x, t, J, true)
+        LA.ldiv!(NC.Δx, J, NC.r, norm)
+        refine_newton_correction!(NC, H, x, t, J, norm, 1.0e-8)
+    end
 
     x̄_mem = x̄.mem
     x_mem = x.mem
@@ -114,10 +171,16 @@ function extended_prec_refinement_step!(
     @inbounds @simd for i in 1:n
         x̄_mem[i] = x_mem[i] - Δx_mem[i]
     end
+    all(isfinite, x̄) || return NaN
 
     if simple_newton_step
-        evaluate_residual!(NC, H, x̄, t, true)
-        LA.ldiv!(NC.Δx, J, NC.r, norm)
+        if NC.full_extended_precision
+            full_precision_correction!(NC, H, x̄, t, J)
+        else
+            evaluate_residual!(NC, H, x̄, t, true)
+            LA.ldiv!(NC.Δx, J, NC.r, norm)
+            refine_newton_correction!(NC, H, x̄, t, J, norm, 1.0e-8)
+        end
     end
 
     return norm(NC.Δx)
@@ -159,11 +222,14 @@ function newton!(
     ā = a
 
     for k in 0:(NEWTON_MAX_ITERS - 1)
-        linearize!(NC, H, x̄, t, J, extended_precision)
-
-        LA.ldiv!(Δx, J, r, norm)
-        if extended_precision
-            mixed_refine!(Δx, J, r, norm, ā^2)
+        if extended_precision && NC.full_extended_precision
+            full_precision_correction!(NC, H, x̄, t, J)
+        else
+            linearize!(NC, H, x̄, t, J, extended_precision)
+            LA.ldiv!(Δx, J, r, norm)
+            if extended_precision
+                refine_newton_correction!(NC, H, x̄, t, J, norm, ā^2)
+            end
         end
 
         norm_Δx = norm(Δx)
@@ -211,7 +277,22 @@ function newton!(
 
         norm_Δx_sq = norm_Δx * norm_Δx
         if ω * norm_Δx_sq < 2.0 * μ * sqrt_1m2ha
-            if unchanged
+            full_ext_branch = extended_precision && NC.full_extended_precision
+            if full_ext_branch
+                # Probe whether Float64 precision has recovered so `update_precision!`
+                # can downgrade. Require both a small Float64 correction and a
+                # well-conditioned Float64 Jacobian (a tiny residual at the root can
+                # mask κ(J) ~ 1e16). `J` is overwritten by the probe, so recompute the
+                # extended correction afterward.
+                evaluate_and_jacobian!(NC.r̄, J.workspace.A, H, x̄, t)
+                updated!(J)
+                LA.ldiv!(Δx, J, NC.r̄, norm)
+                μ_low = norm(Δx)
+                κ = LA.cond(J.workspace)
+                (isfinite(μ_low) && isfinite(κ) && κ < 1.0e12) || (μ_low = Inf)
+                full_precision_correction!(NC, H, x̄, t, J)
+                norm_Δx_next = norm(Δx)
+            elseif unchanged
                 if extended_precision
                     LA.ldiv!(Δx, J, NC.r̄, norm)
                     μ_low = norm(Δx)
@@ -232,7 +313,7 @@ function newton!(
                 end
                 LA.ldiv!(Δx, J, r)
                 if extended_precision
-                    mixed_refine!(Δx, J, r, norm, ā^2)
+                    refine_newton_correction!(NC, H, x̄, t, J, norm, ā^2)
                 end
                 norm_Δx_next = norm(Δx)
             end
@@ -255,14 +336,27 @@ function newton!(
                 )
             end
 
-            if !unchanged
+            if full_ext_branch || !unchanged
                 @inbounds @simd for i in 1:n
                     x̄_mem[i] -= Δx_mem[i]
                 end
 
-                if norm_Δx_next > 2.0 * μ || accurate_μ
-                    evaluate_residual!(NC, H, x̄, t, extended_precision && norm_Δx_next > 2.0 * μ)
-                    LA.ldiv!(Δx, J, r, norm)
+                if norm_Δx_next > 2.0 * μ && extended_precision
+                    if NC.full_extended_precision
+                        full_precision_correction!(NC, H, x̄, t, J)
+                    else
+                        evaluate_residual!(NC, H, x̄, t, true)
+                        LA.ldiv!(Δx, J, r, norm)
+                        refine_newton_correction!(NC, H, x̄, t, J, norm, ā^2)
+                    end
+                    μ = norm(Δx)
+                elseif norm_Δx_next > 2.0 * μ || accurate_μ
+                    if extended_precision && NC.full_extended_precision
+                        full_precision_correction!(NC, H, x̄, t, J)
+                    else
+                        evaluate_residual!(NC, H, x̄, t, false)
+                        LA.ldiv!(Δx, J, r, norm)
+                    end
                     μ = norm(Δx)
                 else
                     μ = norm_Δx_next
@@ -332,8 +426,15 @@ function init_newton!(
     Δx_mem = Δx.mem
     w_mem = norm.weights.mem
 
-    linearize!(NC, H, x₀, t, J, extended_precision)
-    LA.ldiv!(Δx, J, r, norm)
+    if extended_precision && NC.full_extended_precision
+        full_precision_correction!(NC, H, x₀, t, J)
+    else
+        linearize!(NC, H, x₀, t, J, extended_precision)
+        LA.ldiv!(Δx, J, r, norm)
+        if extended_precision
+            refine_newton_correction!(NC, H, x₀, t, J, norm, 1.0e-8)
+        end
+    end
     v = norm(Δx) + eps()
 
     # Perturb from x₀ directly: using x₀ - Δx would couple the perturbation
@@ -352,8 +453,15 @@ function init_newton!(
             x̄_mem[i] = x₀_mem[i] + ε * w_mem[i]
         end
 
-        linearize!(NC, H, x̄, t, J, extended_precision)
-        LA.ldiv!(Δx, J, r, norm)
+        if extended_precision && NC.full_extended_precision
+            full_precision_correction!(NC, H, x̄, t, J)
+        else
+            linearize!(NC, H, x̄, t, J, extended_precision)
+            LA.ldiv!(Δx, J, r, norm)
+            if extended_precision
+                refine_newton_correction!(NC, H, x̄, t, J, norm, 1.0e-8)
+            end
+        end
         norm_Δx₀ = norm(Δx)
 
         if isnan(norm_Δx₀)
@@ -367,8 +475,15 @@ function init_newton!(
 
         # The Jacobian of the first step is reused because it changes slowly over
         # small corrections.
-        evaluate_residual!(NC, H, x̄, t, extended_precision)
-        LA.ldiv!(Δx, J, r, norm)
+        if extended_precision && NC.full_extended_precision
+            full_precision_correction!(NC, H, x̄, t, J)
+        else
+            evaluate_residual!(NC, H, x̄, t, extended_precision)
+            LA.ldiv!(Δx, J, r, norm)
+            if extended_precision
+                refine_newton_correction!(NC, H, x̄, t, J, norm, 1.0e-8)
+            end
+        end
         norm_Δx₁ = norm(Δx) + eps()  # prevent zero-division in ω estimate
 
         if norm_Δx₁ < a * norm_Δx₀

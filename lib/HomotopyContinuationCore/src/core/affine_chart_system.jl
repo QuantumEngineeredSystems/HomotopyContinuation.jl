@@ -137,43 +137,43 @@ end
 end
 
 @inline function chart_jacobian_rows!(
-        U::FSMat{ComplexF64}, chart::AffineChart, offset::Int, n::Int,
-    )::Nothing
+        U::FSMat{T}, chart::AffineChart, offset::Int, n::Int,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     @inbounds for k in eachindex(chart.groups, chart.normals)
         row = offset + k
         for j in 1:n
-            U[row, j] = zero(ComplexF64)
+            U[row, j] = zero(T)
         end
         g = chart.groups[k]
         c = chart.normals[k]
         for l in eachindex(g, c)
-            U[row, g[l]] = c[l]
+            U[row, g[l]] = T(c[l])
         end
     end
     return nothing
 end
 
 @inline function zero_chart_rows!(
-        u::FSVec{ComplexF64}, chart::AffineChart, offset::Int,
-    )::Nothing
+        u::FSVec{T}, chart::AffineChart, offset::Int,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     @inbounds for k in eachindex(chart.groups)
-        u[offset + k] = zero(ComplexF64)
+        u[offset + k] = zero(T)
     end
     return nothing
 end
 
 # The order-K coefficient of the affine row `c'x[g] - 1` is `c'x_K[g]`, not zero.
 @inline function chart_taylor_rows!(
-        u::FSVec{ComplexF64}, chart::AffineChart,
-        tx::TaylorVector{N, ComplexF64}, ::Val{K}, offset::Int,
-    )::Nothing where {N, K}
+        u::FSVec{T}, chart::AffineChart,
+        tx::TaylorVector{N, T}, ::Val{K}, offset::Int,
+    )::Nothing where {N, K, T <: Union{ComplexF64, ComplexDF64}}
     x_K = vectors(tx)[K + 1]
     @inbounds for k in eachindex(chart.groups, chart.normals)
         g = chart.groups[k]
         c = chart.normals[k]
-        acc = zero(ComplexF64)
+        acc = zero(T)
         for l in eachindex(g, c)
-            acc = muladd(c[l], x_K[g[l]], acc)
+            acc = muladd(T(c[l]), x_K[g[l]], acc)
         end
         u[offset + k] = acc
     end
@@ -191,7 +191,7 @@ end
 
 function evaluate!(
         u::FSVec{ComplexF64}, F::AffineChartSystem,
-        x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
+        x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     evaluate!(u, F.system, x, p)
     evaluate_chart_rows!(u, F.chart, x, size(F.system)[1])
@@ -200,7 +200,7 @@ end
 
 function evaluate!(
         u::FSVec{ComplexDF64}, F::AffineChartSystem,
-        x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
+        x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     evaluate!(u, F.system, x, p)
     evaluate_chart_rows!(u, F.chart, x, size(F.system)[1])
@@ -208,9 +208,9 @@ function evaluate!(
 end
 
 function evaluate_and_jacobian!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, F::AffineChartSystem,
-        x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing
+        u::FSVec{T}, U::FSMat{T}, F::AffineChartSystem,
+        x::FSVec{T}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     # The interpreter writes only the first m rows; the chart rows follow.
     evaluate_and_jacobian!(u, U, F.system, x, p)
     m, n = size(F.system)
@@ -220,36 +220,37 @@ function evaluate_and_jacobian!(
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, v::Val{1}, F::AffineChartSystem,
-        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
-    )::Nothing
+        u::FSVec{T}, v::Val{1}, F::AffineChartSystem,
+        x::FSVec{T}, tp::TaylorVector{2, P},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     taylor!(u, v, F.system, x, tp)
     zero_chart_rows!(u, F.chart, size(F.system)[1])
     return nothing
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, F::AffineChartSystem,
-        tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing where {K, N}
+        u::FSVec{T}, v::Val{K}, F::AffineChartSystem,
+        tx::TaylorVector{N, T}, p::FSVec{P},
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     taylor!(u, v, F.system, tx, p)
     chart_taylor_rows!(u, F.chart, tx, v, size(F.system)[1])
     return nothing
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, F::AffineChartSystem,
-        tx::TaylorVector{N, ComplexF64}, tp::TaylorVector{M, ComplexF64},
-    )::Nothing where {K, N, M}
+        u::FSVec{T}, v::Val{K}, F::AffineChartSystem,
+        tx::TaylorVector{N, T}, tp::TaylorVector{M, P},
+    )::Nothing where {K, N, M, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     taylor!(u, v, F.system, tx, tp)
     chart_taylor_rows!(u, F.chart, tx, v, size(F.system)[1])
     return nothing
 end
 
 function taylor_pair!(
-        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
-        F::AffineChartSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing where {K, N}
+        u_prev::FSVec{T}, u_curr::FSVec{T}, v::Val{K},
+        F::AffineChartSystem, tx::TaylorVector{N, T},
+        p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}}
     taylor_pair!(u_prev, u_curr, v, F.system, tx, p)
     m = size(F.system)[1]
     chart_taylor_rows!(u_prev, F.chart, tx, Val(K - 1), m)

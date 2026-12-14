@@ -585,9 +585,8 @@ end
     end
 end
 
-# `y' · g = a'` with `g = √(1 - a²)`, so
+# Solves `g · y′ = a′` with initial value `y(0) = y0` (used by `asin` and `atan`), so
 # y[k] = (k*a[k] - Σ_{j=1}^{k-1} j*y[j]*g[k-j]) / (k*g[0]).
-# Solves g·y′ = a′ with initial value y(0) = y0 (used by asin and atan).
 @generated function taylor_ode_inv_deriv(y0::T, a::TTS{N, T}, g::TTS{N, T}) where {N, T}
     stmts = Expr[:(y1 = y0)]
     N >= 2 && push!(stmts, :(ig1 = op_inv(g.val[1])))
@@ -840,6 +839,19 @@ end
     TTS{4, T}((x.val[1], x.val[2], zero(T), zero(T)))
 @inline pad_taylor4(x::TTS{1, T}) where {T} =
     TTS{4, T}((x.val[1], zero(T), zero(T), zero(T)))
+
+@inline pad_taylor4(::Type{T}, x::TTS{4, T}) where {T} = x
+@inline pad_taylor4(::Type{T}, x::TTS{3, T}) where {T} = pad_taylor4(x)
+@inline pad_taylor4(::Type{T}, x::TTS{2, T}) where {T} = pad_taylor4(x)
+@inline pad_taylor4(::Type{T}, x::TTS{1, T}) where {T} = pad_taylor4(x)
+@inline pad_taylor4(::Type{T}, x::TTS{4, S}) where {T, S} =
+    TTS{4, T}((T(x.val[1]), T(x.val[2]), T(x.val[3]), T(x.val[4])))
+@inline pad_taylor4(::Type{T}, x::TTS{3, S}) where {T, S} =
+    TTS{4, T}((T(x.val[1]), T(x.val[2]), T(x.val[3]), zero(T)))
+@inline pad_taylor4(::Type{T}, x::TTS{2, S}) where {T, S} =
+    TTS{4, T}((T(x.val[1]), T(x.val[2]), zero(T), zero(T)))
+@inline pad_taylor4(::Type{T}, x::TTS{1, S}) where {T, S} =
+    TTS{4, T}((T(x.val[1]), zero(T), zero(T), zero(T)))
 
 @inline truncate_tts(::Val{1}, x::TTS{4, T}) where {T} = TTS{1, T}((x.val[1],))
 @inline truncate_tts(::Val{2}, x::TTS{4, T}) where {T} = TTS{2, T}((x.val[1], x.val[2]))

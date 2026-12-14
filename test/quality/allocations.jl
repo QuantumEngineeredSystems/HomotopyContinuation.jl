@@ -166,6 +166,8 @@ end
             )
         )
         @test isempty(check_allocs(cond, (MatrixWorkspace,); ignore_throw = true))
+        @test isempty(check_allocs(HC.extended_factorize!, (HC.ExtendedLinearWorkspace,); ignore_throw = true))
+        @test isempty(check_allocs(HC.extended_ldiv!, (HC.ExtendedLinearWorkspace,); ignore_throw = true))
     end
 
     # The compiled arms reach the exempt `FunctionWrapper` boundaries.
@@ -201,6 +203,28 @@ end
                     (
                         FSVec{ComplexF64}, V, StraightLinePrograms.Evaluator,
                         TaylorVector{N, ComplexF64}, FSVec{ComplexF64},
+                    );
+                    ignore_throw = true,
+                )
+            )
+        end
+        @test isempty(
+            check_allocs(
+                HC.evaluate_and_jacobian!,
+                (
+                    FSVec{ComplexDF64}, FSMat{ComplexDF64}, StraightLinePrograms.Evaluator,
+                    FSVec{ComplexDF64}, FSVec{ComplexDF64},
+                );
+                ignore_throw = true,
+            )
+        )
+        for (V, N) in ((Val{1}, 2), (Val{2}, 3), (Val{3}, 4))
+            @test isempty(
+                check_allocs(
+                    HC.taylor!,
+                    (
+                        FSVec{ComplexDF64}, V, StraightLinePrograms.Evaluator,
+                        TaylorVector{N, ComplexDF64}, TaylorVector{N, ComplexDF64},
                     );
                     ignore_throw = true,
                 )
@@ -264,6 +288,18 @@ end
         @test isempty(
             _unexempted_allocs(
                 HC.update!, (Predictor, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm),
+            )
+        )
+        @test isempty(
+            _unexempted_allocs(
+                HC.update!,
+                (Predictor, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm, Bool, Bool),
+            )
+        )
+        @test isempty(
+            _unexempted_allocs(
+                HC.extended_predictor!,
+                (Predictor, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Int),
             )
         )
     end
