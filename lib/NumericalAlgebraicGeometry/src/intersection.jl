@@ -144,9 +144,14 @@ function Base.intersect(
         isempty(Wi.R) || (Wi.R = unique_points(Wi.R; atol = atol, rtol = rtol))
     end
     fill_up!(Ws, opts, fill_state, run)
-
     G = System([eqs; h]; parameters = empty(vars), variables = vars)
-    out = WitnessSet{typeof(G)}[]
+    place_singular_endpoints!(Ws, G, geometry, rng, run, atol, rtol)
+    # A point missing from `W` or `H` may be missing from every set of the intersection.
+    for Wi in Ws
+        Wi.lost_paths += statistics(W).lost_paths + statistics(H).lost_paths
+    end
+
+    out = WitnessSet[]
     for Wi in Ws
         push!(out, u_transform(Wi, G, geometry))
     end
@@ -177,11 +182,14 @@ function hypersurface_witness_set(
         solver = TotalDegree(;
             tracker_options = opts.tracker_options, endgame_options = opts.endgame_options,
         ),
+        codim = 1,
     )
     # An affine slice of a homogeneous hypersurface is wanted here, when the witness
     # set it meets is affine, so the slice bypasses `Witness(; subspace)`.
     L = hypersurface_slice(rng, nvariables(V), geometry)
     hyper_run = with_seed(run, rand(rng, UInt32))
     Wp = witness_set_on_slice(V, L, Random.MersenneTwister(seed(hyper_run)), alg, hyper_run)
-    return WitnessSet(V, subspace(Wp), solutions(Wp); geometry = geometry)
+    return WitnessSet(
+        V, subspace(Wp), solutions(Wp); geometry, lost_paths = statistics(Wp).lost_paths,
+    )
 end

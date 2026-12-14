@@ -116,19 +116,19 @@ using LinearAlgebra: norm
 
     @testset "foreach_path agrees with iteration on every executor" begin
         F = System([x^3 + y^2 - 2, x * y^2 - 3x + 2y - 1]; variables = [x, y])
-        ri = init(F, TotalDegree(); seed = UInt32(11), show_progress = false)
         shown(pr) = sprint(show, MIME("text/plain"), pr)
-        for it in (ri, restrict(ri, select_paths(pr -> real(solution(pr)[1]) > 0, ri)))
-            expected = [shown(pr) for pr in it]
-            for exec in (SerialExecutor(), ThreadedExecutor(), ThreadedExecutor(; ntasks = min(2, Threads.nthreads())))
+        for exec in (SerialExecutor(), ThreadedExecutor(), ThreadedExecutor(; ntasks = min(2, Threads.nthreads())))
+            ri = init(F, TotalDegree(); executor = exec, seed = UInt32(11), show_progress = false)
+            for it in (ri, restrict(ri, select_paths(pr -> real(solution(pr)[1]) > 0, ri)))
+                expected = [shown(pr) for pr in it]
                 got = Vector{String}(undef, length(it))
                 nstates = Threads.Atomic{Int}(0)
                 make_state = () -> Threads.atomic_add!(nstates, 1)
-                HomotopyContinuation.foreach_path(make_state, it, exec) do _, k, pr
+                HomotopyContinuation.foreach_path(make_state, it) do _, k, pr
                     got[k] = shown(pr)
                 end
                 @test got == expected
-                @test nstates[] <= HomotopyContinuation.replay_ntasks(it, exec)
+                @test nstates[] <= HomotopyContinuation.replay_ntasks(it)
             end
         end
     end
@@ -267,11 +267,11 @@ using LinearAlgebra: norm
     @testset "concurrent replays of one cache do not share a worker state" begin
         @var x y z
         F = System([x^3 + y^2 - z - 1, x * y * z - 2 + x^2, x + y + z^3 - 3])
-        ri = init(F, TotalDegree(); seed = UInt32(1), show_progress = false)
+        ri = init(F, TotalDegree(); executor = ThreadedExecutor(), seed = UInt32(1), show_progress = false)
         reference = [solution(pr) for pr in ri]
         function replay()
             out = Vector{Vector{ComplexF64}}(undef, length(reference))
-            HomotopyContinuation.foreach_path(() -> nothing, ri, ThreadedExecutor()) do _, k, pr
+            HomotopyContinuation.foreach_path(() -> nothing, ri) do _, k, pr
                 out[k] = solution(pr)
             end
             return out

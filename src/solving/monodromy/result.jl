@@ -144,7 +144,7 @@ If a solution was not tracked in a loop, the corresponding entry is 0.
 """
 function monodromy_permutations(r::MonodromyResult; reduced::Bool = true)::Matrix{Int}
     π = reduced ? unique(r.permutations) : r.permutations
-    N = nresults(r)
+    N = nsolutions(r; singularity = Singularity.ANY)
     for πⱼ in π
         N = max(N, length(πⱼ))
         isempty(πⱼ) || (N = max(N, maximum(πⱼ)))

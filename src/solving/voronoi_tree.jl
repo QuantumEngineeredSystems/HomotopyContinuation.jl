@@ -196,7 +196,7 @@ function insert_point!(
     dmin, minᵢ = distances[1]
     for j in 2:length(node)
         dⱼ = first(distances[j])
-        if dⱼ < dmin
+        if dⱼ < dmin || (isnan(dmin) && !isnan(dⱼ))
             dmin, minᵢ = dⱼ, j
         end
     end

@@ -31,7 +31,7 @@ using HomotopyContinuation
         @test statistics(result).failed == 0
         @test npaths(result) == 2
         @test nsolutions(result) == 0
-        @test nsingular(result) == 1
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
         @test sort(length.(clusters(result))) == [2]
         root = only(results(result; singularity = Singularity.SINGULAR))
         @test abs(solution(root)[1] - 1) < 1.0e-8
@@ -48,7 +48,7 @@ using HomotopyContinuation
 
         @test statistics(result).failed == 0
         @test nsolutions(result) == 4
-        orbit_result = recluster(result; group_actions = s -> ([s[2], s[1]],))
+        orbit_result = recluster(result; group_actions = s -> [s[2], s[1]])
         @test nsolutions(orbit_result) == 2
         @test all(sol -> maximum(abs.(evaluate(F, sol))) < 1.0e-8, solutions(orbit_result))
     end

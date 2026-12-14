@@ -1,16 +1,25 @@
 # u-regeneration of Duff, Leykin and Rodriguez (https://arxiv.org/abs/2206.02869).
 
+# A singular endpoint of a u-homotopy path, with its relative accuracy: a
+# point on a higher-dimensional component or on a non-reduced one, which the stage
+# tells apart once its higher-dimensional sets are known.
+struct SingularEndpoint
+    point::Vector{ComplexF64}
+    rtol::Float64
+end
+
 mutable struct WitnessPoints
     L::AffineSubspace{ComplexF64}
     Lᵤ::AffineSubspace{ComplexF64}
     R::Vector{Vector{ComplexF64}}
+    singular::Vector{SingularEndpoint}
     inconclusive_queries::Int
     lost_paths::Int
     monodromy_stopped::Bool
 end
 
 WitnessPoints(L::AffineSubspace{ComplexF64}, Lᵤ::AffineSubspace{ComplexF64}, R::Vector{Vector{ComplexF64}}) =
-    WitnessPoints(L, Lᵤ, R, 0, 0, false)
+    WitnessPoints(L, Lᵤ, R, SingularEndpoint[], 0, 0, false)
 
 subspace(W::WitnessPoints) = W.L
 subspace_u(W::WitnessPoints) = W.Lᵤ
@@ -84,16 +93,16 @@ function initialize_hypersurfaces(
         F::System, vars::Vector{Expression}, L::AffineSubspace,
         rng::Random.MersenneTwister, run::RunSettings,
         tracker_options::TrackerOptions, endgame_options::EndgameOptions,
-    )::Vector{WitnessSet{System}}
+    )::Vector{WitnessSet}
     fs = expressions(F)
-    hyper_alg = Witness(; solver = TotalDegree(; tracker_options, endgame_options))
+    hyper_alg = Witness(; solver = TotalDegree(; tracker_options, endgame_options), codim = 1)
     hyper_run = without_progress(run)
-    out = Vector{WitnessSet{System}}(undef, length(fs))
+    out = Vector{WitnessSet}(undef, length(fs))
     for i in eachindex(fs)
         h = System([fs[i]]; parameters = empty(vars), variables = vars)
         out[i] = with_numerator_system(fs[i], h, vars) do G, Q
-            R = witness_init(G, L, rng, hyper_alg, hyper_run)
-            WitnessSet(h, L, drop_poles(Q, R))
+            R, lost = witness_init(G, L, rng, hyper_alg, hyper_run)
+            WitnessSet(h, L, drop_poles(Q, R); lost_paths = lost)
         end
     end
     return out
@@ -126,7 +135,7 @@ stage_monodromy(
 ) = Monodromy(
     starts, L; tracker_options, monodromy_options, parameter_sampler = weighted_normal,
     warning = false, unique_points_atol = atol, unique_points_rtol = rtol,
-    duplicate_check = HeuristicDuplicates(), options...,
+    duplicate_check = HeuristicDuplicates(), max_loops_no_progress = 5, options...,
 )
 
 """
@@ -174,9 +183,9 @@ the equation are dropped.
   trace test passes at this relative tolerance. Positive and finite.
 * `monodromy_options = MonodromyOptions()`: the [`MonodromyOptions`](@ref) of
   every fill-up. A fill-up is a [`Monodromy`](@ref) run on the witness slice that
-  tracks with `tracker_options`, samples with [`weighted_normal`](@ref), aims at
-  one and a half times the points it starts from, stops after `5` loops without
-  progress, and identifies points by `atol` and `rtol`. It runs without a
+  tracks with `tracker_options`, samples with [`weighted_normal`](@ref), has no
+  target count, so it succeeds only when its trace test passes, stops after `5`
+  loops without progress, and identifies points by `atol` and `rtol`. It runs without a
   progress bar or warnings, on a seed drawn from the run's `seed`.
 * `atol = 1e-14`, `rtol = sqrt(eps())`: two points closer than
   `max(atol, rtol * ‖x‖∞)` in the infinity norm are the same point. Non-negative.
@@ -242,10 +251,10 @@ the `lost_paths` of its [`statistics`](@ref) counts its failed paths. Such a set
 has no points left.
 """
 function solve(
-        F::S,
+        F::System,
         alg::Regeneration,
         run::RunSettings,
-    )::Vector{WitnessSet{S}} where {S <: System}
+    )::Vector{WitnessSet}
     equation_sorting = alg.equation_sorting
     max_codim = alg.max_codim
     tracker_options = algorithm_tracker_options(alg)
@@ -315,6 +324,7 @@ function solve(
             for p in solutions(H[1])
                 push!(out[1], p)
             end
+            out[1].lost_paths += statistics(H[1]).lost_paths
         else
             F_prev = System(
                 eqs[1:(i - 1)]; parameters = empty(vars), variables = vars,
@@ -324,12 +334,21 @@ function solve(
                 tracker_options, endgame_options, rng,
             )
             intersect_all!(out, H, intersect_state, run, atol, rtol)
+            # A point missing from `H[i]` can send a point of any set this stage
+            # touches the wrong way, so each of them may miss one.
+            for k in 1:min(i, length(out))
+                out[k].lost_paths += statistics(H[i]).lost_paths
+            end
             Fᵢ = System(eqs[1:i]; parameters = empty(vars), variables = vars)
             fill_state = RegenerationState(
                 eqs, vars, u, i, codim, Fᵢ, geometry, ℓ, ℓ_coeffs,
                 tracker_options, endgame_options, rng,
             )
             fill_up!(out, alg, fill_state, run)
+            place_singular_endpoints!(
+                out, System(eqs[1:i]; parameters = empty(xvars), variables = xvars),
+                geometry, rng, run, atol, rtol,
+            )
         end
         next_progress!(progress)
     end
@@ -340,14 +359,14 @@ function solve(
     end
 
     filter!(has_points, out)
-    isempty(out) && return WitnessSet{S}[]
+    isempty(out) && return WitnessSet[]
 
-    result = WitnessSet{S}[u_transform(W, F, geometry) for W in out]
+    result = WitnessSet[u_transform(W, F, geometry) for W in out]
     # A codim-k superset picks up points where its slice crosses a
     # higher-dimensional component; they lie on that component's witness set.
     remove_contained_points!(result, rng, run, atol, rtol)
     filter!(has_points, result)
-    return WitnessSet{S}[as_run_output(W, seed(run)) for W in result]
+    return WitnessSet[as_run_output(W, seed(run)) for W in result]
 end
 
 function randomize_equations(
@@ -383,8 +402,8 @@ solve(
     run::RunSettings,
 ) = solve(as_system(F), alg, run)
 
-# A trace-tested monodromy run fills up each witness superset; the target count
-# leaves slack in case a singular solution slips through.
+# A trace-tested monodromy run fills up each witness superset. It has no target count,
+# so `SUCCESS` means that its trace test passed.
 # `opts` is a `Regeneration` or the options of `intersect`, read by their shared names.
 function fill_up!(out, opts, state::RegenerationState, run::RunSettings)
     Fᵢ = state.Fᵢ
@@ -394,10 +413,9 @@ function fill_up!(out, opts, state::RegenerationState, run::RunSettings)
                 W.R, subspace(W), opts.tracker_options,
                 opts.monodromy_options, opts.atol, opts.rtol;
                 trace_tol = opts.trace_tol,
-                target_solutions_count = Int(floor(1.5 * degree(W))),
             )
             res = solve(Fᵢ, monodromy, nested_run(run, rand(state.rng, UInt32)))
-            W.monodromy_stopped = return_code(res) != MonodromyCode.SUCCESS
+            W.monodromy_stopped |= return_code(res) != MonodromyCode.SUCCESS
             W.R = nsolutions(res) == 0 ? Vector{Vector{ComplexF64}}() :
                 unique_points(solutions(res); atol = opts.atol, rtol = opts.rtol)
         end

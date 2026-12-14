@@ -5,8 +5,8 @@ using Test
 using HomotopyContinuation
 using HomotopyContinuation: TotalDegree, Polyhedral, Result, PathResult,
     TrackerOptions, EndgameOptions,
-    solutions, real_solutions, nsolutions, nreal, nresults, results,
-    nsingular, nnonsingular, multiplicity,
+    solutions, real_solutions, nsolutions, results, Singularity,
+    multiplicity,
     is_success, is_real, is_singular, npaths, mixed_volume, @var
 using DynamicPolynomials: @polyvar
 using CommonSolve: CommonSolve
@@ -112,9 +112,9 @@ using CommonSolve: CommonSolve
         @var x
         result = solve(System([(x - 10)^d]), TotalDegree(); show_progress = false)
         @test count(r -> winding_number(r) == d, path_results(result)) == d
-        @test nresults(result) == 1
-        @test nsingular(result) == 1
-        @test only(solution(only(results(result)))) ≈ 10 atol = 1.0e-8
+        @test nsolutions(result; singularity = Singularity.ANY) == 1
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
+        @test only(solution(only(results(result; singularity = Singularity.ANY)))) ≈ 10 atol = 1.0e-8
     end
 
     # ── From v2 endgame_test.jl: "Winding Number Family" ────────────────
@@ -144,8 +144,8 @@ using CommonSolve: CommonSolve
         # does not catch one.
         @test count(is_success, path_results(result)) == 12
         @test count(r -> winding_number(r) == 3, path_results(result)) == 12
-        @test nresults(result) == 2
-        @test nsingular(result) == 2
+        @test nsolutions(result; singularity = Singularity.ANY) == 2
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 2
     end
 
     # ── From v2 endgame_test.jl: "Singular 1" ───────────────────────────
@@ -160,9 +160,9 @@ using CommonSolve: CommonSolve
             ]
         )
         result = solve(F, TotalDegree(); seed = UInt32(12345), show_progress = false)
-        @test nresults(result) == 2
-        @test nsingular(result) == 1
-        @test nnonsingular(result) == 1
+        @test nsolutions(result; singularity = Singularity.ANY) == 2
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 1
+        @test nsolutions(result) == 1
     end
 
     # ── From v2 polyhedral_test.jl: "cyclic" ─────────────────────────────
@@ -188,12 +188,12 @@ using CommonSolve: CommonSolve
         )
         result = solve(F, TotalDegree(); show_progress = false)
 
-        @test nresults(result) == 3
+        @test nsolutions(result; singularity = Singularity.ANY) == 3
         @test nsolutions(result) >= 3
-        @test length(real_solutions(result)) == nreal(result)
-        @test nreal(result) == 1
-        @test nnonsingular(result) == 3
-        @test nsingular(result) == 0
+        @test length(real_solutions(result)) == nsolutions(result; only_real = true)
+        @test nsolutions(result; only_real = true) == 1
+        @test nsolutions(result) == 3
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 0
 
         # show works
         buf = IOBuffer()
@@ -208,7 +208,7 @@ using CommonSolve: CommonSolve
             System([(29 / 16) * x^3 - 2x * y, x^2 - y]),
             TotalDegree(); show_progress = false,
         )
-        @test nresults(result) >= 1
+        @test nsolutions(result; singularity = Singularity.ANY) >= 1
         # v2: "Result with 1 solution" — has 1 singular solution at origin
         buf = IOBuffer()
         show(buf, result)
@@ -254,9 +254,9 @@ using CommonSolve: CommonSolve
         )
         result = solve(F, TotalDegree(); show_progress = false)
         @test npaths(result) == 900
-        @test nnonsingular(result) == 693
-        @test nsingular(result) == 0
-        @test nresults(result) == 693
+        @test nsolutions(result) == 693
+        @test nsolutions(result; singularity = Singularity.SINGULAR) == 0
+        @test nsolutions(result; singularity = Singularity.ANY) == 693
         @test statistics(result).at_infinity == 207
     end
 

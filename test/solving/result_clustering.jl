@@ -22,9 +22,7 @@ function brute_force_clusters(r, atol, rtol; actions = ())
     for j in 1:k, l in (j + 1):k
         geometric = (flagged[idx[j]] || flagged[idx[l]]) && near(sols[j], sols[l])
         orbit = any(
-            act -> any(w -> near(w, sols[l]), act(sols[j])) ||
-                any(w -> near(w, sols[j]), act(sols[l])),
-            actions,
+            act -> near(act(sols[j]), sols[l]) || near(act(sols[l]), sols[j]), actions,
         )
         if geometric || orbit
             push!(adj[j], l)
@@ -50,7 +48,8 @@ function brute_force_clusters(r, atol, rtol; actions = ())
 end
 
 # Clusters of `r` as sorted lists of path indices.
-cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r)])
+cluster_indices(r) = sort([sort(path_number.(path_results(r)[g])) for g in clusters(r)])
+cluster_of(r, i) = only(filter(∋(i), clusters(r)))
 
 @testset "public solution clustering" begin
     @testset "nearby regular roots stay separate under loose reclustering tolerance" begin
@@ -84,7 +83,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         @test nsolutions(r) == 4
         @test sort(length.(clusters(r))) == [1, 1, 1, 1]
 
-        swap(v) = ([v[2], v[1]],)
+        swap(v) = [v[2], v[1]]
         rs = recluster(r; group_actions = swap)
         @test sort(length.(clusters(rs))) == [1, 1, 2]
         @test all(==(1), multiplicity.(path_results(rs)))
@@ -138,7 +137,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
                 rc = recluster(r; atol = atol, rtol = rtol)
                 @test cluster_indices(rc) == brute_force_clusters(r, atol, rtol)
                 for g in clusters(rc)
-                    @test all(p -> multiplicity(p) == length(g), g)
+                    @test all(p -> multiplicity(p) == length(g), path_results(rc)[g])
                 end
             end
         end
@@ -153,7 +152,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         @test count(is_success, path_results(r)) == 2
         @test sort(length.(clusters(r))) == [2]
         @test all(is_singular, path_results(r))
-        @test nsingular(r) == 1
+        @test nsolutions(r; singularity = Singularity.SINGULAR) == 1
         @test nsolutions(r) == 0
     end
 
@@ -169,10 +168,10 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
     @testset "orbit clustering matches the brute-force reference" begin
         @polyvar x y
         # Double roots at the fourth roots of unity and a simple root at 3.
-        rot(v) = (im .* v,)
+        rot(v) = im .* v
         F = System([(x^4 - 1)^2 * (x - 3)]; variables = [x])
         r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x0b17), show_progress = false)
-        @test nresults(r) == 5
+        @test nsolutions(r; singularity = Singularity.ANY) == 5
         ro = recluster(r; group_actions = rot)
         @test sort(length.(clusters(ro))) == [1, 8]
         # Grouping an orbit leaves each root's multiplicity untouched.
@@ -182,12 +181,12 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         )
 
         # [p(x), p(y)] is swap-symmetric; its roots are all pairs of roots of p.
-        swap(v) = ([v[2], v[1]],)
-        neg(v) = (-v,)
+        swap(v) = [v[2], v[1]]
+        neg(v) = -v
         G = System([(x^2 - 1)^2 * (x - 2), (y^2 - 1)^2 * (y - 2)])
         rg = solve(G, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x5a), show_progress = false)
         @test npaths(rg) == 25
-        @test nresults(rg) == 9
+        @test nsolutions(rg; singularity = Singularity.ANY) == 9
         for actions in ((swap,), (neg,), (swap, neg))
             rr = recluster(rg; group_actions = actions)
             @test cluster_indices(rr) == brute_force_clusters(
@@ -205,7 +204,7 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
         r = solve(F, TotalDegree(); seed = UInt32(0x99), show_progress = false)
         @test npaths(r) == 216
         @test all(is_success, path_results(r))
-        @test nresults(r) == 108
+        @test nsolutions(r; singularity = Singularity.ANY) == 108
         @test all(==(2), length.(clusters(r)))
         @test all(==(2), multiplicity.(path_results(r)))
         ω = cis(2π / 3)
@@ -215,25 +214,20 @@ cluster_indices(r) = sort([sort([path_number(p) for p in g]) for g in clusters(r
                     c in (1, ω, ω^2), d in (1, ω, ω^2), e in (-1, 1)
             ],
         )
-        reps = solution.(results(r))
+        reps = solution.(results(r; singularity = Singularity.ANY))
         # Each exact root is represented exactly once.
         @test all(z -> count(v -> inf_dist(v, z) < 1.0e-6, reps) == 1, exact)
     end
 
-    @testset "clusters and cluster_of partition the successful paths" begin
+    @testset "clusters partition the successful paths by index" begin
         @polyvar x
         F = System([(x - 1)^3 * (x + 2)]; variables = [x])
         r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1111), show_progress = false)
+        prs = path_results(r)
         groups = clusters(r)
-        @test sum(length, groups) == count(is_success, path_results(r))
+        @test sort(reduce(vcat, groups)) == findall(is_success, prs)
         @test sort(length.(groups)) == [1, 3]
-        @test map(first, groups) == results(r)
-        for i in 1:npaths(r)
-            g = cluster_of(r, i)
-            @test i in path_number.(g)
-            @test all(j -> cluster_of(r, j) == g, path_number.(g))
-        end
-        @test_throws BoundsError cluster_of(r, npaths(r) + 1)
-        @test_throws BoundsError cluster_of(r, 0)
+        @test prs[first.(groups)] == results(r; singularity = Singularity.ANY)
+        @test all(g -> all(i -> solution(prs[i]) ≈ solution(prs[first(g)]), g), groups)
     end
 end

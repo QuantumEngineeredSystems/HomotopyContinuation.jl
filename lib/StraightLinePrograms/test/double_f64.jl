@@ -179,6 +179,24 @@ end
     @test DoubleF64(1.5, RoundDown) == 1.5 && DoubleF64(1.5, RoundUp) == 1.5
 end
 
+@testset "mod and divrem follow Base" begin
+    for (a, b) in ((3.0, 2.0), (-3.0, 2.0), (3.0, -2.0), (-3.0, -2.0), (7.5, 2.0), (-0.5, 3.0))
+        x, y = DoubleF64(a), DoubleF64(b)
+        @test Float64(mod(x, y)) == mod(a, b)
+        q, r = divrem(x, y)
+        @test (Float64(q), Float64(r)) == divrem(a, b)
+    end
+    # Multi-limb boundary values where the low limb crosses an integer multiple.
+    m = mod(DoubleF64(3.0, -2.0e-17), DoubleF64(2.0))
+    @test m == DoubleF64(1.0, -2.0e-17)
+    m2 = mod(DoubleF64(2.0, -2.0e-17), DoubleF64(2.0))
+    @test DoubleF64(0.0) <= m2 < DoubleF64(2.0)
+    @test m2 == DoubleF64(2.0, -2.0e-17)
+    q, r = divrem(DoubleF64(-2.0, 2.0e-17), DoubleF64(2.0))
+    @test q == DoubleF64(0.0)
+    @test r == DoubleF64(-2.0, 2.0e-17)
+end
+
 @testset "abs clears the sign of zero" begin
     @test !signbit(abs(DoubleF64(-0.0)))
     @test abs(DoubleF64(-2.0)) == 2.0 && abs(DoubleF64(2.0)) == 2.0
@@ -273,6 +291,26 @@ end
     @test ceil(Int, DoubleF64(3.2)) == 4
     @test trunc(DoubleF64(3.2)) == 3.0
     @test trunc(Int, DoubleF64(3.2)) == 3
+    @test round(DoubleF64(1.5, -1.0e-17), RoundNearest) == DoubleF64(1.0)
+    @test round(DoubleF64(1.5, 1.0e-17), RoundNearest) == DoubleF64(2.0)
+    @test round(DoubleF64(2.5, -1.0e-17), RoundNearest) == DoubleF64(2.0)
+    @test round(DoubleF64(2.5, 1.0e-17), RoundNearest) == DoubleF64(3.0)
+    @test round(DoubleF64(-1.5, -1.0e-17), RoundNearest) == DoubleF64(-2.0)
+    @test round(DoubleF64(-1.5, 1.0e-17), RoundNearest) == DoubleF64(-1.0)
+    @test round(DoubleF64(-2.5, -1.0e-17), RoundNearest) == DoubleF64(-3.0)
+    @test round(DoubleF64(-2.5, 1.0e-17), RoundNearest) == DoubleF64(-2.0)
+    @test round(DoubleF64(-1.0, 1.0e-17), RoundToZero) == DoubleF64(0.0)
+    @test round(DoubleF64(1.0, -1.0e-17), RoundToZero) == DoubleF64(0.0)
+    @test round(DoubleF64(1.0, 1.0e-17), RoundUp) == DoubleF64(2.0)
+    @test round(DoubleF64(1.0, -1.0e-17), RoundDown) == DoubleF64(0.0)
+    @test round(DoubleF64(0.2), RoundFromZero) == DoubleF64(1.0)
+    @test round(DoubleF64(-0.2), RoundFromZero) == DoubleF64(-1.0)
+    @test round(DoubleF64(2.5), RoundNearestTiesAway) == DoubleF64(3.0)
+    @test round(DoubleF64(-2.5), RoundNearestTiesAway) == DoubleF64(-3.0)
+    @test round(DoubleF64(-1.5), RoundNearestTiesUp) == DoubleF64(-1.0)
+    @test round(DoubleF64(Inf)) === DoubleF64(Inf)
+    @test floor(DoubleF64(Inf)) === DoubleF64(Inf)
+    @test ceil(DoubleF64(-Inf)) === DoubleF64(-Inf)
     @test !isinteger(DoubleF64(3.2))
     @test isinteger(DoubleF64(3.0))
     Random.seed!(0xdec0)

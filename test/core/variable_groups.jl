@@ -263,7 +263,7 @@ end
             result = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0x51), show_progress = false)
             @test npaths(result) == expected
             @test nsolutions(result) == expected
-            @test nnonsingular(result) == expected
+            @test nsolutions(result) == expected
             @test all(s -> maximum(abs, evaluate(F, s)) < 1.0e-8, solutions(result))
         end
     end

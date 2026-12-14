@@ -79,14 +79,14 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
         seed = UInt32(0x1234)
         N_Bricard6R = solve(Bricard6R, IrreducibleDecomposition(); seed = seed)
-        @test degrees(N_Bricard6R) == Dict(1 => [8])
-        @test ncomponents(N_Bricard6R) == 1
+        @test degree.(irreducible_components(N_Bricard6R)) == [8]
+        @test length(irreducible_components(N_Bricard6R)) == 1
 
         N_Bricard6R_c4 = solve(
             solve(Bricard6R, Regeneration(; max_codim = 4); seed = seed),
             IrreducibleDecomposition(); seed = seed,
         )
-        @test ncomponents(N_Bricard6R_c4) == 0
+        @test length(irreducible_components(N_Bricard6R_c4)) == 0
     end
 
     @testset "ACR" begin
@@ -123,7 +123,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # check; reproducibility relies on regeneration/decompose drawing
         # their randomness from the (seeded) global RNG.
         N_ACR = solve(System(F_ACR), IrreducibleDecomposition(); seed = UInt32(0x1234))
-        @test degrees(N_ACR) == Dict(4 => [7])
+        @test degree.(irreducible_components(N_ACR)) == [7]
     end
 
     @testset "Union of a sphere, a line, and a point" begin
@@ -137,8 +137,8 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
         NID = solve(F, IrreducibleDecomposition(); seed = 0x7a4845b9)
 
-        @test ncomponents(NID; dims = [0]) == 1
-        @test degrees(NID)[0] == [1]
+        @test length(irreducible_components(NID; dims = [0])) == 1
+        @test degree.(irreducible_components(NID; dims = [0])) == [1]
     end
 
     # The seed alone determines the result: the same seed from two different
@@ -172,10 +172,10 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
         dec = () -> solve(F, IrreducibleDecomposition(); executor = SerialExecutor(), seed = s)
         N1, N2 = from_two_states(dec)
-        @test degrees(N1) == degrees(N2)
+        @test degree.(irreducible_components(N1)) == degree.(irreducible_components(N2))
         @test !advances_ambient(dec)
 
-        W = solve(System([x^2 + y^2 - 5]), Witness(); seed = s, show_progress = false)
+        W = solve(System([x^2 + y^2 - 5]), Witness(; dim = 1); seed = s, show_progress = false)
         cut = () -> only(intersect(W, System([x - y]; variables = [x, y]); seed = s))
         I1, I2 = from_two_states(cut)
         @test degree(I1) == degree(I2)

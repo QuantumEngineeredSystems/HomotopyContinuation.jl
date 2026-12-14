@@ -491,26 +491,19 @@ function build_assignments(
     return updated_assignments
 end
 
-function finalize_compiler(
-        compiler::TapeCompiler,
-        result_slots::Vector{Int32},
-        nvars::Int,
-        nparams::Int,
-        output_dim::Int,
-    )::InstructionSequence
-    return finalize_compiler(
-        Val(true), compiler, result_slots, nvars, nparams, output_dim,
-    )
+@enumx InstructionOrder::Int8 begin
+    OPTIMIZED
+    AS_COMPILED
 end
 
 function finalize_compiler(
-        ::Val{OPTIMIZE_ORDER},
         compiler::TapeCompiler,
         result_slots::Vector{Int32},
         nvars::Int,
         nparams::Int,
         output_dim::Int,
-    )::InstructionSequence where {OPTIMIZE_ORDER}
+        order::InstructionOrder.T = InstructionOrder.OPTIMIZED,
+    )::InstructionSequence
     nconstants = length(compiler.constants)
     nscratch = Int(scratch_slot_base(nvars, nparams) - compiler.next_slot)
     layout = build_slot_remap(nconstants, nparams, nvars, nscratch)
@@ -524,7 +517,7 @@ function finalize_compiler(
         assignment_plan.identity_instructions,
     )
 
-    instructions_opt = if OPTIMIZE_ORDER
+    instructions_opt = if order == InstructionOrder.OPTIMIZED
         optimize_instruction_order(core_instructions)
     else
         core_instructions

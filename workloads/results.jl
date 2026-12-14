@@ -11,7 +11,7 @@ function run(::Val{:recluster})
     @polyvar x y
     F = System([x^2 - y^2, x * y - 1]; variables = [x, y])
     r = solve(F, TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
-    return recluster(r; group_actions = s -> ([-s[1], -s[2]],))
+    return recluster(r; group_actions = s -> [-s[1], -s[2]])
 end
 
 function run(::Val{:unique_points_group_action})
@@ -22,7 +22,7 @@ function run(::Val{:unique_points_group_action})
         [-point for point in base],
         [point .+ 1.0e-13 .* randn(rng, ComplexF64, 3) for point in base],
     )
-    points = UniquePoints(3; group_actions = solution -> (-solution,))
+    points = UniquePoints(3; group_actions = solution -> -solution)
     for (i, point) in enumerate(cloud)
         add_point!(points, point, i; atol = 1.0e-8)
     end
@@ -44,8 +44,8 @@ function run(::Val{:result_queries})
     r = solve_total_degree(CompileMode.INTERPRETED, SerialExecutor())
     p = first(path_results(r))
     return (
-        statistics(r), nsolutions(r), nreal(r), real_solutions(r), results(r; singularity = Singularity.NONSINGULAR),
-        results(r; singularity = Singularity.SINGULAR), at_infinity(r), failed(r), npaths(r), nresults(r),
+        statistics(r), nsolutions(r), nsolutions(r; only_real = true), real_solutions(r), results(r; singularity = Singularity.NONSINGULAR),
+        results(r; singularity = Singularity.SINGULAR), at_infinity(r), failed(r), npaths(r), nsolutions(r; singularity = Singularity.ANY),
         solution(p), accuracy(p), residual(p), steps(p), winding_number(p),
         condition_jacobian(p), start_solution(p), path_number(p), multiplicity(p),
     )

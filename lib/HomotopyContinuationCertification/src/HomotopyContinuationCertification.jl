@@ -27,23 +27,24 @@ using SciMLPublic: @public
 
 using HomotopyContinuation:
     HomotopyContinuation,
-    System, AffineSubspace, slice, nparameters, parameters, base_point,
+    System, AffineSubspace, SlicedSystem, chart, system, expressions, variables,
+    nparameters, parameters, base_point,
     InstructionSequence, Interpreter, execute!, instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,
     PathResult, MonodromyResult, AbstractSolutionResult,
     AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
-    CertifiedDuplicates, ResultIterator, selection, restrict, is_success, npaths,
+    CertifiedDuplicates, ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
     make_progress, make_progress_spinner, NoProgress, next_progress!,
-    SerialExecutor, ThreadedExecutor, ntasks
+    AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks
 
 # The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
 using StraightLinePrograms:
     ExecInstruction, ExecInstructionT, OpType, op_call, generate_execute_arms,
     compile_exec_instructions
 
-import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions,
-    nreal, statistics
+import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions, clusters,
+    statistics
 
 include("interval_arithmetic.jl")
 include("interval_arblib.jl")
@@ -56,12 +57,12 @@ include("monodromy_certification.jl")
 
 export certify, Certification, IteratorCertification,
     CertificationResult, IteratorCertificationResult, DistinctCertifiedSolutions,
-    SolutionCertificate, ExtendedSolutionCertificate,
-    certificates, solution_candidate, enclosure, krawczyk_enclosure,
-    is_certified, is_real, is_complex, is_positive, solution,
-    solutions, real_solutions, nsolutions, nreal, statistics,
-    add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates, write_certificates
+    certificates, clusters, solution_candidate, enclosure, krawczyk_enclosure,
+    is_real, is_complex, is_positive, solution,
+    solutions, real_solutions, nsolutions, statistics,
+    add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates
 
-@public CertificationCache, BSPPartition, bsp, show_straight_line_program, certificate_index
+@public SolutionCertificate, ExtendedSolutionCertificate, CertificationCache,
+    BSPPartition, bsp, show_straight_line_program, write_certificates, certificate_index
 
 end

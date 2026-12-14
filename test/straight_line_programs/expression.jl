@@ -123,6 +123,38 @@ using LinearAlgebra: det, dot
         @test A' == Expression[(1 - 2im) * u v; -3im 1]
     end
 
+    @testset "an exponent beyond exact counting is rejected" begin
+        @var x
+        @test_throws ArgumentError x^(2^53)
+        @test_throws ArgumentError x^big(2)^70
+        @test_throws ArgumentError (x^(2^32))^(2^32)
+        @test_throws ArgumentError (x^(2^31))^(2^22)
+        @test_throws ArgumentError x^(2^52) * x^(2^52)
+        @test_throws ArgumentError x^(2^52) * x^(2^52 - 1) * x
+        @test degree(x^(2^52) * x^(2^52 - 1), [x]) == 2^53 - 1
+        @polyvar z
+        @test_throws ArgumentError Expression(z^(2^53))
+    end
+
+    @testset "a non-finite constant is rejected" begin
+        @var x
+        @test_throws ArgumentError x * big(2)^2000
+        @test_throws ArgumentError x + Inf
+        @test_throws ArgumentError Expression(NaN)
+        @test_throws ArgumentError x^Inf
+        @test_throws ArgumentError x^complex(1.0, NaN)
+        @polyvar z
+        @test_throws ArgumentError Expression(big(2)^2000 * z)
+    end
+
+    @testset "an irrational constant is rejected" begin
+        @var x
+        for f in (() -> x * π, () -> π + x, () -> x * ℯ, () -> Expression(π), () -> x^π)
+            @test_throws "approximation" f()
+        end
+        @test x * Float64(π) == Float64(π) * x
+    end
+
     @testset "degree and rational normalization" begin
         @var x y z a
         @test degree(x^2 * y + 1, [x, y]) == 3

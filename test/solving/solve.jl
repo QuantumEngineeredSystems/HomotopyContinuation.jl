@@ -23,8 +23,20 @@ include("../helpers/solution_sets.jl")
 
         complex_only =
             solve(System([x^2 + 1, y - 1]), TotalDegree(); show_progress = false)
-        @test nreal(complex_only) == 0
+        @test nsolutions(complex_only; only_real = true) == 0
         @test nsolutions(complex_only) == 2
+    end
+
+    @testset "every solution query excludes singular solutions by default" begin
+        @polyvar x
+        r = solve(System([(x - 10)^2 * (x - 1)]); seed = UInt32(1), show_progress = false)
+        @test solution.(results(r)) ≈ [[1.0]]
+        @test solutions(r) ≈ [[1.0]]
+        @test nsolutions(r) == 1
+        @test real_solutions(r) ≈ [[1.0]]
+        @test nsolutions(r; singularity = Singularity.ANY) == 2
+        @test length(results(r; singularity = Singularity.SINGULAR)) == 1
+        @test real_solutions(r; singularity = Singularity.SINGULAR)[1] ≈ [10.0] atol = 1.0e-6
     end
 
     @testset "TotalDegree: nonlinear residuals and reproducibility" begin
@@ -61,7 +73,7 @@ include("../helpers/solution_sets.jl")
         result = solve(F, TotalDegree(); show_progress = false)
         # Katsura-3 has 2³ = 8 isolated nonsingular roots, the Bezout number.
         @test nsolutions(result) == 8
-        @test nnonsingular(result) == 8
+        @test nsolutions(result) == 8
         for sol in solutions(result)
             residual = maximum(
                 abs.(
@@ -364,10 +376,10 @@ include("../helpers/solution_sets.jl")
             )
 
             @test nsolutions(serial) == nsolutions(threaded) == 3
-            @test nreal(serial) == nreal(threaded)
+            @test nsolutions(serial; only_real = true) == nsolutions(threaded; only_real = true)
             @test npaths(serial) == npaths(threaded)
-            @test nsingular(serial) == nsingular(threaded)
-            @test nnonsingular(serial) == nnonsingular(threaded) == 3
+            @test nsolutions(serial; singularity = Singularity.SINGULAR) == nsolutions(threaded; singularity = Singularity.SINGULAR)
+            @test nsolutions(serial) == nsolutions(threaded) == 3
             # Three finite roots; every further path (one for TotalDegree,
             # none for Polyhedral) diverges.
             @test statistics(serial).at_infinity == statistics(threaded).at_infinity == npaths(serial) - 3
@@ -472,13 +484,11 @@ include("../helpers/solution_sets.jl")
             prs = path_results(stopped)
             @test issorted(path_number.(prs))
             @test allunique(path_number.(prs))
-            for pr in prs
+            for (k, pr) in enumerate(prs)
                 is_success(pr) || continue
-                i = path_number(pr)
-                @test multiplicity(stopped, i) == multiplicity(pr)
-                @test any(c -> solution(c) == solution(pr), cluster_of(stopped, i))
+                @test multiplicity(stopped, path_number(pr)) == multiplicity(pr)
+                @test k in reduce(vcat, clusters(stopped))
             end
-            @test_throws BoundsError cluster_of(stopped, 10)
         end
     end
 

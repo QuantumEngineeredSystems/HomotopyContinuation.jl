@@ -7,6 +7,7 @@ const EVALUATION = (
     :system_evaluator,
     :homotopy_evaluate,
     :symbolic_homotopy_solve,
+    :transcendental_evaluate,
 )
 
 function run(::Val{:expression_algebra})
@@ -61,4 +62,18 @@ function run(::Val{:symbolic_homotopy_solve})
     H = Homotopy([x^2 - (1 + 3t), y - x * (1 + t)], t; variables = [x, y])
     starts = [ComplexF64[2.0, 4.0], ComplexF64[-2.0, -4.0]]
     return solve(H, Continuation(starts); executor = SerialExecutor(), seed = SEED, show_progress = false)
+end
+
+# A transcendental tape in `ComplexF64` and in the double-double of the extended
+# precision corrector.
+function run(::Val{:transcendental_evaluate})
+    @var x y
+    F = System([sin(x) * exp(y) - log(1 + x^2), cos(x * y) + tanh(y) - x]; variables = [x, y])
+    E = HomotopyContinuation.system_evaluator(F)
+    FSVec = HomotopyContinuation.FSVec
+    p = HomotopyContinuation.EMPTY_PARAMS
+    T = HomotopyContinuation.ComplexDF64
+    u = FSVec{T}(zeros(T, 2))
+    HomotopyContinuation.evaluate!(u, E, FSVec{T}(T[0.3, 0.7]), p)
+    return evaluate(F, ComplexF64[0.3, 0.7]), jacobian(F, ComplexF64[0.3, 0.7]), u
 end

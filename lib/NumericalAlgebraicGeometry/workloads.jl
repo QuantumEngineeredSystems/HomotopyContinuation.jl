@@ -46,7 +46,7 @@ end
 function run(::Val{:trace_test})
     @polyvar z[1:3]
     Q = System([z[1]^4 + 2z[2]^4 + 3z[3]^4 + z[1] * z[2] - 1]; variables = z)
-    W = solve(Q, Witness(); executor = SerialExecutor(), seed = UInt32(5), show_progress = false)
+    W = solve(Q, Witness(; dim = 2); executor = SerialExecutor(), seed = UInt32(5), show_progress = false)
     return trace_residual(trace_test(W; seed = UInt32(1)))
 end
 
@@ -68,7 +68,7 @@ function run(::Val{:intersection})
     @polyvar x y z
     W = solve(
         System([x^2 + y^2 + z^2 - 1]; variables = [x, y, z]),
-        Witness(); executor = SerialExecutor(), seed = SEED, show_progress = false,
+        Witness(; dim = 2); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
     return intersect(W, System([x + y + z - 1]; variables = [x, y, z]); executor = SerialExecutor(), seed = SEED, show_progress = false)
 end
@@ -77,7 +77,9 @@ function run(::Val{:decomposition})
     N = solve(
         sphere_and_plane(), IrreducibleDecomposition(); executor = SerialExecutor(), seed = SEED,
     )
-    return N, return_code(N), statistics(N)
+    return N, return_code(N), statistics(N), trace_tol(N), incomplete_tol(N),
+        irreducible_components(N), unresolved_witness_sets(N), inconclusive_points(N),
+        witness_set(N, first(decomposed_dims(N))), sprint(show, N)
 end
 
 function run(::Val{:witness_monodromy})
