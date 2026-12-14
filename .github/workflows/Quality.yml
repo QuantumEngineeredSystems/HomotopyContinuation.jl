@@ -103,6 +103,19 @@ jobs:
           julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/explicit_imports.jl
           julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/inference.jl
           julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/jet.jl
+      - name: Set up SagbiHomotopy test environment
+        run: >-
+          julia --project=lib/SagbiHomotopy/test -e
+          'using Pkg; Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"),
+          PackageSpec(path="."),
+          PackageSpec(path="lib/SagbiHomotopy")]); Pkg.instantiate()'
+      - name: Run SagbiHomotopy package contracts
+        run: |
+          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/aqua.jl
+          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/concrete_types.jl
+          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/explicit_imports.jl
+          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/inference.jl
+          julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/quality/jet.jl
 
   strict-mode:
     name: StrictMode (${{ matrix.package }}) - Julia 1.13
@@ -125,6 +138,10 @@ jobs:
             project: lib/NumericalAlgebraicGeometry/test/quality/strict_mode
             script: lib/NumericalAlgebraicGeometry/test/quality/strict_mode/strict_mode.jl
             develop: 'Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+          - package: SagbiHomotopy
+            project: lib/SagbiHomotopy/test/quality/strict_mode
+            script: lib/SagbiHomotopy/test/quality/strict_mode/strict_mode.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
     permissions:
       actions: write
       contents: read
