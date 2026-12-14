@@ -8,7 +8,7 @@ This directory holds the runtime and first-use (TTFX) benchmarks together with t
 # Fresh-process first-use latency across workloads/
 make ttfx
 
-# Microbenchmarks (primitives, interpreter, core, tracking, compile modes)
+# Microbenchmarks (primitives, interpreter, core, tracking, compile modes, solving)
 make benchmark
 
 # Load-time invalidation ceiling and retargeting / ResultIterator budgets

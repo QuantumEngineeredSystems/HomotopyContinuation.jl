@@ -64,8 +64,5 @@ function benchmark_interpreter!(SUITE::BenchmarkGroup)
     SUITE["interpreter"]["taylor_katsura3"] =
         @benchmarkable _SLP_INTERP.execute_taylor!($u_taylor, Val(3), $I_taylor, -1, false, $tx, $(_SLP_INTERP.EMPTY_PARAMS))
 
-    # --- Build time (System construction includes full interpreter pipeline) ---
-    SUITE["interpreter"]["build_jac_katsura3"] = @benchmarkable System($F_katsura)
-
     return SUITE
 end

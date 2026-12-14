@@ -24,3 +24,7 @@ benchmark_tracking!(SUITE)
 include("runtime/compile_modes.jl")
 Random.seed!(0x4843_4245_4e43_4835)
 benchmark_compile_modes!(SUITE)
+
+include("runtime/solving.jl")
+Random.seed!(0x4843_4245_4e43_4836)
+benchmark_solving!(SUITE)

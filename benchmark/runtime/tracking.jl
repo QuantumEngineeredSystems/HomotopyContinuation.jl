@@ -6,7 +6,7 @@ using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
     System, StraightLineHomotopy, HomotopyEvaluator,
-    Tracker, TrackerOptions, TrackerCode, track!, step!,
+    Tracker, EndgameTracker, TrackerOptions, TrackerCode, EndgameCode, track!, step!,
     Predictor, predict!, update!,
     NewtonCorrector, newton!, init_newton!,
     Jacobian, MatrixWorkspace, WeightedNorm
@@ -71,6 +71,23 @@ function benchmark_tracking!(SUITE::BenchmarkGroup)
 
     SUITE["tracking"]["step_katsura3"] =
         @benchmarkable step!($tracker_step) setup = (HomotopyContinuation.init!($tracker_step, $x₀))
+
+    # ── EndgameTracker: regular path (Katsura-3) ─────────────────────────
+    eg_regular = EndgameTracker(H)
+    track!(eg_regular, x₀)
+    SUITE["tracking"]["endgame_regular_katsura3"] =
+        @benchmarkable track!($eg_regular, $x₀)
+
+    # ── EndgameTracker: singular root (Cauchy endgame + DoubleF64) ───────
+    @polyvar y1 y2
+    F_sing = System([(y1 - 1)^2 + (y2 - 1)^3, (y1 - 1) - (y2 - 1)^2]; variables = [y1, y2])
+    G_sing = System([y1^3 - 2, y2^2 - 2]; variables = [y1, y2])
+    H_sing = StraightLineHomotopy(G_sing => F_sing; gamma = cis(0.7))
+    eg_sing = EndgameTracker(H_sing)
+    x_sing = ComplexF64[cbrt(2.0), sqrt(2.0)]
+    track!(eg_sing, x_sing)
+    SUITE["tracking"]["endgame_singular"] =
+        @benchmarkable track!($eg_sing, $x_sing)
 
     return SUITE
 end
