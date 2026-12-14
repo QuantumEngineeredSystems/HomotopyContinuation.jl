@@ -4,6 +4,7 @@ version = "3.0.0-DEV"
 authors = ["Orjan Ameye"]
 
 [deps]
+DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
 CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
 DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
 EnumX = "4e289a0a-7415-4d19-859d-a7e5c4648b56"
@@ -20,6 +21,7 @@ Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 
 [sources]
+DoubleDoubles = {path = "lib/DoubleDoubles"}
 StraightLinePrograms = {path = "lib/StraightLinePrograms"}
 
 [weakdeps]
@@ -31,6 +33,7 @@ DistributedExt = "Distributed"
 SemialgebraicSetsExt = "SemialgebraicSets"
 
 [compat]
+DoubleDoubles = "0.1"
 CommonSolve = "0.2.6"
 Distributed = "1"
 DynamicPolynomials = "0.6, 0.7"

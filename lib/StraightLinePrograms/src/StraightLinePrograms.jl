@@ -12,7 +12,7 @@ module StraightLinePrograms
 using LinearAlgebra: LinearAlgebra
 using Random: Random
 using Serialization: Serialization
-using Printf: Printf
+using DoubleDoubles: ComplexDF64
 using EnumX: @enumx
 using Moshi.Data: @data, isa_variant, variant_getfield
 using Moshi.Derive: @derive
@@ -45,7 +45,6 @@ A `FixedSizeMatrixDefault{T}` from FixedSizeArrays.
 """ FSMat
 
 include("sorting.jl")
-include("double_f64.jl")
 include("operations.jl")
 include("taylor_exprs.jl")
 include("taylor.jl")
@@ -70,7 +69,6 @@ export expand, num_den, horner, to_dict, is_polynomial
 export exponents_coefficients, poly_from_exponents_coefficients
 export dense_poly, rand_poly, coeffs_as_dense_poly
 export TaylorVector, InstructionSequence, Interpreter, execute!, CompileMode
-export DoubleF64, ComplexDF64
 
 public FSVec, FSMat, stable_sort!, stable_sort_by!, stable_sortperm, isgreater_than
 public insertion_sort!
