@@ -39,6 +39,7 @@ const QUALIFIED_ACCESS_IGNORE = (
         HomotopyContinuation.TrackerCode,
         HomotopyContinuation.PathCode,
         HomotopyContinuation.EndgameCode,
+        HomotopyContinuation.EndpointProbe,
         HomotopyContinuation.MonodromyCode,
         HomotopyContinuation.ReuseLoops,
         HomotopyContinuation.AddSolutionCode,
@@ -90,5 +91,20 @@ const QUALIFIED_ACCESS_IGNORE = (
         @test check_all_explicit_imports_via_owners(ext) == nothing
         @test check_all_qualified_accesses_via_owners(ext) == nothing
         @test check_no_self_qualified_accesses(ext) == nothing
+        ext_offenders = Tuple{Symbol, Symbol, Module}[]
+        for (submodule, rows) in ExplicitImports.improper_qualified_accesses(
+                ext, pathof(ext); skip = (),
+            )
+            for row in rows
+                row.name in QUALIFIED_ACCESS_IGNORE && continue
+                row.self_qualified && continue
+                row.public_access && continue
+                row.accessing_from === Base &&
+                    ExplicitImports.public_or_exported(Core, row.name) && continue
+                push!(ext_offenders, (nameof(submodule), row.name, row.accessing_from))
+            end
+        end
+        isempty(ext_offenders) || foreach(println, ext_offenders)
+        @test isempty(ext_offenders)
     end
 end

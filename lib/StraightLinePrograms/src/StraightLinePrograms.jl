@@ -81,7 +81,7 @@ public support_coefficients, vectors, taylor_op_pow_int
 public SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
 public evaluate!, evaluate_and_jacobian!, taylor!, nparameters
 public evaluate_once!, evaluate_and_jacobian_once!, compile_mode, instruction_sequences
-public OpType, op_call, ExecInstruction, ExecInstructionT
-public generate_execute_arms, compile_exec_instructions, tape_constant
+public OpType, op_call, Instruction, ExecRun, ExecRunT
+public generate_run_arms, compile_exec_runs, tape_constant
 
 end # module

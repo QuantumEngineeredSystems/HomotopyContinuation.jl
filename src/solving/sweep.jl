@@ -156,7 +156,7 @@ end
 
 function solve_cache(
         F::CloneableSystem, alg::ParameterSweep{Vector{ComplexF64}}, run::RunSettings{E},
-    )::SolveCache{E} where {E <: AbstractExecutor}
+    ) where {E <: AbstractExecutor}
     F isa SlicedSystem && throw(
         ArgumentError(
             "a parameter sweep does not take a `SlicedSystem`; sweep `system(S)` instead.",
@@ -190,7 +190,7 @@ end
 function solve_cache(
         F::CloneableSystem, alg::ParameterSweep{AffineSubspace{ComplexF64}},
         run::RunSettings{E},
-    )::SolveCache{E} where {E <: AbstractExecutor}
+    ) where {E <: AbstractExecutor}
     F isa SlicedSystem && throw(
         ArgumentError(
             "A `SlicedSystem` fixes its subspace, so it cannot be moved between " *
@@ -213,5 +213,7 @@ single homotopy per target. Unlike a [`Continuation`](@ref), which returns one
 [`Result`](@ref), this returns a `Vector` with one entry per target, built by the
 sweep's `transform_result`. See [`ParameterSweep`](@ref).
 """
-solve(F::CloneableSystem, alg::ParameterSweep, run::RunSettings) =
+solve(F::CloneableSystem, alg::ParameterSweep{Vector{ComplexF64}}, run::RunSettings) =
+    run_sweep(solve_cache(F, alg, run), alg, run.show_progress)
+solve(F::CloneableSystem, alg::ParameterSweep{AffineSubspace{ComplexF64}}, run::RunSettings) =
     run_sweep(solve_cache(F, alg, run), alg, run.show_progress)

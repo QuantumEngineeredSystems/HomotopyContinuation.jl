@@ -202,106 +202,102 @@ function Tracker(
     )
 end
 
-function compute_initial_stepsize(
-        state::TrackerState, pred::Predictor, opts::TrackerOptions,
-        consts::TrackerConstants,
-    )::Float64
-    p = pred.order
-    ω = state.ω
-    e = pred.local_error
-    τ = pred.trust_region
-
-    # Fallback for infinite/NaN local error: use a conservative estimate
-    if !isfinite(e) || e <= 0
-        e = 1.0e5
-    end
-    Δs₁ = isfinite(ω) ? nthroot(consts.h_a_step / (ω * e), p) / opts.β_ω : Inf
-    Δs₂ = opts.β_τ * τ
-
-    Δs = nanmin(Δs₁, Δs₂)
-    Δs = min(Δs, opts.max_step_size, opts.max_initial_step_size)
-    return max(Δs, opts.min_step_size)
-end
-
-function trust_region_step(state::TrackerState, opts::TrackerOptions)::Float64
-    τ = state.τ
-    β_τ = dist_to_target(state.segment) < opts.β_τ * τ ? opts.strict_β_τ : opts.β_τ
-    return nanmin(β_τ * τ, opts.max_step_size)
-end
-
-function update_stepsize!(
-        state::TrackerState,
-        result::NewtonCorrectorResult,
+function update!(
         pred::Predictor,
-        opts::TrackerOptions,
-        consts::TrackerConstants,
+        H::HomotopyEvaluator,
+        x::FSVec{ComplexF64},
+        t::ComplexF64,
+        J::Jacobian,
+        norm::WeightedNorm,
     )::Nothing
-    p = pred.order
+    u = pred.u
+    xtemp = pred.xtemp
+    n = length(x)
 
-    if result.return_code == CorrectorCode.NEWT_CONVERGED
-        ω = clamp(state.ω + 2 * (state.ω - state.ω_prev), state.ω, 8 * state.ω)
-        e = pred.local_error
+    m = pred.winding_number
 
-        if isfinite(e) && e > 0 && isfinite(ω)
-            Δs₁ = nthroot(consts.h_a_step / (ω * e), p) / opts.β_ω
-        else
-            Δs₁ = Inf
+    if !isnan(pred.t)
+        @inbounds for i in 1:n
+            pred.prev_tx1.data[1, i] = pred.tx3.data[1, i]
+            pred.prev_tx1.data[2, i] = pred.tx3.data[2, i]
         end
+        pred.prev_t = pred.t
+    end
+    pred.t = t
 
-        Δs = nanmin(Δs₁, trust_region_step(state, opts))
+    @inbounds for i in 1:n
+        pred.tx3.data[1, i] = x[i]
+    end
+    n0 = norm(x)
 
-        if state.Δs_prev > 0
-            Δs = min(Δs, 10 * state.Δs_prev)
+    taylor!(u, Val(1), H, x, t)
+    @inbounds for i in eachindex(u)
+        u[i] = -u[i]
+    end
+    LA.ldiv!(xtemp, J, u)
+    δ = refinement_step!(xtemp, J.workspace, u, norm, false)
+    pred.cond_H_x = δ / eps()
+    if δ > 1.0e-10
+        iterative_refinement!(xtemp, J.workspace, u, InfNorm(), 1.0e-10, 5)
+    end
+    @inbounds for i in 1:n
+        pred.tx3.data[2, i] = xtemp[i]
+    end
+    n1 = norm(xtemp)
+
+    if m > 1
+        pred.tx_norm = (n0, n1, 0.0, 0.0)
+        pred.method = PredictionMethod.HERMITE
+        τ = n0 / max(n1, 1.0e-30)
+        pred.trust_region = isfinite(τ) && τ > 0 ? τ : 1.0
+        if isnan(pred.local_error)
+            # Hermite-mode bootstrap: seed the initial local-error estimate from
+            # the first-derivative scale rather than the Padé trust-region formula.
+            pred.local_error = (n1 / max(n0, 1.0e-30))^3
         end
-
-        if state.last_steps_failed > 0
-            Δs = min(Δs, state.Δs_prev)
-        end
-    else
-        j = result.iters - 2
-        Θ_j = j > 0 ? nthroot(result.θ, 1 << j) : result.θ
-        h_Θ_j = newton_convergence_h(Θ_j)
-        h_half_a = newton_convergence_h(0.5 * opts.β_a * opts.a)
-
-        if !isfinite(h_Θ_j) ||
-                result.return_code == CorrectorCode.NEWT_SINGULARITY ||
-                isnan(result.accuracy) ||
-                result.iters <= 1 ||
-                h_Θ_j < h_half_a
-            Δs = 0.25 * abs(state.segment.Δs)
-        else
-            Δs = nthroot(
-                (sqrt(1 + 2 * h_half_a) - 1) / (sqrt(1 + 2 * h_Θ_j) - 1), p,
-            ) * abs(state.segment.Δs)
-        end
+        return nothing
     end
 
-    propose_step!(state.segment, Δs)
-    return nothing
-end
+    pred.method = PredictionMethod.PADE21
 
-function check_terminated!(
-        state::TrackerState, opts::TrackerOptions, consts::TrackerConstants,
-    )::Nothing
-    if is_done(state.segment)
-        state.code = TrackerCode.SUCCESS
-    elseif state.accepted_steps + state.rejected_steps >= opts.max_steps
-        state.code = TrackerCode.TERMINATED_MAX_STEPS
-    else
-        # Only terminate on accuracy if in extended precision or extended precision disabled.
-        tol_acc = if state.extended_prec || !opts.extended_precision
-            consts.tol_acc
-        else
-            Inf  # Can still switch to extended precision
-        end
-        if state.ω * state.μ > tol_acc
-            state.code = TrackerCode.TERMINATED_ACCURACY_LIMIT
-        elseif !(abs(state.segment.Δs) >= opts.min_step_size) ||
-                fast_abs(state.segment.t′ - state.segment.t) <=
-                2eps(fast_abs(state.segment.t))
-            state.code = TrackerCode.TERMINATED_STEP_SIZE_TOO_SMALL
-        end
+    @inbounds for i in 1:n
+        pred.tv2.data[1, i] = pred.tx3.data[1, i]
+        pred.tv2.data[2, i] = pred.tx3.data[2, i]
+        pred.tv2.data[3, i] = zero(ComplexF64)
     end
+    taylor!(u, Val(2), H, pred.tv2, t)
+    @inbounds for i in eachindex(u)
+        u[i] = -u[i]
+    end
+    LA.ldiv!(xtemp, J, u)
+    if δ > 1.0e-10
+        iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-10, 4)
+    end
+    @inbounds for i in 1:n
+        pred.tx3.data[3, i] = xtemp[i]
+    end
+    n2 = norm(xtemp)
+
+    # tx3 already has [x0, x1, x2, ?]; row 4 must be zero
+    @inbounds for i in 1:n
+        pred.tx3.data[4, i] = zero(ComplexF64)
+    end
+    taylor!(u, Val(3), H, pred.tx3, t)
+    @inbounds for i in eachindex(u)
+        u[i] = -u[i]
+    end
+    LA.ldiv!(xtemp, J, u)
+    if δ > 1.0e-4
+        iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-4, 3)
+    end
+    @inbounds for i in 1:n
+        pred.tx3.data[4, i] = xtemp[i]
+    end
+    n3 = norm(xtemp)
+
+    pred.tx_norm = (n0, n1, n2, n3)
+
+    compute_trust_region!(pred)
     return nothing
 end
 
@@ -603,25 +599,6 @@ function restart!(
     state.accuracy = state.μ
     return start_segment!(tracker, t₁, max_initial_step_size)
 end
-
-ext_steps(state::TrackerState)::Int = state.ext_accepted_steps + state.ext_rejected_steps
-
-# Keeps x, accuracy, ω, norm, Jacobian and step counters so that the endgame can
-# continue tracking.
-function resume_from!(tracker::Tracker, t₁::ComplexF64, t₀::ComplexF64)::TrackerCode.T
-    state = tracker.state
-    reinit!(state.segment, t₁, t₀)
-    state.code = TrackerCode.TRACKING
-    state.Δs_prev = 0.0
-
-    Δs = compute_initial_stepsize(state, tracker.predictor, tracker.options, tracker.constants)
-    propose_step!(state.segment, Δs)
-
-    return state.code
-end
-
-resume_from!(tracker::Tracker, t₀::ComplexF64)::TrackerCode.T =
-    resume_from!(tracker, tracker.state.segment.t, t₀)
 
 """
     track!(tracker::Tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> TrackerCode.T

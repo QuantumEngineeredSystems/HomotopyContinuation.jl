@@ -83,26 +83,6 @@ function Base.show(io::IO, ::MIME"text/plain", seq::InstructionSequence)
     return
 end
 
-@inline function register_vertex!(
-        vertices::Set{Int32},
-        vertex_list::Vector{Int32},
-        v::Int32,
-    )::Int32
-    if v ∉ vertices
-        push!(vertices, v)
-        push!(vertex_list, v)
-    end
-    return v
-end
-
-@inline function is_unlisted_vertex(
-        v::Int32,
-        in_degree::Dict{Int32, Int32},
-        out_degree::Dict{Int32, Int32},
-    )::Bool
-    return get(in_degree, v, Int32(0)) == 0 && get(out_degree, v, Int32(0)) > 0
-end
-
 function take_register!(
         used_indices::Set{Int32},
         unused_indices::Vector{Int32},
@@ -135,95 +115,155 @@ function remap_instruction(
     return make_instruction(new_input, op, new_output)
 end
 
-# Reverse postorder from the roots places each value next to its consumers, for data locality.
-function optimize_instruction_order(
-        instructions::Vector{Instruction},
-    )::Vector{Instruction}
-    isempty(instructions) && return instructions
+# Register-capped Goodman-Hsu scheduler: groups ready instructions by opcode into runs
+# while the number of live scratch values stays below `LIVE_REGISTER_CAP` (256 slots =
+# 4 KiB of ComplexF64 or 16 KiB of Taylor4, well inside L1D cache), and switches to
+# register-freeing instructions once the cap is reached.
+const LIVE_REGISTER_CAP = 256
 
-    index_to_instr = Dict{Int32, Instruction}()
-    vertices = Set{Int32}()
-    vertex_list = Int32[]
-    in_degree = Dict{Int32, Int32}()
-    out_degree = Dict{Int32, Int32}()
-    children = Dict{Int32, Vector{Int32}}()
+function heap_push!(h::Vector{Int}, x::Int)::Nothing
+    push!(h, x)
+    i = length(h)
+    while i > 1 && h[i >> 1] > h[i]
+        h[i], h[i >> 1] = h[i >> 1], h[i]
+        i >>= 1
+    end
+    return nothing
+end
 
-    for instr in instructions
-        output = instruction_output(instr)
+function heap_pop!(h::Vector{Int})::Int
+    x = h[1]
+    h[1] = h[end]
+    pop!(h)
+    i = 1
+    while true
+        l = 2i
+        m = i
+        l <= length(h) && h[l] < h[m] && (m = l)
+        l + 1 <= length(h) && h[l + 1] < h[m] && (m = l + 1)
+        m == i && return x
+        h[i], h[m] = h[m], h[i]
+        i = m
+    end
+    return x
+end
+
+function schedule_instructions(instructions::Vector{Instruction})::Vector{Instruction}
+    n = length(instructions)
+    n <= 1 && return instructions
+
+    producer = Dict{Int32, Int}()
+    sizehint!(producer, n)
+    for (t, instr) in enumerate(instructions)
+        producer[instruction_output(instr)] = t
+    end
+
+    pending = zeros(Int, n)
+    consumers = [Int[] for _ in 1:n]
+    inputs = [Int[] for _ in 1:n]
+    for (t, instr) in enumerate(instructions)
         op = instruction_op(instr)
-        input = instruction_input(instr)
-        index_to_instr[output] = instr
-        register_vertex!(vertices, vertex_list, output)
-        get!(children, output, Int32[])
-        get!(in_degree, output, Int32(0))
-        get!(out_degree, output, Int32(0))
+        inp = instruction_input(instr)
+        in_t = inputs[t]
         for k in 1:arity(op)
             should_use_index_not_reference(op, k) && continue
-            input_idx = input[k]
-            register_vertex!(vertices, vertex_list, input_idx)
-            push!(get!(children, output, Int32[]), input_idx)
-            in_degree[input_idx] = get(in_degree, input_idx, Int32(0)) + Int32(1)
-            out_degree[output] = get(out_degree, output, Int32(0)) + Int32(1)
-            get!(out_degree, input_idx, Int32(0))
-            get!(in_degree, output, Int32(0))
-        end
-    end
-
-    listing = Int32[]
-    # A vertex can become unlisted-without-parent only when its in-degree reaches zero,
-    # so only those are rescanned, which keeps the pass O(V log V).
-    released = Int32[]
-    stable_sort!(vertex_list, isless)
-    roots = Int32[]
-    for v in vertex_list
-        get(in_degree, v, Int32(0)) == 0 && push!(roots, v)
-    end
-
-    while !isempty(roots)
-        root = pop!(roots)
-        unlisted_nodes_without_parent = Int32[root]
-        while !isempty(unlisted_nodes_without_parent)
-            u = pop!(unlisted_nodes_without_parent)
-            push!(listing, u)
-            u_children = get(children, u, Int32[])
-            if u in vertices
-                delete!(vertices, u)
-            end
-            out_degree[u] = Int32(0)
-            for v in u_children
-                in_degree[v] = get(in_degree, v, Int32(0)) - Int32(1)
-                in_degree[v] == 0 && push!(released, v)
-                if get(in_degree, v, Int32(0)) == 0 && get(out_degree, v, Int32(0)) > 0
-                    push!(listing, v)
-                    if v in vertices
-                        delete!(vertices, v)
-                    end
-                    v_children = get(children, v, Int32[])
-                    out_degree[v] = Int32(0)
-                    for w in v_children
-                        in_degree[w] = get(in_degree, w, Int32(0)) - Int32(1)
-                        in_degree[w] == 0 && push!(released, w)
-                    end
-                end
-            end
-
-            if isempty(unlisted_nodes_without_parent)
-                stable_sort!(released, isless)
-                for v in released
-                    v in vertices || continue
-                    is_unlisted_vertex(v, in_degree, out_degree) || continue
-                    push!(unlisted_nodes_without_parent, v)
-                end
-                empty!(released)
+            p = get(producer, inp[k], 0)
+            p == 0 && continue
+            if !(p in in_t)
+                push!(in_t, p)
+                pending[t] += 1
+                push!(consumers[p], t)
             end
         end
     end
 
-    reverse!(listing)
-    ordered = Instruction[]
-    for v in listing
-        haskey(index_to_instr, v) || continue
-        push!(ordered, index_to_instr[v])
+    remaining_uses = Int[length(consumers[t]) for t in 1:n]
+    ready = Dict{OpType.T, Vector{Int}}()
+    any_ready = Int[]
+    ready_consumers = Int[]
+    emitted = falses(n)
+
+    function release!(t::Int)
+        heap_push!(get!(Vector{Int}, ready, instruction_op(instructions[t])), t)
+        heap_push!(any_ready, t)
+        !isempty(inputs[t]) && push!(ready_consumers, t)
+        return nothing
+    end
+    function settle!(h::Vector{Int})
+        while !isempty(h) && emitted[h[1]]
+            heap_pop!(h)
+        end
+        return h
+    end
+
+    for t in 1:n
+        pending[t] == 0 && release!(t)
+    end
+
+    ordered = Vector{Instruction}(undef, n)
+    current = Int[]
+    current_op = OpType.OP_STOP
+    live_count = 0
+
+    for i in 1:n
+        t = 0
+        if live_count >= LIVE_REGISTER_CAP && !isempty(ready_consumers)
+            best_pos = 0
+            best_delta = 2
+            best_same = false
+            best_t = typemax(Int)
+            write_pos = 0
+            for read_pos in eachindex(ready_consumers)
+                cand = ready_consumers[read_pos]
+                emitted[cand] && continue
+                write_pos += 1
+                ready_consumers[write_pos] = cand
+                kills = 0
+                for p in inputs[cand]
+                    remaining_uses[p] == 1 && (kills += 1)
+                end
+                delta = (remaining_uses[cand] > 0 ? 1 : 0) - kills
+                same = instruction_op(instructions[cand]) == current_op
+                if delta < best_delta ||
+                        (delta == best_delta && same && !best_same) ||
+                        (delta == best_delta && same == best_same && cand < best_t)
+                    best_delta = delta
+                    best_same = same
+                    best_t = cand
+                    best_pos = write_pos
+                end
+            end
+            resize!(ready_consumers, write_pos)
+            if best_pos > 0 && best_delta <= 0
+                t = best_t
+                ready_consumers[best_pos] = ready_consumers[end]
+                pop!(ready_consumers)
+                current_op = instruction_op(instructions[t])
+                current = ready[current_op]
+            end
+        end
+
+        if t == 0
+            if isempty(settle!(current))
+                t_any = first(settle!(any_ready))
+                current_op = instruction_op(instructions[t_any])
+                current = ready[current_op]
+                settle!(current)
+            end
+            t = heap_pop!(current)
+        end
+
+        emitted[t] = true
+        ordered[i] = instructions[t]
+        for p in inputs[t]
+            remaining_uses[p] -= 1
+            remaining_uses[p] == 0 && (live_count -= 1)
+        end
+        remaining_uses[t] > 0 && (live_count += 1)
+        for u in consumers[t]
+            pending[u] -= 1
+            pending[u] == 0 && release!(u)
+        end
     end
     return ordered
 end

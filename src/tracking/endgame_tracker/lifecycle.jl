@@ -1,54 +1,3 @@
-function reset_state!(state::EndgameState)::Nothing
-    state.code = EndgameCode.TRACKING
-    state.target = zero(ComplexF64)
-    state.in_endgame = false
-    state.in_singular_endgame = false
-    state.winding_number = 0
-    fill!(state.solution, zero(ComplexF64))
-    state.accuracy = NaN
-    state.cond = 1.0
-    state.singular = false
-    state.cluster = false
-    state.steps_eg = 0
-    state.ext_steps_eg_start = typemax(Int)
-    state.jump_to_zero_attempted = (false, false)
-    fill!(state.at_inf_starts, NaN)
-    fill!(state.at_inf_abs_coords, NaN)
-    fill!(state.at_inf_conds, NaN)
-    fill!(state.at_inf_finite_scale, 0.0)
-    fill!(state.at_inf_active, false)
-    for s in state.samples
-        fill!(s.data, zero(ComplexF64))
-    end
-    fill!(state.sample_times, 0.0)
-    fill!(state.sample_conds, 0.0)
-    state.singular_steps = 0
-    fill!(state.prediction, zero(ComplexF64))
-    fill!(state.best_singular, zero(ComplexF64))
-    state.best_singular_accuracy = Inf
-    state.best_singular_winding = 0
-    fill!(state.col_scaling, 0.0)
-    return nothing
-end
-
-function tracker_code_to_endgame_code(code::TrackerCode.T)::EndgameCode.T
-    if code == TrackerCode.SUCCESS
-        return EndgameCode.SUCCESS
-    elseif code == TrackerCode.TERMINATED_MAX_STEPS
-        return EndgameCode.TERMINATED_MAX_STEPS
-    elseif code == TrackerCode.TERMINATED_ACCURACY_LIMIT
-        return EndgameCode.TERMINATED_ACCURACY_LIMIT
-    elseif code == TrackerCode.TERMINATED_INVALID_STARTVALUE
-        return EndgameCode.TERMINATED_INVALID_STARTVALUE
-    elseif code == TrackerCode.TERMINATED_INVALID_STARTVALUE_SINGULAR_JACOBIAN
-        return EndgameCode.TERMINATED_INVALID_STARTVALUE_SINGULAR_JACOBIAN
-    elseif code == TrackerCode.TERMINATED_STEP_SIZE_TOO_SMALL
-        return EndgameCode.TERMINATED_STEP_SIZE_TOO_SMALL
-    else
-        return EndgameCode.TERMINATED_MAX_STEPS
-    end
-end
-
 function init!(
         eg::EndgameTracker,
         x₀::AbstractVector{<:Number},
@@ -77,6 +26,20 @@ function init!(
     end
 
     return eg.state.code
+end
+
+function verify_endpoint_residual!(eg::EndgameTracker)::Float64
+    state = eg.state
+    tracker = eg.tracker
+    isfinite(InfNorm()(state.solution)) || return NaN
+    ensure_endgame_scaling!(state, tracker)
+    ws = tracker.state.jacobian.workspace
+    evaluate_and_jacobian!(
+        tracker.corrector.r, ws.A, tracker.homotopy,
+        state.solution, state.target,
+    )
+    updated!(ws)
+    return max_relative_residual(tracker.corrector.r, ws.A, state.col_scaling)
 end
 
 # The tracker's Jacobian is at its last t > 0; classification needs it at t = 0.

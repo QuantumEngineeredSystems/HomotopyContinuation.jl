@@ -11,6 +11,17 @@ using Test
     @var x y
     R = solve(System([x^2 + y^2 - 5, x - y + 1]); seed = UInt32(1), show_progress = false)
     nsolutions(R) == 2 || error("found \$(nsolutions(R)) solutions")
+    err = try
+        solve(
+            System([x^2 - 1]);
+            executor = DistributedExecutor(), seed = UInt32(1), show_progress = false,
+        )
+        nothing
+    catch e
+        e
+    end
+    err isa ArgumentError || error("expected ArgumentError, got \$err")
+    occursin("Distributed", err.msg) || error("unexpected message: \$(err.msg)")
     """
     cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $script`
     @test success(pipeline(cmd; stdout = devnull, stderr = stderr))
