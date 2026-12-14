@@ -486,130 +486,72 @@ end
     return nothing
 end
 
-for (K, N) in ((1, 2), (2, 3), (3, 4))
-    @eval begin
-        @noinline function taylor_df64_wrapped!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, S::SystemEvaluator,
-                tx::TaylorVector{$N, ComplexDF64},
-                p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
-            )::Nothing
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
-                SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
-                SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, p)
-                SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, p)
-                SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, p)
-                SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, p)
-                _ => throw_extended_unsupported()
-            end
-            return nothing
-        end
-
-        @noinline function taylor_df64_wrapped!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, S::SystemEvaluator,
-                tx::TaylorVector{$N, ComplexDF64},
-                tp::TaylorVector{2, P},
-            )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, tp)
-                _ => throw_extended_unsupported()
-            end
-            return nothing
-        end
-
-        @inline function taylor!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, S::SystemEvaluator,
-                tx::TaylorVector{$N, ComplexDF64},
-                p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
-            )::Nothing
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
-                SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
-                _ => taylor_df64_wrapped!(u, v, S, tx, p)
-            end
-            return nothing
-        end
-
-        @inline function taylor!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, S::SystemEvaluator,
-                tx::TaylorVector{$N, ComplexDF64},
-                tp::TaylorVector{2, P},
-            )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
-                _ => taylor_df64_wrapped!(u, v, S, tx, tp)
-            end
-            return nothing
-        end
+@noinline function taylor_df64_wrapped!(
+        u::FSVec{ComplexDF64}, v::Val{K}, S::SystemEvaluator,
+        tx::TaylorVector{N, ComplexDF64}, p::TP,
+    )::Nothing where {
+        K, N,
+        TP <: Union{
+            FSVec{ComplexF64}, FSVec{ComplexDF64},
+            TaylorVector{<:Any, ComplexF64}, TaylorVector{<:Any, ComplexDF64},
+        },
+    }
+    @match S begin
+        SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, p)
+        _ => throw_extended_unsupported()
     end
+    return nothing
 end
 
-for (K, N) in ((2, 3), (3, 4))
-    @eval begin
-        @noinline function taylor_df64_wrapped!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, S::SystemEvaluator,
-                tx::TaylorVector{$N, ComplexDF64},
-                tp::TaylorVector{$N, P},
-            )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, tp)
-                _ => throw_extended_unsupported()
-            end
-            return nothing
-        end
-
-        @inline function taylor!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, S::SystemEvaluator,
-                tx::TaylorVector{$N, ComplexDF64},
-                tp::TaylorVector{$N, P},
-            )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
-                _ => taylor_df64_wrapped!(u, v, S, tx, tp)
-            end
-            return nothing
-        end
-
-        @noinline function taylor_pair_df64_wrapped!(
-                u_prev::FSVec{ComplexDF64}, u_curr::FSVec{ComplexDF64}, v::Val{$K},
-                S::SystemEvaluator, tx::TaylorVector{$N, ComplexDF64},
-                p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
-            )::Nothing
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                SystemBackend.AffineChart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                SystemBackend.Sliced(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                SystemBackend.Randomized(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                SystemBackend.BoundParameter(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                _ => throw_extended_unsupported()
-            end
-            return nothing
-        end
-
-        @inline function taylor_pair!(
-                u_prev::FSVec{ComplexDF64}, u_curr::FSVec{ComplexDF64}, v::Val{$K},
-                S::SystemEvaluator, tx::TaylorVector{$N, ComplexDF64},
-                p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
-            )::Nothing
-            @match S begin
-                SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-                _ => taylor_pair_df64_wrapped!(u_prev, u_curr, v, S, tx, p)
-            end
-            return nothing
-        end
+@inline function taylor!(
+        u::FSVec{ComplexDF64}, v::Val{K}, S::SystemEvaluator,
+        tx::TaylorVector{N, ComplexDF64}, p::TP,
+    )::Nothing where {
+        K, N,
+        TP <: Union{
+            FSVec{ComplexF64}, FSVec{ComplexDF64},
+            TaylorVector{<:Any, ComplexF64}, TaylorVector{<:Any, ComplexDF64},
+        },
+    }
+    @match S begin
+        SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
+        _ => taylor_df64_wrapped!(u, v, S, tx, p)
     end
+    return nothing
+end
+
+@noinline function taylor_pair_df64_wrapped!(
+        u_prev::FSVec{ComplexDF64}, u_curr::FSVec{ComplexDF64}, v::Val{K},
+        S::SystemEvaluator, tx::TaylorVector{N, ComplexDF64},
+        p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {K, N}
+    @match S begin
+        SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.AffineChart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.Sliced(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.Randomized(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.BoundParameter(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        _ => throw_extended_unsupported()
+    end
+    return nothing
+end
+
+@inline function taylor_pair!(
+        u_prev::FSVec{ComplexDF64}, u_curr::FSVec{ComplexDF64}, v::Val{K},
+        S::SystemEvaluator, tx::TaylorVector{N, ComplexDF64},
+        p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {K, N}
+    @match S begin
+        SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        _ => taylor_pair_df64_wrapped!(u_prev, u_curr, v, S, tx, p)
+    end
+    return nothing
 end

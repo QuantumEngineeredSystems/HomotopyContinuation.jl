@@ -120,7 +120,7 @@ using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
     MatrixWorkspace, Jacobian, updated!, factorize!, iterative_refinement!,
     skeel_row_scaling!, apply_row_scaling!,
     fast_abs, nanmin,
-    copy_df64!, residual!, refinement_step!, refinement_step_with_norm!,
+    copy_df64!, residual!, refinement_step_with_norm!,
     reflector!, reflectorApply!, ldiv_adj_upper!,
     frobenius_ldiv_diff_norm2!, inf_norm_matrix, scaled_inverse_inf_norm_est!,
     ExtendedLinearWorkspace, extended_factorize!, extended_ldiv!

@@ -92,7 +92,7 @@ function randomize_jacobian!(
         U::FSMat{T}, A::FSMat{ComplexF64}, perm::Vector{Int},
         V::FSMat{T},
     )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
-    n = size(U, 1)
+    n = size(A, 1)
     @inbounds for k in axes(U, 2)
         for i in 1:n
             U[i, k] = V[perm[i], k]
@@ -106,6 +106,11 @@ function randomize_jacobian!(
     end
     return nothing
 end
+
+@inline rand_u_buf(R::RandomizedSystem, ::Type{ComplexF64}) = R.u_full
+@inline rand_u_buf(R::RandomizedSystem, ::Type{ComplexDF64}) = R.ū_full
+@inline rand_U_buf(R::RandomizedSystem, ::Type{ComplexF64}) = R.U_full
+@inline rand_U_buf(R::RandomizedSystem, ::Type{ComplexDF64}) = R.Ū_full
 
 function evaluate!(
         u::FSVec{ComplexF64}, R::RandomizedSystem,
@@ -125,84 +130,58 @@ function evaluate!(
     return nothing
 end
 
-function evaluate_and_jacobian!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
-        R::RandomizedSystem, x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing
-    evaluate_and_jacobian!(R.u_full, R.U_full, R.system, x, p)
-    randomize_values!(u, R.A, R.perm, R.u_full)
-    randomize_jacobian!(U, R.A, R.perm, R.U_full)
-    return nothing
-end
+for T in (ComplexF64, ComplexDF64)
+    P_vec = T === ComplexF64 ? FSVec{ComplexF64} : Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}
+    P_tp2 = T === ComplexF64 ? TaylorVector{2, ComplexF64} :
+        Union{TaylorVector{2, ComplexF64}, TaylorVector{2, ComplexDF64}}
+    P_any = T === ComplexF64 ? Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}} :
+        Union{
+            FSVec{ComplexF64}, FSVec{ComplexDF64},
+            TaylorVector{<:Any, ComplexF64}, TaylorVector{<:Any, ComplexDF64},
+        }
+    @eval begin
+        function evaluate_and_jacobian!(
+                u::FSVec{$T}, U::FSMat{$T},
+                R::RandomizedSystem, x::FSVec{$T}, p::$P_vec,
+            )::Nothing
+            ub = rand_u_buf(R, $T)
+            Ub = rand_U_buf(R, $T)
+            evaluate_and_jacobian!(ub, Ub, R.system, x, p)
+            randomize_values!(u, R.A, R.perm, ub)
+            randomize_jacobian!(U, R.A, R.perm, Ub)
+            return nothing
+        end
 
-function evaluate_and_jacobian!(
-        u::FSVec{ComplexDF64}, U::FSMat{ComplexDF64},
-        R::RandomizedSystem, x::FSVec{ComplexDF64},
-        p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
-    )::Nothing
-    evaluate_and_jacobian!(R.ū_full, R.Ū_full, R.system, x, p)
-    randomize_values!(u, R.A, R.perm, R.ū_full)
-    randomize_jacobian!(U, R.A, R.perm, R.Ū_full)
-    return nothing
-end
+        function taylor!(
+                u::FSVec{$T}, v::Val{1}, R::RandomizedSystem,
+                x::FSVec{$T}, tp::$P_tp2,
+            )::Nothing
+            ub = rand_u_buf(R, $T)
+            taylor!(ub, v, R.system, x, tp)
+            randomize_values!(u, R.A, R.perm, ub)
+            return nothing
+        end
 
-function taylor!(
-        u::FSVec{ComplexF64}, v::Val{1}, R::RandomizedSystem,
-        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
-    )::Nothing
-    taylor!(R.u_full, v, R.system, x, tp)
-    randomize_values!(u, R.A, R.perm, R.u_full)
-    return nothing
-end
+        function taylor!(
+                u::FSVec{$T}, v::Val{K}, R::RandomizedSystem,
+                tx::TaylorVector{N, $T}, p::$P_any,
+            )::Nothing where {K, N}
+            ub = rand_u_buf(R, $T)
+            taylor!(ub, v, R.system, tx, p)
+            randomize_values!(u, R.A, R.perm, ub)
+            return nothing
+        end
 
-function taylor!(
-        u::FSVec{ComplexDF64}, v::Val{1}, R::RandomizedSystem,
-        x::FSVec{ComplexDF64}, tp::TaylorVector{2, P},
-    )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
-    taylor!(R.ū_full, v, R.system, x, tp)
-    randomize_values!(u, R.A, R.perm, R.ū_full)
-    return nothing
-end
-
-function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, R::RandomizedSystem,
-        tx::TaylorVector{N, ComplexF64},
-        p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
-    )::Nothing where {K, N}
-    taylor!(R.u_full, v, R.system, tx, p)
-    randomize_values!(u, R.A, R.perm, R.u_full)
-    return nothing
-end
-
-function taylor!(
-        u::FSVec{ComplexDF64}, v::Val{K}, R::RandomizedSystem,
-        tx::TaylorVector{N, ComplexDF64},
-        p::Union{FSVec{P}, TaylorVector{<:Any, P}},
-    )::Nothing where {K, N, P <: Union{ComplexF64, ComplexDF64}}
-    taylor!(R.ū_full, v, R.system, tx, p)
-    randomize_values!(u, R.A, R.perm, R.ū_full)
-    return nothing
-end
-
-function taylor_pair!(
-        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
-        R::RandomizedSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
-    )::Nothing where {K, N}
-    taylor!(R.u_full, Val(K - 1), R.system, TaylorVector{K, ComplexF64}(tx.data), p)
-    randomize_values!(u_prev, R.A, R.perm, R.u_full)
-    taylor!(R.u_full, v, R.system, tx, p)
-    randomize_values!(u_curr, R.A, R.perm, R.u_full)
-    return nothing
-end
-
-function taylor_pair!(
-        u_prev::FSVec{ComplexDF64}, u_curr::FSVec{ComplexDF64}, v::Val{K},
-        R::RandomizedSystem, tx::TaylorVector{N, ComplexDF64},
-        p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
-    )::Nothing where {K, N}
-    taylor!(R.ū_full, Val(K - 1), R.system, TaylorVector{K, ComplexDF64}(tx.data), p)
-    randomize_values!(u_prev, R.A, R.perm, R.ū_full)
-    taylor!(R.ū_full, v, R.system, tx, p)
-    randomize_values!(u_curr, R.A, R.perm, R.ū_full)
-    return nothing
+        function taylor_pair!(
+                u_prev::FSVec{$T}, u_curr::FSVec{$T}, v::Val{K},
+                R::RandomizedSystem, tx::TaylorVector{N, $T}, p::$P_vec,
+            )::Nothing where {K, N}
+            ub = rand_u_buf(R, $T)
+            taylor!(ub, Val(K - 1), R.system, TaylorVector{K, $T}(tx.data), p)
+            randomize_values!(u_prev, R.A, R.perm, ub)
+            taylor!(ub, v, R.system, tx, p)
+            randomize_values!(u_curr, R.A, R.perm, ub)
+            return nothing
+        end
+    end
 end

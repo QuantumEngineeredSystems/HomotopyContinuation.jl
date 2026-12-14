@@ -304,7 +304,7 @@ end
 
 @noinline function extended_jacobian_supported_wrapped(H::HomotopyEvaluator)::Bool
     return @match H begin
-        HomotopyBackend.AffineChart(inner, _) => extended_jacobian_supported(inner)
+        HomotopyBackend.Charted(inner, _) => extended_jacobian_supported(inner)
         _ => false
     end
 end
@@ -430,7 +430,7 @@ end
         HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
-        HomotopyBackend.AffineChart(inner, chart) =>
+        HomotopyBackend.Charted(inner, chart) =>
             evaluate_and_jacobian_on_chart!(u, U, inner, chart, x, t)
         _ => throw_extended_unsupported()
     end
@@ -451,59 +451,28 @@ end
 end
 
 @noinline function taylor_df64_wrapped_homotopy!(
-        u::FSVec{ComplexDF64}, ::Val{1}, H::HomotopyEvaluator,
-        x::FSVec{ComplexDF64}, t::ComplexF64,
-    )::Nothing
+        u::FSVec{ComplexDF64}, v::Val{K}, H::HomotopyEvaluator,
+        tx::TX, t::ComplexF64,
+    )::Nothing where {K, TX <: Union{FSVec{ComplexDF64}, TaylorVector{<:Any, ComplexDF64}}}
     @match H begin
-        HomotopyBackend.StraightLine(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.Parameter(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.Coefficient(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.AffineChart(inner, chart) => taylor_on_chart!(u, Val(1), inner, chart, x, t)
+        HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Charted(inner, chart) => taylor_on_chart!(u, v, inner, chart, tx, t)
         _ => throw_extended_unsupported()
     end
     return nothing
 end
 
 @inline function taylor!(
-        u::FSVec{ComplexDF64}, ::Val{1}, H::HomotopyEvaluator,
-        x::FSVec{ComplexDF64}, t::ComplexF64,
-    )::Nothing
+        u::FSVec{ComplexDF64}, v::Val{K}, H::HomotopyEvaluator,
+        tx::TX, t::ComplexF64,
+    )::Nothing where {K, TX <: Union{FSVec{ComplexDF64}, TaylorVector{<:Any, ComplexDF64}}}
     @match H begin
-        HomotopyBackend.StraightLine(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.Parameter(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.Coefficient(h) => taylor!(u, Val(1), h, x, t)
-        _ => taylor_df64_wrapped_homotopy!(u, Val(1), H, x, t)
+        HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
+        _ => taylor_df64_wrapped_homotopy!(u, v, H, tx, t)
     end
     return nothing
-end
-
-for (K, N) in ((2, 3), (3, 4))
-    @eval begin
-        @noinline function taylor_df64_wrapped_homotopy!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, H::HomotopyEvaluator,
-                tx::TaylorVector{$N, ComplexDF64}, t::ComplexF64,
-            )::Nothing
-            @match H begin
-                HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.AffineChart(inner, chart) => taylor_on_chart!(u, v, inner, chart, tx, t)
-                _ => throw_extended_unsupported()
-            end
-            return nothing
-        end
-
-        @inline function taylor!(
-                u::FSVec{ComplexDF64}, v::Val{$K}, H::HomotopyEvaluator,
-                tx::TaylorVector{$N, ComplexDF64}, t::ComplexF64,
-            )::Nothing
-            @match H begin
-                HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
-                _ => taylor_df64_wrapped_homotopy!(u, v, H, tx, t)
-            end
-            return nothing
-        end
-    end
 end

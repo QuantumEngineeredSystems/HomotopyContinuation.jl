@@ -359,19 +359,10 @@ end
 end
 
 @noinline function taylor!(
-        u::FSVec{ComplexDF64}, ::Val{2}, H::LinearParameterHomotopy,
-        tx::TaylorVector{3, ComplexDF64}, t::ComplexF64,
-    )::Nothing
+        u::FSVec{ComplexDF64}, v::Val{K}, H::LinearParameterHomotopy,
+        tx::TaylorVector{N, ComplexDF64}, t::ComplexF64,
+    )::Nothing where {K, N}
     update_p_ext!(H, t)
-    taylor!(u, Val(2), H.system, tx, H.tp1_ext)
-    return nothing
-end
-
-@noinline function taylor!(
-        u::FSVec{ComplexDF64}, ::Val{3}, H::LinearParameterHomotopy,
-        tx::TaylorVector{4, ComplexDF64}, t::ComplexF64,
-    )::Nothing
-    update_p_ext!(H, t)
-    taylor!(u, Val(3), H.system, tx, H.tp1_ext)
+    taylor!(u, v, H.system, tx, H.tp1_ext)
     return nothing
 end

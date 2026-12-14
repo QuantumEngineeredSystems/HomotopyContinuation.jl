@@ -291,6 +291,29 @@ function extended_predictor!(
     return true
 end
 
+@inline function taylor_row_norm!(
+        xtemp::FSVec{ComplexF64}, tx3::TaylorVector{4, ComplexF64},
+        row::Int, norm::WeightedNorm,
+    )::Float64
+    xtemp_mem = xtemp.mem
+    tx3_mem = tx3.data.mem
+    @inbounds for i in 1:length(xtemp_mem)
+        xtemp_mem[i] = tx3_mem[4 * (i - 1) + row]
+    end
+    return norm(xtemp)
+end
+
+@inline function run_extended_predictor!(
+        pred::Predictor, H::HomotopyEvaluator, x::FSVec{ComplexF64},
+        t::ComplexF64, J::Jacobian, max_order::Int,
+    )::Bool
+    extended_predictor!(pred, H, x, t, max_order) || return false
+    pred.used_extended_precision = true
+    J.factorizations += 1
+    J.ldivs += max_order
+    return true
+end
+
 function update!(
         pred::Predictor,
         H::HomotopyEvaluator,
@@ -343,14 +366,8 @@ function update!(
     max_order = m > 1 ? 1 : 3
     if extended
         pred.cond_H_x = NaN
-        if extended_predictor!(pred, H, x, t, max_order)
-            pred.used_extended_precision = true
-            J.factorizations += 1
-            J.ldivs += max_order
-            @inbounds for i in 1:n
-                xtemp_mem[i] = tx3_mem[4 * i - 2]
-            end
-            n1 = norm(xtemp)
+        if run_extended_predictor!(pred, H, x, t, J, max_order)
+            n1 = taylor_row_norm!(xtemp, pred.tx3, 2, norm)
         else
             @inbounds for i in 1:n
                 t_base = 4 * (i - 1)
@@ -373,15 +390,9 @@ function update!(
             ref = iterative_refinement!(xtemp, J.workspace, u, InfNorm(), 1.0e-10, 5)
             n1 = norm(xtemp)
             if extended_precision && (ref.diverged || !isfinite(ref.accuracy) || ref.accuracy > 1.0e-10)
-                if extended_predictor!(pred, H, x, t, max_order)
+                if run_extended_predictor!(pred, H, x, t, J, max_order)
                     extended = true
-                    pred.used_extended_precision = true
-                    J.factorizations += 1
-                    J.ldivs += max_order
-                    @inbounds for i in 1:n
-                        xtemp_mem[i] = tx3_mem[4 * i - 2]
-                    end
-                    n1 = norm(xtemp)
+                    n1 = taylor_row_norm!(xtemp, pred.tx3, 2, norm)
                 end
             end
         end
@@ -444,33 +455,15 @@ function update!(
         end
         n3 = norm(xtemp)
         if extended_precision && !(isfinite(n2) && isfinite(n3))
-            if extended_predictor!(pred, H, x, t, 3)
-                pred.used_extended_precision = true
-                J.factorizations += 1
-                J.ldivs += 3
-                @inbounds for i in 1:n
-                    xtemp_mem[i] = tx3_mem[4 * i - 2]
-                end
-                n1 = norm(xtemp)
-                @inbounds for i in 1:n
-                    xtemp_mem[i] = tx3_mem[4 * i - 1]
-                end
-                n2 = norm(xtemp)
-                @inbounds for i in 1:n
-                    xtemp_mem[i] = tx3_mem[4 * i]
-                end
-                n3 = norm(xtemp)
+            if run_extended_predictor!(pred, H, x, t, J, 3)
+                n1 = taylor_row_norm!(xtemp, pred.tx3, 2, norm)
+                n2 = taylor_row_norm!(xtemp, pred.tx3, 3, norm)
+                n3 = taylor_row_norm!(xtemp, pred.tx3, 4, norm)
             end
         end
     else
-        @inbounds for i in 1:n
-            xtemp_mem[i] = tx3_mem[4 * i - 1]
-        end
-        n2 = norm(xtemp)
-        @inbounds for i in 1:n
-            xtemp_mem[i] = tx3_mem[4 * i]
-        end
-        n3 = norm(xtemp)
+        n2 = taylor_row_norm!(xtemp, pred.tx3, 3, norm)
+        n3 = taylor_row_norm!(xtemp, pred.tx3, 4, norm)
     end
 
     pred.tx_norm = (n0, n1, n2, n3)
