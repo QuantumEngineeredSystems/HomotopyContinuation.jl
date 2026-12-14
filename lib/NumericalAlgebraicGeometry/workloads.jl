@@ -6,11 +6,13 @@ module GeometryWorkloads
 
 using HomotopyContinuation
 using NumericalAlgebraicGeometry
+using NumericalAlgebraicGeometry: read_witness_data
 
 const SEED = UInt32(0x1234)
 
 const WORKLOADS = (
     :witness_set_build,
+    :read_witness_data,
     :move_slice,
     :witness_monodromy,
     :membership,
@@ -32,6 +34,76 @@ function sphere_witness_set()
 end
 
 run(::Val{:witness_set_build}) = sphere_witness_set()
+
+function run(::Val{:read_witness_data})
+    @polyvar x y
+    F = System([x^2 + y^2 - 1]; variables = [x, y])
+    data = """
+    3
+    1
+    1
+    2
+    52
+    1.0 0.0
+    0.6 0.0
+    0.8 0.0
+    52
+    1.0 0.0
+    0.6 0.0
+    0.8 0.0
+    1.0
+    0
+    1.0
+    0.0
+    10
+    1
+    0
+    0
+    52
+    2.0 0.0
+    -1.2 0.0
+    -1.6 0.0
+    52
+    2.0 0.0
+    -1.2 0.0
+    -1.6 0.0
+    1.0
+    0
+    1.0
+    0.0
+    10
+    1
+    0
+    0
+    -1
+
+    2
+    1 0
+
+    3
+    1 0
+    0 0
+    0 0
+
+    0 0
+    1 3
+    0 0
+    40000000000000000000000000000000/10000000000000000000000000000000 0
+    -30000000000000000000000000000000/10000000000000000000000000000000 0
+
+    3
+    1 0
+    0 0
+    0 0
+    """
+    return mktemp() do path, io
+        write(io, data)
+        close(io)
+        W = read_witness_data(path, F)
+        W_sel = read_witness_data(path, F; dim = 1, component = 0, singularity = Singularity.ANY)
+        return W, W_sel
+    end
+end
 
 run(::Val{:move_slice}) = move_slice(
     sphere_witness_set(), rand_subspace(3; codim = 2, seed = SEED); executor = SerialExecutor(), seed = SEED,
