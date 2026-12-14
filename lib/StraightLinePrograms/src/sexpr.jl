@@ -139,7 +139,7 @@ end
     return mix_u64(h, UInt64(0xff))
 end
 
-function fold_hash(g::SGraph, tag::UInt64, args::Vector{Int32})::UInt64
+function fold_hash(g::SGraph, tag::UInt64, args::AbstractVector{Int32})::UInt64
     h = mix_u64(STRUCT_HASH_OFFSET, tag)
     for a in args
         h = node_hash(g, a, h)
@@ -170,6 +170,12 @@ Base.hash(n::NodeRef, h::UInt) = hash(node_hash(n.graph, n.id), h)
 
 node_hash(g::SGraph, e::Int32)::UInt64 = finalize_u64(node_hash(g, e, STRUCT_HASH_OFFSET))
 
+mul_fold_hash(g::SGraph, args::AbstractVector{Int32})::UInt64 =
+    fold_hash(g, UInt64(8), args)
+
+mul_node_hash(g::SGraph, args::AbstractVector{Int32})::UInt64 =
+    finalize_u64(mix_u64(STRUCT_HASH_OFFSET, mul_fold_hash(g, args)))
+
 function intern!(
         g::SGraph, kind::SKind.T, sub::Int8, int::Int, val::ComplexF64,
         args::Vector{Int32},
@@ -182,7 +188,7 @@ function intern!(
     h = if kind == SKind.S_ADD
         fold_hash(g, UInt64(7), args)
     elseif kind == SKind.S_MUL
-        fold_hash(g, UInt64(8), args)
+        mul_fold_hash(g, args)
     elseif kind == SKind.S_FUNCSYM
         fold_hash(g, mix_int(UInt64(9), sub), args)
     elseif kind == SKind.S_POW

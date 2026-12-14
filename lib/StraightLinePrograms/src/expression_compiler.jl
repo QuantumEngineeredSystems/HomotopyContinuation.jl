@@ -120,7 +120,7 @@ function monomial_sum_sexpr(g::SGraph, s::MonomialSum, nvars::Int)::Int32
         end
     end
     if length(terms) > 1
-        keyed = Tuple{UInt64, Int32}[(node_hash(g, monomial_of(g, t)), t) for t in terms]
+        keyed = Tuple{UInt64, Int32}[(monomial_hash(g, t), t) for t in terms]
         stable_sort!(keyed, isless)
         for i in eachindex(terms)
             terms[i] = keyed[i][2]
@@ -129,14 +129,14 @@ function monomial_sum_sexpr(g::SGraph, s::MonomialSum, nvars::Int)::Int32
     return wrap_args(g, terms, sconst!(g, 0), sadd!)
 end
 
-function monomial_of(g::SGraph, t::Int32)::Int32
+function monomial_hash(g::SGraph, t::Int32)::UInt64
     if is_kind(g, t, SKind.S_MUL) && node_nargs(g, t) > 0 &&
             is_kind(g, node_arg(g, t, 1), SKind.S_CONST)
         args = view_args(g, t)
-        length(args) == 2 && return args[2]
-        return smul!(g, args[2:end])
+        length(args) == 2 && return node_hash(g, args[2])
+        return mul_node_hash(g, @view args[2:end])
     end
-    return t
+    return node_hash(g, t)
 end
 
 function differentiate_monomials(s::MonomialSum, nvars::Int)::Vector{MonomialSum}
