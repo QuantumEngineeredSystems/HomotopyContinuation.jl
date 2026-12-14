@@ -28,8 +28,6 @@ on:
       - ready_for_review
 
 concurrency:
-  # Skip intermediate builds: always.
-  # Cancel intermediate builds: only if it is a pull request build.
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
@@ -40,21 +38,49 @@ env:
 
 jobs:
   test:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    permissions: # needed to allow julia-actions/cache to proactively delete old caches that it has created
+    name: ${{ matrix.package }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    permissions:
       actions: write
       contents: read
     strategy:
       fail-fast: false
       matrix:
-        version:
-          - '1.13'
-        os:
-          - ubuntu-latest
-        arch:
-          - x64
+        include:
+          - package: HomotopyContinuation
+            is_root: true
+            timeout: 180
+          - package: DoubleDoubles
+            is_root: false
+            timeout: 30
+            project: lib/DoubleDoubles/test
+            script: lib/DoubleDoubles/test/runtests.jl
+            develop: 'Pkg.develop(PackageSpec(path="lib/DoubleDoubles"))'
+          - package: StraightLinePrograms
+            is_root: false
+            timeout: 60
+            project: lib/StraightLinePrograms/test
+            script: lib/StraightLinePrograms/test/runtests.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms")])'
+          - package: HomotopyContinuationCertification
+            is_root: false
+            timeout: 120
+            project: lib/HomotopyContinuationCertification/test
+            script: lib/HomotopyContinuationCertification/test/runtests.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+          - package: NumericalAlgebraicGeometry
+            is_root: false
+            timeout: 120
+            project: lib/NumericalAlgebraicGeometry/test
+            script: lib/NumericalAlgebraicGeometry/test/runtests.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+          - package: SagbiHomotopy
+            is_root: false
+            timeout: 120
+            project: lib/SagbiHomotopy/test
+            script: lib/SagbiHomotopy/test/runtests.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="."), PackageSpec(path="lib/SagbiHomotopy")])'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -62,170 +88,44 @@ jobs:
       - uses: julia-actions/setup-julia@v3
         with:
           show-versioninfo: true
-          version: ${{ matrix.version }}
-          arch: ${{ matrix.arch }}
+          version: '1.13'
+          arch: x64
       - uses: julia-actions/cache@v3
+
+      # Root package: build, test with coverage, and upload coverage report.
       - uses: julia-actions/julia-buildpkg@v1
+        if: matrix.is_root
       - uses: julia-actions/julia-runtest@v1
+        if: matrix.is_root
       - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.is_root
       - uses: actions/upload-artifact@v7
+        if: matrix.is_root
         with:
           name: coverage-lcov
           path: lcov.info
       - uses: codecov/codecov-action@v7
+        if: matrix.is_root
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: lcov.info
           name: codecov-umbrella
           fail_ci_if_error: false
 
-  double-doubles:
-    name: DoubleDoubles - Julia ${{ matrix.version }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      actions: write
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - '1.13'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: julia-actions/setup-julia@v3
-        with:
-          show-versioninfo: true
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
-      - name: Set up DoubleDoubles test environment
-        run: >-
-          julia --project=lib/DoubleDoubles/test -e
-          'using Pkg; Pkg.develop(PackageSpec(path="lib/DoubleDoubles")); Pkg.instantiate()'
-      - name: Run DoubleDoubles suite
-        run: julia --project=lib/DoubleDoubles/test lib/DoubleDoubles/test/runtests.jl
-
-  straight-line-programs:
-    name: StraightLinePrograms - Julia ${{ matrix.version }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      actions: write
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - '1.13'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: julia-actions/setup-julia@v3
-        with:
-          show-versioninfo: true
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
-      - name: Set up StraightLinePrograms test environment
-        run: >-
-          julia --project=lib/StraightLinePrograms/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms")]); Pkg.instantiate()'
-      - name: Run StraightLinePrograms suite
-        run: julia --project=lib/StraightLinePrograms/test lib/StraightLinePrograms/test/runtests.jl
-
-  certification:
-    name: Certification - Julia ${{ matrix.version }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      actions: write
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - '1.13'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: julia-actions/setup-julia@v3
-        with:
-          show-versioninfo: true
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
-      - name: Set up certification test environment
-        run: >-
-          julia --project=lib/HomotopyContinuationCertification/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms"),
-          PackageSpec(path="."),
-          PackageSpec(path="lib/NumericalAlgebraicGeometry"),
-          PackageSpec(path="lib/HomotopyContinuationCertification")]); Pkg.instantiate()'
-      - name: Run certification suite
-        run: julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/runtests.jl
-
-  numerical-algebraic-geometry:
-    name: NumericalAlgebraicGeometry - Julia ${{ matrix.version }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      actions: write
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - '1.13'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: julia-actions/setup-julia@v3
-        with:
-          show-versioninfo: true
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
-      - name: Set up NumericalAlgebraicGeometry test environment
-        run: >-
-          julia --project=lib/NumericalAlgebraicGeometry/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms"),
-          PackageSpec(path="."),
-          PackageSpec(path="lib/NumericalAlgebraicGeometry")]); Pkg.instantiate()'
-      - name: Run NumericalAlgebraicGeometry suite
-        run: julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/runtests.jl
-
-  sagbi-homotopy:
-    name: SagbiHomotopy - Julia ${{ matrix.version }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    permissions:
-      actions: write
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        version:
-          - '1.13'
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: julia-actions/setup-julia@v3
-        with:
-          show-versioninfo: true
-          version: ${{ matrix.version }}
-      - uses: julia-actions/cache@v3
-      - name: Set up SagbiHomotopy test environment
-        run: >-
-          julia --project=lib/SagbiHomotopy/test -e
-          'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
-          PackageSpec(path="lib/StraightLinePrograms"),
-          PackageSpec(path="."),
-          PackageSpec(path="lib/SagbiHomotopy")]); Pkg.instantiate()'
-      - name: Run SagbiHomotopy suite
-        run: julia --project=lib/SagbiHomotopy/test lib/SagbiHomotopy/test/runtests.jl
+      # Companion packages under lib/.
+      - name: Set up ${{ matrix.package }} test environment
+        if: ${{ !matrix.is_root }}
+        run: julia --project=${{ matrix.project }} -e 'using Pkg; ${{ matrix.develop }}; Pkg.instantiate()'
+      - name: Run ${{ matrix.package }} suite
+        if: ${{ !matrix.is_root }}
+        run: |
+          start=$(date +%s)
+          julia --project=${{ matrix.project }} ${{ matrix.script }}
+          elapsed=$(( $(date +%s) - start ))
+          {
+            echo "### Test Suite: \`${{ matrix.package }}\`"
+            echo ""
+            echo "| Package | Julia | Duration |"
+            echo "| --- | --- | ---: |"
+            echo "| \`${{ matrix.package }}\` | 1.13 | ${elapsed}s |"
+          } >> "$GITHUB_STEP_SUMMARY"
