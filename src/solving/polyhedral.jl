@@ -426,13 +426,13 @@ end
 # solve tracks. `f` receives the system and the chart it was put on, empty if none.
 function with_polyhedral_system(
         f::F, S::System, alg::Polyhedral, seed::UInt32,
-        chart::Vector{ComplexF64} = ComplexF64[],
+        chart::AffineChart = AffineChart(),
     ) where {F}
     check_parameter_free(S, "`Polyhedral`")
     check_polynomial(S, "`Polyhedral`")
-    if is_homogeneous(S)
-        check_single_group(S)
-        check_projective_determined(S, "`Polyhedral`")
+    proj = projective_groups(S)
+    if !isempty(proj)
+        check_projective_determined(S, length(proj), "`Polyhedral`")
         L = full_subspace(nvariables(S))
         drawn = seeded_chart(S, L, seed)
         return with_polyhedral_system(f, rebuild_sliced(S, L, drawn), alg, seed, drawn)

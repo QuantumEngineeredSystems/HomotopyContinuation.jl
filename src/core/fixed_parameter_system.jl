@@ -21,11 +21,15 @@ function fix_parameters(F::System, p::AbstractVector{<:Number})
     # Not named `variables`: the local would shadow the getter on its own rhs.
     vars = collect(variables(F))
     groups = variable_groups(F)
+    proj = projective_groups(F)
     polys = substitute_parameters(expressions(F), collect(parameters(F)), values)
     isempty(groups) && return System(polys; variables = vars, compile = compile_mode(F))
+    explicit_groups = VariableGroup[
+        g in proj ? Projective(vars[g]) : Affine(vars[g]) for g in groups
+    ]
     return System(
         polys; variables = vars, compile = compile_mode(F),
-        variable_groups = [vars[g] for g in groups],
+        variable_groups = explicit_groups,
     )
 end
 
@@ -98,6 +102,8 @@ parameters(::FixedParameterSystem)::Vector{Expression} = Expression[]
 Base.size(F::FixedParameterSystem)::Tuple{Int, Int} = size(F.system)
 # Conservative: binding values can only create homogeneity, never destroy it.
 is_homogeneous(F::FixedParameterSystem)::Bool = is_homogeneous(F.system)
+projective_groups(F::FixedParameterSystem)::Vector{Vector{Int}} =
+    projective_groups(F.system)
 
 bound_evaluator(
     inner::SystemEvaluator, p::AbstractVector{<:Number},

@@ -69,7 +69,7 @@ end
 # `trace_test` of the returned points proves a point missing.
 function confirm_incomplete!(
         F::System, L::AffineSubspace{ComplexF64}, results::Vector{PathResult},
-        chart::Vector{ComplexF64}, trace_tol::Float64, tracker_options::TrackerOptions,
+        chart::AffineChart, trace_tol::Float64, tracker_options::TrackerOptions,
         stats::MonodromyStatistics, seed::UInt32, trace_vars::Int = nvariables(F),
     )::MonodromyCode.T
     opts, run = trace_test_settings(;

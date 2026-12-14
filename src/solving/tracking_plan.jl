@@ -75,7 +75,7 @@ TotalDegreeRoute(
 
 function route_homotopy(r::TotalDegreeRoute)::StraightLineHomotopy
     ev = system_evaluator(r.target)
-    sliced_ev = codim(r.subspace) > 0 ? sliced_evaluator(ev, r.subspace, ComplexF64[]) : ev
+    sliced_ev = codim(r.subspace) > 0 ? sliced_evaluator(ev, r.subspace, AffineChart()) : ev
     target = isempty(r.perm) ? sliced_ev : randomized_evaluator(sliced_ev, r.A, r.perm)
     return StraightLineHomotopy(system_evaluator(r.start), target, r.γ)
 end
@@ -83,7 +83,7 @@ end
 struct StartTargetRoute{G <: CloneableSystem, S <: CloneableSystem} <: HomotopyRoute
     start::G
     target::S
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     γ::ComplexF64
 end
 
@@ -103,11 +103,22 @@ struct ParameterRoute{S <: SystemLike} <: HomotopyRoute
     system::S
     start_parameters::Vector{ComplexF64}
     target_parameters::Vector{ComplexF64}
+    chart::AffineChart
 end
 
-route_homotopy(r::ParameterRoute)::ParameterHomotopy = ParameterHomotopy(
-    system_evaluator(r.system), r.start_parameters => r.target_parameters,
-)
+ParameterRoute(
+    system::S, start_p::Vector{ComplexF64}, target_p::Vector{ComplexF64},
+) where {S <: SystemLike} = ParameterRoute{S}(system, start_p, target_p, AffineChart())
+
+function route_tracker(
+        r::ParameterRoute, topts::TrackerOptions, eopts::EndgameOptions,
+    )::EndgameTracker
+    H = ParameterHomotopy(
+        system_evaluator(r.system), r.start_parameters => r.target_parameters,
+    )
+    isempty(r.chart) && return endgame_tracker(H, topts, eopts)
+    return endgame_tracker(AffineChartHomotopy(H, r.chart), topts, eopts)
+end
 
 struct SharedHomotopyFactory{H <: AbstractHomotopy}
     homotopy::H

@@ -317,10 +317,21 @@ function is_real(r::PathResult; real_tol::Float64 = DEFAULT_REAL_TOL)::Bool
     is_success(r) || return false
     x = r.solution
     isempty(r.projective_groups) && return all(xi -> is_real_coordinate(xi, real_tol), x)
-    return all(r.projective_groups) do g
+    # Check each projective group up to its pivot, then any remaining affine coordinates.
+    covered = 0
+    for g in r.projective_groups
         pivot = group_pivot(x, g)
-        all(i -> is_real_coordinate(x[i] / pivot, real_tol), g)
+        for i in g
+            is_real_coordinate(x[i] / pivot, real_tol) || return false
+        end
+        covered += length(g)
     end
+    covered == length(x) && return true
+    for i in eachindex(x)
+        any(g -> i in g, r.projective_groups) && continue
+        is_real_coordinate(x[i], real_tol) || return false
+    end
+    return true
 end
 
 function tracker_code_to_path_code(code::TrackerCode.T)::PathCode.T

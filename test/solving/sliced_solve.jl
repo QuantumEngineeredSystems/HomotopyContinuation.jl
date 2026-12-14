@@ -40,7 +40,7 @@ end
         projective_slice = rand_subspace(3; codim = 1, linear = true)
         @test size(slice(projective, projective_slice)) == (3, 3)
         @test isempty(HomotopyContinuation.chart(G))
-        @test length(HomotopyContinuation.chart(slice(projective, projective_slice))) == 3
+        @test length(HomotopyContinuation.chart(slice(projective, projective_slice))) == 1
         @test system(G) === F
         @test subspace(G) == L
         @test_throws ArgumentError slice(projective, rand_subspace(2; codim = 1))
@@ -203,7 +203,7 @@ end
         @test nsolutions(a) == nsolutions(b) == 2
         @test same_points(solutions(a), solutions(b))
         for s in solutions(a)
-            @test abs(sum(c .* s) - 1) < 1.0e-10
+            @test maximum(abs, evaluate(c, s)) < 1.0e-10
             @test maximum(abs, evaluate(System(S), s)) < 1.0e-10
         end
         @test size(System(S)) == (3, 3)

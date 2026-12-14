@@ -137,6 +137,7 @@ struct ParameterRetargetRoute <: PathRoute
     system::System
     start_parameters::Vector{ComplexF64}
     target_parameters::Vector{ComplexF64}
+    chart::AffineChart
 end
 
 worker_pool(::ParameterRetargetRoute)::WorkerPool{AmbientWorkerState{ParameterHomotopy}} =
@@ -149,8 +150,9 @@ function path_worker(
     H = ParameterHomotopy(
         system_evaluator(r.system), r.start_parameters => r.target_parameters,
     )
+    tracked = isempty(r.chart) ? H : AffineChartHomotopy(H, r.chart)
     return AmbientWorkerState(
-        H, endgame_tracker(H, plan.tracker_options, plan.endgame_options),
+        H, endgame_tracker(tracked, plan.tracker_options, plan.endgame_options),
     )
 end
 
@@ -162,13 +164,18 @@ function solve_cache(
             "a parameter sweep does not take a `SlicedSystem`; sweep `system(S)` instead.",
         ),
     )
-    check_square_or_overdetermined(F)
     F isa FixedParameterSystem && throw(
         ArgumentError(
             "a parameter sweep moves the parameters, which a " *
                 "`FixedParameterSystem` has fixed; pass the parametric system.",
         ),
     )
+    proj = projective_groups(F)
+    if isempty(proj)
+        check_square_or_overdetermined(F)
+    else
+        check_projective_determined(F, length(proj), "`ParameterSweep`")
+    end
     np = nparameters(F)
     np > 0 || throw(
         ArgumentError(
@@ -183,8 +190,11 @@ function solve_cache(
     )
     points = tracked_starts(alg)
     check_start_length(points, nvariables(F))
-    route = ParameterRetargetRoute(as_system(F), alg.start, first(alg.targets))
-    return SolveCache(run, TrackingPlan(route, points, projective_groups(F, ComplexF64[]), alg.common, run), alg)
+    chart = isempty(proj) ? AffineChart() :
+        conditioned_chart(Random.MersenneTwister(run.seed), proj, nvariables(F), points)
+    isempty(chart) || place_on_chart!(points, chart)
+    route = ParameterRetargetRoute(as_system(F), alg.start, first(alg.targets), chart)
+    return SolveCache(run, TrackingPlan(route, points, projective_groups(F, chart), alg.common, run), alg)
 end
 
 function solve_cache(

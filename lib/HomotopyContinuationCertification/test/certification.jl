@@ -3,7 +3,7 @@ import HomotopyContinuation as HCN
 using HomotopyContinuation:
     @polyvar, @var, System, solve, solutions, is_real, path_results,
     nsolutions, Expression, differentiate, TotalDegree, Monodromy, SerialExecutor,
-    ThreadedExecutor
+    ThreadedExecutor, Projective, Affine
 using HomotopyContinuationCertification:
     Certification, certify, certificates, clusters, is_complex, is_positive,
     enclosure, krawczyk_enclosure, solution, solution_candidate, certificate_index,
@@ -470,6 +470,24 @@ end
         @test_throws "certify them with `certify(R)`" certify(
             G, r, ComplexF64[]; show_progress = false,
         )
+
+        # Mixed projective-affine parametric monodromy run: certify(R) appends the
+        # projective group's chart equation while preserving the parameters.
+        @polyvar v1 v2 λ a11 a12 a21 a22
+        F_eig = System(
+            [a11 * v1 + a12 * v2 - λ * v1, a21 * v1 + a22 * v2 - λ * v2];
+            parameters = [a11, a12, a21, a22],
+            variable_groups = [Projective([v1, v2]), Affine([λ])],
+        )
+        p_base = ComplexF64[1, 0, 0, 4]
+        r_eig = solve(
+            F_eig, Monodromy([ComplexF64[1, 0, 1]], p_base; target_solutions_count = 2);
+            executor = SerialExecutor(), show_progress = false, seed = UInt32(9),
+        )
+        @test nsolutions(r_eig) == 2
+        cert_eig = certify(r_eig; executor = SerialExecutor(), show_progress = false)
+        @test nsolutions(cert_eig) == 2
+        @test clusters(cert_eig) == [[1], [2]]
     end
 
     @testset "a cache certifies only the system it was built for" begin

@@ -11,14 +11,14 @@ mutable struct UniquePoints{M, GA <: GroupActions}
     const tree::VoronoiTree{ComplexF64, M}
     const group_actions::GA
     # The chart images are moved onto; empty for none.
-    const chart::Vector{ComplexF64}
+    const chart::AffineChart
     const orbit::Vector{Vector{ComplexF64}}
     const zero_vec::Vector{ComplexF64}
     npoints::Int
 end
 
 function UniquePoints(
-        d::Int, distance::M, actions::GA, chart::Vector{ComplexF64},
+        d::Int, distance::M, actions::GA, chart::AffineChart,
     ) where {M, GA <: GroupActions}
     d >= 0 || throw(ArgumentError("`UniquePoints` requires a non-negative dimension, got $d."))
     tree = VoronoiTree{ComplexF64}(d; distance)
@@ -34,7 +34,7 @@ function UniquePoints(
         max_orbit_size::Integer = DEFAULT_MAX_ORBIT_SIZE,
     )
     actions = as_group_actions(group_actions, max_orbit_size)
-    return UniquePoints(d, distance, actions, ComplexF64[])
+    return UniquePoints(d, distance, actions, AffineChart())
 end
 
 function Base.show(io::IO, UP::UniquePoints)
@@ -283,7 +283,7 @@ function merge_orbits!(
     is_point = BitVector()
     orbit = Vector{ComplexF64}[]
     for (j, x) in enumerate(points)
-        list_orbit!(orbit, actions, x, ComplexF64[], distance, atol, rtol)
+        list_orbit!(orbit, actions, x, AffineChart(), distance, atol, rtol)
         for (i, w) in enumerate(orbit)
             push!(images, w)
             push!(owner, j)

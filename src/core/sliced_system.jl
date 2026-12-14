@@ -14,10 +14,10 @@ chart as one symbolic system.
 struct SlicedSystem{S <: Union{SystemLike, FixedParameterSystem}}
     system::S
     subspace::AffineSubspace{ComplexF64}
-    chart::Vector{ComplexF64}
+    chart::AffineChart
 
     function SlicedSystem(
-            F::S, L::AffineSubspace, chart::Vector{ComplexF64},
+            F::S, L::AffineSubspace, chart::AffineChart,
         )::SlicedSystem{S} where {S <: Union{SystemLike, FixedParameterSystem}}
         n = nvariables(F)
         ambient_dim(L) == n || throw(
@@ -26,19 +26,24 @@ struct SlicedSystem{S <: Union{SystemLike, FixedParameterSystem}}
                     "has $n variables.",
             ),
         )
-        isempty(chart) || length(chart) == n || throw(
-            ArgumentError("The chart has length $(length(chart)), expected $n."),
+        isempty(chart) || chart.nvars == n || throw(
+            ArgumentError("The chart lives in $(chart.nvars) variables, expected $n."),
         )
         return new{S}(F, convert(AffineSubspace{ComplexF64}, L), chart)
     end
 end
+
+SlicedSystem(
+    F::S, L::AffineSubspace, chart::AbstractVector{<:Number},
+) where {S <: Union{SystemLike, FixedParameterSystem}} =
+    SlicedSystem(F, L, AffineChart(chart))
 
 const CloneableSystem = Union{System, CompositionSystem, FixedParameterSystem, SlicedSystem}
 
 system_evaluator(S::SlicedSystem)::SystemEvaluator =
     sliced_evaluator(system_evaluator(S.system), S.subspace, S.chart)
 
-nlinear_rows(S::SlicedSystem)::Int = codim(S.subspace) + (isempty(S.chart) ? 0 : 1)
+nlinear_rows(S::SlicedSystem)::Int = codim(S.subspace) + length(S.chart)
 
 Base.size(S::SlicedSystem)::Tuple{Int, Int} =
     (size(S.system)[1] + nlinear_rows(S), nvariables(S.system))
@@ -49,6 +54,7 @@ parameters(S::SlicedSystem)::Vector{Expression} = collect(Expression, parameters
 degrees(S::SlicedSystem)::Vector{Int} = [degrees(S.system); ones(Int, nlinear_rows(S))]
 # A chart row is affine, and without one either `F` or `L` is not homogeneous.
 is_homogeneous(::SlicedSystem)::Bool = false
+projective_groups(::SlicedSystem)::Vector{Vector{Int}} = Vector{Int}[]
 
 
 function Base.show(io::IO, S::SlicedSystem)
@@ -56,7 +62,7 @@ function Base.show(io::IO, S::SlicedSystem)
     print(
         io, "SlicedSystem: ", m, " equations, ", n, " variables, ",
         codim(S.subspace), " linear",
-        isempty(S.chart) ? "" : " and 1 chart", " equation(s)",
+        isempty(S.chart) ? "" : " and $(length(S.chart)) chart", " equation(s)",
     )
     return
 end

@@ -10,12 +10,14 @@ function check_square_or_overdetermined(F::CloneableSystem)::Nothing
     )
 end
 
-function check_projective_determined(F::CloneableSystem, route::String)::Nothing
+function check_projective_determined(
+        F::CloneableSystem, ncharts::Int, route::String,
+    )::Nothing
     m, n = size(F)
-    m + 1 >= n || throw(
+    m + ncharts >= n || throw(
         ArgumentError(
-            "$route puts the homogeneous system on an affine chart, so $m equation(s) " *
-                "in $n variables give $(m + 1). The projective solution set is " *
+            "$route puts the system on $ncharts affine chart(s), so $m equation(s) " *
+                "in $n variables give $(m + ncharts). The projective solution set is " *
                 "positive-dimensional; only finitely many solutions are supported.",
         ),
     )
@@ -26,43 +28,23 @@ is_grouped(F::System)::Bool = !isempty(F.variable_groups)
 is_grouped(F::FixedParameterSystem)::Bool = !isempty(variable_groups(System(F)))
 is_grouped(::CloneableSystem)::Bool = false
 
-# A solution is a projective point exactly when it is tracked on an affine chart, the
-# one a route drew or the one a `SlicedSystem` carries; a `SlicedSystem` is never
-# homogeneous, so no route draws a second chart for it.
-projective_groups(F::CloneableSystem, chart::Vector{ComplexF64})::Vector{Vector{Int}} =
-    isempty(chart) ? Vector{Int}[] : [collect(1:nvariables(F))]
-projective_groups(S::SlicedSystem, ::Vector{ComplexF64})::Vector{Vector{Int}} =
-    projective_groups(S.system, S.chart)
+# A solution is a projective point on the groups charted by the route or `SlicedSystem`.
+projective_groups(::CloneableSystem, chart::AffineChart)::Vector{Vector{Int}} =
+    chart.groups
+projective_groups(S::SlicedSystem, ::AffineChart)::Vector{Vector{Int}} =
+    S.chart.groups
 projective_groups(::AbstractHomotopy)::Vector{Vector{Int}} = Vector{Int}[]
-projective_groups(H::AffineChartHomotopy)::Vector{Vector{Int}} = [collect(eachindex(H.chart))]
+projective_groups(H::AffineChartHomotopy)::Vector{Vector{Int}} = H.chart.groups
 projective_groups(H::FixedParameterHomotopy)::Vector{Vector{Int}} = projective_groups(H.homotopy)
 projective_groups(H::HomotopyEvaluator)::Vector{Vector{Int}} = @match H begin
-    HomotopyBackend.AffineChart(_, chart) => [collect(eachindex(chart))]
+    HomotopyBackend.Charted(_, chart) => chart.groups
     _ => Vector{Int}[]
-end
-
-check_single_group(::CloneableSystem)::Nothing = nothing
-check_single_group(F::FixedParameterSystem)::Nothing = check_single_group(System(F))
-check_single_group(S::SlicedSystem)::Nothing = check_single_group(S.system)
-
-function check_single_group(F::System)::Nothing
-    M = length(variable_groups(F))
-    M <= 1 || throw(
-        ArgumentError(
-            "The system has $M variable groups, which need one affine chart per " *
-                "group. Only `solve(F, TotalDegree())` charts per group; this " *
-                "route charts the variables as a whole.",
-        ),
-    )
-    return nothing
 end
 
 function init_projective(
         F::CloneableSystem, alg::TotalDegree, run::RunSettings{E}, route::String,
     )::SolveCache{E} where {E <: AbstractExecutor}
-    # Before the count check, whose message is confusing for grouped input.
-    check_single_group(F)
-    check_projective_determined(F, route)
+    check_projective_determined(F, length(projective_groups(F)), route)
     L = full_subspace(nvariables(F))
     return solve_cache(slice(F, L; seed = run.seed), alg, run)
 end
@@ -118,7 +100,7 @@ function solve_cache(
     check_polynomial(F, "`TotalDegree`")
     # A grouped system is homogeneous per group, so grouping is decided first.
     is_grouped(F) && return init_multi_homogeneous(F, alg, run)
-    is_homogeneous(F) && return init_projective(F, alg, run, "`TotalDegree`")
+    !isempty(projective_groups(F)) && return init_projective(F, alg, run, "`TotalDegree`")
     check_square_or_overdetermined(F)
 
     rng = Random.MersenneTwister(run.seed)
@@ -139,7 +121,7 @@ function init_total_degree_square(
     scales = total_degree_scales(F)
     route = TotalDegreeRoute(total_degree_startevaluator(degs, scales), F, γ)
     plan = TrackingPlan(
-        route, total_degree_start_solutions(degs), projective_groups(F, ComplexF64[]), alg.common, run,
+        route, total_degree_start_solutions(degs), projective_groups(F, AffineChart()), alg.common, run,
     )
     return SolveCache(run, plan, alg)
 end
@@ -155,7 +137,7 @@ function init_total_degree_overdetermined(
     scales = randomized_scales(total_degree_scales(F), A, perm)
     route = TotalDegreeRoute(total_degree_startevaluator(degs, scales), F, γ; A, perm)
     plan = TrackingPlan(
-        route, total_degree_start_solutions(degs), projective_groups(F, ComplexF64[]), alg.common, run,
+        route, total_degree_start_solutions(degs), projective_groups(F, AffineChart()), alg.common, run,
         ExcessCheckers([excess_checker]),
     )
     return SolveCache(run, plan, alg)
@@ -352,7 +334,6 @@ tracked_starts(alg::Union{Continuation, ParameterSweep})::Vector{Vector{ComplexF
 function solve_cache(
         F::CloneableSystem, alg::Continuation{ParameterEnds}, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    check_square_or_overdetermined(F)
     F isa FixedParameterSystem && throw(
         ArgumentError(
             "a parameter homotopy moves the parameters, which a " *
@@ -365,6 +346,12 @@ function solve_cache(
                 "which carries the slice as equations.",
         ),
     )
+    proj = projective_groups(F)
+    if isempty(proj)
+        check_square_or_overdetermined(F)
+    else
+        check_projective_determined(F, length(proj), "`Continuation(starts, p₁ => p₀)`")
+    end
     np = nparameters(F)
     np > 0 || throw(
         ArgumentError(
@@ -378,8 +365,11 @@ function solve_cache(
     )
     points = tracked_starts(alg)
     check_start_length(points, nvariables(F))
-    route = ParameterRoute(F, p₁, p₀)
-    return SolveCache(run, TrackingPlan(route, points, projective_groups(F, ComplexF64[]), alg.common, run), alg)
+    chart = isempty(proj) ? AffineChart() :
+        conditioned_chart(Random.MersenneTwister(run.seed), proj, nvariables(F), points)
+    isempty(chart) || place_on_chart!(points, chart)
+    route = ParameterRoute(F, p₁, p₀, chart)
+    return SolveCache(run, TrackingPlan(route, points, projective_groups(F, chart), alg.common, run), alg)
 end
 
 function solve_cache(::CloneableSystem, ::Continuation{HomotopyEnds}, ::RunSettings)

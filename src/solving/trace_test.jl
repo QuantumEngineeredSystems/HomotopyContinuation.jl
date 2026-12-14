@@ -207,7 +207,7 @@ implementation behind `trace_test(R)` of a subspace monodromy and NumericalAlgeb
 """
 function trace_test_on_slice(
         F::System, L₀::AffineSubspace{ComplexF64},
-        points::Vector{Vector{ComplexF64}}, chart::Vector{ComplexF64},
+        points::Vector{Vector{ComplexF64}}, chart::Union{Vector{ComplexF64}, AffineChart},
         rng::Random.AbstractRNG, opts::TraceTestOptions, run::RunSettings;
         trace_vars::Int = nvariables(F),
     )::TraceTestResult
@@ -253,7 +253,7 @@ the way. `L` has positive codimension and `step_scale` is positive and finite.
 """
 function slice_traces(
         F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64}, rng::Random.AbstractRNG, run::RunSettings;
+        chart::Union{Vector{ComplexF64}, AffineChart}, rng::Random.AbstractRNG, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(), step_scale::Float64 = 1.0,
         trace_vars::Int = nvariables(F),
@@ -281,7 +281,7 @@ function slice_traces(
     return (; traces, norms, errors)
 end
 
-on_chart_points(X::Vector{Vector{ComplexF64}}, chart::Vector{ComplexF64})::Vector{Vector{ComplexF64}} =
+on_chart_points(X::Vector{Vector{ComplexF64}}, chart::AffineChart)::Vector{Vector{ComplexF64}} =
     isempty(chart) ? X : map(X) do x
         y = copy(x)
         on_chart!(y, chart)
@@ -319,7 +319,7 @@ struct PencilIntrinsicWork <: PathWork{PathResult}
     start::AffineSubspace{ComplexF64}
     targets::Vector{AffineSubspace{ComplexF64}}
     starts::Vector{Vector{ComplexF64}}
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     gamma::ComplexF64
     projective_groups::Vector{Vector{Int}}
     tracker_options::TrackerOptions
@@ -331,7 +331,7 @@ struct PencilExtrinsicWork <: PathWork{PathResult}
     start::AffineSubspace{ComplexF64}
     targets::Vector{AffineSubspace{ComplexF64}}
     starts::Vector{Vector{ComplexF64}}
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     gamma::ComplexF64
     projective_groups::Vector{Vector{Int}}
     tracker_options::TrackerOptions
@@ -443,7 +443,7 @@ end
 end
 
 function make_pencil_newton_cache(
-        F::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
+        F::System, L::AffineSubspace{ComplexF64}, chart::AffineChart,
     )::Tuple{LinearRowsSystem{SystemEvaluator}, NewtonCache}
     E = extrinsic(L)
     lrs = LinearRowsSystem{SystemEvaluator}(
@@ -516,7 +516,8 @@ positive codimension, `direction` length `codim(L)`, and the steps are finite.
 """
 function pencil_points(
         F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64}, direction::Vector{ComplexF64}, steps::Vector{Float64},
+        chart_in::Union{Vector{ComplexF64}, AffineChart}, direction::Vector{ComplexF64},
+        steps::Vector{Float64},
         rng::Random.AbstractRNG, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(),
@@ -529,10 +530,15 @@ function pencil_points(
     )
     all(isfinite, steps) || throw(ArgumentError("the steps $steps are not all finite."))
     check_option(1 <= trace_vars <= nvariables(F), :trace_vars, trace_vars, "in 1:$(nvariables(F))")
-    # On the chart `c·x = 1` a translate `A x = b` is the linear `(A - b cᵀ) x = 0`,
-    # which a projective move tracks between linear subspaces.
-    on_chart_subspace(L::AffineSubspace{ComplexF64}) = isempty(chart) ? L :
-        AffineSubspace(extrinsic(L).A - extrinsic(L).b * transpose(chart), zeros(ComplexF64, codim(L)))
+    chart = chart_in isa AffineChart ? chart_in : AffineChart(chart_in)
+    # On a single full-space chart `c·x = 1`, a translate `A x = b` is the linear
+    # `(A - b cᵀ) x = 0`, which a projective move tracks between linear subspaces.
+    full_projective = length(chart) == 1 && length(chart.groups[1]) == nvariables(F)
+    on_chart_subspace(L::AffineSubspace{ComplexF64}) = !full_projective ? L :
+        AffineSubspace(
+            extrinsic(L).A - extrinsic(L).b * transpose(chart.normals[1]),
+            zeros(ComplexF64, codim(L)),
+        )
     charted_points = on_chart_points(points, chart)
     s = trace_step([view(x, 1:trace_vars) for x in charted_points])
 
@@ -564,9 +570,14 @@ function pencil_points(
             rand(rng, UInt32)
         end
         gamma = random_gamma(move_rng)
-        projective = is_linear(L₀) && is_linear(targets[1]) && is_homogeneous(F)
-        move_chart = projective ? random_affine_chart(move_rng, F) : ComplexF64[]
-        starts = if projective
+        move_groups = Vector{Int}[
+            g for g in projective_groups(F)
+                if group_compatible_with_subspace(L₀, g) &&
+                group_compatible_with_subspace(targets[1], g)
+        ]
+        move_chart = isempty(move_groups) ? AffineChart() :
+            random_affine_chart(move_rng, move_groups, nvariables(F))
+        starts = if !isempty(move_chart)
             copied = Vector{ComplexF64}[copy(p) for p in points]
             place_on_chart!(copied, move_chart)
             copied
@@ -620,7 +631,7 @@ end
 # The 2-norm of one Newton step at each point of `C` on `V(F) ∩ L`, its error to first
 # order; `Inf` for a step that is not finite.
 function point_errors(
-        F::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
+        F::System, L::AffineSubspace{ComplexF64}, chart::AffineChart,
         C::Vector{Vector{ComplexF64}}, trace_vars::Int = nvariables(F),
     )::Vector{Float64}
     lrs, ncache = make_pencil_newton_cache(F, L, chart)

@@ -1,5 +1,6 @@
 using Test
 using Random: MersenneTwister
+using Serialization: Serialization
 using HomotopyContinuation
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
@@ -226,27 +227,43 @@ end
         @test nsolutions(result) == 2
     end
 
-    @testset "unsupported shapes and algorithms reject groups" begin
+    @testset "underdetermined shapes reject, while Polyhedral and slice support groups" begin
         @polyvar x y v w
         underdetermined = System([x * y - 2v * w]; variable_groups = [[x, v], [y, w]])
         @test_throws ArgumentError run_td(underdetermined, 1)
-        @test_throws "one affine chart per variable group" run_td(underdetermined, 1)
+        @test_throws "one affine chart per projective variable group" run_td(underdetermined, 1)
 
         F = System([x * y - 2v * w, x^2 - 4v^2]; variable_groups = [[x, v], [y, w]])
+        reference = run_td(F, 5)
+        poly_res = solve(
+            F, Polyhedral(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
+        )
+        @test nsolutions(poly_res) == 2
+        @test same_group_points(solutions(poly_res), solutions(reference), [[1, 2], [3, 4]])
+
+        # A subspace whose rows mix projective groups breaks scaling, leaving an affine slice.
         L = AffineSubspace(
             randn(MersenneTwister(0x07), ComplexF64, 2, 4), zeros(ComplexF64, 2),
         )
-        @test_throws ArgumentError solve(
-            F, Polyhedral(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
-        )
-        @test_throws "variable groups" solve(
-            slice(F, L), TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
-        )
-        @test_throws "variable groups" solve(
-            slice(F, L), Polyhedral(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
-        )
+        @test isempty(HomotopyContinuation.chart(slice(F, L)))
+
+        # A linear row inside one projective group preserves both projective charts.
+        F_one = System([x * y - 2v * w]; variable_groups = [Projective([x, v]), Projective([y, w])])
+        L_compat = AffineSubspace(ComplexF64[1 -2 0 0], ComplexF64[0])
+        S_compat = slice(F_one, L_compat; seed = 3)
+        @test length(HomotopyContinuation.chart(S_compat)) == 2
+        @test size(System(S_compat)) == (4, 4)
+        for alg in (TotalDegree(), Polyhedral())
+            r = solve(S_compat, alg; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
+            @test nsolutions(r) == 1
+            s = only(solutions(r))
+            @test maximum(abs, evaluate(System(S_compat), s)) < 1.0e-9
+            @test abs(s[1] - 2s[2]) < 1.0e-9
+            @test abs(s[3] - s[4]) < 1.0e-9
+        end
+
         @test_throws "positive-dimensional" solve(
-            slice(F, rand_subspace(4; codim = 1)),
+            slice(F_one, AffineSubspace(zeros(ComplexF64, 0, 4), ComplexF64[])),
             TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
 
@@ -254,6 +271,208 @@ end
         @test nsolutions(
             solve(projective, Polyhedral(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false),
         ) == 4
+    end
+
+    @testset "explicit Projective and Affine variable groups" begin
+        @polyvar v1 v2 v3 λ
+
+        g_proj = Projective([v1, v2])
+        g_aff = Affine([λ])
+        @test g_proj isa VariableGroup
+        @test g_aff isa VariableGroup
+        @test variables(g_proj) == Expression.([v1, v2])
+        @test variables(g_aff) == Expression.([λ])
+        @test g_proj == Projective([v1, v2])
+        @test g_proj != Affine([v1, v2])
+        @test sprint(show, g_proj) == "Projective([v1, v2])"
+        @test sprint(show, g_aff) == "Affine([λ])"
+
+        # Validation of group constructors and System construction.
+        @test_throws ArgumentError Projective([v1])
+        @test_throws ArgumentError Affine(Expression[])
+        @test_throws ArgumentError System(
+            [v1^2 - v2^2, λ - 1]; variable_groups = Any[Projective([v1, v2]), [λ]],
+        )
+        @test_throws ArgumentError System(
+            [v1^2 + v2 - 1, λ - 1]; variable_groups = [Projective([v1, v2]), Affine([λ])],
+        )
+
+        # Explicit Affine overrides homogeneity inference: a homogeneous linear system
+        # has no solution in ℙ¹, but has the nonsingular affine solution [0, 0].
+        hom_affine = System([v1 - 2v2, v1 + v2]; variable_groups = [Affine([v1, v2])])
+        @test variable_groups(hom_affine) == [[1, 2]]
+        @test isempty(projective_groups(hom_affine))
+        @test !HomotopyContinuation.is_homogeneous(hom_affine)
+        r_aff = solve(
+            hom_affine, TotalDegree();
+            executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
+        )
+        @test nsolutions(r_aff) == 1
+        @test maximum(abs, only(solutions(r_aff))) < 1.0e-10
+
+        # Mixed ℙ¹ × ℂ¹ eigenvalue problem A v = λ v.
+        A = ComplexF64[2 1; 1 3]
+        eig_eqs = [A[1, 1] * v1 + A[1, 2] * v2 - λ * v1, A[2, 1] * v1 + A[2, 2] * v2 - λ * v2]
+        F_eig = System(eig_eqs; variable_groups = [Projective([v1, v2]), Affine([λ])])
+        @test variable_groups(F_eig) == [[1, 2], [3]]
+        @test projective_groups(F_eig) == [[1, 2]]
+        @test !HomotopyContinuation.is_homogeneous(F_eig)
+        @test npaths(F_eig, TotalDegree()) == 2
+
+        expected_eigs = sort([0.5 * (5 - sqrt(5)), 0.5 * (5 + sqrt(5))])
+        for alg in (TotalDegree(), Polyhedral())
+            r = solve(F_eig, alg; executor = SerialExecutor(), seed = UInt32(11), show_progress = false)
+            @test nsolutions(r) == 2
+            λs = sort(real.(last.(solutions(r))))
+            @test λs ≈ expected_eigs atol = 1.0e-9
+            for s in solutions(r)
+                @test maximum(abs, evaluate(F_eig, s)) < 1.0e-9
+            end
+            @test length(real_solutions(r)) == 2
+        end
+
+        # 3x3 eigenvalue problem in ℙ² × ℂ¹: exact 3 paths under TotalDegree.
+        A3 = [2.0 1.0 0.0; 1.0 3.0 1.0; 0.0 1.0 4.0]
+        vvec = [v1, v2, v3]
+        F_eig3 = System(
+            A3 * vvec - λ * vvec; variable_groups = [Projective([v1, v2, v3]), Affine([λ])],
+        )
+        @test npaths(F_eig3, TotalDegree()) == 3
+        r3 = solve(
+            F_eig3, TotalDegree();
+            executor = SerialExecutor(), seed = UInt32(3), show_progress = false,
+        )
+        @test nsolutions(r3) == 3
+        @test length(real_solutions(r3)) == 3
+        @test sort(real.(last.(solutions(r3)))) ≈ [3 - sqrt(3), 3.0, 3 + sqrt(3)] atol = 1.0e-9
+
+        # Realness checks both projective and affine groups.
+        F_rot = System(
+            [-v2 - λ * v1, v1 - λ * v2]; variable_groups = [Projective([v1, v2]), Affine([λ])],
+        )
+        r_rot = solve(
+            F_rot, TotalDegree(); executor = SerialExecutor(), seed = UInt32(2), show_progress = false,
+        )
+        @test nsolutions(r_rot) == 2
+        @test isempty(real_solutions(r_rot))
+
+        # Real eigenvalues (1, 2) with one real eigenvector [1, 0] and one complex [im, 1].
+        F_half_real = System(
+            [v1 + im * v2 - λ * v1, 2v2 - λ * v2];
+            variable_groups = [Projective([v1, v2]), Affine([λ])],
+        )
+        r_half = solve(
+            F_half_real, TotalDegree();
+            executor = SerialExecutor(), seed = UInt32(4), show_progress = false,
+        )
+        @test nsolutions(r_half) == 2
+        @test length(real_solutions(r_half)) == 1
+        @test only(real_solutions(r_half))[3] ≈ 1.0 atol = 1.0e-9
+
+        # Start-target continuation in ℙ¹ × ℂ¹.
+        G_eig = System(
+            [v1 - λ * v1, 4v2 - λ * v2]; variable_groups = [Projective([v1, v2]), Affine([λ])],
+        )
+        starts_eig = [ComplexF64[1, 0, 1], ComplexF64[0, 1, 4]]
+        r_cont = solve(
+            F_eig, Continuation(starts_eig, G_eig);
+            executor = SerialExecutor(), seed = UInt32(5), show_progress = false,
+        )
+        @test nsolutions(r_cont) == 2
+        @test sort(real.(last.(solutions(r_cont)))) ≈ expected_eigs atol = 1.0e-9
+
+        # Parameter continuation, ParameterSweep, fix_parameters, and Monodromy on ℙ¹ × ℂ¹.
+        @polyvar a11 a12 a21 a22
+        F_param = System(
+            [a11 * v1 + a12 * v2 - λ * v1, a21 * v1 + a22 * v2 - λ * v2];
+            parameters = [a11, a12, a21, a22],
+            variable_groups = [Projective([v1, v2]), Affine([λ])],
+        )
+        p_diag = ComplexF64[1, 0, 0, 4]
+        p_sym = ComplexF64[2, 1, 1, 3]
+        p_other = ComplexF64[5, 2, 2, 1]
+
+        F_fixed = fix_parameters(F_param, p_sym)
+        @test variable_groups(F_fixed) == [[1, 2], [3]]
+        @test projective_groups(F_fixed) == [[1, 2]]
+        @test nsolutions(
+            solve(F_fixed, TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false),
+        ) == 2
+
+        r_pcont = solve(
+            F_param, Continuation(starts_eig, p_diag => p_sym);
+            executor = SerialExecutor(), seed = UInt32(6), show_progress = false,
+        )
+        @test nsolutions(r_pcont) == 2
+        @test sort(real.(last.(solutions(r_pcont)))) ≈ expected_eigs atol = 1.0e-9
+
+        sweep_res = solve(
+            F_param, ParameterSweep(starts_eig, p_diag => [p_sym, p_other]);
+            executor = SerialExecutor(), seed = UInt32(7), show_progress = false,
+        )
+        @test length(sweep_res) == 2
+        @test sort(real.(last.(solutions(first(sweep_res[1]))))) ≈ expected_eigs atol = 1.0e-9
+        @test sort(real.(last.(solutions(first(sweep_res[2]))))) ≈ sort([3 - sqrt(8), 3 + sqrt(8)]) atol = 1.0e-9
+
+        r_mono = solve(
+            F_param, Monodromy([starts_eig[1]], p_diag; target_solutions_count = 2);
+            executor = SerialExecutor(), seed = UInt32(8), show_progress = false,
+        )
+        @test nsolutions(r_mono) == 2
+        @test length(HomotopyContinuation.chart(r_mono)) == 1
+        @test sort(real.(last.(solutions(r_mono)))) ≈ [1.0, 4.0] atol = 1.0e-9
+
+        # Subspace continuation on the affine coordinate of a mixed ℙ² × ℂ¹ system.
+        F_sub = System(
+            [v1 + λ * v2 - v3, v2 + 2λ * v3 - v1];
+            variable_groups = [Projective([v1, v2, v3]), Affine([λ])],
+        )
+        L₁ = AffineSubspace(ComplexF64[0 0 0 1], ComplexF64[1])
+        L₀ = AffineSubspace(ComplexF64[0 0 0 1], ComplexF64[2])
+        S₁ = slice(F_sub, L₁; seed = 9)
+        @test length(HomotopyContinuation.chart(S₁)) == 1
+        starts_sub = solutions(
+            solve(S₁, TotalDegree(); executor = SerialExecutor(), seed = UInt32(9), show_progress = false),
+        )
+        @test length(starts_sub) == 1
+        r_sub = solve(
+            F_sub, Continuation(starts_sub, L₁ => L₀);
+            executor = SerialExecutor(), seed = UInt32(10), show_progress = false,
+        )
+        @test nsolutions(r_sub) == 1
+        s_sub = only(solutions(r_sub))
+        @test s_sub[4] ≈ 2.0 atol = 1.0e-9
+        @test maximum(abs, evaluate(F_sub, s_sub)) < 1.0e-9
+
+        # Non-polynomial homogeneous system with explicit Projective group.
+        @var u1 u2 μ c
+        F_nonpoly = System(
+            [sin(u1 / u2) - μ, u1 - c * u2];
+            parameters = [c],
+            variable_groups = [Projective([u1, u2]), Affine([μ])],
+        )
+        @test projective_groups(F_nonpoly) == [[1, 2]]
+        r_np = solve(
+            F_nonpoly, Continuation([ComplexF64[1.0, 1.0, sin(1.0)]], [1.0] => [2.0]);
+            executor = SerialExecutor(), seed = UInt32(12), show_progress = false,
+        )
+        @test nsolutions(r_np) == 1
+        s_np = only(solutions(r_np))
+        @test s_np[1] / s_np[2] ≈ 2.0 atol = 1.0e-9
+        @test s_np[3] ≈ sin(2.0) atol = 1.0e-9
+
+        # Serialization preserves projective_groups and variable_groups.
+        buf = IOBuffer()
+        Serialization.serialize(buf, F_eig)
+        seekstart(buf)
+        F_rt = Serialization.deserialize(buf)
+        @test variable_groups(F_rt) == [[1, 2], [3]]
+        @test projective_groups(F_rt) == [[1, 2]]
+        r_rt = solve(
+            F_rt, TotalDegree(); executor = SerialExecutor(), seed = UInt32(11), show_progress = false,
+        )
+        @test nsolutions(r_rt) == 2
+        @test sort(real.(last.(solutions(r_rt)))) ≈ expected_eigs atol = 1.0e-9
     end
 
     @testset "multihomogeneous Bezout oracle" begin

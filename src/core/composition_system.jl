@@ -134,6 +134,8 @@ variables(C::CompositionSystem)::Vector{Expression} = C.variables
 parameters(C::CompositionSystem)::Vector{Expression} = C.parameters
 degrees(C::CompositionSystem)::Vector{Int} = C.degrees
 is_homogeneous(C::CompositionSystem)::Bool = C.is_homogeneous
+projective_groups(C::CompositionSystem)::Vector{Vector{Int}} =
+    (C.is_homogeneous && nvariables(C) >= 2) ? [collect(1:nvariables(C))] : Vector{Int}[]
 
 
 system_evaluator(C::CompositionSystem)::SystemEvaluator =

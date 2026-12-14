@@ -2,6 +2,64 @@ const SupportCoefficients = Tuple{Vector{Matrix{Int32}}, Vector{Vector{ComplexF6
 const PolyhedralSupportCache = Tuple{Vector{Matrix{Int32}}, EvaluatorKernels}
 
 """
+    VariableGroup
+
+A group of variables of a [`System`](@ref) together with whether its ambient space is
+projective (`ℙ^{k-1}`) or affine (`ℂ^k`). Constructed with [`Projective`](@ref) or
+[`Affine`](@ref).
+"""
+struct VariableGroup
+    variables::Vector{Expression}
+    projective::Bool
+end
+
+"""
+    Projective(vars) -> VariableGroup
+
+Declare a projective variable group (`ℙ^{length(vars) - 1}`) for [`System`](@ref)'s
+`variable_groups` keyword. Requires at least two variables. For polynomial equations,
+every equation must be homogeneous in `vars`.
+
+```julia
+@polyvar v1 v2 λ
+F = System([2v1 + v2 - λ * v1, v1 + 3v2 - λ * v2];
+           variable_groups = [Projective([v1, v2]), Affine([λ])])
+```
+"""
+function Projective(vars::AbstractVector)::VariableGroup
+    v = as_variables(vars)
+    length(v) >= 2 || throw(
+        ArgumentError(
+            "A `Projective` variable group needs at least 2 variables (ℙ⁰ has dimension 0), got $(length(v)).",
+        ),
+    )
+    return VariableGroup(v, true)
+end
+
+"""
+    Affine(vars) -> VariableGroup
+
+Declare an affine variable group (`ℂ^{length(vars)}`) for [`System`](@ref)'s
+`variable_groups` keyword. Requires at least one variable.
+"""
+function Affine(vars::AbstractVector)::VariableGroup
+    v = as_variables(vars)
+    isempty(v) && throw(ArgumentError("An `Affine` variable group cannot be empty."))
+    return VariableGroup(v, false)
+end
+
+variables(g::VariableGroup)::Vector{Expression} = g.variables
+Base.:(==)(a::VariableGroup, b::VariableGroup)::Bool =
+    a.projective == b.projective && a.variables == b.variables
+
+function Base.show(io::IO, g::VariableGroup)
+    print(io, g.projective ? "Projective([" : "Affine([")
+    join(io, g.variables, ", ")
+    print(io, "])")
+    return nothing
+end
+
+"""
     System
 
 Compiled, ready-to-evaluate polynomial system. Lowers its equations once, so users
@@ -33,8 +91,8 @@ struct System
     nvars::Int
     nparams::Int
     variable_groups::Vector{Vector{Int}}
+    projective_groups::Vector{Vector{Int}}
     group_degrees::Matrix{Int}
-    is_homogeneous::Bool
     _support_coefficients::LazyRef{SupportCoefficients}
     _polyhedral_affine::LazyRef{PolyhedralSupportCache}
     _polyhedral_torus::LazyRef{PolyhedralSupportCache}
@@ -46,17 +104,41 @@ function System(
         variables::Vector{Expression},
         compile::CompileMode.T = CompileMode.INTERPRETED,
         variable_groups::Vector{Vector{Int}} = Vector{Int}[],
+        explicit_groups::Bool = false,
+        projective_flags::Vector{Bool} = Bool[],
     )::System
     normalized, scales = normalize_expressions(polys)
-    degrees, is_homogeneous = expression_degrees(normalized, variables)
+    degrees, all_hom = expression_degrees(normalized, variables)
     group_degrees = Matrix{Int}(undef, 0, 0)
-    isempty(variable_groups) || (
-        (group_degrees, is_homogeneous) =
+    proj_groups = Vector{Int}[]
+    if isempty(variable_groups)
+        if all_hom && length(variables) >= 2
+            proj_groups = [collect(1:length(variables))]
+        end
+    else
+        group_degrees, group_hom =
             variable_group_degrees(normalized, variables, variable_groups)
-    )
+        if explicit_groups
+            for j in eachindex(variable_groups)
+                projective_flags[j] || continue
+                is_poly = all(>=(0), @view(group_degrees[j, :]))
+                if is_poly && !group_hom[j]
+                    throw(
+                        ArgumentError(
+                            "Every polynomial equation must be homogeneous in projective " *
+                                "variable group $j ($(variables[variable_groups[j]])).",
+                        ),
+                    )
+                end
+                push!(proj_groups, copy(variable_groups[j]))
+            end
+        elseif all(group_hom) && all(g -> length(g) >= 2, variable_groups)
+            proj_groups = [copy(g) for g in variable_groups]
+        end
+    end
     return build_system(
         lower(SystemSpec(normalized, variables, parameters), compile), normalized, parameters, variables, degrees, scales,
-        variable_groups, group_degrees, is_homogeneous,
+        variable_groups, proj_groups, group_degrees,
     )
 end
 
@@ -88,9 +170,15 @@ Bezout number and usually far below it. The groups must cover every variable
 exactly once, and when `variables` is empty they also fix the variable order.
 Empty `variable_groups` means one group of all variables.
 
+Wrap each group in [`Projective`](@ref) or [`Affine`](@ref) to declare mixed
+projective and affine spaces (`ℙ^{k₁-1} × ℂ^{k₂}`), force a homogeneous system to
+be solved affinely, or mark a non-polynomial system projective. Plain vectors infer
+projective structure when every equation is homogeneous in every group.
+
 ```julia
 @polyvar x y v w
 System([x * y - 2v * w, x^2 - 4v^2]; variable_groups = [[x, v], [y, w]])
+System([2x + v - y * x, x + 3v - y * v]; variable_groups = [Projective([x, v]), Affine([y])])
 ```
 """
 function System(
@@ -103,9 +191,10 @@ function System(
     vars = system_variables(variables, variable_groups) do
         effective_variables_excluding(polys, parameters)
     end
+    indices, explicit, flags = parse_variable_groups(variable_groups, vars)
     return System(
         as_expressions(polys), as_variables(parameters), vars, compile,
-        variable_group_indices(variable_groups, vars),
+        indices, explicit, flags,
     )
 end
 
@@ -133,9 +222,10 @@ function System(
     vars = system_variables(variables, variable_groups) do
         default_variables(exprs, params)
     end
+    indices, explicit, flags = parse_variable_groups(variable_groups, vars)
     return System(
         collect(Expression, exprs), params, vars, compile,
-        variable_group_indices(variable_groups, vars),
+        indices, explicit, flags,
     )
 end
 
@@ -151,17 +241,22 @@ function System(
     vars = system_variables(variables, variable_groups) do
         rational_variables(polys, parameters)
     end
+    indices, explicit, flags = parse_variable_groups(variable_groups, vars)
     return System(
         as_expressions(polys), as_variables(parameters), vars, compile,
-        variable_group_indices(variable_groups, vars),
+        indices, explicit, flags,
     )
 end
+
+group_variables(g::VariableGroup)::Vector{Expression} = g.variables
+group_variables(g::AbstractVector) = g
 
 function system_variables(
         infer::F, variables::AbstractVector, variable_groups::AbstractVector,
     )::Vector{Expression} where {F}
     isempty(variables) || return as_variables(variables)
-    isempty(variable_groups) || return as_variables(reduce(vcat, variable_groups))
+    isempty(variable_groups) ||
+        return as_variables(reduce(vcat, map(group_variables, variable_groups)))
     return as_variables(infer())
 end
 
@@ -207,6 +302,14 @@ variables(F::System) = F.variables
 parameters(F::System) = F.parameters
 variable_groups(F::System) = F.variable_groups
 
+"""
+    projective_groups(F) -> Vector{Vector{Int}}
+
+The variable-index groups of `F` that live in projective space (`ℙ^{k-1}`), one
+vector of variable indices per projective group; empty when `F` is purely affine.
+"""
+projective_groups(F::System)::Vector{Vector{Int}} = F.projective_groups
+
 function Base.show(io::IO, F::System)
     print(
         io, "System of length ", length(F.polys), " in ",
@@ -250,12 +353,13 @@ multi_degrees(F::System)::Matrix{Int} =
 """
     is_homogeneous(F) -> Bool
 
-Whether every equation of the system `F` is homogeneous in its variables, so that
-its solutions are lines through the origin; for a system with variable groups,
-homogeneous in every group separately. A [`SlicedSystem`](@ref) is not
-homogeneous.
+Whether every variable of the system `F` lies in a projective group, so that its
+solutions are projective (or multi-projective) points rather than affine or mixed
+affine-projective points. A [`SlicedSystem`](@ref) is not homogeneous.
 """
-is_homogeneous(F::System)::Bool = F.is_homogeneous
+is_homogeneous(F::System)::Bool =
+    !isempty(F.projective_groups) &&
+    sum(length, F.projective_groups; init = 0) == F.nvars
 function support_coefficients(F::System)::SupportCoefficients
     nparameters(F) == 0 ||
         throw(ArgumentError("support_coefficients(::System) is only defined for parameter-free systems"))
@@ -281,6 +385,27 @@ function contains_variable(variables::AbstractVector, var)::Bool
     return false
 end
 
+@noinline function parse_variable_groups(
+        groups::AbstractVector, variables::AbstractVector,
+    )::Tuple{Vector{Vector{Int}}, Bool, Vector{Bool}}
+    Base.@nospecialize groups variables
+    isempty(groups) && return Vector{Int}[], false, Bool[]
+    any_vg = any(g -> g isa VariableGroup, groups)
+    all_vg = all(g -> g isa VariableGroup, groups)
+    if any_vg && !all_vg
+        throw(
+            ArgumentError(
+                "Do not mix `Projective`/`Affine` with plain variable vectors in " *
+                    "`variable_groups`; wrap affine groups in `Affine(...)`.",
+            ),
+        )
+    end
+    raw = all_vg ? [g.variables for g in groups] : groups
+    indices = variable_group_indices(raw, variables)
+    flags = all_vg ? Bool[g.projective for g in groups] : Bool[]
+    return indices, all_vg, flags
+end
+
 # Matched by name, so either front-end's variable type is accepted. No groups is
 # one group of all variables, which the field stores as empty.
 @noinline function variable_group_indices(
@@ -292,6 +417,7 @@ end
     assigned = fill(0, length(variables))
     out = Vector{Vector{Int}}(undef, length(groups))
     for (j, group) in enumerate(groups)
+        isempty(group) && throw(ArgumentError("Variable group $j cannot be empty."))
         idx = Vector{Int}(undef, length(group))
         for (l, v) in enumerate(group)
             i = get(index, Symbol(v), 0)
@@ -345,15 +471,15 @@ function build_system(
         kernels::EvaluatorKernels, polys::Vector{Expression},
         parameters::Vector{Expression}, variables::Vector{Expression},
         degrees::Vector{Int}, scales::Vector{Float64},
-        variable_groups::Vector{Vector{Int}}, group_degrees::Matrix{Int},
-        is_homogeneous::Bool,
+        variable_groups::Vector{Vector{Int}}, projective_groups::Vector{Vector{Int}},
+        group_degrees::Matrix{Int},
     )::System
     return System(
         FSVec{Expression}(copy(polys)),
         FSVec{Expression}(copy(parameters)),
         FSVec{Expression}(copy(variables)),
         kernels, degrees, scales, length(variables), length(parameters),
-        variable_groups, group_degrees, is_homogeneous,
+        variable_groups, projective_groups, group_degrees,
         LazyRef{SupportCoefficients}(),
         LazyRef{PolyhedralSupportCache}(),
         LazyRef{PolyhedralSupportCache}(),

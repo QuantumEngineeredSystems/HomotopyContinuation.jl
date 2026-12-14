@@ -14,6 +14,7 @@ const SOLVE = (
     :overdetermined_polyhedral,
     :mixed_volume,
     :multi_homogeneous,
+    :mixed_projective_affine,
     :singular_endgame,
     :progress_enabled,
     :progress_meter,
@@ -59,6 +60,17 @@ run(::Val{:overdetermined_total_degree}) = solve(
 run(::Val{:overdetermined_polyhedral}) = solve(
     overdetermined_system(), Polyhedral(); executor = SerialExecutor(), seed = UInt32(0x42), show_progress = false,
 )
+
+function run(::Val{:mixed_projective_affine})
+    @polyvar v1 v2 λ
+    F = System(
+        [2v1 + v2 - λ * v1, v1 + 3v2 - λ * v2];
+        variable_groups = [Projective([v1, v2]), Affine([λ])],
+    )
+    td = solve(F, TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
+    ph = solve(F, Polyhedral(); executor = SerialExecutor(), seed = SEED, show_progress = false)
+    return td, ph
+end
 
 function run(::Val{:singular_endgame})
     @polyvar x y
