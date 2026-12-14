@@ -12,6 +12,7 @@ module NumericalAlgebraicGeometry
 using LinearAlgebra: LinearAlgebra as LA
 using Random: Random
 using EnumX: @enumx
+using PrecompileTools: @compile_workload
 
 using HomotopyContinuation: HomotopyContinuation,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,
@@ -27,7 +28,7 @@ using HomotopyContinuation: HomotopyContinuation,
     last_path_point, accuracy, UniquePoints, add_point!, clusters,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
     AbstractHomotopy, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
-    RunSettings, executor, seed, show_progress, is_nested, with_seed, without_progress, nested_run,
+    RunSettings, SerialExecutor, executor, seed, show_progress, is_nested, with_seed, without_progress, nested_run,
     AbstractAlgorithm, AbstractResult,
     PathWork, WorkerPool, map_paths, NoReport, StepReport, NoStop,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
@@ -72,5 +73,7 @@ export inconclusive_points
 export irreducibility, Irreducibility
 export NumericalIrreducibleDecomposition, witness_set, decomposed_dims
 export irreducible_components, unresolved_witness_sets, DecompositionCode
+
+include("precompile.jl")
 
 end

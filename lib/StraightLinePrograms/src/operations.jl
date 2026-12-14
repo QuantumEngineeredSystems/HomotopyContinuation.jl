@@ -86,6 +86,12 @@ end
 
 @inline op_cos(x) = cos(x)
 @inline op_identity(x) = identity(x)
+"""
+    op_inv(x)
+
+Reciprocal of `x`, using the windowed `ComplexF64` inverse when `abs2(x)` lies in
+`[2^-996, 2^996)` and `inv(x)` otherwise.
+"""
 @inline op_inv(x) = inv(x)
 # The in-window inverse `conj(z) / abs2(z)` forms `abs2(z)`, which overflows or flushes
 # to subnormals outside this window. Inside it no NaN or Inf arises and the result is

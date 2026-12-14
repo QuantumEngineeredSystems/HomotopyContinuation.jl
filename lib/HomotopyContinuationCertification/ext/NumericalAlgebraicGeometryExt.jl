@@ -3,11 +3,12 @@ module NumericalAlgebraicGeometryExt
 using LinearAlgebra: LinearAlgebra
 using Random: Random
 using Arblib: Arblib
+using PrecompileTools: @compile_workload
 using HomotopyContinuation: System, Expression, SerialExecutor, degrees, nvariables,
     instruction_sequences, system, subspace, solutions, dim, codim, extrinsic, expressions,
-    variables, unique_variable, map_subscripts, differentiate, equation_scales
-using NumericalAlgebraicGeometry: WitnessSet
-using StraightLinePrograms: Interpreter, execute!
+    variables, unique_variable, map_subscripts, differentiate, equation_scales, solve
+using NumericalAlgebraicGeometry: Witness, WitnessSet
+using StraightLinePrograms: InstructionSequence, Interpreter, execute!, variable
 using HomotopyContinuationCertification: CertifiedMembershipCode, CertifiedMembershipResult,
     Interval, IComplexF64, AcbInterpreter, acb_execute!, acb_execute_jacobian!, sqr, certify,
     nsolutions
@@ -47,15 +48,28 @@ end
 # Jacobian of the gradient system, row `(i - 1) n + j` holding `∂ⱼfᵢ`, is the Hessian
 # once each row is multiplied back by the scale `System` divided that equation by;
 # the scales are powers of two, so this is exact.
-struct SystemEvaluator
-    degrees::Vector{Int}
-    interval::Interpreter{Vector{IComplexF64}}
-    interval_jacobian::Interpreter{Vector{IComplexF64}}
-    interval_hessian::Interpreter{Vector{IComplexF64}}
+mutable struct SystemEvaluator
+    const degrees::Vector{Int}
+    const seq_eval::InstructionSequence
+    const seq_jac::InstructionSequence
+    const seq_hessian::InstructionSequence
+    const interval::Interpreter{Vector{IComplexF64}}
+    const interval_jacobian::Interpreter{Vector{IComplexF64}}
+    const interval_hessian::Interpreter{Vector{IComplexF64}}
+    const hessian_scales::Vector{Float64}
     arb::AcbInterpreter
     arb_jacobian::AcbInterpreter
     arb_hessian::AcbInterpreter
-    hessian_scales::Vector{Float64}
+
+    function SystemEvaluator(
+            degrees, seq_eval, seq_jac, seq_hessian,
+            interval, interval_jacobian, interval_hessian, hessian_scales,
+        )
+        return new(
+            degrees, seq_eval, seq_jac, seq_hessian,
+            interval, interval_jacobian, interval_hessian, hessian_scales,
+        )
+    end
 end
 
 function SystemEvaluator(F::System)
@@ -65,14 +79,20 @@ function SystemEvaluator(F::System)
     seqs = instruction_sequences(F)
     hessian = instruction_sequences(G).jacobian
     return SystemEvaluator(
-        degrees(F), Interpreter(Vector{IComplexF64}, seqs.evaluate),
+        degrees(F), seqs.evaluate, seqs.jacobian, hessian,
+        Interpreter(Vector{IComplexF64}, seqs.evaluate),
         Interpreter(Vector{IComplexF64}, seqs.jacobian),
         Interpreter(Vector{IComplexF64}, hessian),
-        AcbInterpreter(seqs.evaluate; prec = ARB_PRECISION),
-        AcbInterpreter(seqs.jacobian; prec = ARB_PRECISION),
-        AcbInterpreter(hessian; prec = ARB_PRECISION), equation_scales(G),
+        equation_scales(G),
     )
 end
+
+arb_eval(ev::SystemEvaluator)::AcbInterpreter =
+    isdefined(ev, :arb) ? ev.arb : (ev.arb = AcbInterpreter(ev.seq_eval; prec = ARB_PRECISION))
+arb_jac(ev::SystemEvaluator)::AcbInterpreter =
+    isdefined(ev, :arb_jacobian) ? ev.arb_jacobian : (ev.arb_jacobian = AcbInterpreter(ev.seq_jac; prec = ARB_PRECISION))
+arb_hess(ev::SystemEvaluator)::AcbInterpreter =
+    isdefined(ev, :arb_hessian) ? ev.arb_hessian : (ev.arb_hessian = AcbInterpreter(ev.seq_hessian; prec = ARB_PRECISION))
 
 function membership_codes(
         W::WitnessSet, xs::Vector{Vector{ComplexF64}}, atol::Float64, rtol::Float64,
@@ -146,13 +166,13 @@ function enclosures(
     for j in 1:n
         z[j] = x[j]
     end
-    acb_execute!(u, ev.arb, z, p)
-    acb_execute_jacobian!(U, ev.arb_jacobian, z, p)
+    acb_execute!(u, arb_eval(ev), z, p)
+    acb_execute_jacobian!(U, arb_jac(ev), z, p)
     for j in 1:n
         zj = z[j]
         zj[] = IComplexF64(x[j]) + Δ
     end
-    acb_execute_jacobian!(H, ev.arb_hessian, z, p)
+    acb_execute_jacobian!(H, arb_hess(ev), z, p)
     return map(1:m) do i
         ∇f = [IComplexF64(U[i, j]) for j in 1:n]
         rows = ((i - 1) * n + 1):(i * n)
@@ -234,7 +254,7 @@ function gradient_direction(ev::SystemEvaluator, x::Vector{ComplexF64})::Vector{
         z[j] = x[j]
     end
     U = Arblib.AcbRefMatrix(1, n; prec)
-    acb_execute_jacobian!(U, ev.arb_jacobian, z, Arblib.AcbRefVector(0; prec))
+    acb_execute_jacobian!(U, arb_jac(ev), z, Arblib.AcbRefVector(0; prec))
     return LinearAlgebra.normalize!([conj(ComplexF64(U[1, j])) for j in 1:n])
 end
 
@@ -319,8 +339,21 @@ function line_samples(
         for i in 1:n
             z[i] = xA[i] + s * vA[i]
         end
-        acb_execute!(u, ev.arb, z, p)
+        acb_execute!(u, arb_eval(ev), z, p)
         return IComplexF64(u[1, 1])
+    end
+end
+
+@compile_workload begin
+    let seed = UInt32(0x1234)
+        certify_membership_route = () -> begin
+            x = variable(:x)
+            y = variable(:y)
+            F = System([(y - 1)^2 - (x - 1)^3]; variables = [x, y])
+            W = solve(F, Witness(; dim = 1); executor = SerialExecutor(), seed, show_progress = false)
+            certify_membership(W, [[1.0, 1.0], [1.0, 2.0]]; seed)
+        end
+        precompile(certify_membership_route, ()) || @warn "cannot precompile $certify_membership_route"
     end
 end
 

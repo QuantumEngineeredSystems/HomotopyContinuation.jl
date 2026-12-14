@@ -183,6 +183,9 @@ mutable struct EndgameState
     # (prev_prev, prev): whether the tracker proposed a step reaching t = 0, which gates
     # singular endgame entry for m = 1 paths.
     jump_to_zero_attempted::Tuple{Bool, Bool}
+    # Largest t from which a jump to t = 0 may land inside the endpoint's Smale γ-ball;
+    # lowered whenever `landed_on_path` rejects a premature jump.
+    max_jump_to_zero_t::Float64
     const at_inf_starts::FSVec{Float64}
     const at_inf_abs_coords::FSVec{Float64}
     const at_inf_conds::FSVec{Float64}
@@ -203,6 +206,7 @@ mutable struct EndgameState
     # Endgame condition numbers scale columns only: Skeel row scaling would erase the row
     # norm spread that a path running to infinity leaves behind.
     const col_scaling::FSVec{Float64}
+    endpoint_linearized::Bool
 end
 
 function EndgameState(n::Int)
@@ -214,6 +218,7 @@ function EndgameState(n::Int)
         NaN, 1.0, false, false,
         0, typemax(Int),
         (false, false),
+        Inf,
         FSVec{Float64}(fill(NaN, n)),
         FSVec{Float64}(fill(NaN, n)),
         FSVec{Float64}(fill(NaN, n)),
@@ -228,6 +233,7 @@ function EndgameState(n::Int)
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
         Inf, 0,
         FSVec{Float64}(zeros(n)),
+        false,
     )
 end
 
@@ -259,6 +265,11 @@ PrecisionBuffers(m::Int, n::Int) = PrecisionBuffers(
     FSVec{DoubleF64}(zeros(DoubleF64, n)),
 )
 
+# The start of the inverse iteration for the near-null direction has entries on the unit
+# circle with phases advancing by the golden angle, which never repeat or line up with
+# any structure of the system. It is fixed, so serial and parallel runs probe alike.
+const GOLDEN_ANGLE = π * (3 - sqrt(5))
+
 struct AlphaTestBuffers
     rounded_residual::FSVec{ComplexF64}
     root::FSVec{ComplexF64}
@@ -266,6 +277,8 @@ struct AlphaTestBuffers
     shifted::FSVec{ComplexF64}
     shifted_jacobian::FSMat{ComplexF64}
     previous::FSVec{ComplexF64}
+    golden_phases::FSVec{ComplexF64}
+    row_norms2::FSVec{Float64}
 end
 
 AlphaTestBuffers(m::Int, n::Int) = AlphaTestBuffers(
@@ -275,6 +288,8 @@ AlphaTestBuffers(m::Int, n::Int) = AlphaTestBuffers(
     FSVec{ComplexF64}(zeros(ComplexF64, n)),
     FSMat{ComplexF64}(zeros(ComplexF64, m, n)),
     FSVec{ComplexF64}(zeros(ComplexF64, n)),
+    FSVec{ComplexF64}([cis(GOLDEN_ANGLE * i) for i in 1:m]),
+    FSVec{Float64}(zeros(Float64, m)),
 )
 
 """

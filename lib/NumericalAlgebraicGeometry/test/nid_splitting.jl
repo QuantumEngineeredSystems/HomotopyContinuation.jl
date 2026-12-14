@@ -129,3 +129,66 @@ end
     @test return_code(N_inc) != DecompositionCode.COMPLETE
     @test return_code(witness_set(N_inc, 1)) != WitnessSetCode.SUCCESS
 end
+
+@testset "degree-1 fast path and mixed-degree trace precheck" begin
+    @polyvar x y
+    circle = x^2 + y^2 - 1
+    cubic = y - x^3 + 2x - 1
+    line1 = x - 2y
+    line2 = x + y - 3
+
+    # Mixed degree-1 and higher-degree components resolve cleanly and deterministically.
+    F_lc = System([line1 * line2 * circle]; variables = [x, y])
+    W_lc = solve(F_lc, Witness(; dim = 1); executor = SerialExecutor(), seed = UInt32(0x5be0f3a1), show_progress = false)
+    N1 = solve(W_lc, IrreducibleDecomposition(); executor = SerialExecutor(), seed = UInt32(0x5be0f3a1), show_progress = false)
+    N2 = solve(W_lc, IrreducibleDecomposition(); executor = SerialExecutor(), seed = UInt32(0x5be0f3a1), show_progress = false)
+    @test return_code(N1) == DecompositionCode.COMPLETE
+    @test isempty(unresolved_witness_sets(N1))
+    @test sort(degree.(irreducible_components(N1; dims = [1]))) == [1, 1, 2]
+    @test degree.(irreducible_components(N1)) == degree.(irreducible_components(N2))
+
+    # Two higher-degree components split in a single iteration via cached traces and
+    # combinatorial orbit unions.
+    F_cc = System([circle * cubic]; variables = [x, y])
+    W_cc = solve(F_cc, Witness(; dim = 1); executor = SerialExecutor(), seed = UInt32(0x2d4c1a73), show_progress = false)
+    N_cc = solve(
+        W_cc, IrreducibleDecomposition(; max_iters = 1);
+        executor = SerialExecutor(), seed = UInt32(0x2d4c1a73), show_progress = false,
+    )
+    @test return_code(N_cc) == DecompositionCode.COMPLETE
+    @test isempty(unresolved_witness_sets(N_cc))
+    @test sort(degree.(irreducible_components(N_cc; dims = [1]))) == [2, 3]
+
+    # An incomplete witness set of a mixed-degree system is flagged INCOMPLETE.
+    W_cc_partial = WitnessSet(F_cc, subspace(W_cc), solutions(W_cc)[1:3])
+    N_partial = solve(
+        W_cc_partial, IrreducibleDecomposition();
+        executor = SerialExecutor(), seed = UInt32(0x2d4c1a73), show_progress = false,
+    )
+    @test return_code(N_partial) == DecompositionCode.INCOMPLETE
+
+    # A single point on a nearly flat higher-degree curve is not mistaken for a
+    # degree-1 component by the degree-1 fast path.
+    F_flat = System([y - 1.0e-12 * x^3]; variables = [x, y])
+    W_flat = solve(F_flat, Witness(; dim = 1); executor = SerialExecutor(), seed = UInt32(7), show_progress = false)
+    W_flat_one = WitnessSet(F_flat, subspace(W_flat), solutions(W_flat)[1:1])
+    N_flat = solve(
+        W_flat_one, IrreducibleDecomposition();
+        executor = SerialExecutor(), seed = UInt32(7), show_progress = false,
+    )
+    @test return_code(N_flat) == DecompositionCode.INCOMPLETE
+    @test all(V -> degree(V) == 3, irreducible_components(N_flat; dims = [1]))
+
+    # Regeneration with trace precheck fills up degree-1 and higher-degree components
+    # cleanly without stopping.
+    @polyvar u v w
+    F_sp = System(
+        [(u^2 + v^2 + w^2 - 1) * (u - 0.5), (u^2 + v^2 + w^2 - 1) * (v - 0.5)];
+        variables = [u, v, w],
+    )
+    N_sp = solve(F_sp, IrreducibleDecomposition(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
+    @test return_code(N_sp) == DecompositionCode.COMPLETE
+    @test statistics(N_sp).stopped_fillups == 0
+    @test degree.(irreducible_components(N_sp; dims = [2])) == [2]
+    @test degree.(irreducible_components(N_sp; dims = [1])) == [1]
+end

@@ -14,7 +14,7 @@ using Random: Random
 using Serialization: Serialization
 using Printf: Printf
 using EnumX: @enumx
-using Moshi.Data: @data, isa_variant
+using Moshi.Data: @data, isa_variant, variant_getfield
 using Moshi.Derive: @derive
 using Moshi.Match: @match
 using MultivariatePolynomials: MultivariatePolynomials
@@ -46,8 +46,10 @@ A `FixedSizeMatrixDefault{T}` from FixedSizeArrays.
 
 include("sorting.jl")
 include("double_f64.jl")
-include("taylor.jl")
 include("operations.jl")
+include("taylor_exprs.jl")
+include("taylor.jl")
+include("exact_constant.jl")
 include("instruction_sequence.jl")
 
 include("sexpr.jl")
@@ -56,8 +58,8 @@ include("symbolic_utils.jl")
 include("cse.jl")
 include("tape_compiler.jl")
 
-include("polynomial_compiler.jl")
 include("expression_compiler.jl")
+include("polynomial_compiler.jl")
 include("interpreter.jl")
 include("codegen.jl")
 include("polynomial_input.jl")
@@ -77,10 +79,11 @@ public as_variables, as_expressions, default_variables
 public rational_variables, effective_variables_excluding
 public divide_coefficients, expression_scale, has_real_coefficients
 public expression_degrees, weighted_degrees, variable_group_degrees
-public support_coefficients, vectors, taylor_op_pow_int
+public support_coefficients, vectors, taylor_op_pow_int, op_inv
 public SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
-public evaluate!, evaluate_and_jacobian!, taylor!, nparameters
+public evaluate!, evaluate_and_jacobian!, taylor!, taylor_pair!, nparameters
 public evaluate_once!, evaluate_and_jacobian_once!, compile_mode, instruction_sequences
+public constant_param_derivative
 public OpType, op_call, Instruction, ExecRun, ExecRunT
 public generate_run_arms, compile_exec_runs, tape_constant
 

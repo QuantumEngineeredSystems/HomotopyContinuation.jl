@@ -28,6 +28,14 @@ function evaluate_and_jacobian!(
     return nothing
 end
 
+function taylor!(
+        u::FSVec{ComplexF64}, ::Val{1}, ::BoundParameterSystem,
+        ::FSVec{ComplexF64}, ::TaylorVector{2, ComplexF64},
+    )::Nothing
+    fill!(u, zero(ComplexF64))
+    return nothing
+end
+
 # A frozen `p` has the series `p + 0t + …`, so both parameter forms take the
 # constant call on the wrapped system.
 for (K, N) in ((1, 2), (2, 3), (3, 4))
@@ -41,9 +49,19 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
 
     @eval function taylor!(
             u::FSVec{ComplexF64}, v::Val{$K}, F::BoundParameterSystem,
-            tx::TaylorVector{$N, ComplexF64}, ::TaylorVector{$N, ComplexF64},
+            tx::TaylorVector{$N, ComplexF64}, ::TaylorVector{<:Any, ComplexF64},
         )::Nothing
         taylor!(u, v, F.system, tx, F.p)
+        return nothing
+    end
+end
+
+for (K, N) in ((2, 3), (3, 4))
+    @eval function taylor_pair!(
+            u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{$K},
+            F::BoundParameterSystem, tx::TaylorVector{$N, ComplexF64}, ::FSVec{ComplexF64},
+        )::Nothing
+        taylor_pair!(u_prev, u_curr, v, F.system, tx, F.p)
         return nothing
     end
 end

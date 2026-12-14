@@ -40,7 +40,7 @@ end
 function get_constant_slot!(c::TapeCompiler, val::ExactConstant)::Int32
     slot = get(c.constants_map, val, SLOT_NONE)
     slot != SLOT_NONE && return slot
-    rounded = ComplexF64(val)
+    rounded = to_complex_f64(val)
     isfinite(rounded) || throw(
         ArgumentError("a constant must be finite in ComplexF64, got $val"),
     )
@@ -50,15 +50,15 @@ function get_constant_slot!(c::TapeCompiler, val::ExactConstant)::Int32
     c.constants_map[val] = slot
     if isone(val)
         c.one_slot = slot
-    elseif val == -1
+    elseif is_minus_one(val)
         c.minus_one_slot = slot
-    elseif val == 2
+    elseif is_two(val)
         c.two_slot = slot
     end
     return slot
 end
 get_constant_slot!(c::TapeCompiler, val::Integer)::Int32 =
-    get_constant_slot!(c, ExactConstant(val))
+    get_constant_slot!(c, exact_constant(val))
 
 # Every operation is pure and every slot is written once, so an instruction that repeats
 # an earlier one reuses its slot. This shares the inverse of a base among all its powers.
@@ -155,7 +155,7 @@ end
 
 function split_off_minus_one(g::SGraph, args::Vector{Int32})::Tuple{Int, Vector{Int32}}
     if !isempty(args) && is_kind(g, args[1], SKind.S_CONST) &&
-            node_exact(g, args[1]) == -1
+            is_minus_one(node_exact(g, args[1]))
         return -1, args[2:end]
     end
     return 1, args
@@ -185,10 +185,10 @@ end
 
 function compile_mul!(c::TapeCompiler, g::SGraph, args::Vector{Int32})::Int32
     (m, args2) = split_off_minus_one(g, args)
-    m_slot = get_constant_slot!(c, m)
-    isempty(args2) && return m_slot
+    isempty(args2) && return get_constant_slot!(c, m)
     factors = Int32[compile_node!(c, g, arg) for arg in args2]
-    return tape_mul!(c, m_slot, compile_prod_parts!(c, factors))
+    prod = compile_prod_parts!(c, factors)
+    return m == -1 ? tape_neg!(c, prod) : prod
 end
 
 function split_into_positives_negatives(g::SGraph, args::Vector{Int32})
@@ -383,10 +383,39 @@ function initialize_placeholder_slots!(
     return nothing
 end
 
+struct SlotRemap
+    data::Vector{Int32}
+    offset::Int
+end
+
+@inline slot_index(r::SlotRemap, raw::Int32)::Int = Int(raw) + r.offset
+@inline Base.setindex!(r::SlotRemap, val::Int32, raw::Int32) =
+    (@inbounds r.data[slot_index(r, raw)] = val)
+@inline function remap_get(r::SlotRemap, raw::Int32)::Int32
+    idx = slot_index(r, raw)
+    (1 <= idx <= length(r.data)) || return raw
+    v = @inbounds r.data[idx]
+    return v == Int32(0) ? raw : v
+end
+
+@inline function remap_instruction(instr::Instruction, remap::SlotRemap)::Instruction
+    op = instruction_op(instr)
+    input = instruction_input(instr)
+    a = arity(op)
+    new_input = ntuple(Val(4)) do k
+        (k > a || should_use_index_not_reference(op, k)) && return input[k]
+        return remap_get(remap, input[k])
+    end
+    output = instruction_output(instr)
+    return Instruction(new_input, op, remap_get(remap, output))
+end
+
 function build_slot_remap(nconstants::Int, nparams::Int, nvars::Int, nscratch::Int)
     input_block_size = nconstants + nparams + nvars
     scratch_base = scratch_slot_base(nvars, nparams)
-    remap = Dict{Int32, Int32}()
+    min_raw = Int(scratch_base) - nscratch
+    offset = 1 - min_raw
+    remap = SlotRemap(zeros(Int32, nconstants + offset), offset)
 
     for k in 1:nconstants
         remap[Int32(k)] = Int32(k)
@@ -412,26 +441,25 @@ function build_slot_remap(nconstants::Int, nparams::Int, nvars::Int, nscratch::I
 end
 
 function plan_assignment_slots!(
-        remap::Dict{Int32, Int32},
+        remap::SlotRemap,
         result_slots::Vector{Int32},
         instructions::Vector{Instruction},
         input_block_size::Int,
         nscratch::Int,
     )
-    scratch_output_set = Set{Int32}()
-    for instr in instructions
-        push!(scratch_output_set, instruction_output(instr))
+    len = length(remap.data)
+    is_scratch_output = falses(len)
+    @inbounds for instr in instructions
+        is_scratch_output[slot_index(remap, instruction_output(instr))] = true
     end
-    claimed_slots = Dict{Int32, Int32}()
     direct_assignments = Tuple{Int, Int32}[]
     scratch_assignment_indices = Int[]
 
-    for (k, raw_slot) in enumerate(result_slots)
-        claimed_slots[raw_slot] = get(claimed_slots, raw_slot, Int32(0)) + Int32(1)
-        if raw_slot ∈ scratch_output_set
+    @inbounds for (k, raw_slot) in enumerate(result_slots)
+        if is_scratch_output[slot_index(remap, raw_slot)]
             push!(scratch_assignment_indices, k)
         else
-            push!(direct_assignments, (k, Int32(get(remap, raw_slot, raw_slot))))
+            push!(direct_assignments, (k, remap_get(remap, raw_slot)))
         end
     end
 
@@ -439,18 +467,19 @@ function plan_assignment_slots!(
     scratch_assignments_range =
         assignments_start:(assignments_start + length(scratch_assignment_indices) - 1)
     identity_instructions = Instruction[]
-    empty!(claimed_slots)
+    claimed_slots = zeros(Int32, len)
 
-    for (scratch_assign_k, output_k) in enumerate(scratch_assignment_indices)
+    @inbounds for (scratch_assign_k, output_k) in enumerate(scratch_assignment_indices)
         raw_slot = result_slots[output_k]
-        seen = get(claimed_slots, raw_slot, Int32(0))
-        claimed_slots[raw_slot] = seen + Int32(1)
+        ridx = slot_index(remap, raw_slot)
+        seen = claimed_slots[ridx]
+        claimed_slots[ridx] = seen + Int32(1)
         target_slot = Int32(assignments_start + scratch_assign_k - 1)
 
-        if seen == 0
+        if seen == Int32(0)
             remap[raw_slot] = target_slot
         else
-            src = get(remap, raw_slot, raw_slot)
+            src = remap_get(remap, raw_slot)
             push!(
                 identity_instructions,
                 make_instruction((src, src, src, src), OpType.OP_IDENTITY, target_slot),
@@ -469,12 +498,12 @@ end
 
 function remap_instructions(
         instructions::Vector{Instruction},
-        remap::Dict{Int32, Int32},
+        remap::SlotRemap,
         identity_instructions::Vector{Instruction},
     )::Vector{Instruction}
     remapped = Vector{Instruction}(undef, length(instructions))
-    for i in eachindex(instructions)
-        remapped[i] = remap_instruction(instructions[i], remap, true)
+    @inbounds for i in eachindex(instructions)
+        remapped[i] = remap_instruction(instructions[i], remap)
     end
     append!(remapped, identity_instructions)
     return remapped
@@ -550,19 +579,22 @@ function finalize_compiler(
     push!(instructions_final, make_instruction((n, n, n, n), OpType.OP_STOP, n))
 
     u_assignments = Tuple{Int, Int}[]
-    U_assignments = Tuple{Int, Int}[]
+    U_assignments = JacobianAssignment[]
     for (i, k) in updated_assignments
         if i <= output_dim
             push!(u_assignments, (i, k))
         else
-            push!(U_assignments, (i - output_dim, k))
+            j = i - output_dim
+            row = Int32(((j - 1) % output_dim) + 1)
+            col = Int32(((j - 1) ÷ output_dim) + 1)
+            push!(U_assignments, JacobianAssignment(Int32(j), row, col, Int32(k)))
         end
     end
 
     return InstructionSequence(
         instructions_final,
         copy(compiler.constants),
-        copy(compiler.exact_constants),
+        BigExactConstant[to_big_exact(v) for v in compiler.exact_constants],
         layout.constants_range,
         layout.parameters_range,
         layout.variables_range,

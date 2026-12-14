@@ -7,6 +7,7 @@
 using Test
 using Random: MersenneTwister
 import HomotopyContinuation as Next
+import StraightLinePrograms as SLP
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: differentiate as mp_diff
 
@@ -108,20 +109,21 @@ function _test_system(name::String, specs; max_eval_instrs::Int)
     m = length(specs)
 
     sys = Next.System(next_polys)
-    I_eval = Next.Interpreter(Vector{ComplexF64}, Next.instruction_sequences(sys).evaluate)
-    I_jac = Next.Interpreter(Vector{ComplexF64}, Next.instruction_sequences(sys).jacobian)
+    seq_eval, seq_jac = SLP.instruction_sequences(sys)
+    I_eval = SLP.Interpreter(Vector{ComplexF64}, seq_eval)
+    I_jac = SLP.Interpreter(Vector{ComplexF64}, seq_jac)
 
     x = ComplexF64.(randn(n))
     u = zeros(ComplexF64, m)
     U = zeros(ComplexF64, m, n)
 
     # ── Eval correctness vs ground truth (MP evaluation) ─────────────────
-    Next.execute!(u, I_eval, x)
+    SLP.execute!(u, I_eval, x)
     u_mp = ComplexF64[p(nv => x) for p in next_polys]
     @test maximum(abs.(u .- u_mp)) < 1.0e-10
 
     # ── Jacobian correctness vs ground truth (MP differentiation) ────────
-    Next.execute!(u, U, I_jac, x)
+    SLP.execute!(u, U, I_jac, x)
     J_mp = zeros(ComplexF64, m, n)
     for j in 1:n, i in 1:m
         dp = mp_diff(next_polys[i], nv[j])

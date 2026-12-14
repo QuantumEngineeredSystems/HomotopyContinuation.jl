@@ -12,11 +12,6 @@ const REGULAR_ROOT_ALPHA = 0.03
 # of a cluster that another path reaches.
 const GAMMA_THEOREM_RADIUS = (3 - sqrt(7)) / 2
 
-# The start of the inverse iteration for the near-null direction has entries on the unit
-# circle with phases advancing by the golden angle, which never repeat or line up with
-# any structure of the system. It is fixed, so serial and parallel runs probe alike.
-const GOLDEN_ANGLE = π * (3 - sqrt(5))
-
 # What Newton from the tracker's point shows about its endpoint: a regular root whose
 # γ-theorem ball holds the point, a regular root outside that ball, so the point sits in
 # a cluster of regular roots it has not resolved, or nothing.
@@ -31,9 +26,12 @@ end
 # pass for quadratic convergence. It runs from the tracker's point into
 # `eg.alpha.root`. Once a step is below `REGULAR_ROOT_STEP` and a sixteenth of the step
 # before, it takes one more step and returns that step's size relative to the point, so
-# that the accuracy reported for the root is the one Newton reaches there; Inf if Newton
-# does not get there.
-function newton_to_regular_root!(eg::EndgameTracker)::Float64
+# that the accuracy reported for the root is the one Newton reaches there; at `4 * eps()`,
+# `x` is already at double-precision rounding where a step on non-dyadic coordinates cannot
+# shrink by a sixteenth, so `x` and the already-factorized workspace at `x` are kept intact.
+# Returns `(Inf, false, false)` if Newton does not get there; the third flag marks whether
+# `ws` was linearized at the unmutated `tracker.state.x`.
+function newton_to_regular_root!(eg::EndgameTracker)::Tuple{Float64, Bool, Bool}
     tracker = eg.tracker
     ws = tracker.state.jacobian.workspace
     x = eg.alpha.root
@@ -50,15 +48,19 @@ function newton_to_regular_root!(eg::EndgameTracker)::Float64
         LA.ldiv!(Δx, ws, r)
         δ = 0.0
         for i in eachindex(x, Δx)
-            x[i] -= Δx[i]
-            δ = max(δ, fast_abs(Δx[i]) / max(1.0, fast_abs(x[i])))
+            xi_new = x[i] - Δx[i]
+            δ = max(δ, fast_abs(Δx[i]) / max(1.0, fast_abs(xi_new)))
         end
-        isfinite(δ) || return Inf
-        converged && return δ
+        isfinite(δ) || return (Inf, false, false)
+        δ <= 4 * eps() && return (δ, true, k == 1)
+        for i in eachindex(x, Δx)
+            x[i] -= Δx[i]
+        end
+        converged && return (δ, false, false)
         converged = k >= 2 && δ <= REGULAR_ROOT_STEP && δ <= previous / 16
         previous = δ
     end
-    return Inf
+    return (Inf, false, false)
 end
 
 # Smale's β and γ at the root, in the 2-norm of the unscaled coordinates. β is the Newton
@@ -71,7 +73,9 @@ end
 # Frobenius norm of J⁻¹ D²F(v, ·), from a finite difference of the Jacobian along the
 # near-null direction v = J⁻¹D⁻¹w, which one inverse iteration finds. As ‖D J‖_F is at
 # most √m and ‖w‖ = √m, ‖v‖ estimates κ.
-function smale_beta_gamma!(eg::EndgameTracker)::Tuple{Float64, Float64}
+function smale_beta_gamma!(
+        eg::EndgameTracker, already_linearized::Bool = false,
+    )::Tuple{Float64, Float64}
     tracker = eg.tracker
     ws = tracker.state.jacobian.workspace
     H = tracker.homotopy
@@ -81,63 +85,91 @@ function smale_beta_gamma!(eg::EndgameTracker)::Tuple{Float64, Float64}
     r = tracker.corrector.r
     Δx = tracker.corrector.Δx
 
-    linearize!(
-        tracker.corrector, H, x, complex(0.0), tracker.state.jacobian,
-        tracker.options.extended_precision,
-    )
-    LA.ldiv!(Δx, ws, r)
-    β = LA.norm(Δx)
-    evaluate!(B.rounded_residual, H, x, complex(0.0))
-    for i in eachindex(r)
-        B.rounded_residual[i] -= r[i]
+    if !already_linearized
+        linearize!(
+            tracker.corrector, H, x, complex(0.0), tracker.state.jacobian,
+            tracker.options.extended_precision,
+        )
+        LA.ldiv!(Δx, ws, r)
     end
-    LA.ldiv!(Δx, ws, B.rounded_residual)
-    β = max(β, LA.norm(Δx))
-
-    for i in eachindex(r)
-        row² = 0.0
-        for j in axes(ws.A, 2)
-            row² += abs2(ws.A[i, j])
+    β = LA.norm(Δx)
+    if tracker.options.extended_precision
+        r̄ = tracker.corrector.r̄
+        m_r = length(r)
+        (length(B.rounded_residual) == m_r && length(r̄) == m_r) || throw_linalg_dim_mismatch()
+        rmem = r.mem
+        r̄mem = r̄.mem
+        brmem = B.rounded_residual.mem
+        @inbounds @simd for i in 1:m_r
+            brmem[i] = r̄mem[i]
+            rmem[i] = r̄mem[i] - rmem[i]
         end
-        r[i] = sqrt(row²) * cis(GOLDEN_ANGLE * i)
+        LA.ldiv!(Δx, ws, r)
+        β = max(β, LA.norm(Δx))
+    elseif already_linearized
+        copyto!(B.rounded_residual, r)
+    end
+
+    m_A, n_A = size(ws.A)
+    (length(r) == m_A && length(B.row_norms2) == m_A && length(B.golden_phases) == m_A) ||
+        throw_linalg_dim_mismatch()
+    rmem = r.mem
+    Amem = ws.A.mem
+    rnmem = B.row_norms2.mem
+    gmem = B.golden_phases.mem
+    if n_A == 0
+        @inbounds @simd for i in 1:m_A
+            rmem[i] = zero(ComplexF64)
+        end
+    else
+        @inbounds begin
+            @simd ivdep for i in 1:m_A
+                rnmem[i] = abs2(Amem[i])
+            end
+            for j in 2:n_A
+                col = (j - 1) * m_A
+                @simd ivdep for i in 1:m_A
+                    rnmem[i] += abs2(Amem[col + i])
+                end
+            end
+            @simd ivdep for i in 1:m_A
+                rmem[i] = sqrt(rnmem[i]) * gmem[i]
+            end
+        end
     end
     LA.ldiv!(v, ws, r)
     norm_v = LA.norm(v)
     (isfinite(norm_v) && norm_v > 0) || return (β, Inf)
-    β = max(β, eps() * norm_v * LA.norm(x))
-    h = 1.0e-7 * max(1.0, LA.norm(x))
+    norm_x = LA.norm(x)
+    β = max(β, eps() * norm_v * norm_x)
+    h = 1.0e-7 * max(1.0, norm_x)
+    inv_norm_v = inv(norm_v)
     for i in eachindex(v)
-        v[i] /= norm_v
-        B.shifted[i] = x[i] + h * v[i]
+        vi = v[i] * inv_norm_v
+        v[i] = vi
+        B.shifted[i] = x[i] + h * vi
     end
     evaluate_and_jacobian!(r, B.shifted_jacobian, H, B.shifted, complex(0.0))
 
-    γ² = 0.0
-    for j in axes(ws.A, 2)
-        for i in axes(ws.A, 1)
-            r[i] = (B.shifted_jacobian[i, j] - ws.A[i, j]) / h
-        end
-        LA.ldiv!(Δx, ws, r)
-        γ² += sum(abs2, Δx)
-    end
-    return (β, sqrt(γ²) / 2)
+    inv_h = inv(h)
+    γ² = frobenius_ldiv_diff_norm2!(ws, B.shifted_jacobian, inv_h, r, Δx)
+    return (β, 0.5 * sqrt(γ²))
 end
 
 # Classifies the regular root Newton reaches from the tracker's point against the path
 # through `x₀` at `t₀`, and returns the classification with the accuracy Newton reached.
-# The path ends at the root when `x₀` lies in its γ-theorem ball for every t in [0, t₀]:
-# the ball about the root of H(·, t) moves by about t‖ẋ(0)‖ with ẋ(0) = -J⁻¹∂ₜH, so `x₀`
-# must lie within the radius less that drift. Then each H(·, t) has a unique root in the
-# ball, which depends continuously on t, and the tracked path is that root. Also returns
-# γ, Inf when the probe is inconclusive.
+# Whether `x₀` lies in the root's γ-theorem ball is checked after shifting by a bound
+# `t₀‖ẋ(0)‖` on how far the path can have moved since `t₀`, where `ẋ(0) = -J⁻¹ ∂ₜH` is
+# the root's velocity at t = 0. Also returns γ, Inf when the probe is inconclusive, and
+# whether `ws` and `rounded_residual` remain linearized at `tracker.state.x`.
 function locate_root!(
         eg::EndgameTracker, x₀::FSVec{ComplexF64}, t₀::Float64,
-    )::Tuple{EndpointProbe.T, Float64, Float64}
+    )::Tuple{EndpointProbe.T, Float64, Float64, Float64, Bool}
     ensure_endgame_scaling!(eg.state, eg.tracker)
-    δ = newton_to_regular_root!(eg)
-    isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
-    β, γ = smale_beta_gamma!(eg)
-    β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf)
+    δ, already_linearized, at_tracker_x = newton_to_regular_root!(eg)
+    isfinite(δ) || return (EndpointProbe.INCONCLUSIVE, δ, Inf, Inf, false)
+    β, γ = smale_beta_gamma!(eg, already_linearized)
+    β * γ < REGULAR_ROOT_ALPHA || return (EndpointProbe.INCONCLUSIVE, δ, Inf, Inf, at_tracker_x)
     tracker = eg.tracker
     root = eg.alpha.root
     distance = EuclideanNorm()(root, x₀)
@@ -147,13 +179,13 @@ function locate_root!(
         ẋ = tracker.corrector.Δx
         taylor!(u, Val(1), tracker.homotopy, root, complex(0.0))
         LA.ldiv!(ẋ, tracker.state.jacobian.workspace, u)
-        drift = t₀ * LA.norm(ẋ)
+        drift = t₀ * EuclideanNorm()(ẋ)
     end
-    if !(isfinite(distance) && isfinite(drift)) ||
-            (γ > 0.0 && !((distance + drift) * γ <= GAMMA_THEOREM_RADIUS))
-        return (EndpointProbe.CLUSTER, δ, γ)
+    total = distance + drift
+    if !isfinite(total) || (γ > 0.0 && !(total * γ <= GAMMA_THEOREM_RADIUS))
+        return (EndpointProbe.CLUSTER, δ, γ, total, at_tracker_x)
     end
-    return (EndpointProbe.REGULAR_ROOT, δ, γ)
+    return (EndpointProbe.REGULAR_ROOT, δ, γ, total, at_tracker_x)
 end
 
 # On `REGULAR_ROOT` makes the root the endpoint, classified as any regular endpoint is.
@@ -162,7 +194,7 @@ end
 # overwritten.
 function probe_endpoint!(eg::EndgameTracker)::EndpointProbe.T
     state = eg.state
-    probe, δ, _ = locate_root!(eg, eg.tracker.state.x, 0.0)
+    probe, δ, _, _, _ = locate_root!(eg, eg.tracker.state.x, 0.0)
     if probe == EndpointProbe.CLUSTER
         state.cluster = true
     end
@@ -186,29 +218,43 @@ end
 # unless a coordinate with a negative valuation is already beyond the root, since a
 # path heading to infinity cannot end at a finite root. Inside a cluster a valuation
 # swings negative while the coordinate stays short of the root.
-function landed_on_path(eg::EndgameTracker, t₀::Float64)::Bool
+function landed_on_path(eg::EndgameTracker, t₀::Float64)::Tuple{Bool, Bool}
+    eg.state.endpoint_linearized = false
     was_unscaled = iszero(eg.state.col_scaling[1])
-    probe, _, γ = locate_root!(eg, eg.alpha.previous, t₀)
-    probe == EndpointProbe.REGULAR_ROOT && return true
+    probe, _, γ, total, at_tracker_x = locate_root!(eg, eg.alpha.previous, t₀)
+    if probe == EndpointProbe.REGULAR_ROOT
+        eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
+        return (true, false)
+    end
     if probe == EndpointProbe.CLUSTER
         κ = scaled_cond(eg.tracker.state.jacobian.workspace, eg.state.col_scaling)
         resolution = eps() * κ * max(1.0, LA.norm(eg.alpha.root))
         if GAMMA_THEOREM_RADIUS / γ > resolution
             was_unscaled && fill!(eg.state.col_scaling, 0.0)
-            return false
+            if isfinite(total) && isfinite(γ) && total * γ > GAMMA_THEOREM_RADIUS
+                t_safe = 0.8 * t₀ * (GAMMA_THEOREM_RADIUS / (total * γ))
+                if isfinite(t_safe) && t_safe >= 0.0
+                    eg.state.max_jump_to_zero_t = min(eg.state.max_jump_to_zero_t, t_safe)
+                end
+            end
+            return (false, true)
         end
     end
-    eg.val.samples >= 2 || return true
+    if eg.val.samples < 2
+        eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
+        return (true, false)
+    end
     tol = eg.options.val_finite_tol
     x₀ = eg.alpha.previous
     root = probe == EndpointProbe.CLUSTER ? eg.alpha.root : eg.tracker.state.x
     for i in eachindex(x₀, root)
         if eg.val.val_x[i] < -tol && fast_abs(x₀[i]) > fast_abs(root[i])
             was_unscaled && fill!(eg.state.col_scaling, 0.0)
-            return false
+            return (false, false)
         end
     end
-    return true
+    eg.state.endpoint_linearized = at_tracker_x && iszero(eg.state.target)
+    return (true, false)
 end
 
 # Ends the path at the endpoint `state` describes, the one place a path succeeds. An
@@ -288,12 +334,10 @@ function give_up!(eg::EndgameTracker, failure_code::EndgameCode.T)::Nothing
     state = eg.state
     opts = eg.options
     ts = eg.tracker.state
-    ws_clobbered = false
 
     if !state.cluster && state.in_singular_endgame && state.singular_steps >= 2
         if state.accuracy < opts.singular_max_accuracy
             accept_singular!(eg, false) && return nothing
-            ws_clobbered = true
         end
     end
 
@@ -304,20 +348,19 @@ function give_up!(eg::EndgameTracker, failure_code::EndgameCode.T)::Nothing
         state.winding_number = state.best_singular_winding
         accept_singular!(eg, false) && return nothing
         state.winding_number = prev_winding
-        ws_clobbered = true
     end
 
     # A standing at-infinity candidate is what stopped a path out of steps; without this the
     # same divergent path is at-infinity on one seed and out-of-steps on another.
+    # Re-evaluate the Jacobian at `(ts.x, ts.segment.t)` because singular endpoint checks,
+    # rejected steps, or a rewound jump-to-zero probe may have overwritten `ws`.
     if opts.at_infinity_check && eg.val.samples >= 2
-        if ws_clobbered
-            ws = ts.jacobian.workspace
-            evaluate_and_jacobian!(
-                eg.tracker.corrector.r, ws.A, eg.tracker.homotopy,
-                ts.x, ts.segment.t,
-            )
-            updated!(ws)
-        end
+        ws = ts.jacobian.workspace
+        evaluate_and_jacobian!(
+            eg.tracker.corrector.r, ws.A, eg.tracker.homotopy,
+            ts.x, ts.segment.t,
+        )
+        updated!(ws)
         check_at_infinity!(eg, true) && return nothing
     end
 

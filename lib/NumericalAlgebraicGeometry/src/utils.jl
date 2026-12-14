@@ -4,6 +4,10 @@ const SystemInput = Union{System, CompositionSystem, FixedParameterSystem}
 as_system(F::System)::System = F
 as_system(F::Union{CompositionSystem, FixedParameterSystem})::System = System(F)
 
+as_complex_subspace(L::AffineSubspace{ComplexF64})::AffineSubspace{ComplexF64} = L
+as_complex_subspace(L::AffineSubspace)::AffineSubspace{ComplexF64} =
+    convert(AffineSubspace{ComplexF64}, L)
+
 check_option(ok::Bool, name::Symbol, value, requirement::String)::Nothing =
     ok ? nothing : throw(ArgumentError("`$name` must be $requirement, got $value."))
 
@@ -28,6 +32,11 @@ function check_parameter_free(F::System, route::String)::Nothing
     return nothing
 end
 
+
+# Where a component is nearly flat at its points, a longer step makes the curvature a
+# missing point leaves larger. Far from its points it can lose paths, and then the
+# slice at the points' own step decides alone.
+const LONG_STEP = 10.0
 
 # The rows `A x - b` of the extrinsic description of `L`.
 function slice_equations(L::AffineSubspace, vars::AbstractVector)

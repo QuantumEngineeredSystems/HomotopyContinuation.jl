@@ -19,9 +19,9 @@ function monomial_coefficient!(
         SymExpr.ENum(val) => ExprNumber(true, val)
         SymExpr.EVar(name) => add_exponent!(exps, index, name, 1)
         SymExpr.EPow(SymExpr.EVar(name), k) =>
-            k > 0 ? add_exponent!(exps, index, name, k) : ExprNumber(false, zero(ExactConstant))
+            k > 0 ? add_exponent!(exps, index, name, k) : ExprNumber(false, ZERO_EXACT)
         SymExpr.EMul(args) => begin
-            coeff = one(ExactConstant)
+            coeff = ONE_EXACT
             for a in args
                 c = monomial_coefficient!(exps, a, index)
                 c.found || return c
@@ -29,7 +29,7 @@ function monomial_coefficient!(
             end
             ExprNumber(true, coeff)
         end
-        _ => ExprNumber(false, zero(ExactConstant))
+        _ => ExprNumber(false, ZERO_EXACT)
     end
 end
 
@@ -37,9 +37,9 @@ function add_exponent!(
         exps::SparseMonomial, index::Dict{Symbol, Int}, name::Symbol, k::Int,
     )::ExprNumber
     i = get(index, name, 0)
-    i == 0 && return ExprNumber(false, zero(ExactConstant))
+    i == 0 && return ExprNumber(false, ZERO_EXACT)
     push!(exps, (i, Int32(k)))
-    return ExprNumber(true, one(ExactConstant))
+    return ExprNumber(true, ONE_EXACT)
 end
 
 function canonical_monomial(exps::SparseMonomial)::SparseMonomial
@@ -65,7 +65,7 @@ not_a_monomial_sum()::MonomialSum = MonomialSum(false, SparseMonomial[], ExactCo
 
 function monomial_sum(e::Expression, index::Dict{Symbol, Int})::MonomialSum
     root = e.node
-    scale = one(ExactConstant)
+    scale = ONE_EXACT
     body = root
     nsums = 0
     for a in expression_factors(root)
@@ -81,7 +81,7 @@ function monomial_sum(e::Expression, index::Dict{Symbol, Int})::MonomialSum
     end
     if nsums != 1
         body = root
-        scale = one(ExactConstant)
+        scale = ONE_EXACT
     end
     terms = expression_summands(body)
     monomials = Vector{SparseMonomial}(undef, length(terms))
@@ -132,8 +132,9 @@ end
 function monomial_of(g::SGraph, t::Int32)::Int32
     if is_kind(g, t, SKind.S_MUL) && node_nargs(g, t) > 0 &&
             is_kind(g, node_arg(g, t, 1), SKind.S_CONST)
-        rest = get_args(g, t)[2:end]
-        return length(rest) == 1 ? rest[1] : smul!(g, rest)
+        args = view_args(g, t)
+        length(args) == 2 && return args[2]
+        return smul!(g, args[2:end])
     end
     return t
 end
@@ -151,7 +152,7 @@ function differentiate_monomials(s::MonomialSum, nvars::Int)::Vector{MonomialSum
                 dmono[pos] = (j, e - Int32(1))
             end
             push!(d.monomials, dmono)
-            push!(d.coefficients, coeff * e)
+            push!(d.coefficients, exact_mul_int(coeff, e))
         end
     end
     return derivatives

@@ -113,6 +113,11 @@ SGraph() = SGraph(
 @inline node_arg(g::SGraph, e::Int32, i::Int)::Int32 = g.args[g.nodes[e].first + i - 1]
 @inline is_kind(g::SGraph, e::Int32, kind::SKind.T)::Bool = node_kind(g, e) == kind
 
+@inline function view_args(g::SGraph, e::Int32)
+    node = @inbounds g.nodes[e]
+    return @view g.args[node.first:(node.first + node.nargs - 1)]
+end
+
 function get_args(g::SGraph, e::Int32)::Vector{Int32}
     node = g.nodes[e]
     return g.args[node.first:(node.first + node.nargs - 1)]
@@ -124,54 +129,11 @@ end
         k == SKind.S_TMP
 end
 
-# Package-owned 64-bit structural hash (FNV-1a with SplitMix64 finalizer), so canonical
-# ordering and compiled instruction order do not depend on Julia's `Base.hash`.
-const STRUCT_HASH_OFFSET = UInt64(0xcbf29ce484222325)
-const STRUCT_HASH_PRIME = UInt64(0x00000100000001b3)
-
-@inline mix_u64(h::UInt64, x::UInt64)::UInt64 = (h ⊻ x) * STRUCT_HASH_PRIME
-@inline mix_int(h::UInt64, x::Integer)::UInt64 = mix_u64(h, reinterpret(UInt64, Int64(x)))
-
-@inline function mix_f64(h::UInt64, x::Float64)::UInt64
-    bits = isnan(x) ? UInt64(0x7ff8000000000000) : reinterpret(UInt64, x + 0.0)
-    return mix_u64(h, bits)
-end
-
-@inline mix_complex(h::UInt64, z::ComplexF64)::UInt64 =
-    mix_f64(mix_f64(h, real(z)), imag(z))
-
-@inline function mix_bigint(h::UInt64, x::BigInt)::UInt64
-    if typemin(Int64) <= x <= typemax(Int64)
-        v = Int64(x)
-        h = mix_u64(h, v < 0 ? UInt64(1) : UInt64(0))
-        return mix_u64(h, reinterpret(UInt64, v < 0 ? -unsigned(v) : unsigned(v)))
-    end
-    h = mix_u64(h, x < 0 ? UInt64(1) : UInt64(0))
-    n = abs(x)
-    while !iszero(n)
-        h = mix_u64(h, UInt64(n & 0xffffffffffffffff))
-        n >>= 64
-    end
-    return h
-end
-
-@inline mix_rational(h::UInt64, r::Rational{BigInt})::UInt64 =
-    mix_bigint(mix_bigint(h, numerator(r)), denominator(r))
-
-@inline mix_exact_constant(h::UInt64, c::ExactConstant)::UInt64 =
-    mix_rational(mix_rational(h, real(c)), imag(c))
-
 @inline function mix_symbol(h::UInt64, s::Symbol)::UInt64
     for b in codeunits(String(s))
         h = mix_u64(h, UInt64(b))
     end
     return mix_u64(h, UInt64(0xff))
-end
-
-@inline function finalize_u64(h::UInt64)::UInt64
-    h = (h ⊻ (h >> 30)) * UInt64(0xbf58476d1ce4e5b9)
-    h = (h ⊻ (h >> 27)) * UInt64(0x94d049bb133111eb)
-    return h ⊻ (h >> 31)
 end
 
 function fold_hash(g::SGraph, tag::UInt64, args::Vector{Int32})::UInt64
@@ -243,9 +205,9 @@ function constant_position!(g::SGraph, val::ExactConstant)::Int
 end
 
 sconst!(g::SGraph, val::ExactConstant)::Int32 = intern!(
-    g, SKind.S_CONST, Int8(0), constant_position!(g, val), ComplexF64(val), NO_ARGS,
+    g, SKind.S_CONST, Int8(0), constant_position!(g, val), to_complex_f64(val), NO_ARGS,
 )
-sconst!(g::SGraph, val::Integer)::Int32 = sconst!(g, ExactConstant(val))
+sconst!(g::SGraph, val::Integer)::Int32 = sconst!(g, exact_constant(val))
 svar!(g::SGraph, idx::Int)::Int32 =
     intern!(g, SKind.S_VAR, Int8(0), idx, zero(ComplexF64), NO_ARGS)
 sparam!(g::SGraph, idx::Int)::Int32 =
@@ -259,7 +221,7 @@ smul!(g::SGraph, args::Vector{Int32})::Int32 =
 spow!(g::SGraph, base::Int32, exp::Int)::Int32 =
     intern!(g, SKind.S_POW, Int8(0), exp, zero(ComplexF64), Int32[base])
 srpow!(g::SGraph, base::Int32, exp::ExactConstant)::Int32 = intern!(
-    g, SKind.S_RPOW, Int8(0), constant_position!(g, exp), ComplexF64(exp), Int32[base],
+    g, SKind.S_RPOW, Int8(0), constant_position!(g, exp), to_complex_f64(exp), Int32[base],
 )
 sneg!(g::SGraph, arg::Int32)::Int32 =
     intern!(g, SKind.S_NEG, Int8(0), 0, zero(ComplexF64), Int32[arg])
@@ -308,7 +270,7 @@ function flatten_add_arg!(
     )::Nothing
     k = node_kind(g, arg)
     if k == SKind.S_ADD
-        for child in get_args(g, arg)
+        for child in view_args(g, arg)
             flatten_add_arg!(g, flat_args, const_sum, child)
         end
     elseif k == SKind.S_CONST
@@ -321,7 +283,7 @@ end
 
 function canonical_add(g::SGraph, args::Vector{Int32})::Int32
     flat_args = Int32[]
-    const_sum = Ref(zero(ExactConstant))
+    const_sum = Ref(ZERO_EXACT)
     for arg in args
         flatten_add_arg!(g, flat_args, const_sum, arg)
     end
@@ -336,7 +298,7 @@ function flatten_mul_arg!(
     )::Nothing
     k = node_kind(g, arg)
     if k == SKind.S_MUL
-        for child in get_args(g, arg)
+        for child in view_args(g, arg)
             flatten_mul_arg!(g, flat_args, coeff, child)
         end
     elseif k == SKind.S_CONST
@@ -352,7 +314,7 @@ end
 
 function canonical_mul(g::SGraph, args::Vector{Int32})::Int32
     flat_args = Int32[]
-    coeff = Ref(one(ExactConstant))
+    coeff = Ref(ONE_EXACT)
     for arg in args
         flatten_mul_arg!(g, flat_args, coeff, arg)
     end

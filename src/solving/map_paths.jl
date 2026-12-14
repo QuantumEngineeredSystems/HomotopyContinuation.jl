@@ -159,7 +159,8 @@ end
 PathLedger(n::Int) = PathLedger(ReentrantLock(), falses(n), 0, n + 1, Task[])
 
 report_done!(
-    ::NoReport, ::PathLedger, ::Vector{R}, ::UnitRange{Int}, ::Int, ::Threads.Atomic{Int},
+    ::Union{NoReport, StepReport{NoProgress}}, ::PathLedger, ::Vector{R}, ::UnitRange{Int},
+    ::Int, ::Threads.Atomic{Int},
 ) where {R} = nothing
 function report_done!(
         report::P, ledger::PathLedger, results::Vector{R}, idxs::UnitRange{Int}, k::Int,
@@ -249,26 +250,53 @@ function map_paths(
     return @lock pool.lock map_locked!(results, ntasks, pool, work, idxs, report, stop)
 end
 
+function compact_states!(states::Vector{S}, have::Int)::Nothing where {S}
+    n = length(states)
+    @inbounds for i in (have + 1):n
+        isassigned(states, i) || @goto compact
+    end
+    return nothing
+    @label compact
+    w = have
+    @inbounds for i in (have + 1):n
+        if isassigned(states, i)
+            w += 1
+            w != i && (states[w] = states[i])
+        end
+    end
+    resize!(states, w)
+    return nothing
+end
+
 function map_locked!(
         results::Vector{R}, ntasks::Int, pool::WorkerPool, work::W, idxs::UnitRange{Int},
         report::P, stop::S,
     )::Vector{R} where {R, W, P, S}
     n = length(idxs)
     nt = pool_ntasks(ntasks, work, n)
-    grow!(pool, work, nt)
-    nt == 1 && return map_inline!(results, pool.states[1], work, idxs, report, stop)
+    if nt == 1
+        grow!(pool, work, 1)
+        return map_inline!(results, pool.states[1], work, idxs, report, stop)
+    end
 
+    have = length(pool.states)
+    have < nt && resize!(pool.states, nt)
     counter = Threads.Atomic{Int}(0)
     stop_at = Threads.Atomic{Int}(n + 1)
     ledger = PathLedger(n)
     tasks = Task[
         Threads.@spawn(
             claim_paths!(
-                results, pool.states[t], work, idxs, report, stop, counter, stop_at, ledger,
+                results, pool, t, t > have, work, idxs, report, stop, counter, stop_at,
+                ledger,
             )
         ) for t in 1:nt
     ]
-    wait_all(() -> Threads.atomic_xchg!(stop_at, 0), tasks)
+    try
+        wait_all(() -> Threads.atomic_xchg!(stop_at, 0), tasks)
+    finally
+        have < nt && compact_states!(pool.states, have)
+    end
     # A failure above the stop position is one the inline loop never reaches.
     ledger.failed_at <= min(stop_at[], n) && throw(TaskFailedException(only(ledger.failed)))
     return resize!(results, min(stop_at[], n))
@@ -287,13 +315,22 @@ function map_inline!(
 end
 
 # `stop_at` only decreases, so a position claimed below its final value is computed.
-# A failing position lowers `stop_at` to itself and the positions below still run.
+# A failing position lowers `stop_at` to itself and the positions below still run; a
+# failed worker build fails at position `0` and leaves its slot for `compact_states!`.
 function claim_paths!(
-        results::Vector{R}, state::T, work::W, idxs::UnitRange{Int}, report::P, stop::S,
+        results::Vector{R}, pool::WorkerPool{T}, t::Int, build::Bool, work::W,
+        idxs::UnitRange{Int}, report::P, stop::S,
         counter::Threads.Atomic{Int}, stop_at::Threads.Atomic{Int}, ledger::PathLedger,
     )::Nothing where {R, T, W, P, S}
     k = 0
     try
+        state = if build
+            st = path_worker(work)::T
+            pool.states[t] = st
+            st
+        else
+            pool.states[t]
+        end
         while true
             k = Threads.atomic_add!(counter, 1) + 1
             k >= stop_at[] && break
@@ -311,28 +348,41 @@ function claim_paths!(
 end
 
 """
-    map_queue!(trackers, pool::WorkerPool, work::PathWork{R}, jobs::Vector{J}, admit)
+    map_queue!(trackers, pool::WorkerPool, work::PathWork{R}, jobs::Vector{J}, admit,
+               max_jobs::Int = typemax(Int))
 
 Run `work` on each job of the queue `jobs` and hand every result in job order to
 `admit(state, k, r)`, which may append to `jobs` and returns `true` to stop the
 queue. `trackers` is an executor or a task count, or what
-[`with_loop_trackers`](@ref) passes to its function. The admissions, and so the
-jobs and the stop, are the same for every executor and task count.
+[`with_loop_trackers`](@ref) passes to its function, and `max_jobs` bounds the
+total number of jobs the queue can reach. The admissions, and so the jobs and
+the stop, are the same for every executor and task count.
 """
 function map_queue! end
 
 # Positions are claimed in increasing order and a task waits while an admission may
 # still append, so jobs, admissions and the stop are the same for every executor.
-map_queue!(::SerialExecutor, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A) where {W, J, A} =
-    map_queue!(1, pool, work, jobs, admit)
-map_queue!(exec::ThreadedExecutor, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A) where {W, J, A} =
-    map_queue!(exec.ntasks, pool, work, jobs, admit)
+map_queue!(
+    ::SerialExecutor, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A,
+    max_jobs::Int = typemax(Int),
+) where {W, J, A} = map_queue!(1, pool, work, jobs, admit, max_jobs)
+map_queue!(
+    exec::ThreadedExecutor, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A,
+    max_jobs::Int = typemax(Int),
+) where {W, J, A} = map_queue!(exec.ntasks, pool, work, jobs, admit, max_jobs)
+map_queue!(
+    trackers, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A, ::Int,
+) where {W, J, A} = map_queue!(trackers, pool, work, jobs, admit)
 
 # Every field is guarded by `cond`.
 mutable struct QueueLedger{R}
     const cond::Threads.Condition
     const results::Vector{R}
     const done::Vector{Bool}
+    const tasks::Vector{Task}
+    const max_nt::Int
+    spawned::Int
+    busy::Int
     claimed::Int
     admitted::Int
     stop_at::Int
@@ -340,29 +390,65 @@ mutable struct QueueLedger{R}
     const failed::Vector{Task}
 end
 
-QueueLedger{R}() where {R} = QueueLedger{R}(
-    Threads.Condition(), R[], Bool[], 0, 0, typemax(Int), typemax(Int), Task[],
+QueueLedger{R}(max_nt::Int) where {R} = QueueLedger{R}(
+    Threads.Condition(), R[], Bool[], Task[], max_nt, 0, 0, 0, 0,
+    typemax(Int), typemax(Int), Task[],
 )
 
 function map_queue!(
         ntasks::Int, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A,
+        max_jobs::Int = typemax(Int),
     )::Nothing where {R, W <: PathWork{R}, J, A}
-    return @lock pool.lock queue_locked!(ntasks, pool, work, jobs, admit)
+    return @lock pool.lock queue_locked!(ntasks, pool, work, jobs, admit, max_jobs)
+end
+
+function wait_queue!(ledger::QueueLedger)::Nothing
+    interrupted = false
+    idx = 1
+    while true
+        done = @lock ledger.cond idx > length(ledger.tasks)
+        done && break
+        t = @lock ledger.cond ledger.tasks[idx]
+        while !istaskdone(t)
+            try
+                wait(t)
+            catch e
+                e isa InterruptException || break
+                interrupted = true
+                stop_queue!(ledger, 0)
+            end
+        end
+        idx += 1
+    end
+    interrupted && throw(InterruptException())
+    return nothing
 end
 
 function queue_locked!(
         ntasks::Int, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A,
+        max_jobs::Int,
     )::Nothing where {R, W <: PathWork{R}, J, A}
-    nt = pool_ntasks(ntasks, work, ntasks)
-    grow!(pool, work, nt)
-    nt == 1 && return queue_inline!(pool.states[1], work, jobs, admit)
+    isempty(jobs) && return nothing
+    max_nt = pool_ntasks(ntasks, work, max_jobs)
+    if max_nt == 1
+        grow!(pool, work, 1)
+        return queue_inline!(pool.states[1], work, jobs, admit)
+    end
 
-    ledger = QueueLedger{R}()
-    tasks = Task[
-        Threads.@spawn(claim_jobs!(ledger, pool.states[t], work, jobs, admit))
-            for t in 1:nt
-    ]
-    wait_all(() -> stop_queue!(ledger, 0), tasks)
+    initial_nt = min(max_nt, length(jobs))
+    grow!(pool, work, initial_nt)
+    ledger = QueueLedger{R}(max_nt)
+    @lock ledger.cond begin
+        ledger.spawned = initial_nt
+        for t in 1:initial_nt
+            st = pool.states[t]
+            push!(
+                ledger.tasks,
+                Threads.@spawn(claim_jobs!(ledger, pool, st, work, jobs, admit)),
+            )
+        end
+    end
+    wait_queue!(ledger)
     # A failure above the stop position is one the inline loop never reaches.
     !isempty(ledger.failed) && ledger.failed_at <= ledger.stop_at &&
         throw(TaskFailedException(only(ledger.failed)))
@@ -401,11 +487,14 @@ function fail_queue!(ledger::QueueLedger, k::Int)::Nothing
 end
 
 function claim_jobs!(
-        ledger::QueueLedger{R}, state::T, work::W, jobs::Vector{J}, admit::A,
+        ledger::QueueLedger{R}, pool::WorkerPool, state::T, work::W,
+        jobs::Vector{J}, admit::A,
     )::Nothing where {R, T, W, J, A}
-    k = 0
+    k = typemax(Int)
+    taken = false
     try
         while true
+            k = typemax(Int)
             lock(ledger.cond)
             try
                 while ledger.claimed < ledger.stop_at - 1 &&
@@ -415,15 +504,25 @@ function claim_jobs!(
                 (ledger.claimed >= ledger.stop_at - 1 || ledger.claimed == length(jobs)) &&
                     return nothing
                 ledger.claimed += 1
+                ledger.busy += 1
+                taken = true
                 k = ledger.claimed
             finally
                 unlock(ledger.cond)
             end
-            r = work(state, @lock(ledger.cond, jobs[k]))
-            @lock ledger.cond deliver!(ledger, state, jobs, admit, k, r)
+            job = @lock ledger.cond jobs[k]
+            r = work(state, job)
+            @lock ledger.cond begin
+                ledger.busy -= 1
+                taken = false
+                deliver!(ledger, pool, state, work, jobs, admit, k, r)
+            end
         end
     catch
-        @lock ledger.cond fail_queue!(ledger, k)
+        @lock ledger.cond begin
+            taken && (ledger.busy -= 1)
+            fail_queue!(ledger, k)
+        end
         rethrow()
     end
     return nothing
@@ -431,15 +530,15 @@ end
 
 # Called with `ledger.cond` held.
 function deliver!(
-        ledger::QueueLedger{R}, state::T, jobs::Vector{J}, admit::A, k::Int, r::R,
-    )::Nothing where {R, T, J, A}
+        ledger::QueueLedger{R}, pool::WorkerPool, state::T, work::W,
+        jobs::Vector{J}, admit::A, k::Int, r::R,
+    )::Nothing where {R, T, W, J, A}
     while length(ledger.done) < length(jobs)
         push!(ledger.done, false)
     end
     length(ledger.results) < length(jobs) && resize!(ledger.results, length(jobs))
     ledger.results[k] = r
     ledger.done[k] = true
-    queued = length(jobs)
     # An admission may append to `jobs`; positions past `done` are not done yet.
     while ledger.admitted < min(ledger.stop_at, length(ledger.done)) &&
             ledger.done[ledger.admitted + 1]
@@ -453,12 +552,36 @@ function deliver!(
         end
         stop && (ledger.stop_at = min(ledger.stop_at, a))
     end
-    # This task claims again itself, so one new job wakes one waiter at most.
+    unclaimed = max(min(ledger.stop_at - 1, length(jobs)) - ledger.claimed, 0)
+    idle = ledger.spawned - ledger.busy
+    spawned_now = 0
+    if unclaimed > idle && ledger.spawned < ledger.max_nt
+        old_nt = ledger.spawned
+        want = min(ledger.max_nt, old_nt + (unclaimed - idle))
+        try
+            grow!(pool, work, want)
+        catch
+            fail_queue!(ledger, ledger.admitted + 1)
+            rethrow()
+        end
+        ledger.spawned = want
+        spawned_now = want - old_nt
+        for t in (old_nt + 1):want
+            st = pool.states[t]
+            push!(
+                ledger.tasks,
+                Threads.@spawn(claim_jobs!(ledger, pool, st, work, jobs, admit)),
+            )
+        end
+    end
+    # This task claims one job itself and each newly spawned task claims one, so
+    # sleeping waiters are needed only for any remaining unclaimed jobs.
+    need_waiters = unclaimed - 1 - spawned_now
     if ledger.admitted >= min(ledger.stop_at, length(jobs))
         notify(ledger.cond)
-    elseif length(jobs) == queued + 1
+    elseif need_waiters == 1
         notify(ledger.cond; all = false)
-    elseif length(jobs) > queued
+    elseif need_waiters > 1
         notify(ledger.cond)
     end
     return nothing

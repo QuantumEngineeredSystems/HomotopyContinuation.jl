@@ -1,3 +1,7 @@
+@inline function fast_abs(z::Complex{T}) where {T <: AbstractFloat}
+    d = abs2(z)
+    return d < zero(T) ? T(NaN) : sqrt(d)
+end
 fast_abs(z::Complex) = sqrt(abs2(z))
 fast_abs(x::Real) = abs(x)
 

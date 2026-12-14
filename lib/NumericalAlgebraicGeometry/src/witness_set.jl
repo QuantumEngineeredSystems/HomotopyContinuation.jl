@@ -111,7 +111,7 @@ function WitnessSet(
     check_option(lost_paths >= 0, :lost_paths, lost_paths, "non-negative")
     check_option(inconclusive_queries >= 0, :inconclusive_queries, inconclusive_queries, "non-negative")
     return WitnessSet(
-        F, convert(AffineSubspace{ComplexF64}, L), R, ambient_vars, geometry, irreducibility,
+        F, as_complex_subspace(L), R, ambient_vars, geometry, irreducibility,
         inconclusive, inconclusive_queries, lost_paths, monodromy_stopped, false, UInt32(0),
     )
 end
@@ -350,7 +350,7 @@ dimension_spec(d::NamedTuple{(:codim,), <:Tuple{Integer}})::Tuple{DimensionSpec.
 dimension_spec(
     d::NamedTuple{(:subspace,), <:Tuple{AffineSubspace}},
 )::Tuple{DimensionSpec.T, AffineSubspace{ComplexF64}} =
-    (DimensionSpec.SUBSPACE, convert(AffineSubspace{ComplexF64}, d.subspace))
+    (DimensionSpec.SUBSPACE, as_complex_subspace(d.subspace))
 function dimension_spec(d::NamedTuple)::Tuple{DimensionSpec.T, Int}
     ks = keys(d)
     issubset(ks, (:dim, :codim, :subspace)) && length(ks) >= 2 && throw(
@@ -398,7 +398,7 @@ const MoveOptions = @NamedTuple{
 
 move_witness_points(
     F::System, starts::AbstractVector{<:AbstractVector}, L_start::AffineSubspace,
-    L_target::AffineSubspace, rng::Random.MersenneTwister, opts::MoveOptions,
+    L_target::AffineSubspace, rng::Random.AbstractRNG, opts::MoveOptions,
     run::RunSettings,
 )::Result = solve(
     F, Continuation(starts, L_start => L_target; opts...), with_seed(run, rand(rng, UInt32)),
@@ -569,9 +569,10 @@ function move_slice(
 end
 
 function move_slice(
-        W::WitnessSet, L::AffineSubspace, opts::MoveOptions, run::RunSettings,
+        W::WitnessSet, L_in::AffineSubspace, opts::MoveOptions, run::RunSettings,
     )::WitnessSet
-    rng = Random.MersenneTwister(seed(run))
+    L = as_complex_subspace(L_in)
+    rng = Random.Xoshiro(seed(run))
     R = arrived_points(move_witness_points(W.F, W.R, W.L, L, rng, opts, run))
     U = isempty(W.inconclusive) ? W.inconclusive :
         arrived_points(move_witness_points(W.F, W.inconclusive, W.L, L, rng, opts, run))
@@ -588,7 +589,7 @@ function move_slice(
             "dropped."
     )
     moved = WitnessSet(
-        W.F, convert(AffineSubspace{ComplexF64}, L), R;
+        W.F, L, R;
         ambient_vars = W.ambient_vars,
         geometry = is_linear(L) ? W.geometry : Geometry.AFFINE, inconclusive = U,
         inconclusive_queries = W.inconclusive_queries, lost_paths = W.lost_paths + lost,
@@ -612,7 +613,7 @@ points.
 """
 function trace_test(W::WitnessSet; kwargs...)::TraceTestResult
     opts, run = trace_test_settings(; kwargs...)
-    rng = Random.MersenneTwister(seed(run))
+    rng = Random.Xoshiro(seed(run))
     # One chart for the witness points and both translates, so the sums compare.
     chart = W.geometry == Geometry.PROJECTIVE ?
         randn(rng, ComplexF64, nvariables(W.F)) : ComplexF64[]

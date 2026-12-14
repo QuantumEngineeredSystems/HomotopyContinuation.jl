@@ -116,6 +116,9 @@ end
     return p
 end
 @inline truncated_parameters(
+    tp::TaylorVector{2, ComplexF64}, ::Val{N},
+) where {N} = tp
+@inline truncated_parameters(
     tp::TaylorVector{M, ComplexF64}, v::Val{N},
 ) where {M, N} = truncate_series(tp, v)
 
@@ -160,11 +163,34 @@ end
 end
 
 function taylor!(
+        u::FSVec{ComplexF64}, v::Val{1}, C::ComposedSystem,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    evaluate!(C.f_u, C.f, x, order0_parameters(tp, C.p0))
+    unscale_values!(C.f_u, C.f_scale)
+    store_taylor_order!(C.tu, 0, C.f_u)
+    taylor!(C.f_u, v, C.f, x, tp)
+    unscale_values!(C.f_u, C.f_scale)
+    store_taylor_order!(C.tu, 1, C.f_u)
+    taylor!(u, v, C.g, truncate_series(C.tu, Val(2)), tp)
+    return nothing
+end
+
+function taylor!(
         u::FSVec{ComplexF64}, v::Val{K}, C::ComposedSystem,
         tx::TaylorVector{N, ComplexF64},
         p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
     )::Nothing where {K, N}
     inner_series!(C, v, tx, p)
     taylor!(u, v, C.g, truncate_series(C.tu, Val(K + 1)), p)
+    return nothing
+end
+
+function taylor_pair!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
+        C::ComposedSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing where {K, N}
+    inner_series!(C, v, tx, p)
+    taylor_pair!(u_prev, u_curr, v, C.g, truncate_series(C.tu, Val(K + 1)), p)
     return nothing
 end

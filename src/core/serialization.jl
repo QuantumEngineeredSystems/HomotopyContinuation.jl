@@ -22,6 +22,7 @@ function Serialization.serialize(s::Serialization.AbstractSerializer, ev::System
         SystemBackend.TotalDegreeStart(sys) => begin
             Serialization.serialize(s, SystemEvaluatorTag.TOTAL_DEGREE)
             Serialization.serialize(s, sys.degrees)
+            Serialization.serialize(s, Vector{Float64}(sys.scales))
         end
         SystemBackend.AffineChart(sys) => begin
             Serialization.serialize(s, SystemEvaluatorTag.AFFINE_CHART)
@@ -67,7 +68,9 @@ function Serialization.deserialize(
     if tag == SystemEvaluatorTag.KERNELS
         return SystemEvaluator(Serialization.deserialize(s)::EvaluatorKernels)
     elseif tag == SystemEvaluatorTag.TOTAL_DEGREE
-        return SystemEvaluator(TotalDegreeStartSystem(Serialization.deserialize(s)::Vector{Int}))
+        degrees = Serialization.deserialize(s)::Vector{Int}
+        scales = Serialization.deserialize(s)::Vector{Float64}
+        return SystemEvaluator(TotalDegreeStartSystem(degrees, scales))
     elseif tag == SystemEvaluatorTag.AFFINE_CHART
         inner = Serialization.deserialize(s)::SystemEvaluator
         chart = Serialization.deserialize(s)::Vector{ComplexF64}

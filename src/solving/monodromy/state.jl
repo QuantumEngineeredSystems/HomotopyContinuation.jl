@@ -21,26 +21,29 @@ function MonodromyLoop(
     p₂ = p .+ scale .* (convert(Vector{ComplexF64}, parameter_sampler(rng, p)) .- p)
 
     # Unused by the 3-segment vector loop.
-    return MonodromyLoop(p, 0.5 .* (p₁ .- p), p₁, p₂)
+    return MonodromyLoop(p, p, p₁, p₂)
 end
 
 function MonodromyLoop(
         base::AffineSubspace, parameter_sampler::PS, rng::Random.AbstractRNG,
         step::Float64 = trace_step(base, PathResult[]),
     ) where {PS}
-    L = convert(AffineSubspace{ComplexF64}, base)
+    L = as_complex_subspace(base)
     # Equal spacing, L₀₁ - L == L₁ - L₀₁ == v, is load-bearing for the trace test.
     v = LA.rmul!(LA.normalize!(randn(rng, ComplexF64, codim(L))), step)
     L₀₁ = translate(L, v)
     L₁ = translate(L₀₁, v)
-    L₂ = convert(AffineSubspace{ComplexF64}, parameter_sampler(rng, L))
+    L₂ = as_complex_subspace(parameter_sampler(rng, L))
 
     return MonodromyLoop(L, L₀₁, L₁, L₂)
 end
 
-trace_step(::Vector{ComplexF64}, ::Vector{PathResult})::Float64 = 0.0
-trace_step(::AffineSubspace, results::Vector{PathResult})::Float64 =
-    trace_step(map(solution, results))
+trace_step(::Vector{ComplexF64}, ::Vector{PathResult}, ::Int = 0)::Float64 = 0.0
+function trace_step(::AffineSubspace, results::Vector{PathResult}, trace_vars::Int = 0)::Float64
+    return trace_vars > 0 ?
+        trace_step([view(solution(r), 1:trace_vars) for r in results]) :
+        trace_step(map(solution, results))
+end
 
 # The distance between the parallel slices of a trace test through the points `xs`:
 # their median norm, and `1.0` when none has a finite positive norm.
@@ -80,11 +83,56 @@ function MonodromyJob(
     )
 end
 
+const EMPTY_TRACE_COLUMNS = Matrix{ComplexF64}(undef, 0, 0)
+
 struct MonodromyJobResult
     id::Int
     loop_id::Int
-    result::PathResult
+    succeeded::Bool
+    singular::Bool
+    solution::Vector{ComplexF64}
+    accuracy::Float64
+    ω::Float64
+    μ::Float64
+    accepted_steps::Int
+    rejected_steps::Int
+    steps_eg::Int
+    extended_precision_used::Bool
     trace::Matrix{ComplexF64}
+end
+
+failed_job_result(job::MonodromyJob, trace::Matrix{ComplexF64})::MonodromyJobResult =
+    MonodromyJobResult(
+    job.id, job.loop_id, false, false, ComplexF64[], NaN, NaN, NaN,
+    0, 0, 0, false, trace,
+)
+
+solution(r::MonodromyJobResult)::Vector{ComplexF64} = r.solution
+
+function to_path_result(r::MonodromyJobResult)::PathResult
+    return PathResult(
+        r.succeeded ? PathCode.SUCCESS : PathCode.TERMINATED_MAX_STEPS,
+        r.solution,
+        0.0,
+        r.accuracy,
+        r.ω,
+        r.μ,
+        NaN,
+        NaN,
+        0,
+        r.singular,
+        r.accepted_steps,
+        r.rejected_steps,
+        r.steps_eg,
+        r.extended_precision_used,
+        copy(r.solution),
+        0.0,
+        0,
+        ComplexF64[],
+        Float64[],
+        0,
+        Vector{Int}[],
+    )
 end
 
 # How often the successful tracks of each point or along each loop returned to

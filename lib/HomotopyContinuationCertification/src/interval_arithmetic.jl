@@ -21,6 +21,31 @@ Interval{T}(a::T) where {T <: Real} = Interval(a, a)
 # Comparisons of a float with a `Rational`, `BigFloat`, `Integer` or `Irrational` are
 # exact, so stepping outward from `T(a)` until they hold encloses `a` however
 # `T(a)` rounded; a conversion that rounds twice is off by more than one ulp.
+function Interval{Float64}(a::Rational{BigInt})
+    num = numerator(a)
+    iszero(num) && return Interval(0.0, 0.0)
+    den = denominator(a)
+    if ndigits(num; base = 2) <= 53
+        if isone(den)
+            f = Float64(Int64(num))
+            return Interval(f, f)
+        end
+        tz = trailing_zeros(den)
+        if tz <= 1022 && ndigits(den; base = 2) == tz + 1
+            f = ldexp(Float64(Int64(num)), -tz)
+            return Interval(f, f)
+        end
+    end
+    lo = hi = Float64(a)
+    while lo > a
+        lo = prevfloat(lo)
+    end
+    while hi < a
+        hi = nextfloat(hi)
+    end
+    return Interval(lo, hi)
+end
+
 function Interval{T}(a::Real) where {T <: AbstractFloat}
     lo = hi = T(a)
     while lo > a

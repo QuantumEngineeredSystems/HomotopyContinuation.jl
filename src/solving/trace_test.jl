@@ -170,6 +170,15 @@ end
 # judged on its own endgame: at zero tolerance only an identical singular endpoint
 # merges with it. Two regular paths on one point mean a path jumped: one copy is
 # kept and the caller counts the other.
+function all_distinct_default_cluster(R::Vector{Vector{ComplexF64}})::Bool
+    m = length(R)
+    @inbounds for j in 2:m, i in 1:(j - 1)
+        points_match(InfNorm(), R[i], R[j], 0.0, 0.0, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL) &&
+            return false
+    end
+    return true
+end
+
 """
     arrived_points(r::Result) -> Vector{Vector{ComplexF64}}
 
@@ -178,9 +187,13 @@ that reaches it: the points a move of witness points delivers. A caller compares
 number with the number of paths to count the lost ones.
 """
 function arrived_points(res::Result)::Vector{Vector{ComplexF64}}
-    paths = path_results(recluster(res; atol = 0.0, rtol = 0.0))
+    paths = any(pr -> pr.singular, path_results(res)) ?
+        path_results(recluster(res; atol = 0.0, rtol = 0.0)) : path_results(res)
     R = Vector{ComplexF64}[solution(pr) for pr in paths if is_nonsingular(pr)]
-    isempty(R) && return R
+    length(R) <= 1 && return R
+    if length(R) <= 32 && all_distinct_default_cluster(R)
+        return R
+    end
     return R[first.(clusters(R))]
 end
 
@@ -195,7 +208,7 @@ implementation behind `trace_test(R)` of a subspace monodromy and NumericalAlgeb
 function trace_test_on_slice(
         F::System, L₀::AffineSubspace{ComplexF64},
         points::Vector{Vector{ComplexF64}}, chart::Vector{ComplexF64},
-        rng::Random.MersenneTwister, opts::TraceTestOptions, run::RunSettings;
+        rng::Random.AbstractRNG, opts::TraceTestOptions, run::RunSettings;
         trace_vars::Int = nvariables(F),
     )::TraceTestResult
     isempty(points) && throw(ArgumentError("the trace test needs at least one point."))
@@ -240,7 +253,7 @@ the way. `L` has positive codimension and `step_scale` is positive and finite.
 """
 function slice_traces(
         F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64}, rng::Random.MersenneTwister, run::RunSettings;
+        chart::Vector{ComplexF64}, rng::Random.AbstractRNG, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(), step_scale::Float64 = 1.0,
         trace_vars::Int = nvariables(F),
@@ -286,6 +299,207 @@ const PencilTranslate = @NamedTuple{
     step::Float64, points::Vector{Vector{ComplexF64}}, errors::Vector{Float64},
 }
 
+mutable struct PencilIntrinsicState
+    const homotopy::IntrinsicSubspaceHomotopy
+    const tracker::EndgameTracker
+    const u::FSVec{ComplexF64}
+    const projective_groups::Vector{Vector{Int}}
+    current_target::Int
+end
+
+mutable struct PencilExtrinsicState
+    const homotopy::ExtrinsicSubspaceHomotopy
+    const tracker::EndgameTracker
+    const projective_groups::Vector{Vector{Int}}
+    current_target::Int
+end
+
+struct PencilIntrinsicWork <: PathWork{PathResult}
+    system::System
+    start::AffineSubspace{ComplexF64}
+    targets::Vector{AffineSubspace{ComplexF64}}
+    starts::Vector{Vector{ComplexF64}}
+    chart::Vector{ComplexF64}
+    gamma::ComplexF64
+    projective_groups::Vector{Vector{Int}}
+    tracker_options::TrackerOptions
+    endgame_options::EndgameOptions
+end
+
+struct PencilExtrinsicWork <: PathWork{PathResult}
+    system::System
+    start::AffineSubspace{ComplexF64}
+    targets::Vector{AffineSubspace{ComplexF64}}
+    starts::Vector{Vector{ComplexF64}}
+    chart::Vector{ComplexF64}
+    gamma::ComplexF64
+    projective_groups::Vector{Vector{Int}}
+    tracker_options::TrackerOptions
+    endgame_options::EndgameOptions
+end
+
+function check_pencil_dimensions(eg::EndgameTracker, regime::String)::Nothing
+    m, n = size(eg.tracker.homotopy)
+    m >= n || throw(
+        ArgumentError(
+            "The $regime subspace homotopy has $m equation(s) in $n unknown(s). " *
+                "Tracking between subspaces requires at least as many equations as " *
+                "unknowns; check the dimension of the subspaces against the number " *
+                "of equations.",
+        ),
+    )
+    return nothing
+end
+
+function path_worker(w::PencilIntrinsicWork)::PencilIntrinsicState
+    ev = system_evaluator(w.system)
+    charted = isempty(w.chart) ? ev : SystemEvaluator(AffineChartSystem(ev, w.chart))
+    H = IntrinsicSubspaceHomotopy(charted, w.start => w.targets[1]; gamma = w.gamma)
+    eg = endgame_tracker(H, w.tracker_options, w.endgame_options)
+    check_pencil_dimensions(eg, "intrinsic")
+    u = FSVec{ComplexF64}(zeros(ComplexF64, size(H)[2]))
+    return PencilIntrinsicState(H, eg, u, w.projective_groups, 1)
+end
+
+function path_worker(w::PencilExtrinsicWork)::PencilExtrinsicState
+    ev = system_evaluator(w.system)
+    H = ExtrinsicSubspaceHomotopy(ev, w.start => w.targets[1]; gamma = w.gamma)
+    eg = isempty(w.chart) ? endgame_tracker(H, w.tracker_options, w.endgame_options) :
+        endgame_tracker(AffineChartHomotopy(H, w.chart), w.tracker_options, w.endgame_options)
+    check_pencil_dimensions(eg, "extrinsic")
+    return PencilExtrinsicState(H, eg, w.projective_groups, 1)
+end
+
+function retarget_pencil!(
+        H::IntrinsicSubspaceHomotopy, target::AffineSubspace{ComplexF64},
+    )::Nothing
+    H.target = target
+    H.path = cached_geodesic!(H.geodesics, intrinsic(H.start), intrinsic(target))
+    H.a_minus_b .= intrinsic(H.start).b .- intrinsic(target).b
+    H.offset .= intrinsic(target).b
+    H.t_cache[] = complex(NaN)
+    H.offset_t_cache[] = complex(NaN)
+    H.taylor_t_cache[] = complex(NaN)
+    return nothing
+end
+
+function retarget_pencil!(
+        H::ExtrinsicSubspaceHomotopy, target::AffineSubspace{ComplexF64},
+    )::Nothing
+    H.target = target
+    H.path = cached_geodesic!(H.geodesics, extrinsic(H.start), extrinsic(target))
+    LA.mul!(H.b0, H.path.B_target, extrinsic(target).b)
+    H.a_minus_b .= H.a0 .- H.b0
+    H.offset .= H.b0
+    H.t_cache[] = complex(NaN)
+    H.offset_t_cache[] = complex(NaN)
+    H.taylor_t_cache[] = complex(NaN)
+    return nothing
+end
+
+function (w::PencilIntrinsicWork)(ws::PencilIntrinsicState, item::Int)::PathResult
+    m = length(w.starts)
+    t_idx = (item - 1) ÷ m + 1
+    p_idx = (item - 1) % m + 1
+    if ws.current_target != t_idx
+        retarget_pencil!(ws.homotopy, w.targets[t_idx])
+        ws.current_target = t_idx
+    end
+    x₀ = w.starts[p_idx]
+    intrinsic_coordinates!(ws.u, ws.homotopy, x₀, complex(1.0))
+    track!(ws.tracker, ws.u)
+    pr = PathResult(ws.tracker; path_number = p_idx, start_solution = copy(x₀))
+    return with_projective_groups(to_ambient(pr, ws.homotopy), ws.projective_groups)
+end
+
+function (w::PencilExtrinsicWork)(ws::PencilExtrinsicState, item::Int)::PathResult
+    m = length(w.starts)
+    t_idx = (item - 1) ÷ m + 1
+    p_idx = (item - 1) % m + 1
+    if ws.current_target != t_idx
+        retarget_pencil!(ws.homotopy, w.targets[t_idx])
+        ws.current_target = t_idx
+    end
+    x₀ = w.starts[p_idx]
+    track!(ws.tracker, x₀)
+    pr = PathResult(ws.tracker; path_number = p_idx, start_solution = copy(x₀))
+    return with_projective_groups(pr, ws.projective_groups)
+end
+
+pencil_path_failed(pr::PathResult)::Bool = !is_success(pr) || pr.singular
+
+function track_pencil_paths(
+        exec::E, work::W, n::Int, show_progress::Bool,
+    )::Vector{PathResult} where {E <: AbstractExecutor, W <: PathWork{PathResult}}
+    pool = WorkerPool([path_worker(work)])
+    return show_progress ? track_pencil_paths_progress(exec, pool, work, n) :
+        map_paths(exec, pool, work, 1:n, NoReport(), pencil_path_failed)
+end
+
+@noinline function track_pencil_paths_progress(
+        exec::E, pool::WorkerPool{S}, work::W, n::Int,
+    )::Vector{PathResult} where {E <: AbstractExecutor, S, W <: PathWork{PathResult}}
+    return map_paths(exec, pool, work, 1:n, path_report(make_progress(n)), pencil_path_failed)
+end
+
+function make_pencil_newton_cache(
+        F::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
+    )::Tuple{LinearRowsSystem{SystemEvaluator}, NewtonCache}
+    E = extrinsic(L)
+    lrs = LinearRowsSystem{SystemEvaluator}(
+        system_evaluator(F),
+        FSMat{ComplexF64}(collect(transpose(E.A))),
+        FSVec{ComplexF64}(copy(E.b)),
+        chart,
+    )
+    return lrs, newton_cache(SystemEvaluator(lrs))
+end
+
+function update_linear_rows!(
+        lrs::LinearRowsSystem{SystemEvaluator}, L::AffineSubspace{ComplexF64},
+    )::Nothing
+    E = extrinsic(L)
+    k, n = size(E.A)
+    @inbounds for j in 1:n, i in 1:k
+        lrs.Aᵗ[j, i] = E.A[i, j]
+    end
+    copyto!(lrs.b, E.b)
+    return nothing
+end
+
+function point_errors!(
+        ncache::NewtonCache, lrs::LinearRowsSystem{SystemEvaluator},
+        L::AffineSubspace{ComplexF64}, C::Vector{Vector{ComplexF64}}, trace_vars::Int,
+    )::Vector{Float64}
+    update_linear_rows!(lrs, L)
+    errs = Vector{Float64}(undef, length(C))
+    @inbounds for idx in eachindex(C)
+        x = C[idx]
+        r = newton(ncache, x; max_iters = 1)
+        if isfinite(accuracy(r))
+            sol = solution(r)
+            max_d = 0.0
+            for i in 1:trace_vars
+                d = abs(x[i] - sol[i])
+                max_d = ifelse(isnan(d) || d > max_d, d, max_d)
+            end
+            if iszero(max_d) || !isfinite(max_d)
+                errs[idx] = max_d
+            else
+                inv_m = inv(max_d)
+                s2 = 0.0
+                for i in 1:trace_vars
+                    s2 += abs2((x[i] - sol[i]) * inv_m)
+                end
+                errs[idx] = max_d * sqrt(s2)
+            end
+        else
+            errs[idx] = Inf
+        end
+    end
+    return errs
+end
+
 """
     pencil_points(F, L, points, chart, direction, steps, rng, run; tracker_options,
                   endgame_options) -> Vector{PencilTranslate}
@@ -303,7 +517,7 @@ positive codimension, `direction` length `codim(L)`, and the steps are finite.
 function pencil_points(
         F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
         chart::Vector{ComplexF64}, direction::Vector{ComplexF64}, steps::Vector{Float64},
-        rng::Random.MersenneTwister, run::RunSettings;
+        rng::Random.AbstractRNG, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(),
         trace_vars::Int = nvariables(F),
@@ -317,28 +531,88 @@ function pencil_points(
     check_option(1 <= trace_vars <= nvariables(F), :trace_vars, trace_vars, "in 1:$(nvariables(F))")
     # On the chart `c·x = 1` a translate `A x = b` is the linear `(A - b cᵀ) x = 0`,
     # which a projective move tracks between linear subspaces.
-    on_chart_subspace(L) = isempty(chart) ? L :
+    on_chart_subspace(L::AffineSubspace{ComplexF64}) = isempty(chart) ? L :
         AffineSubspace(extrinsic(L).A - extrinsic(L).b * transpose(chart), zeros(ComplexF64, codim(L)))
     charted_points = on_chart_points(points, chart)
     s = trace_step([view(x, 1:trace_vars) for x in charted_points])
-    pencil = PencilTranslate[]
-    for t in steps
-        L = on_chart_subspace(translate(L₀, (t * s) * direction))
-        # With every path arrived at a distinct point, the endpoints keep the order of
-        # their start points.
-        R = iszero(t) ? points : arrived_points(
-                solve(
-                    F,
-                    Continuation(
-                        points, L₀ => L; coords = SubspaceCoords.AUTO, tracker_options,
-                        endgame_options,
-                    ),
-                    with_seed(run, rand(rng, UInt32)),
-                ),
+
+    nsteps = length(steps)
+    m = length(points)
+    step_subspaces = Vector{AffineSubspace{ComplexF64}}(undef, nsteps)
+    targets = AffineSubspace{ComplexF64}[]
+    target_index = zeros(Int, nsteps)
+    L₀_charted = on_chart_subspace(L₀)
+    for k in 1:nsteps
+        t = steps[k]
+        if iszero(t)
+            step_subspaces[k] = L₀_charted
+        else
+            L_k = on_chart_subspace(translate(L₀, (t * s) * direction))
+            step_subspaces[k] = L_k
+            push!(targets, L_k)
+            target_index[k] = length(targets)
+        end
+    end
+
+    prs = PathResult[]
+    if !isempty(targets)
+        check_parameter_free(F, "A `Continuation` between subspaces")
+        check_subspace_pair(F, L₀, targets[1])
+        check_start_length(points, nvariables(F))
+        move_rng = Random.Xoshiro(rand(rng, UInt32))
+        for _ in 2:length(targets)
+            rand(rng, UInt32)
+        end
+        gamma = random_gamma(move_rng)
+        projective = is_linear(L₀) && is_linear(targets[1]) && is_homogeneous(F)
+        move_chart = projective ? random_affine_chart(move_rng, F) : ComplexF64[]
+        starts = if projective
+            copied = Vector{ComplexF64}[copy(p) for p in points]
+            place_on_chart!(copied, move_chart)
+            copied
+        else
+            points
+        end
+        groups = projective_groups(F, move_chart)
+        coords = resolved_coords(SubspaceCoords.AUTO, L₀)
+        total_items = length(targets) * m
+        prs = if coords == SubspaceCoords.INTRINSIC
+            work_in = PencilIntrinsicWork(
+                F, L₀, targets, starts, move_chart, gamma, groups, tracker_options, endgame_options,
             )
-        length(R) == length(points) || return PencilTranslate[]
-        C = on_chart_points(R, chart)
-        push!(pencil, (; step = t, points = C, errors = point_errors(F, L, chart, C, trace_vars)))
+            track_pencil_paths(run.executor, work_in, total_items, run.show_progress)
+        else
+            work_ex = PencilExtrinsicWork(
+                F, L₀, targets, starts, move_chart, gamma, groups, tracker_options, endgame_options,
+            )
+            track_pencil_paths(run.executor, work_ex, total_items, run.show_progress)
+        end
+        length(prs) == total_items || return PencilTranslate[]
+        for pr in prs
+            pencil_path_failed(pr) && return PencilTranslate[]
+        end
+    end
+
+    lrs, ncache = make_pencil_newton_cache(F, L₀_charted, chart)
+    pencil = Vector{PencilTranslate}(undef, nsteps)
+    for k in 1:nsteps
+        t = steps[k]
+        L = step_subspaces[k]
+        if iszero(t)
+            C = charted_points
+        else
+            offset = (target_index[k] - 1) * m
+            R = Vector{ComplexF64}[solution(prs[offset + j]) for j in 1:m]
+            if m > 1
+                if m <= 32
+                    all_distinct_default_cluster(R) || return PencilTranslate[]
+                else
+                    length(clusters(R)) == m || return PencilTranslate[]
+                end
+            end
+            C = on_chart_points(R, chart)
+        end
+        pencil[k] = (; step = t, points = C, errors = point_errors!(ncache, lrs, L, C, trace_vars))
     end
     return pencil
 end
@@ -349,11 +623,8 @@ function point_errors(
         F::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
         C::Vector{Vector{ComplexF64}}, trace_vars::Int = nvariables(F),
     )::Vector{Float64}
-    cache = NewtonCache(SlicedSystem(F, L, chart))
-    return map(C) do x
-        r = newton(cache, x; max_iters = 1)
-        isfinite(accuracy(r)) ? LA.norm(view(x, 1:trace_vars) - view(solution(r), 1:trace_vars)) : Inf
-    end
+    lrs, ncache = make_pencil_newton_cache(F, L, chart)
+    return point_errors!(ncache, lrs, L, C, trace_vars)
 end
 
 function trace_test(R::MonodromyResult; kwargs...)::TraceTestResult
@@ -372,7 +643,7 @@ function trace_test(
     end
     return trace_test_on_slice(
         system(R), base_point(R), solutions(R), chart(R),
-        Random.MersenneTwister(seed(run)), opts, run,
+        Random.Xoshiro(seed(run)), opts, run,
     )
 end
 

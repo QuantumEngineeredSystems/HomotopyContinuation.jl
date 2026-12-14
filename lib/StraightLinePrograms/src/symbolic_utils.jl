@@ -592,12 +592,12 @@ end
 
 function numeric_value(e::SymExprT, whole::Expression)::ComplexF64
     return @match e begin
-        SymExpr.ENum(val) => ComplexF64(val)
+        SymExpr.ENum(val) => to_complex_f64(val)
         SymExpr.EVar(_) => throw(ArgumentError("`" * string(whole) * "` is not a number"))
         SymExpr.EAdd(args) => sum(a -> numeric_value(a, whole), args)
         SymExpr.EMul(args) => prod(a -> numeric_value(a, whole), args)
         SymExpr.EPow(base, exp) => numeric_value(base, whole)^exp
-        SymExpr.ERPow(base, exp) => numeric_value(base, whole)^ComplexF64(exp)
+        SymExpr.ERPow(base, exp) => numeric_value(base, whole)^to_complex_f64(exp)
         SymExpr.EFn(kind, arg) => apply_unary(kind, numeric_value(arg, whole))
     end
 end

@@ -30,14 +30,14 @@ const HomTaylor3FW = FunctionWrapper{
     },
 }
 
-struct CustomHomotopyFWs
-    _evaluate!::HomEvalFW
-    _evaluate_df64!::HomEvalDF64FW
-    _evaluate_and_jacobian!::HomEvalJacFW
-    _taylor_1!::HomTaylor1FW
-    _taylor_2!::HomTaylor2FW
-    _taylor_3!::HomTaylor3FW
-    _size::Tuple{Int, Int}
+mutable struct CustomHomotopyFWs
+    const _evaluate!::HomEvalFW
+    const _evaluate_df64!::HomEvalDF64FW
+    const _evaluate_and_jacobian!::HomEvalJacFW
+    const _taylor_1!::HomTaylor1FW
+    const _taylor_2!::HomTaylor2FW
+    const _taylor_3!::HomTaylor3FW
+    const _size::Tuple{Int, Int}
 end
 
 function CustomHomotopyFWs(H::AbstractHomotopy)::CustomHomotopyFWs
@@ -180,7 +180,7 @@ Base.deepcopy_internal(::HomotopyEvaluator, ::IdDict) = throw(
     ),
 )
 
-function evaluate!(
+@noinline function evaluate_wrapped_homotopy!(
         u::FSVec{ComplexF64}, H::HomotopyEvaluator,
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
@@ -198,7 +198,21 @@ function evaluate!(
     return nothing
 end
 
-function evaluate!(
+@inline function evaluate!(
+        u::FSVec{ComplexF64}, H::HomotopyEvaluator,
+        x::FSVec{ComplexF64}, t::ComplexF64,
+    )::Nothing
+    @match H begin
+        HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Toric(h) => evaluate!(u, h, x, t)
+        _ => evaluate_wrapped_homotopy!(u, H, x, t)
+    end
+    return nothing
+end
+
+@noinline function evaluate_wrapped_homotopy!(
         u::FSVec{ComplexF64}, H::HomotopyEvaluator,
         x::FSVec{ComplexDF64}, t::ComplexF64,
     )::Nothing
@@ -216,7 +230,21 @@ function evaluate!(
     return nothing
 end
 
-function evaluate!(
+@inline function evaluate!(
+        u::FSVec{ComplexF64}, H::HomotopyEvaluator,
+        x::FSVec{ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    @match H begin
+        HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Toric(h) => evaluate!(u, h, x, t)
+        _ => evaluate_wrapped_homotopy!(u, H, x, t)
+    end
+    return nothing
+end
+
+@noinline function evaluate_wrapped_homotopy!(
         u::FSVec{ComplexDF64}, H::HomotopyEvaluator,
         x::FSVec{ComplexDF64}, t::ComplexF64,
     )::Nothing
@@ -233,8 +261,21 @@ function evaluate!(
     return nothing
 end
 
-# A custom homotopy writes its residual in double precision only.
-function residual_in_double_double(H::HomotopyEvaluator)::Bool
+@inline function evaluate!(
+        u::FSVec{ComplexDF64}, H::HomotopyEvaluator,
+        x::FSVec{ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    @match H begin
+        HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
+        HomotopyBackend.Toric(h) => evaluate!(u, h, x, t)
+        _ => evaluate_wrapped_homotopy!(u, H, x, t)
+    end
+    return nothing
+end
+
+@noinline function residual_in_double_double_wrapped(H::HomotopyEvaluator)::Bool
     return @match H begin
         HomotopyBackend.Custom(_) => false
         HomotopyBackend.AffineChart(inner, _) => residual_in_double_double(inner)
@@ -242,7 +283,20 @@ function residual_in_double_double(H::HomotopyEvaluator)::Bool
     end
 end
 
-function evaluate_and_jacobian!(
+# A custom homotopy writes its residual in double precision only.
+@inline function residual_in_double_double(H::HomotopyEvaluator)::Bool
+    return @match H begin
+        HomotopyBackend.StraightLine(_) => true
+        HomotopyBackend.Parameter(_) => true
+        HomotopyBackend.Coefficient(_) => true
+        HomotopyBackend.Toric(_) => true
+        HomotopyBackend.IntrinsicSubspace(_) => true
+        HomotopyBackend.ExtrinsicSubspace(_) => true
+        _ => residual_in_double_double_wrapped(H)
+    end
+end
+
+@noinline function evaluate_and_jacobian_wrapped_homotopy!(
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, H::HomotopyEvaluator,
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
@@ -260,7 +314,21 @@ function evaluate_and_jacobian!(
     return nothing
 end
 
-function taylor!(
+@inline function evaluate_and_jacobian!(
+        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, H::HomotopyEvaluator,
+        x::FSVec{ComplexF64}, t::ComplexF64,
+    )::Nothing
+    @match H begin
+        HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Toric(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        _ => evaluate_and_jacobian_wrapped_homotopy!(u, U, H, x, t)
+    end
+    return nothing
+end
+
+@noinline function taylor_wrapped_homotopy!(
         u::FSVec{ComplexF64}, ::Val{1}, H::HomotopyEvaluator,
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
@@ -277,21 +345,51 @@ function taylor!(
     return nothing
 end
 
+@inline function taylor!(
+        u::FSVec{ComplexF64}, ::Val{1}, H::HomotopyEvaluator,
+        x::FSVec{ComplexF64}, t::ComplexF64,
+    )::Nothing
+    @match H begin
+        HomotopyBackend.StraightLine(h) => taylor!(u, Val(1), h, x, t)
+        HomotopyBackend.Parameter(h) => taylor!(u, Val(1), h, x, t)
+        HomotopyBackend.Coefficient(h) => taylor!(u, Val(1), h, x, t)
+        HomotopyBackend.Toric(h) => taylor!(u, Val(1), h, x, t)
+        _ => taylor_wrapped_homotopy!(u, Val(1), H, x, t)
+    end
+    return nothing
+end
+
 for (K, N) in ((2, 3), (3, 4))
-    @eval function taylor!(
-            u::FSVec{ComplexF64}, v::Val{$K}, H::HomotopyEvaluator,
-            tx::TaylorVector{$N, ComplexF64}, t::ComplexF64,
-        )::Nothing
-        @match H begin
-            HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
-            HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
-            HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
-            HomotopyBackend.Toric(h) => taylor!(u, v, h, tx, t)
-            HomotopyBackend.IntrinsicSubspace(h) => taylor!(u, v, h, tx, t)
-            HomotopyBackend.ExtrinsicSubspace(h) => taylor!(u, v, h, tx, t)
-            HomotopyBackend.AffineChart(inner, _) => taylor_on_chart!(u, v, inner, tx, t)
-            HomotopyBackend.Custom(fw) => custom_taylor!(u, v, fw, tx, t)
+    @eval begin
+        @noinline function taylor_wrapped_homotopy!(
+                u::FSVec{ComplexF64}, v::Val{$K}, H::HomotopyEvaluator,
+                tx::TaylorVector{$N, ComplexF64}, t::ComplexF64,
+            )::Nothing
+            @match H begin
+                HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.Toric(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.IntrinsicSubspace(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.ExtrinsicSubspace(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.AffineChart(inner, _) => taylor_on_chart!(u, v, inner, tx, t)
+                HomotopyBackend.Custom(fw) => custom_taylor!(u, v, fw, tx, t)
+            end
+            return nothing
         end
-        return nothing
+
+        @inline function taylor!(
+                u::FSVec{ComplexF64}, v::Val{$K}, H::HomotopyEvaluator,
+                tx::TaylorVector{$N, ComplexF64}, t::ComplexF64,
+            )::Nothing
+            @match H begin
+                HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
+                HomotopyBackend.Toric(h) => taylor!(u, v, h, tx, t)
+                _ => taylor_wrapped_homotopy!(u, v, H, tx, t)
+            end
+            return nothing
+        end
     end
 end

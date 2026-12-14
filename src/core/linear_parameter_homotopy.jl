@@ -1,14 +1,15 @@
-struct LinearParameterHomotopy{Shortcut} <: AbstractHomotopy
-    system::SystemEvaluator
-    start_p::FSVec{ComplexF64}
-    target_p::FSVec{ComplexF64}
-    p_t::FSVec{ComplexF64}
-    dp::FSVec{ComplexF64}
-    t_cache::Base.RefValue{ComplexF64}
-    tx1::TaylorVector{2, ComplexF64}
-    tp1::TaylorVector{2, ComplexF64}
-    tp2::TaylorVector{3, ComplexF64}
-    tp3::TaylorVector{4, ComplexF64}
+mutable struct LinearParameterHomotopy{Shortcut} <: AbstractHomotopy
+    const system::SystemEvaluator
+    const start_p::FSVec{ComplexF64}
+    const target_p::FSVec{ComplexF64}
+    const p_t::FSVec{ComplexF64}
+    const dp::FSVec{ComplexF64}
+    const u_dt::FSVec{ComplexF64}
+    const x_zero::FSVec{ComplexF64}
+    const const_dt::Bool
+    u_dt_valid::Bool
+    t_cache::ComplexF64
+    const tp1::TaylorVector{2, ComplexF64}
 end
 
 # The order-1 shortcut `dH/dt = F(x; start - target)` is valid only for a system
@@ -47,8 +48,6 @@ function LinearParameterHomotopy{S}(
                 "system has $np parameter(s).",
         ),
     )
-    n = size(system)[2]
-
     sp = FSVec{ComplexF64}(collect(ComplexF64, start_parameters))
     tp = FSVec{ComplexF64}(collect(ComplexF64, target_parameters))
     p_t = FSVec{ComplexF64}(zeros(ComplexF64, np))
@@ -57,13 +56,17 @@ function LinearParameterHomotopy{S}(
         dp[i] = sp[i] - tp[i]
     end
 
-    return LinearParameterHomotopy{S}(
-        system, sp, tp, p_t, dp, Ref(complex(NaN)),
-        TaylorVector{2, ComplexF64}(n),
+    const_dt = !S && constant_param_derivative(system)
+    m, n = size(system)
+    u_dt = FSVec{ComplexF64}(zeros(ComplexF64, const_dt ? m : 0))
+    x_zero = FSVec{ComplexF64}(zeros(ComplexF64, const_dt ? n : 0))
+
+    H = LinearParameterHomotopy{S}(
+        system, sp, tp, p_t, dp, u_dt, x_zero, const_dt, false, complex(NaN, NaN),
         TaylorVector{2, ComplexF64}(np),
-        TaylorVector{3, ComplexF64}(np),
-        TaylorVector{4, ComplexF64}(np),
     )
+    init_param_taylor_buffers!(H)
+    return H
 end
 
 ParameterHomotopy(
@@ -106,11 +109,26 @@ function check_parameter_length(
     return nothing
 end
 
-function retargeted!(H::LinearParameterHomotopy)::Nothing
-    @inbounds for i in eachindex(H.dp)
-        H.dp[i] = H.start_p[i] - H.target_p[i]
+function init_param_taylor_buffers!(H::LinearParameterHomotopy)::Nothing
+    dpmem = H.dp.mem
+    tpmem = H.tp1.data.mem
+    np = length(dpmem)
+    @inbounds for i in 1:np
+        tpmem[2 * i] = dpmem[i]
     end
-    H.t_cache[] = complex(NaN)  # NaN never == t, so the p(t) cache invalidates
+    return nothing
+end
+
+function retargeted!(H::LinearParameterHomotopy)::Nothing
+    dpmem = H.dp.mem
+    spmem = H.start_p.mem
+    tpmem = H.target_p.mem
+    @inbounds @simd for i in 1:length(dpmem)
+        dpmem[i] = spmem[i] - tpmem[i]
+    end
+    init_param_taylor_buffers!(H)
+    H.u_dt_valid = false
+    H.t_cache = complex(NaN, NaN)  # NaN never == t, so the p(t) cache invalidates
     return nothing
 end
 
@@ -151,44 +169,38 @@ function target_parameters!(H::LinearParameterHomotopy, q::AbstractVector{<:Numb
     return retargeted!(H)
 end
 
+# p(t) is affine in t, so `tp1` carries the full parameter series `(p(t), dp)`: row 2
+# stays fixed across steps and row 1 is updated alongside `p_t` whenever `t` changes.
 @inline function update_p!(H::LinearParameterHomotopy, t::ComplexF64)::Nothing
-    H.t_cache[] == t && return nothing
+    H.t_cache == t && return nothing
+    ptmem = H.p_t.mem
+    spmem = H.start_p.mem
+    tpmem = H.target_p.mem
+    tp1mem = H.tp1.data.mem
+    np = length(ptmem)
     # Use real arithmetic when t is real to avoid complex-multiply roundoff.
     if isreal(t)
         s = real(t)
         s1 = 1.0 - s
-        @inbounds for i in eachindex(H.p_t)
-            H.p_t[i] = s * H.start_p[i] + s1 * H.target_p[i]
+        @inbounds @simd for i in 1:np
+            p_i = s * spmem[i] + s1 * tpmem[i]
+            ptmem[i] = p_i
+            tp1mem[2 * i - 1] = p_i
         end
     else
         t1 = one(ComplexF64) - t
-        @inbounds for i in eachindex(H.p_t)
-            H.p_t[i] = t * H.start_p[i] + t1 * H.target_p[i]
+        @inbounds @simd for i in 1:np
+            p_i = t * spmem[i] + t1 * tpmem[i]
+            ptmem[i] = p_i
+            tp1mem[2 * i - 1] = p_i
         end
     end
-    H.t_cache[] = t
-    return nothing
-end
-
-# p(t) is linear in t, so its Taylor orders above 1 vanish.
-
-@inline function pack_param_taylor!(
-        tp::TaylorVector{N, ComplexF64}, H::LinearParameterHomotopy, t::ComplexF64,
-    )::Nothing where {N}
-    update_p!(H, t)
-    np = length(H.p_t)
-    @inbounds for i in 1:np
-        tp.data[1, i] = H.p_t[i]
-        tp.data[2, i] = H.dp[i]
-        for k in 3:N
-            tp.data[k, i] = zero(ComplexF64)
-        end
-    end
+    H.t_cache = t
     return nothing
 end
 
 # A double-double output needs a double-double point.
-function evaluate!(
+@noinline function evaluate!(
         u::FSVec{U}, H::LinearParameterHomotopy, x::FSVec{X}, t::ComplexF64,
     )::Nothing where {X <: Union{ComplexF64, ComplexDF64}, U <: Union{ComplexF64, X}}
     update_p!(H, t)
@@ -196,7 +208,7 @@ function evaluate!(
     return nothing
 end
 
-function evaluate_and_jacobian!(
+@noinline function evaluate_and_jacobian!(
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
         H::LinearParameterHomotopy, x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
@@ -205,7 +217,7 @@ function evaluate_and_jacobian!(
     return nothing
 end
 
-function taylor!(
+@noinline function taylor!(
         u::FSVec{ComplexF64}, ::Val{1}, H::LinearParameterHomotopy{true},
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
@@ -213,34 +225,52 @@ function taylor!(
     return nothing
 end
 
-function taylor!(
+@noinline throw_lph_dim_mismatch() =
+    throw(DimensionMismatch("buffer dimensions do not match homotopy dimensions"))
+
+@noinline function taylor!(
         u::FSVec{ComplexF64}, ::Val{1}, H::LinearParameterHomotopy{false},
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H.tp1, H, t)
-    n = length(x)
-    @inbounds for i in 1:n
-        H.tx1.data[1, i] = x[i]
-        H.tx1.data[2, i] = zero(ComplexF64)
+    if H.const_dt
+        udtmem = H.u_dt.mem
+        (length(u) >= length(udtmem) && length(x) >= length(H.x_zero)) ||
+            throw_lph_dim_mismatch()
+        if !H.u_dt_valid
+            tp1mem = H.tp1.data.mem
+            np = length(H.dp.mem)
+            @inbounds for i in 1:np
+                tp1mem[2 * i - 1] = zero(ComplexF64)
+            end
+            H.t_cache = complex(NaN, NaN)
+            taylor!(H.u_dt, Val(1), H.system, H.x_zero, H.tp1)
+            H.u_dt_valid = true
+        end
+        umem = u.mem
+        @inbounds @simd for i in 1:length(udtmem)
+            umem[i] = udtmem[i]
+        end
+        return nothing
     end
-    taylor!(u, Val(1), H.system, H.tx1, H.tp1)
+    update_p!(H, t)
+    taylor!(u, Val(1), H.system, x, H.tp1)
     return nothing
 end
 
-function taylor!(
+@noinline function taylor!(
         u::FSVec{ComplexF64}, ::Val{2}, H::LinearParameterHomotopy,
         tx::TaylorVector{3, ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H.tp2, H, t)
-    taylor!(u, Val(2), H.system, tx, H.tp2)
+    update_p!(H, t)
+    taylor!(u, Val(2), H.system, tx, H.tp1)
     return nothing
 end
 
-function taylor!(
+@noinline function taylor!(
         u::FSVec{ComplexF64}, ::Val{3}, H::LinearParameterHomotopy,
         tx::TaylorVector{4, ComplexF64}, t::ComplexF64,
     )::Nothing
-    pack_param_taylor!(H.tp3, H, t)
-    taylor!(u, Val(3), H.system, tx, H.tp3)
+    update_p!(H, t)
+    taylor!(u, Val(3), H.system, tx, H.tp1)
     return nothing
 end

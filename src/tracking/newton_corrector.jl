@@ -21,6 +21,7 @@ struct NewtonCorrector
     sqrt_1m2ha::Float64
     Δx::FSVec{ComplexF64}
     r::FSVec{ComplexF64}
+    r̄::FSVec{ComplexF64}
     x_ext::FSVec{ComplexDF64}
 end
 
@@ -30,6 +31,7 @@ function NewtonCorrector(a::Float64, n::Int, m::Int)
     return NewtonCorrector(
         a, h_a, sqrt_1m2ha,
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
+        FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
     )
@@ -56,7 +58,14 @@ end
     )::Nothing
     evaluate_and_jacobian!(NC.r, J.workspace.A, H, x, t)
     updated!(J)
-    extended && evaluate_residual!(NC, H, x, t, true)
+    if extended
+        r_mem = NC.r.mem
+        r̄_mem = NC.r̄.mem
+        @inbounds @simd for i in eachindex(r_mem, r̄_mem)
+            r̄_mem[i] = r_mem[i]
+        end
+        evaluate_residual!(NC, H, x, t, true)
+    end
     return nothing
 end
 
@@ -93,12 +102,17 @@ function extended_prec_refinement_step!(
         norm::WeightedNorm,
         simple_newton_step::Bool,
     )::Float64
+    n = length(x̄)
+    (length(x) == n && length(NC.Δx) == n) || throw_linalg_dim_mismatch()
     linearize!(NC, H, x, t, J, true)
     LA.ldiv!(NC.Δx, J, NC.r, norm)
     mixed_refine!(NC.Δx, J, NC.r, norm, 1.0e-8)
 
-    @inbounds for i in eachindex(x̄, x, NC.Δx)
-        x̄[i] = x[i] - NC.Δx[i]
+    x̄_mem = x̄.mem
+    x_mem = x.mem
+    Δx_mem = NC.Δx.mem
+    @inbounds @simd for i in 1:n
+        x̄_mem[i] = x_mem[i] - Δx_mem[i]
     end
 
     if simple_newton_step
@@ -128,9 +142,14 @@ function newton!(
     sqrt_1m2ha = NC.sqrt_1m2ha
     Δx = NC.Δx
     r = NC.r
+    n = length(x̄)
+    (length(x₀) == n && length(Δx) == n) || throw_linalg_dim_mismatch()
+    x̄_mem = x̄.mem
+    x₀_mem = x₀.mem
+    Δx_mem = Δx.mem
 
-    @inbounds for i in eachindex(x̄, x₀)
-        x̄[i] = x₀[i]
+    @inbounds @simd for i in 1:n
+        x̄_mem[i] = x₀_mem[i]
     end
 
     μ_low = NaN
@@ -155,8 +174,12 @@ function newton!(
             )
         end
 
-        @inbounds for i in eachindex(x̄, Δx)
-            x̄[i] -= Δx[i]
+        unchanged = true
+        @inbounds for i in 1:n
+            old = x̄_mem[i]
+            new = old - Δx_mem[i]
+            unchanged &= isequal(old, new)
+            x̄_mem[i] = new
         end
 
         if k == 0
@@ -188,21 +211,31 @@ function newton!(
 
         norm_Δx_sq = norm_Δx * norm_Δx
         if ω * norm_Δx_sq < 2.0 * μ * sqrt_1m2ha
-            # Final accuracy solve without row scaling: the accuracy estimate
-            # should reflect the unscaled residual, not the preconditioned one.
-            evaluate_and_jacobian!(r, J.workspace.A, H, x̄, t)
-            updated!(J)
+            if unchanged
+                if extended_precision
+                    LA.ldiv!(Δx, J, NC.r̄, norm)
+                    μ_low = norm(Δx)
+                    isfinite(μ_low) || (μ_low = Inf)
+                end
+                norm_Δx_next = norm_Δx
+            else
+                # Final accuracy solve without row scaling: the accuracy estimate
+                # should reflect the unscaled residual, not the preconditioned one.
+                evaluate_and_jacobian!(r, J.workspace.A, H, x̄, t)
+                updated!(J)
 
-            if extended_precision
-                LA.ldiv!(Δx, J, r, norm)
-                μ_low = norm(Δx)
-                evaluate_residual!(NC, H, x̄, t, true)
+                if extended_precision
+                    LA.ldiv!(Δx, J, r, norm)
+                    μ_low = norm(Δx)
+                    isfinite(μ_low) || (μ_low = Inf)
+                    evaluate_residual!(NC, H, x̄, t, true)
+                end
+                LA.ldiv!(Δx, J, r)
+                if extended_precision
+                    mixed_refine!(Δx, J, r, norm, ā^2)
+                end
+                norm_Δx_next = norm(Δx)
             end
-            LA.ldiv!(Δx, J, r)
-            if extended_precision
-                mixed_refine!(Δx, J, r, norm, ā^2)
-            end
-            norm_Δx_next = norm(Δx)
 
             if !isfinite(norm_Δx_next)
                 return NewtonCorrectorResult(
@@ -222,14 +255,20 @@ function newton!(
                 )
             end
 
-            @inbounds for i in eachindex(x̄, Δx)
-                x̄[i] -= Δx[i]
-            end
+            if !unchanged
+                @inbounds @simd for i in 1:n
+                    x̄_mem[i] -= Δx_mem[i]
+                end
 
-            if norm_Δx_next > 2.0 * μ || accurate_μ
-                evaluate_residual!(NC, H, x̄, t, extended_precision && norm_Δx_next > 2.0 * μ)
-                LA.ldiv!(Δx, J, r, norm)
-                μ = norm(Δx)
+                if norm_Δx_next > 2.0 * μ || accurate_μ
+                    evaluate_residual!(NC, H, x̄, t, extended_precision && norm_Δx_next > 2.0 * μ)
+                    LA.ldiv!(Δx, J, r, norm)
+                    μ = norm(Δx)
+                else
+                    μ = norm_Δx_next
+                end
+            elseif extended_precision && !(norm_Δx_next > 2.0 * μ) && accurate_μ
+                μ = μ_low
             else
                 μ = norm_Δx_next
             end
@@ -285,6 +324,13 @@ function init_newton!(
     a = NC.a
     Δx = NC.Δx
     r = NC.r
+    n = length(x̄)
+    (length(x₀) == n && length(Δx) == n && length(norm.weights) == n) ||
+        throw_linalg_dim_mismatch()
+    x̄_mem = x̄.mem
+    x₀_mem = x₀.mem
+    Δx_mem = Δx.mem
+    w_mem = norm.weights.mem
 
     linearize!(NC, H, x₀, t, J, extended_precision)
     LA.ldiv!(Δx, J, r, norm)
@@ -292,7 +338,9 @@ function init_newton!(
 
     # Perturb from x₀ directly: using x₀ - Δx would couple the perturbation
     # direction to the Newton correction quality
-    copyto!(x̄, x₀)
+    @inbounds @simd for i in 1:n
+        x̄_mem[i] = x₀_mem[i]
+    end
 
     ε = sqrt(v)
     ω = NaN
@@ -300,8 +348,8 @@ function init_newton!(
     valid = false
 
     for _attempt in 1:3
-        @inbounds for i in eachindex(x̄)
-            x̄[i] = x₀[i] + ε * norm.weights[i]
+        @inbounds @simd for i in 1:n
+            x̄_mem[i] = x₀_mem[i] + ε * w_mem[i]
         end
 
         linearize!(NC, H, x̄, t, J, extended_precision)
@@ -313,8 +361,8 @@ function init_newton!(
             continue
         end
 
-        @inbounds for i in eachindex(x̄)
-            x̄[i] -= Δx[i]
+        @inbounds @simd for i in 1:n
+            x̄_mem[i] -= Δx_mem[i]
         end
 
         # The Jacobian of the first step is reused because it changes slowly over
@@ -324,8 +372,8 @@ function init_newton!(
         norm_Δx₁ = norm(Δx) + eps()  # prevent zero-division in ω estimate
 
         if norm_Δx₁ < a * norm_Δx₀
-            @inbounds for i in eachindex(x̄)
-                x̄[i] -= Δx[i]
+            @inbounds @simd for i in 1:n
+                x̄_mem[i] -= Δx_mem[i]
             end
 
             ω = 2.0 * norm_Δx₁ / (norm_Δx₀^2)

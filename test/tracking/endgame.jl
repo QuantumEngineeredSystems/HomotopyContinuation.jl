@@ -394,10 +394,11 @@ include("../helpers/test_systems.jl")
         result = solve(
             System([(x - 10)^6]),
             TotalDegree(;
+                tracker_options = TrackerOptions(; max_steps = 100_000),
                 endgame_options = EndgameOptions(;
                     singular_max_accuracy = 1.0e-9,
                     max_endgame_steps = 100_000, max_endgame_extended_steps = 100_000,
-                )
+                ),
             ); executor = SerialExecutor(), seed = UInt32(0x6006), show_progress = false,
         )
         @test all(
@@ -497,19 +498,34 @@ include("../helpers/test_systems.jl")
     end
 
     @testset "a diverging path does not land on another path's root at t = 0" begin
-        @var x y
+        @var x y t
         systems = [
             (System([x * y - 1, y - 1.0e-3]), 1),
             (System([x * y - 1, y - 1.0e-4]), 1),
             (System([(x - 1.0e4) * y - 1, y - 2]), 1),
             (System([(x - 1.0e6) * y - 1, y - 2]), 1),
             (System([x * y - 1, y^2 - 1.0e-6]), 2),
+            (System([(3 * x - 6.0) * y - 3, 3 * y - 7]), 1),
         ]
         for (F, nroots) in systems, seed in UInt32.(1:5)
             paths = path_results(solve(F, TotalDegree(); seed = seed, show_progress = false))
             @test count(is_success, paths) == nroots
             @test count(is_at_infinity, paths) == length(paths) - nroots
         end
+
+        # Non-dyadic finite root [17/7, 7/3]: the endpoint probe must converge at
+        # rounding precision rather than returning inconclusive and letting the
+        # diverging branch jump onto the finite root.
+        H_div = Homotopy(
+            [t * (x^2 - 1) + (1 - t) * ((3 * x - 6.0) * y - 3), t * (y - 1) + (1 - t) * (3 * y - 7)],
+            t; variables = [x, y],
+        )
+        x_mid = solution(track(Tracker(H_div), [-1.0, 1.0], 1.0 => 0.85))
+        eg_div = EndgameTracker(
+            H_div;
+            tracker_options = TrackerOptions(; a = 0.8, β_ω = 0.2, β_τ = 10.0, strict_β_τ = 10.0),
+        )
+        @test is_at_infinity(track(eg_div, x_mid, 0.85 => 0.0))
     end
 
     @testset "final-jump gate respects complex start times and nonzero targets" begin

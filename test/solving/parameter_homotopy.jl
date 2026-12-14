@@ -159,5 +159,33 @@ end
             expected = [ComplexF64(coefficient(f(x => path, p => params), s^K)) for f in polys]
             @test u ≈ expected atol = 1.0e-11
         end
+
+        @polyvar q[1:2]
+        F_add_polys = [x[1]^3 - x[2] + 2 * q[1] - q[2], x[1] * x[2] + q[2] + 1]
+        pa = ComplexF64[1.2 - 0.5im, -0.4 + 0.9im]
+        pb = ComplexF64[-0.3 + 0.7im, 0.8 - 0.1im]
+        pc = ComplexF64[0.5 + 0.2im, -1.1 - 0.6im]
+        for mode in (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPILED_ALL)
+            H_add = ParameterHomotopy(
+                System(F_add_polys; variables = collect(x), parameters = collect(q), compile = mode),
+                pa => pb,
+            )
+            dp1 = pa .- pb
+            x_big = ComplexF64[1.0e160 + 0.0im, 1.0 + 0.0im]
+            taylor!(u, Val(1), H_add, buffer(x_big), complex(0.7))
+            @test u ≈ ComplexF64[2 * dp1[1] - dp1[2], dp1[2]] atol = 1.0e-13
+            taylor!(u, Val(1), H_add, buffer(-xv), complex(0.2))
+            @test u ≈ ComplexF64[2 * dp1[1] - dp1[2], dp1[2]] atol = 1.0e-13
+            @test_throws DimensionMismatch taylor!(
+                buffer(zeros(ComplexF64, 1)), Val(1), H_add, buffer(xv), complex(0.5),
+            )
+            @test_throws DimensionMismatch taylor!(
+                u, Val(1), H_add, buffer(zeros(ComplexF64, 1)), complex(0.5),
+            )
+            set_parameters!(H_add, pb => pc)
+            dp2 = pb .- pc
+            taylor!(u, Val(1), H_add, buffer(xv), complex(0.5))
+            @test u ≈ ComplexF64[2 * dp2[1] - dp2[2], dp2[2]] atol = 1.0e-13
+        end
     end
 end

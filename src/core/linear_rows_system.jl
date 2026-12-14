@@ -111,6 +111,20 @@ end
 end
 
 function taylor!(
+        u::FSVec{ComplexF64}, v::Val{1}, S::LinearRowsSystem,
+        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    taylor!(u, v, S.system, x, tp)
+    m = size(S.system)[1]
+    k = nlinear(S)
+    @inbounds for i in 1:k
+        u[m + i] = zero(ComplexF64)
+    end
+    isempty(S.chart) || (u[m + k + 1] = zero(ComplexF64))
+    return nothing
+end
+
+function taylor!(
         u::FSVec{ComplexF64}, v::Val{K}, S::LinearRowsSystem,
         tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing where {K, N}
@@ -125,5 +139,15 @@ function taylor!(
     )::Nothing where {K, N, M}
     taylor!(u, v, S.system, tx, tp)
     sliced_taylor_rows!(u, S, tx, v)
+    return nothing
+end
+
+function taylor_pair!(
+        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K},
+        S::LinearRowsSystem, tx::TaylorVector{N, ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing where {K, N}
+    taylor_pair!(u_prev, u_curr, v, S.system, tx, p)
+    sliced_taylor_rows!(u_prev, S, tx, Val(K - 1))
+    sliced_taylor_rows!(u_curr, S, tx, v)
     return nothing
 end

@@ -180,7 +180,7 @@ function path_info(
 
     return PathInfo(
         steps, state.code,
-        state.jacobian.factorizations[], state.jacobian.ldivs[],
+        state.jacobian.factorizations, state.jacobian.ldivs,
     )
 end
 

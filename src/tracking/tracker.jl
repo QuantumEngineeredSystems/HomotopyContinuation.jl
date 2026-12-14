@@ -213,37 +213,53 @@ function update!(
     u = pred.u
     xtemp = pred.xtemp
     n = length(x)
+    m_u = length(u)
+    (
+        length(xtemp) == n &&
+            size(pred.tx3.data, 2) == n &&
+            size(pred.tv2.data, 2) == n &&
+            size(pred.prev_tx1.data, 2) == n
+    ) || throw_linalg_dim_mismatch()
+
+    x_mem = x.mem
+    xtemp_mem = xtemp.mem
+    u_mem = u.mem
+    tx3_mem = pred.tx3.data.mem
+    tv2_mem = pred.tv2.data.mem
+    prev_mem = pred.prev_tx1.data.mem
 
     m = pred.winding_number
 
     if !isnan(pred.t)
         @inbounds for i in 1:n
-            pred.prev_tx1.data[1, i] = pred.tx3.data[1, i]
-            pred.prev_tx1.data[2, i] = pred.tx3.data[2, i]
+            p_base = 2 * (i - 1)
+            t_base = 4 * (i - 1)
+            prev_mem[p_base + 1] = tx3_mem[t_base + 1]
+            prev_mem[p_base + 2] = tx3_mem[t_base + 2]
         end
         pred.prev_t = pred.t
     end
     pred.t = t
 
     @inbounds for i in 1:n
-        pred.tx3.data[1, i] = x[i]
+        tx3_mem[4 * i - 3] = x_mem[i]
     end
     n0 = norm(x)
 
     taylor!(u, Val(1), H, x, t)
-    @inbounds for i in eachindex(u)
-        u[i] = -u[i]
+    @inbounds @simd for i in 1:m_u
+        u_mem[i] = -u_mem[i]
     end
     LA.ldiv!(xtemp, J, u)
-    δ = refinement_step!(xtemp, J.workspace, u, norm, false)
+    δ, n1 = refinement_step_with_norm!(xtemp, J.workspace, u, norm)
     pred.cond_H_x = δ / eps()
     if δ > 1.0e-10
         iterative_refinement!(xtemp, J.workspace, u, InfNorm(), 1.0e-10, 5)
+        n1 = norm(xtemp)
     end
     @inbounds for i in 1:n
-        pred.tx3.data[2, i] = xtemp[i]
+        tx3_mem[4 * i - 2] = xtemp_mem[i]
     end
-    n1 = norm(xtemp)
 
     if m > 1
         pred.tx_norm = (n0, n1, 0.0, 0.0)
@@ -261,37 +277,38 @@ function update!(
     pred.method = PredictionMethod.PADE21
 
     @inbounds for i in 1:n
-        pred.tv2.data[1, i] = pred.tx3.data[1, i]
-        pred.tv2.data[2, i] = pred.tx3.data[2, i]
-        pred.tv2.data[3, i] = zero(ComplexF64)
+        v_base = 3 * (i - 1)
+        t_base = 4 * (i - 1)
+        tv2_mem[v_base + 1] = tx3_mem[t_base + 1]
+        tv2_mem[v_base + 2] = tx3_mem[t_base + 2]
+        tv2_mem[v_base + 3] = zero(ComplexF64)
     end
     taylor!(u, Val(2), H, pred.tv2, t)
-    @inbounds for i in eachindex(u)
-        u[i] = -u[i]
+    @inbounds @simd for i in 1:m_u
+        u_mem[i] = -u_mem[i]
     end
     LA.ldiv!(xtemp, J, u)
     if δ > 1.0e-10
         iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-10, 4)
     end
+    # tx3 already has [x0, x1, ?, ?]; store x2 in row 3 and zero row 4 for Val(3).
     @inbounds for i in 1:n
-        pred.tx3.data[3, i] = xtemp[i]
+        t_base = 4 * (i - 1)
+        tx3_mem[t_base + 3] = xtemp_mem[i]
+        tx3_mem[t_base + 4] = zero(ComplexF64)
     end
     n2 = norm(xtemp)
 
-    # tx3 already has [x0, x1, x2, ?]; row 4 must be zero
-    @inbounds for i in 1:n
-        pred.tx3.data[4, i] = zero(ComplexF64)
-    end
     taylor!(u, Val(3), H, pred.tx3, t)
-    @inbounds for i in eachindex(u)
-        u[i] = -u[i]
+    @inbounds @simd for i in 1:m_u
+        u_mem[i] = -u_mem[i]
     end
     LA.ldiv!(xtemp, J, u)
     if δ > 1.0e-4
         iterative_refinement!(xtemp, J.workspace, u, norm, 1.0e-4, 3)
     end
     @inbounds for i in 1:n
-        pred.tx3.data[4, i] = xtemp[i]
+        tx3_mem[4 * i] = xtemp_mem[i]
     end
     n3 = norm(xtemp)
 
@@ -379,7 +396,7 @@ function refine!(
     return μ
 end
 
-function step!(tracker::Tracker)::Bool
+function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
     state = tracker.state
     pred = tracker.predictor
     H = tracker.homotopy
@@ -416,10 +433,12 @@ function step!(tracker::Tracker)::Bool
             state.μ = max(state.accuracy, eps())
         end
 
-        compute_local_error!(pred, state.x̂, state.x, state.norm, state.Δs_prev)
+        if !(skip_done_predictor && is_done(state.segment))
+            compute_local_error!(pred, state.x̂, state.x, state.norm, state.Δs_prev)
 
-        update!(pred, H, state.x, state.segment.t, state.jacobian, state.norm)
-        state.τ = pred.trust_region
+            update!(pred, H, state.x, state.segment.t, state.jacobian, state.norm)
+            state.τ = pred.trust_region
+        end
 
         state.accepted_steps += 1
         state.ext_accepted_steps += Int(state.extended_prec)
@@ -634,7 +653,7 @@ function resume_track!(
     end
 
     while tracker.state.code == TrackerCode.TRACKING
-        step!(tracker)
+        step!(tracker, true)
     end
 
     return tracker.state.code
