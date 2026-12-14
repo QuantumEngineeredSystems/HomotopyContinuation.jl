@@ -440,10 +440,32 @@ Base.:(==)(n::BigInt, a::DoubleF64) = a == n
 Base.signbit(a::DoubleF64) = signbit(a.hi)
 
 # `isequal` values hash alike: a NaN or a zero `lo` hashes as the `Float64` it
-# equals, and any other value as the `BigFloat` that `==` promotes it to.
-function Base.hash(a::DoubleF64, h::UInt)
+# equals, and any other value as the exact `BigFloat` sum `hi + lo`.
+function Base.hash(a::DoubleF64, h::UInt)::UInt
     hi, lo = limbs(a)
     (iszero(lo) || isnan(hi)) && return hash(hi, h)
+    m_hi, e_hi, d_hi = Base.decompose(hi)
+    m_lo, e_lo, d_lo = Base.decompose(lo)
+    shift = e_hi - e_lo
+    if d_hi != 0 && d_lo != 0 && 0 <= shift <= 65
+        num = Int128(d_hi) * (Int128(m_hi) << shift) + Int128(d_lo) * Int128(m_lo)
+        iszero(num) && return hash(0.0, h)
+        pow = e_lo
+        nz = trailing_zeros(num)
+        num >>= nz
+        pow += nz
+        left = (128 - leading_zeros(abs(num))) + pow
+        if -1074 <= pow
+            if 0 <= pow
+                left <= 63 && return hash(Int64(num) << Int(pow), h)
+                left <= 64 && !signbit(num) && return hash(UInt64(num) << Int(pow), h)
+            end
+            left <= 1024 && left - pow <= 53 && return hash(ldexp(Float64(num), pow), h)
+        end
+        h = Base.hash_integer(pow, h)
+        h = Base.hash_integer(pow > 0 ? (num << (pow % 8)) : num, h)
+        return h
+    end
     return hash(big(hi) + big(lo), h)
 end
 
@@ -613,7 +635,46 @@ function Base.exp(a::DoubleF64)::DoubleF64
     return ldexp(s + 1.0, Int(m))
 end
 
-# Taylor series on |x| <= π/4. The last retained term is below 2^-106 there.
+const SINCOS_TBL_S, SINCOS_TBL_C = let
+    S = Vector{DoubleF64}(undef, 64)
+    C = Vector{DoubleF64}(undef, 64)
+    setprecision(BigFloat, 256) do
+        for k in 0:63
+            θ = BigFloat(k) * BigFloat(pi) / BigFloat(64)
+            s = sin(θ)
+            c = cos(θ)
+            s_hi = Float64(s)
+            c_hi = Float64(c)
+            S[k + 1] = DoubleF64(s_hi, Float64(s - BigFloat(s_hi)))
+            C[k + 1] = DoubleF64(c_hi, Float64(c - BigFloat(c_hi)))
+        end
+    end
+    (Tuple(S), Tuple(C))
+end
+const INV_PI_OVER_64 = 64.0 / Float64(pi)
+const PI_OVER_64_C1, PI_OVER_64_C2, PI_OVER_64_C3 = let
+    setprecision(BigFloat, 256) do
+        p = BigFloat(pi) / BigFloat(64)
+        c1 = Float64(p)
+        c2 = Float64(p - BigFloat(c1))
+        c3 = Float64(p - BigFloat(c1) - BigFloat(c2))
+        (c1, c2, c3)
+    end
+end
+const S_C3 = INV_FACTORIAL[3]
+const S_C5 = INV_FACTORIAL[5]
+const S_C7 = INV_FACTORIAL[7]
+const S_C9 = Float64(INV_FACTORIAL[9])
+const S_C11 = Float64(INV_FACTORIAL[11])
+const S_C13 = Float64(INV_FACTORIAL[13])
+const C_C2 = INV_FACTORIAL[2]
+const C_C4 = INV_FACTORIAL[4]
+const C_C6 = INV_FACTORIAL[6]
+const C_C8 = INV_FACTORIAL[8]
+const C_C10 = Float64(INV_FACTORIAL[10])
+const C_C12 = Float64(INV_FACTORIAL[12])
+
+# Taylor series on |x| <= π/4 (used only for the cold 2^45 <= |a| < 2^53 fallback).
 function sin_taylor(x::DoubleF64)::DoubleF64
     x2 = x * x
     s = x
@@ -651,6 +712,38 @@ function Base.sincos(a::DoubleF64)::Tuple{DoubleF64, DoubleF64}
             DoubleF64(shi * clo + chi * slo),
             DoubleF64(chi * clo - shi * slo),
         )
+    end
+
+    if abs(a.hi) < 0x1p45
+        kf = round(a.hi * INV_PI_OVER_64)
+        # Exact 3-limb Cody-Waite reduction to |r| <= π/128 (< 0.0246).
+        p1_hi, p1_lo = two_prod(kf, PI_OVER_64_C1)
+        p2_hi, p2_lo = two_prod(kf, PI_OVER_64_C2)
+        r = ((a - DoubleF64(p1_hi, p1_lo)) - DoubleF64(p2_hi, p2_lo)) - DoubleF64(kf * PI_OVER_64_C3)
+        r2 = square(r)
+        r2f = r2.hi
+
+        sp_hi = muladd(-r2f, muladd(-r2f, S_C13, S_C11), S_C9)
+        sp = S_C7 - r2 * DoubleF64(sp_hi)
+        sp = S_C5 - r2 * sp
+        sp = S_C3 - r2 * sp
+        sr = r - (r * r2) * sp
+
+        cp_hi = muladd(-r2f, C_C12, C_C10)
+        cp = C_C8 - r2 * DoubleF64(cp_hi)
+        cp = C_C6 - r2 * cp
+        cp = C_C4 - r2 * cp
+        cp = C_C2 - r2 * cp
+        cr_m1 = -(r2 * cp)
+
+        q = Int(mod(Int64(kf), Int64(128)))
+        neg = q >= 64
+        idx = (neg ? q - 64 : q) + 1
+        sk = @inbounds SINCOS_TBL_S[idx]
+        ck = @inbounds SINCOS_TBL_C[idx]
+        s = sk + (sk * cr_m1 + ck * sr)
+        c = ck + (ck * cr_m1 - sk * sr)
+        return neg ? (-s, -c) : (s, c)
     end
 
     t = a - double_2pi * round(a / double_2pi)
@@ -772,17 +865,27 @@ function Base.atan(y::DoubleF64, x::DoubleF64)::DoubleF64
     iszero(x - y) && return y.hi > 0.0 ? double_pi4 : -double_3pi4
     iszero(x + y) && return y.hi > 0.0 ? double_3pi4 : -double_pi4
 
-    # Scale out the common exponent so `x² + y²` cannot overflow or flush.
-    e = exponent(max(abs(x.hi), abs(y.hi)))
-    xs = ldexp(x, -e)
-    ys = ldexp(y, -e)
-    r = sqrt(square(xs) + square(ys))
-    xx = xs / r
-    yy = ys / r
+    # Scale out the common exponent whenever either coordinate approaches the IEEE-754 extremes
+    # so products cannot overflow or flush their low limbs into subnormals.
+    ax_hi = abs(x.hi)
+    ay_hi = abs(y.hi)
+    m = max(ax_hi, ay_hi)
+    mn = min(ax_hi, ay_hi)
+    if 0x1p-900 <= mn && m <= 0x1p900
+        xs, ys = x, y
+    else
+        e = exponent(m)
+        xs = ldexp(x, -e)
+        ys = ldexp(y, -e)
+    end
 
-    z = DoubleF64(atan(y.hi, x.hi))
+    z = DoubleF64(atan(ys.hi, xs.hi))
     s, c = sincos(z)
-    return abs(xx.hi) > abs(yy.hi) ? z + (yy - s) / c : z - (xx - c) / s
+    # tan(atan(ys, xs) - z) = (ys*c - xs*s) / (xs*c + ys*s) = δ + O(δ³) with |δ| < 2⁻⁵²,
+    # so one Float64 division resolves the low 53 bits without `sqrt` or DD divisions.
+    num = ys * c - xs * s
+    den = xs * c + ys * s
+    return z + DoubleF64(num.hi / den.hi)
 end
 
 Base.atan(a::DoubleF64)::DoubleF64 = atan(a, one(DoubleF64))
@@ -819,6 +922,9 @@ function Base.hypot(x::DoubleF64, y::DoubleF64)::DoubleF64
     (isnan(ax) || isnan(ay)) && return double_nan
     hi, lo = ax >= ay ? (ax, ay) : (ay, ax)
     iszero(hi) && return zero(DoubleF64)
+    if 0x1p-480 <= hi.hi <= 0x1p480
+        return sqrt(square(hi) + square(lo))
+    end
     # Scale out the common exponent so `hi² + lo²` cannot overflow or flush.
     e = exponent(hi.hi)
     hs = ldexp(hi, -e)
@@ -826,8 +932,34 @@ function Base.hypot(x::DoubleF64, y::DoubleF64)::DoubleF64
     return ldexp(sqrt(square(hs) + square(ls)), e)
 end
 
-Base.log(z::ComplexDF64)::ComplexDF64 =
-    ComplexDF64(log(abs(z)), atan(imag(z), real(z)))
+function Base.log(z::ComplexDF64)::ComplexDF64
+    x, y = reim(z)
+    ax, ay = abs(x), abs(y)
+    hi = ax >= ay ? ax : ay
+    re = if 0x1p-480 <= hi.hi <= 0x1p480 && isfinite(ax) && isfinite(ay)
+        mul_pwr2(log(square(ax) + square(ay)), 0.5)
+    else
+        log(hypot(x, y))
+    end
+    return ComplexDF64(re, atan(y, x))
+end
+
+@inline function sinhcosh(a::DoubleF64)::Tuple{DoubleF64, DoubleF64}
+    isnan(a) && return (double_nan, double_nan)
+    iszero(a) && return (zero(DoubleF64), one(DoubleF64))
+    isinf(a) && return (a.hi > 0.0 ? double_inf : -double_inf, double_inf)
+    if abs(a.hi) > SINH_LARGE
+        s = exp(abs(a) - double_log2)
+        return (a.hi > 0.0 ? s : -s, s)
+    end
+    if abs(a.hi) > 0.05
+        e = exp(a)
+        e_inv = inv(e)
+        return (mul_pwr2(e - e_inv, 0.5), mul_pwr2(e + e_inv, 0.5))
+    end
+    s = sinh(a)
+    return (s, sqrt(one(DoubleF64) + square(s)))
+end
 
 # Base's `_cpow` needs a real `^` on the limbs, which has no direct algorithm here.
 function Base.:^(z::ComplexDF64, w::ComplexDF64)::ComplexDF64
@@ -847,10 +979,10 @@ function Base.tan(z::ComplexDF64)::ComplexDF64
     if abs(y.hi) > TANH_SATURATE && !isnan(x)
         return ComplexDF64(zero(DoubleF64), DoubleF64(sign(y.hi)))
     end
-    y2 = mul_pwr2(y, 2.0)
+    sh, ch = sinhcosh(mul_pwr2(y, 2.0))
     s, c = sincos(mul_pwr2(x, 2.0))
-    d = c + cosh(y2)
-    return ComplexDF64(s / d, sinh(y2) / d)
+    inv_d = inv(c + ch)
+    return ComplexDF64(s * inv_d, sh * inv_d)
 end
 
 # tanh(x + iy) = (sinh 2x + i sin 2y) / (cosh 2x + cos 2y)
@@ -860,10 +992,10 @@ function Base.tanh(z::ComplexDF64)::ComplexDF64
     if abs(x.hi) > TANH_SATURATE && !isnan(y)
         return ComplexDF64(DoubleF64(sign(x.hi)), zero(DoubleF64))
     end
-    x2 = mul_pwr2(x, 2.0)
+    sh, ch = sinhcosh(mul_pwr2(x, 2.0))
     s, c = sincos(mul_pwr2(y, 2.0))
-    d = cosh(x2) + c
-    return ComplexDF64(sinh(x2) / d, s / d)
+    inv_d = inv(ch + c)
+    return ComplexDF64(sh * inv_d, s * inv_d)
 end
 
 # asin(z) = -i log(iz + √(1 - z²)), acos(z) = -i log(z + i√(1 - z²)); near the origin
