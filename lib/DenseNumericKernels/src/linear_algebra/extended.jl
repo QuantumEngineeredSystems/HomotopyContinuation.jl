@@ -1,7 +1,18 @@
+"""
+    dd_abs(z::ComplexDF64) -> Float64
+
+Fast `Float64` modulus of a `ComplexDF64` value, used for pivot selection and
+scaling estimates.
+"""
 dd_abs(z::ComplexDF64)::Float64 = abs(ComplexF64(z))
 
-# LU with partial pivoting on a square `ComplexDF64` matrix in place; `false` on an
-# exact zero pivot.
+"""
+    dd_lu_factor!(J::FSMat{ComplexDF64}, piv::Vector{Int}) -> Bool
+
+Compute an in-place partial-pivoting LU factorization of the square
+`ComplexDF64` matrix `J`, recording row swaps in `piv`. Returns `false` on an
+exact zero pivot.
+"""
 function dd_lu_factor!(J::FSMat{ComplexDF64}, piv::Vector{Int})::Bool
     n = size(J, 1)
     @inbounds for k in 1:n
@@ -35,7 +46,12 @@ function dd_lu_factor!(J::FSMat{ComplexDF64}, piv::Vector{Int})::Bool
     return true
 end
 
-# Solve in place on `b[1:n]` using the LU factors from `dd_lu_factor!`.
+"""
+    dd_lu_solve!(b::FSVec{ComplexDF64}, J::FSMat{ComplexDF64}, piv::Vector{Int}) -> Nothing
+
+Solve a linear system in place on `b` using the LU factors `J` and pivot vector
+`piv` produced by [`dd_lu_factor!`](@ref).
+"""
 function dd_lu_solve!(
         b::FSVec{ComplexDF64}, J::FSMat{ComplexDF64}, piv::Vector{Int},
     )::Nothing
