@@ -4,7 +4,6 @@ const EVALUATION = (
     :expression_algebra,
     :polynomial_coefficients,
     :system_evaluate,
-    :system_evaluator,
     :homotopy_evaluate,
     :symbolic_homotopy_solve,
     :transcendental_evaluate,
@@ -33,22 +32,6 @@ function run(::Val{:system_evaluate})
     return evaluate(F, x), jacobian(F, x)
 end
 
-function run(::Val{:system_evaluator})
-    E = HomotopyContinuation.system_evaluator(square_system(CompileMode.INTERPRETED))
-    FSVec, FSMat = HomotopyContinuation.FSVec, HomotopyContinuation.FSMat
-    p = HomotopyContinuation.EMPTY_PARAMS
-    u, U = FSVec{ComplexF64}(zeros(ComplexF64, 2)), FSMat{ComplexF64}(zeros(ComplexF64, 2, 2))
-    x = FSVec{ComplexF64}(ComplexF64[0.3, 0.7])
-    tx = HomotopyContinuation.TaylorVector{4, ComplexF64}(2)
-    tx2 = HomotopyContinuation.TaylorVector{3, ComplexF64}(2)
-    HomotopyContinuation.evaluate!(u, E, x, p)
-    HomotopyContinuation.evaluate_and_jacobian!(u, U, E, x, p)
-    HomotopyContinuation.taylor!(u, Val(3), E, tx, p)
-    HomotopyContinuation.taylor_prefix!(tx2, tx)
-    HomotopyContinuation.taylor!(u, Val(2), E, tx2, p)
-    return u, U
-end
-
 function run(::Val{:homotopy_evaluate})
     @var x y t a
     H = Homotopy([x^2 - a * (1 + 3t), y - x * (1 + t)], t; variables = [x, y], parameters = [a])
@@ -68,11 +51,6 @@ end
 function run(::Val{:transcendental_evaluate})
     @var x y
     F = System([sin(x) * exp(y) - log(1 + x^2), cos(x * y) + tanh(y) - x]; variables = [x, y])
-    E = HomotopyContinuation.system_evaluator(F)
-    FSVec = HomotopyContinuation.FSVec
-    p = HomotopyContinuation.EMPTY_PARAMS
-    T = ComplexDF64
-    u = FSVec{T}(zeros(T, 2))
-    HomotopyContinuation.evaluate!(u, E, FSVec{T}(T[0.3, 0.7]), p)
-    return evaluate(F, ComplexF64[0.3, 0.7]), jacobian(F, ComplexF64[0.3, 0.7]), u
+    x0 = ComplexF64[0.3, 0.7]
+    return evaluate(F, x0), jacobian(F, x0), newton(F, x0; extended_precision = true)
 end

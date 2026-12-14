@@ -27,11 +27,6 @@ function stable_sort!(values::Vector{T}, lt::F)::Vector{T} where {T, F}
     return values
 end
 
-"""
-    stable_sort_by!(values::Vector, by) -> values
-
-[`stable_sort!`](@ref) by the key `by(x)`, compared with `isless`.
-"""
 stable_sort_by!(values::Vector{T}, by::F) where {T, F} =
     stable_sort!(values, (a, b) -> isless(by(a), by(b)))
 

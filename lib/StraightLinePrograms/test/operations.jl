@@ -3,7 +3,7 @@ using Random: Random
 using DoubleDoubles: ComplexDF64, DoubleF64
 using StraightLinePrograms
 using StraightLinePrograms: EMPTY_PARAMS, Evaluator, FSMat, FSVec, SystemSpec,
-    evaluate_and_jacobian!, instruction_sequences, lower
+    evaluate!, evaluate_and_jacobian!, instruction_sequences, lower
 
 relerr(a, b) = Float64(abs(a - b) / abs(b))
 
@@ -64,5 +64,25 @@ end
         X, Y = Complex{BigFloat}(xv), Complex{BigFloat}(yv)
         floatmin(Float64) < abs(X^-20) < floatmax(Float64) && @test relerr(big_complex(u[1]), X^-20) < 1.0e-28
         @test relerr(big_complex(u[2]), Y / X) < 1.0e-28
+    end
+end
+
+@testset "transcendental tape is accurate in double-double ($mode)" for mode in
+    (CompileMode.INTERPRETED, CompileMode.COMPILED)
+    # At a double-double rounding of the root every residual cancels to ~1e-32;
+    # rounded to Float64 the root leaves ~1e-17.
+    @var x y a
+    spec = SystemSpec([exp(x) - 3, cos(y) - 0.2, log(a) - 0.7], [x, y, a], Expression[])
+    E = Evaluator(lower(spec, mode))
+    v = FSVec{ComplexF64}(zeros(ComplexF64, 3))
+    setprecision(BigFloat, 256) do
+        roots = (log(big(3)), acos(big(0.2)), exp(big(0.7)))
+        hi = Float64.(roots)
+        lo = Float64.(roots .- hi)
+        dd = ComplexDF64[ComplexDF64(DoubleF64(h, l)) for (h, l) in zip(hi, lo)]
+        evaluate!(v, E, FSVec{ComplexDF64}(dd), EMPTY_PARAMS)
+        @test maximum(abs, v) < 1.0e-28
+        evaluate!(v, E, FSVec{ComplexF64}(complex.(collect(hi))), EMPTY_PARAMS)
+        @test maximum(abs, v) > 1.0e-17
     end
 end

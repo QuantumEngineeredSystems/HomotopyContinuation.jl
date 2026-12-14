@@ -338,13 +338,6 @@ end
     return nothing
 end
 
-"""
-    taylor_prefix!(dst::TaylorVector{K}, src::TaylorVector{N}) -> nothing
-
-Copy the first `K` coefficients of every series in `src` into `dst`, which has the
-same length and `K ≤ N`, so that a `TaylorVector` built for a higher order feeds a
-`taylor!` call of a lower order.
-"""
 @inline function taylor_prefix!(
         dst::TaylorVector{K, T},
         src::TaylorVector{N, T},
