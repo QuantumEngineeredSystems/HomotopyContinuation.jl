@@ -1,7 +1,9 @@
 using Test
-using HomotopyContinuation
-using StraightLinePrograms: @unique_var, num_den, is_polynomial
+using DynamicPolynomials: @polyvar
 using LinearAlgebra: det, dot
+using MultivariatePolynomials: degree, differentiate
+using StraightLinePrograms
+using StraightLinePrograms: Evaluator, FSVec, SystemSpec, evaluate!, lower, nparameters
 
 @testset "Expression frontend" begin
     @testset "variables and unique variables" begin
@@ -66,10 +68,8 @@ using LinearAlgebra: det, dot
         @test differentiate(Expression[x * y, x + y], [x, y]) == Expression[y x; 1 1]
 
         f = sqrt(a + x) / y + sin(x * y) - cos(y)^2
-        F = System(
-            [differentiate(f, x), differentiate(f, y)];
-            variables = [x, y], parameters = [a],
-        )
+        spec = SystemSpec([differentiate(f, x), differentiate(f, y)], [x, y], [a])
+        E = Evaluator(lower(spec, CompileMode.INTERPRETED))
         x0, y0, a0 = 0.7, 1.3, 2.1
         h = 1.0e-6
         g(xv, yv) = sqrt(a0 + xv) / yv + sin(xv * yv) - cos(yv)^2
@@ -77,7 +77,9 @@ using LinearAlgebra: det, dot
             (g(x0 + h, y0) - g(x0 - h, y0)) / (2h),
             (g(x0, y0 + h) - g(x0, y0 - h)) / (2h),
         ]
-        @test real.(evaluate(F, [x0, y0], [a0])) ≈ numeric atol = 1.0e-7
+        u = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+        evaluate!(u, E, FSVec{ComplexF64}(ComplexF64[x0, y0]), FSVec{ComplexF64}(ComplexF64[a0]))
+        @test real.(collect(u)) ≈ numeric atol = 1.0e-7
     end
 
     @testset "substitution preserves algebra" begin
@@ -181,25 +183,10 @@ using LinearAlgebra: det, dot
         end
     end
 
-    @testset "polynomial and Expression frontends are numerically equivalent" begin
-        @polyvar px py pu[1:2]
-        @var x y
-
+    @testset "polynomial conversion to Expression" begin
+        @polyvar px py
         e = Expression(px^2 * py - 3)
         @test Symbol.(variables(e)) == [:px, :py]
-
-        rational = pu[1] / px^2 + pu[2]
-        F = System([rational, px + py - 1]; parameters = pu, variables = [px, py])
-        @test nparameters(F) == 2
-        @test nvariables(F) == 2
-        @test evaluate(F, [2.0, -1.0], [8.0, 3.0]) ≈ ComplexF64[5, 0]
-
-        polys = [px^2 * py - 3px + 1, px * py^2 + 2py]
-        F_poly = System(polys)
-        F_expr = System(Expression.(polys); variables = [px, py])
-        point = ComplexF64[0.4 + 0.2im, -1.1 + 0.7im]
-        @test evaluate(F_poly, point) ≈ evaluate(F_expr, point)
-        @test jacobian(F_poly, point) ≈ jacobian(F_expr, point)
     end
 
     @testset "modeling scenarios compose public symbolic operations" begin
@@ -216,8 +203,11 @@ using LinearAlgebra: det, dot
             J′ = subs(J, vars => q)
             Nx = (vars - q) - J' * v
             Ny = (vars - q) - J′' * w
-            F = System([f; f′; Nx; Ny]; variables = [vars; q; v; w])
-            @test size(F) == (8, 8)
+            kernels = lower(
+                SystemSpec([f; f′; Nx; Ny], [vars; q; v; w], Expression[]),
+                CompileMode.INTERPRETED,
+            )
+            @test size(kernels) == (8, 8)
         end
 
         @testset "Steiner tangency system" begin
@@ -236,12 +226,12 @@ using LinearAlgebra: det, dot
                 return [fi; gi; det([∇i ∇gi])]
             end
 
-            F = System(
-                vcat(map(incidence, 1:5)...);
-                variables = [a; vec(y)], parameters = vec(v),
+            kernels = lower(
+                SystemSpec(vcat(map(incidence, 1:5)...), [a; vec(y)], vec(v)),
+                CompileMode.INTERPRETED,
             )
-            @test size(F) == (15, 15)
-            @test nparameters(F) == 30
+            @test size(kernels) == (15, 15)
+            @test nparameters(kernels) == 30
         end
 
         @testset "reach of a plane curve" begin
@@ -253,8 +243,11 @@ using LinearAlgebra: det, dot
             v = [-∇[2]; ∇[1]]
             h = v' * H * v
             ∇σ = g .* differentiate(h, [x, y]) - ((3 / 2) * h) .* differentiate(g, [x, y])
-            F = System([dot(v, ∇σ); f]; variables = [x, y])
-            @test size(F) == (2, 2)
+            kernels = lower(
+                SystemSpec([dot(v, ∇σ); f], [x, y], Expression[]),
+                CompileMode.INTERPRETED,
+            )
+            @test size(kernels) == (2, 2)
         end
     end
 

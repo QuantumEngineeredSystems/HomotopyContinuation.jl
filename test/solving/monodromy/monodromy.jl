@@ -4,7 +4,7 @@ using HomotopyContinuation: find_start_pair
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: LinearAlgebra as LA
 
-include("../helpers/solution_sets.jl")
+include("../../helpers/solution_sets.jl")
 
 @testset "Monodromy" begin
     @testset "find_start_pair" begin

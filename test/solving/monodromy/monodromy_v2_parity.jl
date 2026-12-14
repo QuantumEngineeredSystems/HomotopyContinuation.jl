@@ -5,7 +5,7 @@ using HomotopyContinuation: find_start_pair, monodromy_permutations,
     InfNorm
 using DynamicPolynomials: @polyvar, subs, differentiate, monomials, coefficient
 
-include("../helpers/test_systems.jl")
+include("../../helpers/test_systems.jl")
 
 function toric_ed_raw_system()
     A = [3 2 1 0; 0 1 2 3]

@@ -206,4 +206,20 @@ end
             end
         end
     end
+
+    @testset "polynomial and Expression frontends are numerically equivalent" begin
+        @polyvar px py pu[1:2]
+        rational = pu[1] / px^2 + pu[2]
+        F = System([rational, px + py - 1]; parameters = pu, variables = [px, py])
+        @test nparameters(F) == 2
+        @test nvariables(F) == 2
+        @test evaluate(F, [2.0, -1.0], [8.0, 3.0]) ≈ ComplexF64[5, 0]
+
+        polys = [px^2 * py - 3px + 1, px * py^2 + 2py]
+        F_poly = System(polys)
+        F_expr = System(Expression.(polys); variables = [px, py])
+        point = ComplexF64[0.4 + 0.2im, -1.1 + 0.7im]
+        @test evaluate(F_poly, point) ≈ evaluate(F_expr, point)
+        @test jacobian(F_poly, point) ≈ jacobian(F_expr, point)
+    end
 end

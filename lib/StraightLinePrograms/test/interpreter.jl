@@ -1,12 +1,14 @@
 using Test
-using HomotopyContinuation
-using StraightLinePrograms: Interpreter, execute!
-using HomotopyContinuation: instruction_sequences
+using StraightLinePrograms
+using StraightLinePrograms: SystemSpec, instruction_sequences, lower
 
 @testset "execute! rejects arguments of the wrong size" begin
     @var x y p
-    F = System([x^2 + p * y, x * y - p]; variables = [x, y], parameters = [p])
-    sequences = instruction_sequences(F)
+    kernels = lower(
+        SystemSpec([x^2 + p * y, x * y - p], [x, y], [p]),
+        CompileMode.INTERPRETED,
+    )
+    sequences = instruction_sequences(kernels)
     I = Interpreter(Vector{ComplexF64}, sequences.evaluate)
     J = Interpreter(Vector{ComplexF64}, sequences.jacobian)
     xv, pv = ComplexF64[1, 2], ComplexF64[3]
