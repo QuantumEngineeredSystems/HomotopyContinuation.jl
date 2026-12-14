@@ -1,4 +1,5 @@
 [deps]
+PolyhedralHomotopy = "599e2476-80b0-414b-87b1-de5fc56d71c8"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 CheckConcreteStructs = "73c92db5-9da6-4938-911a-6443a7e94a58"
 DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
@@ -14,6 +15,7 @@ StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
+PolyhedralHomotopy = {path = "../../PolyhedralHomotopy"}
 StraightLinePrograms = {path = "../../StraightLinePrograms"}
 HomotopyContinuationCore = {path = "../../HomotopyContinuationCore"}
 SagbiHomotopy = {path = ".."}

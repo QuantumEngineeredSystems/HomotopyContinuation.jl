@@ -94,7 +94,7 @@ function HCN.with_loop_trackers(
         f::F, exec::HCN.DistributedExecutor, work::HCN.PathWork{R}, ::Type{J},
     ) where {F, R, J}
     pids = HCN.worker_ids(exec)
-    check_pids(pids)
+    check_pids(pids, work)
     # The driver needs the exact count to size the rounds.
     ntasks = task_counts(exec, pids)
     jobs = transport_channel(Tuple{Int, Vector{J}}, typemax(Int))

@@ -61,6 +61,11 @@ struct PathResult
     projective_groups::Vector{Vector{Int}}
 end
 
+"""
+    add_steps(r::PathResult, accepted::Int, rejected::Int) -> PathResult
+
+Return a copy of `r` with `accepted` and `rejected` added to its step counts.
+"""
 add_steps(r::PathResult, accepted::Int, rejected::Int)::PathResult = with_fields(
     r,
     (
@@ -280,6 +285,11 @@ function to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy)::PathResult
     return with_fields(r, (solution = solution, last_path_point = last_point))
 end
 
+"""
+    with_projective_groups(r::PathResult, groups::Vector{Vector{Int}}) -> PathResult
+
+Return a copy of `r` recording the projective coordinate groups `groups`.
+"""
 with_projective_groups(r::PathResult, groups::Vector{Vector{Int}})::PathResult =
     with_fields(r, (projective_groups = groups,))
 

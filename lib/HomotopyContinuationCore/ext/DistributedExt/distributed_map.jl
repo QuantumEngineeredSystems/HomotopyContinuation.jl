@@ -39,20 +39,45 @@ function HCN.worker_ids(exec::HCN.DistributedExecutor)::Vector{Int}
     return pids
 end
 
-function check_pids(pids::Vector{Int})::Nothing
-    id = Base.PkgId(HCN)
+function required_pkg_ids(work)::Vector{Base.PkgId}
+    ids = Base.PkgId[Base.PkgId(HCN)]
+    for raw_m in (parentmodule(typeof(work)), work isa HCN.TrackingPlan ? parentmodule(typeof(work.route)) : HCN)
+        m = Base.moduleroot(raw_m)
+        (m === Main || m === Base || m === Core || m === HCN) && continue
+        id = Base.PkgId(m)
+        id.uuid === nothing && continue
+        id in ids || push!(ids, id)
+    end
+    return ids
+end
+
+function check_pids(pids::Vector{Int}, work::HCN.PathWork)::Nothing
+    ids = required_pkg_ids(work)
     me = transport_myid()
     for pid in pids
         pid == me && continue
-        (transport_query(Base.root_module_exists, pid, id)::Bool) || throw(
-            ArgumentError(
-                "process $pid does not have HomotopyContinuation loaded " *
-                    "(or HomotopyContinuationCore when used standalone). Run " *
-                    "`@everywhere using HomotopyContinuation` (or `@everywhere " *
-                    "using HomotopyContinuationCore`) before solving with " *
-                    "`DistributedExecutor`.",
-            ),
-        )
+        for id in ids
+            if !(transport_query(Base.root_module_exists, pid, id)::Bool)
+                if id == Base.PkgId(HCN)
+                    throw(
+                        ArgumentError(
+                            "process $pid does not have HomotopyContinuation loaded " *
+                                "(or HomotopyContinuationCore when used standalone). Run " *
+                                "`@everywhere using HomotopyContinuation` (or `@everywhere " *
+                                "using HomotopyContinuationCore`) before solving with " *
+                                "`DistributedExecutor`.",
+                        ),
+                    )
+                end
+                throw(
+                    ArgumentError(
+                        "process $pid does not have $(id.name) loaded. Run " *
+                            "`@everywhere using HomotopyContinuation` (or `@everywhere " *
+                            "using $(id.name)`) before solving with `DistributedExecutor`.",
+                    ),
+                )
+            end
+        end
     end
     return nothing
 end
@@ -178,7 +203,7 @@ function HCN.map_paths(
     n == 0 && return results
 
     all_pids = HCN.worker_ids(exec)
-    check_pids(all_pids)
+    check_pids(all_pids, work)
     all_ntasks = task_counts(exec, all_pids)
     bs = batch_length(exec, n, all_ntasks)
     n_batches = cld(n, bs)

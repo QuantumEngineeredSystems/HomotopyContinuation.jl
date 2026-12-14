@@ -18,7 +18,6 @@ using Moshi.Match: @match
 
 using MultivariatePolynomials: MultivariatePolynomials
 import MultivariatePolynomials: coefficients, degree, differentiate, monomials
-using MixedSubdivisions: MixedSubdivisions
 
 import FunctionWrappers: FunctionWrapper
 using CommonSolve: CommonSolve, init, solve!
@@ -38,7 +37,7 @@ export results, multiplicity, Singularity
 export is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution
 export return_code, PathCode
 export is_failed
-export TotalDegree, Polyhedral, Result, PathResult, mixed_volume
+export TotalDegree, Result, PathResult
 export Continuation, ParameterSweep, Monodromy
 export excess_residual_tol
 export path_results, npaths, failed, at_infinity
@@ -100,6 +99,17 @@ public EndpointRtol, find_start_pair, rebase
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
+public AbstractPathsAlgorithm, PathRoute, TrackingPlan, SolveCache
+public worker_pool, solve_cache, start_points, early_stop_callback
+public CommonOptions, EarlyStop, never_stop, to_early_stop, checked_excess_residual_tol
+public ExcessCheckers, square_up
+public ToricHomotopy, update_weights!, CoefficientHomotopy
+public SystemEvaluator, HomotopyEvaluator, endgame_tracker
+public CloneableSystem, as_system, full_subspace, seeded_chart, rebuild_sliced
+public check_parameter_free, check_polynomial, check_square_or_overdetermined
+public check_projective_determined, is_overdetermined
+public cached_polyhedral_support
+public local_ntasks, with_projective_groups, add_steps, step!, checked_seed, random_seed, wait_all
 
 const MP = MultivariatePolynomials
 const LA = LinearAlgebra
@@ -188,10 +198,7 @@ include("runtime/track_paths.jl")
 include("runtime/result_iterator.jl")
 include("runtime/run_keywords.jl")
 
-include("solvers/support.jl")
-include("solvers/binomial_system.jl")
 include("solvers/total_degree.jl")
-include("solvers/polyhedral.jl")
 include("solvers/solve.jl")
 include("solvers/homotopy_solve.jl")
 include("solvers/slice.jl")

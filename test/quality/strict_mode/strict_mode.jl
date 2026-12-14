@@ -2,6 +2,7 @@ using Test
 using JET: JET
 using HomotopyContinuation
 using HomotopyContinuationCore: HomotopyContinuationCore
+using PolyhedralHomotopy: PolyhedralHomotopy
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -15,7 +16,8 @@ include(joinpath(@__DIR__, "..", "exemptions.jl"))
 
 const HC = HomotopyContinuationCore
 const PACKAGE = (
-    HomotopyContinuation, HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+    HomotopyContinuation, HC, PolyhedralHomotopy,
+    StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
 )
 
 test_strict_mode_workloads(

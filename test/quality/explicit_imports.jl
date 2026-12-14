@@ -2,6 +2,7 @@ using Test
 using ExplicitImports: ExplicitImports
 using HomotopyContinuation
 using HomotopyContinuationCore: HomotopyContinuationCore
+using PolyhedralHomotopy: PolyhedralHomotopy
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -21,7 +22,7 @@ test_explicit_imports(
     extensions = (Base.get_extension(HomotopyContinuation, :SemialgebraicSetsExt),),
     test_dir = dirname(@__DIR__),
     public_api_modules = (
-        HomotopyContinuation, HomotopyContinuationCore, StraightLinePrograms,
-        DenseNumericKernels, DoubleDoubles,
+        HomotopyContinuation, HomotopyContinuationCore, PolyhedralHomotopy,
+        StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
     ),
 )

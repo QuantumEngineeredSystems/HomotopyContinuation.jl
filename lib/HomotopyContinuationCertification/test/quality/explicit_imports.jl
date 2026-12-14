@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuationCore: HomotopyContinuationCore
+using PolyhedralHomotopy: PolyhedralHomotopy
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
@@ -19,5 +20,7 @@ test_explicit_imports(
     extensions = (Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),),
     extension_qualified_owners = (HomotopyContinuationCore, NAG),
     test_dir = dirname(@__DIR__),
-    public_api_modules = (Cert, HomotopyContinuationCore, StraightLinePrograms, NAG),
+    public_api_modules = (
+        Cert, HomotopyContinuationCore, PolyhedralHomotopy, StraightLinePrograms, NAG,
+    ),
 )

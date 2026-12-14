@@ -12,6 +12,7 @@ on:
       - 'lib/DenseNumericKernels/**'
       - 'lib/StraightLinePrograms/**'
       - 'lib/HomotopyContinuationCore/**'
+      - 'lib/PolyhedralHomotopy/**'
       - 'benchmark/**'
       - 'workloads/**'
       - 'Project.toml'

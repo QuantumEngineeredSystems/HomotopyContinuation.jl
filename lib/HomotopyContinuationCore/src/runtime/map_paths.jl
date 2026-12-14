@@ -81,6 +81,12 @@ end
 
 # Every task finishes before the call returns, so none still holds a pool state.
 # An interrupt calls `cancel()` and is rethrown once every task has finished.
+"""
+    wait_all(cancel, tasks::Vector{Task})
+
+Wait for every task in `tasks` to finish, invoking `cancel()` on `InterruptException`
+and rethrowing the interrupt after all tasks have completed.
+"""
 function wait_all(cancel::F, tasks::Vector{Task})::Nothing where {F}
     interrupted = false
     for t in tasks

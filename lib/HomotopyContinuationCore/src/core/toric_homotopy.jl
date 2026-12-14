@@ -1,5 +1,10 @@
 # H(x,t) = F(x; p(t)) with p_j(t) = c_j t^{w_j}; at t = 0 only w = 0 monomials survive.
+"""
+    ToricHomotopy(system::SystemEvaluator, system_coeffs)
 
+Homotopy `H(x, t) = F(x; c_j t^{w_j})` with per-monomial weights `w_j`, used to track
+binomial start solutions from `t = 0` to `t = 1` in polyhedral homotopy continuation.
+"""
 mutable struct ToricHomotopy <: AbstractHomotopy
     const system::SystemEvaluator
     const system_coeffs::FSVec{ComplexF64}
@@ -61,6 +66,12 @@ end
 
 Base.size(H::ToricHomotopy) = size(H.system)
 
+"""
+    update_weights!(H::ToricHomotopy, support, lifting, normal, β, indices, min_weight, max_weight) -> (s_min, s_max)
+
+Recompute the toric homotopy exponents and nonzero-weight index table on `H` for a
+mixed cell given by `(normal, β, indices)` and return the resulting weight range.
+"""
 function update_weights!(
         H::ToricHomotopy,
         support::Vector{Matrix{Int32}},

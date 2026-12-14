@@ -14,6 +14,13 @@ end
 
 # The order-1 shortcut `dH/dt = F(x; start - target)` is valid only for a system
 # linear and homogeneous in the parameters (the polyhedral coefficient case).
+"""
+    CoefficientHomotopy
+
+Linear parameter homotopy `LinearParameterHomotopy{true}` specialized for systems that
+are linear and homogeneous in their coefficient parameters, enabling the fast order-1
+time-derivative shortcut.
+"""
 const CoefficientHomotopy = LinearParameterHomotopy{true}
 
 """

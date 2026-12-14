@@ -128,6 +128,12 @@ end
     end
 end
 
+"""
+    HomotopyEvaluator
+
+Concrete closed sum-type evaluator wrapping any built-in or custom [`AbstractHomotopy`](@ref)
+for allocation-free tracking and Taylor jet evaluation.
+"""
 const HomotopyEvaluator = typeof(
     HomotopyBackend.StraightLine(
         StraightLineHomotopy(

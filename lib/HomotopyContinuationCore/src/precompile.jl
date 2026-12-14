@@ -5,11 +5,6 @@
             F = System([u^2 + v - 1, u * v - 0.5]; variables = [u, v])
             solve(F, TotalDegree(); executor = SerialExecutor(), seed, show_progress = false)
         end
-        polyhedral_serial = () -> begin
-            @var u v
-            F = System([u^2 + v - 1, u * v - 0.5]; variables = [u, v])
-            solve(F, Polyhedral(); executor = SerialExecutor(), seed, show_progress = false)
-        end
         parameter_homotopy_solve = () -> begin
             @var u v a b
             F = System([u^2 - a, u * v - a + b]; variables = [u, v], parameters = [a, b])
@@ -18,7 +13,7 @@
                 executor = SerialExecutor(), seed, show_progress = false,
             )
         end
-        for route in (total_degree_serial, polyhedral_serial, parameter_homotopy_solve)
+        for route in (total_degree_serial, parameter_homotopy_solve)
             precompile(route, ()) || @warn "cannot precompile $route"
         end
     end

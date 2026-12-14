@@ -75,10 +75,9 @@ Empty `variables`, the default, are inferred from the equations. Either input is
 
 # Examples
 ```julia
-@polyvar x y
-F = System([x^2 + y - 1, x*y - 2])
+@var x y
+F = System([x^2 + y - 1, x * y - 2])
 solve(F)
-solve(F, Polyhedral())
 ```
 """
 struct System
@@ -337,10 +336,35 @@ function support_coefficients(F::System)::SupportCoefficients
     return cache[]
 end
 
-polyhedral_support_cache(
-    F::System, only_torus::Bool,
-)::LazyRef{PolyhedralSupportCache} =
-    only_torus ? F._polyhedral_torus : F._polyhedral_affine
+"""
+    cached_polyhedral_support(build, F::System, only_torus::Bool) -> (support, kernels)
+
+Return the cached `(support, kernels)` pair for polyhedral homotopy evaluation on `F`
+(affine or torus variant according to `only_torus`), calling `build()` once to populate
+the thread-safe cache slot if empty.
+"""
+function cached_polyhedral_support(
+        build::B, F::System, only_torus::Bool,
+    )::PolyhedralSupportCache where {B}
+    cache = only_torus ? F._polyhedral_torus : F._polyhedral_affine
+    if !is_installed(cache)
+        install!(cache, build())
+    end
+    return cache[]
+end
+
+"""
+    cached_polyhedral_support(F::System, only_torus::Bool) -> Vector{Matrix{Int32}}
+
+Return the cached padded polyhedral support of `F` if already populated, or an empty
+`Vector{Matrix{Int32}}` if not yet cached.
+"""
+function cached_polyhedral_support(
+        F::System, only_torus::Bool,
+    )::Vector{Matrix{Int32}}
+    cache = only_torus ? F._polyhedral_torus : F._polyhedral_affine
+    return is_installed(cache) ? first(cache[]) : Matrix{Int32}[]
+end
 
 # Linear scan: a `Set` costs more to compile than the scan costs to run, as long
 # as callers keep the scan off the innermost loop.
@@ -361,8 +385,15 @@ end
         proj = (all_hom && length(variables) >= 2) ? [collect(1:length(variables))] : Vector{Int}[]
         return Vector{Int}[], proj, Matrix{Int}(undef, 0, 0)
     end
-    any_vg = any(g -> g isa VariableGroup, groups)
-    all_vg = all(g -> g isa VariableGroup, groups)
+    any_vg = false
+    all_vg = true
+    for g in groups
+        if g isa VariableGroup
+            any_vg = true
+        else
+            all_vg = false
+        end
+    end
     if any_vg && !all_vg
         throw(
             ArgumentError(
@@ -401,13 +432,17 @@ end
     )::Vector{Vector{Int}}
     Base.@nospecialize groups variables
     isempty(groups) && return Vector{Int}[]
-    index = Dict{Symbol, Int}(Symbol(v) => i for (i, v) in enumerate(variables))
-    assigned = fill(0, length(variables))
-    out = Vector{Vector{Int}}(undef, length(groups))
+    index = Dict{Symbol, Int}()
+    for (i, v) in enumerate(variables)
+        index[Symbol(v)] = i
+    end
+    assigned = fill(0, length(variables)::Int)
+    out = Vector{Vector{Int}}()
+    sizehint!(out, length(groups)::Int)
     for (j, group) in enumerate(groups)
         isempty(group) && throw(ArgumentError("Variable group $j cannot be empty."))
-        idx = Vector{Int}(undef, length(group))
-        for (l, v) in enumerate(group)
+        idx = Vector{Int}()
+        for v in group
             i = get(index, Symbol(v), 0)
             i == 0 && throw(
                 ArgumentError("`$v` is in a variable group but not a variable of the system."),
@@ -416,9 +451,9 @@ end
                 ArgumentError("`$v` is in variable group $(assigned[i]) and in group $j."),
             )
             assigned[i] = j
-            idx[l] = i
+            push!(idx, i)
         end
-        out[j] = idx
+        push!(out, idx)
     end
     missing_var = findfirst(iszero, assigned)
     missing_var === nothing || throw(

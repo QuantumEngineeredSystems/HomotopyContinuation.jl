@@ -1,3 +1,8 @@
+"""
+    PathRoute
+
+Abstract supertype for tracking-route descriptors carried by a [`TrackingPlan`](@ref).
+"""
 abstract type PathRoute end
 
 abstract type HomotopyRoute <: PathRoute end
@@ -6,6 +11,12 @@ builds_independent_workers(::PathRoute)::Bool = true
 
 # A `DistributedExecutor` ships `CustomHomotopyRoute`'s factory, so a user type
 # defined outside `Main` must be loaded on every worker process.
+"""
+    TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
+
+Immutable work item describing a route `R`, start data `starts::Vector{X}`, projective
+groups, tracking/endgame options, excess-solution checkers, and run seed.
+"""
 struct TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
     route::R
     starts::Vector{X}
@@ -34,6 +45,12 @@ path_worker(plan::TrackingPlan{<:HomotopyRoute})::EndgameTracker =
 route_tracker(r::HomotopyRoute, topts::TrackerOptions, eopts::EndgameOptions)::EndgameTracker =
     endgame_tracker(route_homotopy(r), topts, eopts)
 
+"""
+    worker_pool(route::PathRoute) -> WorkerPool
+
+Allocate an empty [`WorkerPool`](@ref) whose element type matches the worker state
+built for `route`.
+"""
 worker_pool(::HomotopyRoute)::WorkerPool{EndgameTracker} = WorkerPool{EndgameTracker}()
 
 # `start_solution` is copied: the caller's `starts` vector outlives the result.
@@ -47,6 +64,12 @@ end
 (plan::TrackingPlan{<:PathRoute, Vector{ComplexF64}})(worker, i::Int)::PathResult =
     with_projective_groups(track_path!(worker, plan.starts[i], i), plan.projective_groups)
 
+"""
+    SolveCache
+
+Prepared execution state for a path-tracking solve: executor, [`TrackingPlan`](@ref),
+[`WorkerPool`](@ref), progress flag, and [`EarlyStop`](@ref) predicate.
+"""
 struct SolveCache{E <: AbstractExecutor, P <: TrackingPlan, S}
     executor::E
     plan::P

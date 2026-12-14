@@ -16,8 +16,9 @@ using LinearAlgebra: LinearAlgebra as LA
 using PrecompileTools: @compile_workload
 using Random: Random
 
+using PolyhedralHomotopy: Polyhedral
 using HomotopyContinuationCore: HomotopyContinuationCore,
-    Polyhedral, Continuation, Result, Singularity, Homotopy,
+    Continuation, Result, Singularity, Homotopy,
     TrackerOptions, EndgameOptions, RunSettings, DEFAULT_REAL_TOL,
     AbstractAlgorithm, AbstractResult, AbstractExecutor, SerialExecutor,
     AbstractHomotopy, UniquePoints, add_point!, results, solution,

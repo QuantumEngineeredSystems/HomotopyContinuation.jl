@@ -396,6 +396,13 @@ function refine!(
     return μ
 end
 
+"""
+    step!(tracker::Tracker, skip_done_predictor::Bool = false) -> Bool
+    step!(eg::EndgameTracker)
+
+Advance `tracker` (or `eg`) by a single adaptive predictor-corrector step along the
+active path segment.
+"""
 function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
     state = tracker.state
     pred = tracker.predictor

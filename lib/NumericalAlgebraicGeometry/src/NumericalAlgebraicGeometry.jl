@@ -15,12 +15,13 @@ using EnumX: @enumx
 using PrecompileTools: @compile_workload
 
 using DenseNumericKernels: InfNorm, EuclideanNorm
+using PolyhedralHomotopy: Polyhedral
 using HomotopyContinuationCore: HomotopyContinuationCore,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,
     expressions, nvariables, jacobian, newton,
     AffineSubspace, SubspaceCoords, ExtrinsicDescription, IntrinsicDescription, extrinsic, is_linear,
     ambient_dim, rand_subspace, set_parameters!, slice,
-    TotalDegree, Polyhedral, Continuation, Monodromy, MonodromyCode, MonodromyOptions,
+    TotalDegree, Continuation, Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates, CertifiedDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
     TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate, arrived_points,
