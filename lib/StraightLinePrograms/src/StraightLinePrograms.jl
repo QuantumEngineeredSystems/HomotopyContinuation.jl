@@ -15,7 +15,6 @@ using Serialization: Serialization
 using DoubleDoubles: ComplexDF64
 using EnumX: @enumx
 using Moshi.Data: @data, isa_variant, variant_getfield
-using Moshi.Derive: @derive
 using Moshi.Match: @match
 using MultivariatePolynomials: MultivariatePolynomials
 import MultivariatePolynomials: coefficients, degree, differentiate, monomials

@@ -18,9 +18,9 @@ function monomial_coefficient!(
     return @match e begin
         SymExpr.ENum(val) => ExprNumber(true, val)
         SymExpr.EVar(name) => add_exponent!(exps, index, name, 1)
-        SymExpr.EPow(SymExpr.EVar(name), k) =>
+        SymExpr.EPow(SymExpr.EVar(name), k, _) =>
             k > 0 ? add_exponent!(exps, index, name, k) : ExprNumber(false, ZERO_EXACT)
-        SymExpr.EMul(args) => begin
+        SymExpr.EMul(args, _) => begin
             coeff = ONE_EXACT
             for a in args
                 c = monomial_coefficient!(exps, a, index)
