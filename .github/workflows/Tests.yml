@@ -163,6 +163,7 @@ jobs:
           'using Pkg; Pkg.develop([PackageSpec(path="lib/DoubleDoubles"),
           PackageSpec(path="lib/StraightLinePrograms"),
           PackageSpec(path="."),
+          PackageSpec(path="lib/NumericalAlgebraicGeometry"),
           PackageSpec(path="lib/HomotopyContinuationCertification")]); Pkg.instantiate()'
       - name: Run certification suite
         run: julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/runtests.jl

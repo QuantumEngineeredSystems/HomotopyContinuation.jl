@@ -1,4 +1,4 @@
-# Phase 3: Core types benchmarks
+# Core types benchmarks
 # Measures FunctionWrapper overhead vs raw interpreter, homotopy evaluation,
 # and scaling behavior across system sizes.
 

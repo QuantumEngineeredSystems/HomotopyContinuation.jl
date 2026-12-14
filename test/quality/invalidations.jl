@@ -3,8 +3,7 @@
 #
 # All direct dependencies and weak dependencies are preloaded first so the
 # measurement isolates invalidations caused by `HomotopyContinuation` itself,
-# matching the #140 measurement protocol without adding a test dependency on
-# `SnoopCompileCore`.
+# without adding a test dependency on `SnoopCompileCore`.
 #
 # Recorded ceilings:
 # - 0 package-owned invalidations (`src/` and `ext/`)

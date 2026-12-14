@@ -6,9 +6,10 @@ using Arblib: Arblib
 using PrecompileTools: @compile_workload
 using HomotopyContinuation: System, Expression, SerialExecutor, degrees, nvariables,
     instruction_sequences, system, subspace, solutions, dim, codim, extrinsic, expressions,
-    variables, unique_variable, map_subscripts, differentiate, equation_scales, solve
+    variables, differentiate, equation_scales, solve
 using NumericalAlgebraicGeometry: Witness, WitnessSet
-using StraightLinePrograms: InstructionSequence, Interpreter, execute!, variable
+using StraightLinePrograms: InstructionSequence, Interpreter, execute!, variable,
+    unique_variable, map_subscripts
 using HomotopyContinuationCertification: CertifiedMembershipCode, CertifiedMembershipResult,
     Interval, IComplexF64, AcbInterpreter, acb_execute!, acb_execute_jacobian!, sqr, certify,
     nsolutions

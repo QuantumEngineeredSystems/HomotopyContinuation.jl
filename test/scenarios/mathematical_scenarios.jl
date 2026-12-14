@@ -77,8 +77,8 @@ include("../helpers/solution_sets.jl")
         extended = newton(F, x0; extended_precision = true)
 
         @test is_success(extended)
-        @test abs(extended.x[1] - r) < 1.0e-14
-        @test abs(plain.x[1] - r) > 1.0e-12
+        @test abs(solution(extended)[1] - r) < 1.0e-14
+        @test abs(solution(plain)[1] - r) > 1.0e-12
     end
 
     @testset "transcendental Newton problem agrees across compile modes" begin
@@ -93,8 +93,8 @@ include("../helpers/solution_sets.jl")
         for F in systems
             result = newton(F, x0)
             @test is_success(result)
-            @test maximum(abs.(evaluate(F, result.x))) < 1.0e-10
-            @test maximum(abs.(result.x)) < 1.0e-8
+            @test maximum(abs.(evaluate(F, solution(result)))) < 1.0e-10
+            @test maximum(abs.(solution(result))) < 1.0e-8
         end
     end
 end

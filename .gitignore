@@ -15,8 +15,11 @@ ttfx_output.json
 .claude/*
 *.codex
 test-run.log
+test-dd.log
+test-slp.log
 test-cert.log
 test-nag.log
+test-sagbi.log
 test-extensive.log
 ttfx_benchmark.json
 coverage/

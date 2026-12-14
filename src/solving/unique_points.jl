@@ -60,15 +60,6 @@ unambiguous.
 search_in_radius(UP::UniquePoints, v::AbstractVector, tol::Real)::Int =
     search_in_radius(UP.tree, v, nextfloat(Float64(tol)))
 
-"""
-    add_point!(unique_points, v, id; atol = 1e-14, rtol = sqrt(eps()))
-    add_point!(unique_points, v, id, tol)
-
-Search whether `unique_points` holds a point that matches `v` or one of its orbit
-images, by the rule of [`clusters`](@ref) with `atol` and `rtol` (resp. within
-distance `tol`). If so, the identifier of that point and `false` is returned.
-Otherwise `v` is inserted and `(id, true)` is returned.
-"""
 function check_unique_point(UP::UniquePoints, v::AbstractVector)::Nothing
     d = length(UP.zero_vec)
     length(v) == d || throw(
@@ -80,6 +71,15 @@ function check_unique_point(UP::UniquePoints, v::AbstractVector)::Nothing
     return nothing
 end
 
+"""
+    add_point!(unique_points, v, id; atol = 1e-14, rtol = sqrt(eps()))
+    add_point!(unique_points, v, id, tol)
+
+Search whether `unique_points` holds a point that matches `v` or one of its orbit
+images, by the rule of [`clusters`](@ref) with `atol` and `rtol` (resp. within
+distance `tol`). If so, the identifier of that point and `false` is returned.
+Otherwise `v` is inserted and `(id, true)` is returned.
+"""
 function add_point!(UP::UniquePoints, v::AbstractVector, id::Int, tol::Real)
     check_unique_point(UP, v)
     check_option(0 <= tol < Inf, :tol, tol, "non-negative and finite")

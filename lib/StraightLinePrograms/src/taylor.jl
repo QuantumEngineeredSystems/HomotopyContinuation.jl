@@ -82,6 +82,9 @@ Base.:-(x::TTS{N, T}, y::TTS{N, T}) where {N, T} = TTS(ntuple(i -> x.val[i] - y.
 Base.:-(x::TTS{N, T}) where {N, T} = TTS(ntuple(i -> -x.val[i], Val(N)))
 
 
+@noinline throw_taylor_vector_rows() =
+    throw(DimensionMismatch("TaylorVector backing matrix has fewer than N rows"))
+
 """
     TaylorVector{N,T}(n::Integer)
 
@@ -90,9 +93,6 @@ input and output type of [`taylor!`](@ref). `tv[i] = (x₀, x₁, …)` sets the
 coefficients of entry `i`, and `tv[i][k]` returns its order-`k` coefficient for
 `k = 0, …, N-1`. A new `TaylorVector` is zero.
 """
-@noinline throw_taylor_vector_rows() =
-    throw(DimensionMismatch("TaylorVector backing matrix has fewer than N rows"))
-
 struct TaylorVector{N, T} <: AbstractVector{TTS{N, T}}
     data::FSMat{T}
     function TaylorVector{N, T}(data::FSMat{T}) where {N, T}
