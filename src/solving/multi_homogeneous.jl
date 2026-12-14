@@ -128,16 +128,6 @@ function multi_start_solutions(
     return out
 end
 
-function multi_chart_subspace(
-        rng::Random.MersenneTwister, groups::Vector{Vector{Int}}, n::Int,
-    )::AffineSubspace{ComplexF64}
-    A = zeros(ComplexF64, length(groups), n)
-    for (j, group) in enumerate(groups), i in group
-        A[j, i] = randn(rng, ComplexF64)
-    end
-    return AffineSubspace(A, ones(ComplexF64, length(groups)))
-end
-
 # The chart rows stay identity rows (their block of `A` is zero), so they still cut
 # a representative out of every solution cone.
 function multi_square_up(
@@ -205,7 +195,7 @@ function init_multi_homogeneous(
     γ = random_gamma(rng)
 
     D = multi_degrees(F)
-    L = ncharts > 0 ? multi_chart_subspace(rng, proj_groups, n) : full_subspace(n)
+    chart = random_affine_chart(rng, proj_groups, n)
 
     A = FSMat{ComplexF64}(zeros(ComplexF64, 0, 0))
     perm = Int[]
@@ -217,7 +207,7 @@ function init_multi_homogeneous(
         # The excess check runs Newton on the charted but unfolded system, which
         # the folded homotopy does not expose.
         ev = system_evaluator(F)
-        charted = ncharts > 0 ? sliced_evaluator(ev, L, AffineChart()) : ev
+        charted = isempty(chart) ? ev : SystemEvaluator(AffineChartSystem(ev, chart))
         push!(checkers, ExcessSolutionChecker(charted, A, perm, alg.excess_residual_tol))
         D = folded_group_degrees(D, perm_equations, N)
     end
@@ -227,7 +217,7 @@ function init_multi_homogeneous(
     starts = multi_start_solutions(
         D, k, groups, C, is_proj, n, bezout_assignments(D, k),
     )
-    route = TotalDegreeRoute(system_evaluator(start), F, γ; A, perm, subspace = L)
+    route = TotalDegreeRoute(system_evaluator(start), F, γ; A, perm, chart)
     plan = TrackingPlan(route, starts, proj_groups, alg.common, run, checkers)
     return SolveCache(run, plan, alg)
 end

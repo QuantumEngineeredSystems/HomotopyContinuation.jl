@@ -444,6 +444,11 @@ end
         @test s_sub[4] ≈ 2.0 atol = 1.0e-9
         @test maximum(abs, evaluate(F_sub, s_sub)) < 1.0e-9
 
+        # Subspace compatibility is basis-independent: rotating compatible constraints
+        # (`v1 = 0`, `λ = 1`) into mixed rows still preserves the projective group.
+        L_rot = AffineSubspace(ComplexF64[1 0 0 1; 1 0 0 -1], ComplexF64[1, -1])
+        @test length(HomotopyContinuation.chart(slice(F_sub, L_rot; seed = 9))) == 1
+
         # Non-polynomial homogeneous system with explicit Projective group.
         @var u1 u2 μ c
         F_nonpoly = System(

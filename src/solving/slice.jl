@@ -26,24 +26,37 @@ rebuild_sliced(
     expressions(G), collect(variables(G)), L, chart, collect(parameters(G)), compile,
 )
 
-# `L` preserves independent scaling of `g` iff every row of `A x = b` either ignores
-# `g` altogether or is linear (`b = 0`) and supported only inside `g`.
+# `L = {b₀ + K u}` is invariant under scaling coordinates `g` by α ∈ ℂ* iff
+# `A * P_g(x) == 0` for all `x ∈ L`, i.e., `A[:, g] * b₀[g] ≈ 0` and
+# `A[:, g] * K[g, :] ≈ 0`. Checking via extrinsic × intrinsic is basis-independent.
 function group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int})::Bool
-    E = extrinsic(L)
-    A, b = E.A, E.b
+    codim(L) == 0 && return true
+    A = extrinsic(L).A
+    I = intrinsic(L)
+    b₀, K = I.b, I.A
+    b_scale = max(1.0, LA.norm(view(b₀, g)))
     for i in axes(A, 1)
-        any(j -> !iszero(A[i, j]), g) || continue
-        iszero(b[i]) || return false
-        for j in axes(A, 2)
-            j in g && continue
-            iszero(A[i, j]) || return false
+        row_tol = 1.0e-12 * max(1.0, LA.norm(view(A, i, :)))
+        s = zero(ComplexF64)
+        for j in g
+            s += A[i, j] * b₀[j]
+        end
+        abs(s) <= row_tol * b_scale || return false
+        for col in axes(K, 2)
+            t = zero(ComplexF64)
+            for j in g
+                t += A[i, j] * K[j, col]
+            end
+            abs(t) <= row_tol * max(1.0, LA.norm(view(K, g, col))) || return false
         end
     end
     return true
 end
 
-compatible_projective_groups(F::CloneableSystem, L::AffineSubspace)::Vector{Vector{Int}} =
-    Vector{Int}[g for g in projective_groups(F) if group_compatible_with_subspace(L, g)]
+function compatible_projective_groups(F::CloneableSystem, L::AffineSubspace)::Vector{Vector{Int}}
+    ambient_dim(L) == nvariables(F) || return Vector{Int}[]
+    return Vector{Int}[g for g in projective_groups(F) if group_compatible_with_subspace(L, g)]
+end
 
 function random_affine_chart(
         rng::Random.AbstractRNG, groups::Vector{Vector{Int}}, n::Int,

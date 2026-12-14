@@ -67,7 +67,7 @@ place_on_chart!(
 )::Nothing = place_on_chart!(points, H.homotopy)
 
 function place_on_chart!(
-        points::Vector{Vector{ComplexF64}}, chart::Union{Vector{ComplexF64}, AffineChart},
+        points::Vector{Vector{ComplexF64}}, chart::AffineChart,
     )::Nothing
     for x in points
         on_chart!(x, chart)

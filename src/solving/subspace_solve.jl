@@ -22,7 +22,7 @@ subspace_worker(
 
 function SubspaceTracker(
         F::System, ends::Pair{<:AffineSubspace, <:AffineSubspace};
-        chart::Union{AbstractVector{<:Number}, AffineChart} = AffineChart(),
+        chart::AffineChart = AffineChart(),
         gamma::Number = DEFAULT_GAMMA,
         coords::SubspaceCoords.T = SubspaceCoords.INTRINSIC,
         tracker_options::TrackerOptions = TrackerOptions(),
@@ -31,27 +31,26 @@ function SubspaceTracker(
     check_parameter_free(F, "`SubspaceTracker`")
     start, target = first(ends), last(ends)
     check_subspace_pair(F, start, target)
-    affine_chart = chart isa AffineChart ? chart : AffineChart(chart)
-    isempty(affine_chart) || affine_chart.nvars == nvariables(F) || throw(
-        ArgumentError("The chart lives in $(affine_chart.nvars) variables, expected $(nvariables(F))."),
+    isempty(chart) || chart.nvars == nvariables(F) || throw(
+        ArgumentError("The chart lives in $(chart.nvars) variables, expected $(nvariables(F))."),
     )
     resolved = resolved_coords(coords, start)
     ev = system_evaluator(F)
-    charted = isempty(affine_chart) ? ev : SystemEvaluator(AffineChartSystem(ev, affine_chart))
+    charted = isempty(chart) ? ev : SystemEvaluator(AffineChartSystem(ev, chart))
     intrinsic_ev = resolved == SubspaceCoords.INTRINSIC ? charted : ev
     intrinsic = IntrinsicSubspaceHomotopy(intrinsic_ev, start => target; gamma)
     extrinsic = ExtrinsicSubspaceHomotopy(ev, start => target; gamma)
     eg = if resolved == SubspaceCoords.INTRINSIC
         endgame_tracker(intrinsic, tracker_options, endgame_options)
-    elseif isempty(affine_chart)
+    elseif isempty(chart)
         endgame_tracker(extrinsic, tracker_options, endgame_options)
     else
         endgame_tracker(
-            AffineChartHomotopy(extrinsic, affine_chart), tracker_options, endgame_options,
+            AffineChartHomotopy(extrinsic, chart), tracker_options, endgame_options,
         )
     end
     u = FSVec{ComplexF64}(zeros(ComplexF64, size(intrinsic)[2]))
-    ws = SubspaceTracker(resolved, intrinsic, extrinsic, eg, u, projective_groups(F, affine_chart))
+    ws = SubspaceTracker(resolved, intrinsic, extrinsic, eg, u, projective_groups(F, chart))
     check_subspace_dimensions(ws)
     return ws
 end

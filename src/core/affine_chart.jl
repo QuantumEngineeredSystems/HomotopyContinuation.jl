@@ -39,12 +39,12 @@ function on_affine_chart(F::System; seed::Integer = random_seed())
     return AffineChartSystem(system_evaluator(F), chart)
 end
 on_affine_chart(H::AbstractHomotopy; seed::Integer = random_seed()) =
-    AffineChartHomotopy(H, random_chart(checked_seed(seed), size(H)[2]))
-on_affine_chart(H::AbstractHomotopy, chart::Union{Vector{ComplexF64}, AffineChart}) =
-    AffineChartHomotopy(H, chart)
-
-random_chart(seed::UInt32, n::Int)::Vector{ComplexF64} =
-    randn(Random.MersenneTwister(seed), ComplexF64, n)
+    AffineChartHomotopy(
+    H, AffineChart(randn(Random.MersenneTwister(checked_seed(seed)), ComplexF64, size(H)[2])),
+)
+on_affine_chart(H::AbstractHomotopy, chart::AffineChart) = AffineChartHomotopy(H, chart)
+on_affine_chart(H::AbstractHomotopy, chart::AbstractVector{<:Number}) =
+    AffineChartHomotopy(H, AffineChart(chart))
 
 function on_chart!(x::AbstractVector{ComplexF64}, H::AffineChartHomotopy)::Nothing
     on_chart!(x, H.chart)

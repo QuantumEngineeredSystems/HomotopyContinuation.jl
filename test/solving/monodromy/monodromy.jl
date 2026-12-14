@@ -437,7 +437,7 @@ include("../../helpers/solution_sets.jl")
         P = solutions(solve(System([f, 1.1x + y - 1.1]; variables = [x, y]); seed = UInt32(1), show_progress = false))
         @test length(P) == 4
         run = HomotopyContinuation.RunSettings(; seed = UInt32(1), show_progress = false)
-        T = HomotopyContinuation.slice_traces(F, L, P, ComplexF64[], Random.MersenneTwister(1), run)
+        T = HomotopyContinuation.slice_traces(F, L, P, HomotopyContinuation.AffineChart(), Random.MersenneTwister(1), run)
         residual(S) = trace_residual(sum(T.traces[S]), sum(T.norms[S]))
         circle = [i for i in eachindex(P) if abs(P[i][1]^2 + P[i][2]^2 - 1) < 1.0e-8]
         @test length(circle) == 2
@@ -446,7 +446,7 @@ include("../../helpers/solution_sets.jl")
         @test all(i -> residual([i]) > 1.0e-6, eachindex(P))
         @test all(isfinite, T.errors)
         @test_throws ArgumentError HomotopyContinuation.slice_traces(
-            F, L, P, ComplexF64[], Random.MersenneTwister(1), run; step_scale = 0.0,
+            F, L, P, HomotopyContinuation.AffineChart(), Random.MersenneTwister(1), run; step_scale = 0.0,
         )
     end
 
@@ -457,7 +457,7 @@ include("../../helpers/solution_sets.jl")
         P = [ComplexF64[2, -1], ComplexF64[-1, 2]]
         run = HomotopyContinuation.RunSettings(; seed = UInt32(1), show_progress = false)
         pencil(steps; direction = ComplexF64[1im]) = HomotopyContinuation.pencil_points(
-            F, L, P, ComplexF64[], direction, steps, Random.MersenneTwister(1), run,
+            F, L, P, HomotopyContinuation.AffineChart(), direction, steps, Random.MersenneTwister(1), run,
         )
         T = pencil([0.0, 1.0, -1.0, 2.0])
         @test [t.step for t in T] == [0.0, 1.0, -1.0, 2.0]

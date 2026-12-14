@@ -103,42 +103,15 @@ function System(
         parameters::Vector{Expression},
         variables::Vector{Expression},
         compile::CompileMode.T = CompileMode.INTERPRETED,
-        variable_groups::Vector{Vector{Int}} = Vector{Int}[],
-        explicit_groups::Bool = false,
-        projective_flags::Vector{Bool} = Bool[],
+        raw_groups::AbstractVector = Vector{Expression}[],
     )::System
     normalized, scales = normalize_expressions(polys)
     degrees, all_hom = expression_degrees(normalized, variables)
-    group_degrees = Matrix{Int}(undef, 0, 0)
-    proj_groups = Vector{Int}[]
-    if isempty(variable_groups)
-        if all_hom && length(variables) >= 2
-            proj_groups = [collect(1:length(variables))]
-        end
-    else
-        group_degrees, group_hom =
-            variable_group_degrees(normalized, variables, variable_groups)
-        if explicit_groups
-            for j in eachindex(variable_groups)
-                projective_flags[j] || continue
-                is_poly = all(>=(0), @view(group_degrees[j, :]))
-                if is_poly && !group_hom[j]
-                    throw(
-                        ArgumentError(
-                            "Every polynomial equation must be homogeneous in projective " *
-                                "variable group $j ($(variables[variable_groups[j]])).",
-                        ),
-                    )
-                end
-                push!(proj_groups, copy(variable_groups[j]))
-            end
-        elseif all(group_hom) && all(g -> length(g) >= 2, variable_groups)
-            proj_groups = [copy(g) for g in variable_groups]
-        end
-    end
+    indices, proj_groups, group_degrees =
+        resolve_variable_groups(normalized, variables, all_hom, raw_groups)
     return build_system(
         lower(SystemSpec(normalized, variables, parameters), compile), normalized, parameters, variables, degrees, scales,
-        variable_groups, proj_groups, group_degrees,
+        indices, proj_groups, group_degrees,
     )
 end
 
@@ -191,10 +164,8 @@ function System(
     vars = system_variables(variables, variable_groups) do
         effective_variables_excluding(polys, parameters)
     end
-    indices, explicit, flags = parse_variable_groups(variable_groups, vars)
     return System(
-        as_expressions(polys), as_variables(parameters), vars, compile,
-        indices, explicit, flags,
+        as_expressions(polys), as_variables(parameters), vars, compile, variable_groups,
     )
 end
 
@@ -222,10 +193,8 @@ function System(
     vars = system_variables(variables, variable_groups) do
         default_variables(exprs, params)
     end
-    indices, explicit, flags = parse_variable_groups(variable_groups, vars)
     return System(
-        collect(Expression, exprs), params, vars, compile,
-        indices, explicit, flags,
+        collect(Expression, exprs), params, vars, compile, variable_groups,
     )
 end
 
@@ -241,10 +210,8 @@ function System(
     vars = system_variables(variables, variable_groups) do
         rational_variables(polys, parameters)
     end
-    indices, explicit, flags = parse_variable_groups(variable_groups, vars)
     return System(
-        as_expressions(polys), as_variables(parameters), vars, compile,
-        indices, explicit, flags,
+        as_expressions(polys), as_variables(parameters), vars, compile, variable_groups,
     )
 end
 
@@ -385,11 +352,15 @@ function contains_variable(variables::AbstractVector, var)::Bool
     return false
 end
 
-@noinline function parse_variable_groups(
-        groups::AbstractVector, variables::AbstractVector,
-    )::Tuple{Vector{Vector{Int}}, Bool, Vector{Bool}}
-    Base.@nospecialize groups variables
-    isempty(groups) && return Vector{Int}[], false, Bool[]
+@noinline function resolve_variable_groups(
+        normalized::Vector{Expression}, variables::Vector{Expression},
+        all_hom::Bool, groups::AbstractVector,
+    )::Tuple{Vector{Vector{Int}}, Vector{Vector{Int}}, Matrix{Int}}
+    Base.@nospecialize groups
+    if isempty(groups)
+        proj = (all_hom && length(variables) >= 2) ? [collect(1:length(variables))] : Vector{Int}[]
+        return Vector{Int}[], proj, Matrix{Int}(undef, 0, 0)
+    end
     any_vg = any(g -> g isa VariableGroup, groups)
     all_vg = all(g -> g isa VariableGroup, groups)
     if any_vg && !all_vg
@@ -400,10 +371,27 @@ end
             ),
         )
     end
-    raw = all_vg ? [g.variables for g in groups] : groups
-    indices = variable_group_indices(raw, variables)
-    flags = all_vg ? Bool[g.projective for g in groups] : Bool[]
-    return indices, all_vg, flags
+    indices = variable_group_indices(all_vg ? [g.variables for g in groups] : groups, variables)
+    group_degrees, group_hom = variable_group_degrees(normalized, variables, indices)
+    proj = Vector{Int}[]
+    if all_vg
+        for (j, g) in enumerate(groups)
+            g.projective || continue
+            is_poly = all(>=(0), @view(group_degrees[j, :]))
+            if is_poly && !group_hom[j]
+                throw(
+                    ArgumentError(
+                        "Every polynomial equation must be homogeneous in projective " *
+                            "variable group $j ($(variables[indices[j]])).",
+                    ),
+                )
+            end
+            push!(proj, copy(indices[j]))
+        end
+    elseif all(group_hom) && all(g -> length(g) >= 2, indices)
+        proj = [copy(g) for g in indices]
+    end
+    return indices, proj, group_degrees
 end
 
 # Matched by name, so either front-end's variable type is accepted. No groups is

@@ -21,18 +21,6 @@ struct AffineChart
                     "$(length(groups)) group(s) and $(length(normals)) normal(s).",
             ),
         )
-        for (k, (g, c)) in enumerate(zip(groups, normals))
-            length(g) == length(c) || throw(
-                ArgumentError(
-                    "Chart row $k has $(length(c)) entries, expected $(length(g)) for its group.",
-                ),
-            )
-            for i in g
-                1 <= i <= nvars || throw(
-                    ArgumentError("Group index $i is out of range 1:$nvars."),
-                )
-            end
-        end
         return new(groups, normals, nvars)
     end
 end
@@ -73,51 +61,35 @@ struct AffineChartSystem{S} <: AbstractSystem
     chart::AffineChart
 end
 
-AffineChartSystem(system::S, chart::AbstractVector{<:Number}) where {S} =
-    AffineChartSystem{S}(system, AffineChart(chart))
-
 Base.size(F::AffineChartSystem)::Tuple{Int, Int} =
     (size(F.system)[1] + length(F.chart), size(F.system)[2])
 clone_system(F::AffineChartSystem)::AffineChartSystem =
     AffineChartSystem(system_evaluator(F.system), copy(F.chart))
 nparameters(F::AffineChartSystem)::Int = nparameters(F.system)
 
-"""
-    on_chart!(x::AbstractVector{ComplexF64}, chart) -> nothing
-
-Rescale the projective representative `x` in place onto `chart`. For a single-group
-chart `Vector{ComplexF64}`, divide `x` by `sum(chart .* x)`. For an
-[`AffineChart`](@ref), rescale each projective group independently onto its own
-chart equation while leaving affine coordinates untouched. Throws an `ArgumentError`
-when a chart dot product is zero.
-"""
-function on_chart!(x::AbstractVector{ComplexF64}, chart::Vector{ComplexF64})::Nothing
-    λ = zero(ComplexF64)
-    @inbounds for i in eachindex(chart)
-        λ += chart[i] * x[i]
-    end
-    # Guard v'x = 0 rather than scale by inv(0); the plain `inv` keeps `@fastmath` from
-    # swallowing the non-finite result.
-    iszero(λ) && throw(
-        ArgumentError(
-            "point cannot be placed on the affine chart: it is orthogonal to the chart normal (v'x = 0)",
-        ),
+@inline function chart_dot(
+        g::Vector{Int}, c::Vector{ComplexF64}, x::AbstractVector,
     )
-    λ⁻¹ = inv(λ)
-    @inbounds for i in eachindex(chart)
-        x[i] *= λ⁻¹
+    out = zero(promote_type(ComplexF64, eltype(x)))
+    @inbounds for l in eachindex(g, c)
+        out += c[l] * x[g[l]]
     end
-    return nothing
+    return out
 end
 
+"""
+    on_chart!(x::AbstractVector{ComplexF64}, chart::AffineChart) -> nothing
+
+Rescale each projective group of `x` in place onto its equation `c_k ⋅ x[g_k] = 1`
+in `chart`, leaving affine coordinates untouched. Throws an `ArgumentError` when
+a chart dot product is zero.
+"""
 function on_chart!(x::AbstractVector{ComplexF64}, chart::AffineChart)::Nothing
     @inbounds for k in eachindex(chart.groups, chart.normals)
         g = chart.groups[k]
-        c = chart.normals[k]
-        λ = zero(ComplexF64)
-        for l in eachindex(g, c)
-            λ += c[l] * x[g[l]]
-        end
+        λ = chart_dot(g, chart.normals[k], x)
+        # Guard v'x = 0 rather than scale by inv(0); the plain `inv` keeps `@fastmath`
+        # from swallowing the non-finite result.
         iszero(λ) && throw(
             ArgumentError(
                 "point cannot be placed on the affine chart: it is orthogonal to the chart normal (v'x = 0)",
@@ -133,25 +105,9 @@ end
 
 function chart_nonorthogonal(x::AbstractVector, chart::AffineChart)::Bool
     @inbounds for k in eachindex(chart.groups, chart.normals)
-        g = chart.groups[k]
-        c = chart.normals[k]
-        λ = zero(ComplexF64)
-        for l in eachindex(g, c)
-            λ += c[l] * x[g[l]]
-        end
-        iszero(λ) && return false
+        iszero(chart_dot(chart.groups[k], chart.normals[k], x)) && return false
     end
     return true
-end
-
-@inline function evaluate_chart_row(
-        g::Vector{Int}, c::Vector{ComplexF64}, x::AbstractVector,
-    )
-    out = zero(promote_type(ComplexF64, eltype(x)))
-    @inbounds for l in eachindex(g, c)
-        out += c[l] * x[g[l]]
-    end
-    return out - 1.0
 end
 
 function evaluate(c::AffineChart, x::AbstractVector{<:Number})::Vector{ComplexF64}
@@ -161,7 +117,7 @@ function evaluate(c::AffineChart, x::AbstractVector{<:Number})::Vector{ComplexF6
     )
     out = Vector{ComplexF64}(undef, length(c))
     @inbounds for k in eachindex(c.groups, c.normals)
-        out[k] = evaluate_chart_row(c.groups[k], c.normals[k], x)
+        out[k] = chart_dot(c.groups[k], c.normals[k], x) - 1.0
     end
     return out
 end
@@ -170,7 +126,7 @@ end
         u::FSVec{U}, chart::AffineChart, x::FSVec{X}, offset::Int,
     )::Nothing where {U <: Complex, X <: Complex}
     @inbounds for k in eachindex(chart.groups, chart.normals)
-        u[offset + k] = U(evaluate_chart_row(chart.groups[k], chart.normals[k], x))
+        u[offset + k] = U(chart_dot(chart.groups[k], chart.normals[k], x) - 1.0)
     end
     return nothing
 end

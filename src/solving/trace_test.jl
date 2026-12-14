@@ -207,7 +207,7 @@ implementation behind `trace_test(R)` of a subspace monodromy and NumericalAlgeb
 """
 function trace_test_on_slice(
         F::System, L₀::AffineSubspace{ComplexF64},
-        points::Vector{Vector{ComplexF64}}, chart::Union{Vector{ComplexF64}, AffineChart},
+        points::Vector{Vector{ComplexF64}}, chart::AffineChart,
         rng::Random.AbstractRNG, opts::TraceTestOptions, run::RunSettings;
         trace_vars::Int = nvariables(F),
     )::TraceTestResult
@@ -253,7 +253,7 @@ the way. `L` has positive codimension and `step_scale` is positive and finite.
 """
 function slice_traces(
         F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
-        chart::Union{Vector{ComplexF64}, AffineChart}, rng::Random.AbstractRNG, run::RunSettings;
+        chart::AffineChart, rng::Random.AbstractRNG, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(), step_scale::Float64 = 1.0,
         trace_vars::Int = nvariables(F),
@@ -516,7 +516,7 @@ positive codimension, `direction` length `codim(L)`, and the steps are finite.
 """
 function pencil_points(
         F::System, L₀::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
-        chart_in::Union{Vector{ComplexF64}, AffineChart}, direction::Vector{ComplexF64},
+        chart::AffineChart, direction::Vector{ComplexF64},
         steps::Vector{Float64},
         rng::Random.AbstractRNG, run::RunSettings;
         tracker_options::TrackerOptions = TrackerOptions(),
@@ -530,7 +530,6 @@ function pencil_points(
     )
     all(isfinite, steps) || throw(ArgumentError("the steps $steps are not all finite."))
     check_option(1 <= trace_vars <= nvariables(F), :trace_vars, trace_vars, "in 1:$(nvariables(F))")
-    chart = chart_in isa AffineChart ? chart_in : AffineChart(chart_in)
     # On a single full-space chart `c·x = 1`, a translate `A x = b` is the linear
     # `(A - b cᵀ) x = 0`, which a projective move tracks between linear subspaces.
     full_projective = length(chart) == 1 && length(chart.groups[1]) == nvariables(F)

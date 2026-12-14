@@ -422,7 +422,7 @@ function fill_up_trace_precheck(
         run::RunSettings,
     )::Bool
     precheck_chart = is_homogeneous(F) && is_linear(L) ?
-        randn(rng, ComplexF64, nvariables(F)) : ComplexF64[]
+        AffineChart(randn(rng, ComplexF64, nvariables(F))) : AffineChart()
     tt_run = nested_run(run, rand(rng, UInt32))
     if length(pts) == 1
         direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
