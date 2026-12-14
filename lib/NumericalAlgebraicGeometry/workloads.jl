@@ -18,6 +18,7 @@ const WORKLOADS = (
     :regeneration,
     :regeneration_unsorted,
     :intersection,
+    :deflation,
     :decomposition,
 )
 
@@ -80,6 +81,17 @@ function run(::Val{:decomposition})
     return N, return_code(N), statistics(N), trace_tol(N), incomplete_tol(N),
         irreducible_components(N), unresolved_witness_sets(N), inconclusive_points(N),
         witness_set(N, first(decomposed_dims(N))), sprint(show, N)
+end
+
+function run(::Val{:deflation})
+    @polyvar x y
+    F = System([(x^2 + y^2 - 1)^2]; variables = [x, y])
+    L = AffineSubspace([1.0 0.3], [0.2])
+    y0 = (0.12 + sqrt(0.12^2 + 4 * 1.09 * 0.96)) / (2 * 1.09)
+    x0 = 0.2 - 0.3 * y0
+    d = deflate(F, [x0, y0]; dim = 1, seed = SEED)
+    W = deflate(F, L, [x0, y0]; executor = SerialExecutor(), seed = SEED, show_progress = false)
+    return d, is_regular(d), is_success(d), statistics(d), deflations(d), W, degree(W)
 end
 
 function run(::Val{:witness_monodromy})

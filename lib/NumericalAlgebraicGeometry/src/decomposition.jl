@@ -215,18 +215,28 @@ discovered_new_points(res::MonodromyResult)::Bool =
 # One run of the splitting: trace-tested single loops that record permutations.
 # Each run needs a fresh seed off `rng`; reusing one rebuilds the identical loops
 # and the iteration never converges.
-breakup_run(
-    G::System, starts::Vector{Vector{ComplexF64}}, L::AffineSubspace, alg::IrreducibleDecomposition,
-    rng::Random.MersenneTwister, run::RunSettings,
-)::MonodromyResult{System, AffineSubspace{ComplexF64}} = solve(
-    G,
-    stage_monodromy(
-        starts, L, alg.tracker_options, alg.monodromy_options, alg.atol, alg.rtol;
-        trace_tol = alg.trace_tol, record_permutations = true,
-        single_loop_per_start_solution = true,
-    ),
-    nested_run(run, rand(rng, UInt32)),
-)
+function breakup_run(
+        G::System, starts::Vector{Vector{ComplexF64}}, L::AffineSubspace,
+        alg::IrreducibleDecomposition, rng::Random.MersenneTwister, run::RunSettings,
+        ambient_vars::Int,
+    )::MonodromyResult{System, AffineSubspace{ComplexF64}}
+    N = nvariables(G)
+    monodromy = if ambient_vars < N
+        stage_monodromy(
+            starts, L, alg.tracker_options, alg.monodromy_options, alg.atol, alg.rtol;
+            parameter_sampler = LiftedSubspaceSampler(ambient_vars, N),
+            stop_on_trace_test = false, record_permutations = true,
+            single_loop_per_start_solution = true,
+        )
+    else
+        stage_monodromy(
+            starts, L, alg.tracker_options, alg.monodromy_options, alg.atol, alg.rtol;
+            trace_tol = alg.trace_tol, record_permutations = true,
+            single_loop_per_start_solution = true,
+        )
+    end
+    return solve(G, monodromy, nested_run(run, rand(rng, UInt32)))
+end
 
 # Where a component is nearly flat at its points, a longer step makes the curvature a
 # missing point leaves larger. Far from its points it can lose paths, and then the
@@ -241,6 +251,7 @@ const MAX_SPLIT_POINTS = 16
 struct TracePencil
     translates::Vector{PencilTranslate}
     forms::Vector{Vector{ComplexF64}}
+    trace_vars::Int
 end
 
 # The pieces of an orbit to file as components, from the traces of its points on fresh
@@ -276,7 +287,10 @@ function irreducible_pieces(
     proven = Vector{Int}[]
     translates = eachindex(pencil.translates)
     for dropped in 0:length(translates)
-        D = power_sum_differences(pencil.translates[setdiff(translates, dropped)], pencil.forms, length(points))
+        D = power_sum_differences(
+            pencil.translates[setdiff(translates, dropped)], pencil.forms, length(points),
+            pencil.trace_vars,
+        )
         pieces = trace_null_space_groups(D)
         if length(pieces) > length(proven) &&
                 all(S -> passes(S) && trace_rank(D[:, S]) == length(S) - 1, pieces)
@@ -346,18 +360,19 @@ end
 function power_sum_differences(
         translates::Vector{PencilTranslate},
         forms::Vector{Vector{ComplexF64}}, n::Int,
+        trace_vars::Int = isempty(forms) ? 0 : length(first(forms)),
     )::Matrix{ComplexF64}
     length(translates) < 3 && return zeros(ComplexF64, 0, n)
     sorted = translates[sortperm([T.step for T in translates])]
     t = [T.step for T in sorted]
-    scale = sum(LA.norm, first(translates).points) / n
+    scale = sum(p -> LA.norm(view(p, 1:trace_vars)), first(translates).points) / n
     rows = Vector{ComplexF64}[]
     for a in forms, j in 1:(length(t) - 2), k in 1:(length(t) - j - 1)
         window = k:(k + j + 1)
         w = [inv(prod(t[m] - t[l] for l in window if l != m)) for m in window]
         u = [sum(a .* sorted[m].points[i]) / scale for m in window, i in 1:n]
         δu = [
-            LA.norm(a) * (sorted[m].errors[i] + eps() * LA.norm(sorted[m].points[i])) / scale
+            LA.norm(a) * (sorted[m].errors[i] + eps() * LA.norm(view(sorted[m].points[i], 1:trace_vars))) / scale
                 for m in window, i in 1:n
         ]
         noise = sum(1:n) do i
@@ -403,19 +418,25 @@ end
 function trace_pencil(
         G::System, L::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
         chart::Vector{ComplexF64}, rng::Random.MersenneTwister, run::RunSettings,
-        tracker_options::TrackerOptions,
+        tracker_options::TrackerOptions, trace_vars::Int = nvariables(G),
     )::TracePencil
     n = length(points)
     N = length(first(points))
-    forms = [randn(rng, ComplexF64, N) ./ sqrt(N) for _ in 1:2]
+    forms = [
+        vcat(randn(rng, ComplexF64, trace_vars) ./ sqrt(trace_vars), zeros(ComplexF64, N - trace_vars))
+            for _ in 1:2
+    ]
     step(m) = (isodd(m) ? (m + 1) / 2 : -m / 2) / 2
     for _ in 1:3
         direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
-        pencil = TracePencil(PencilTranslate[], forms)
+        pencil = TracePencil(PencilTranslate[], forms, trace_vars)
         function extend!(t)
             for shift in (0.0, 1 / 6, 1 / 3)
                 u = t - sign(t) * shift
-                P = pencil_points(G, L, points, chart, direction, [u], rng, run; tracker_options)
+                P = pencil_points(
+                    G, L, points, chart, direction, [u], rng, run;
+                    tracker_options, trace_vars,
+                )
                 isempty(P) && continue
                 push!(pencil.translates, only(P))
                 return true
@@ -430,7 +451,7 @@ function trace_pencil(
             m += 1
             extend!(step(m)) || break
             length(pencil.translates) < 3 && continue
-            grown = trace_rank(power_sum_differences(pencil.translates, forms, n))
+            grown = trace_rank(power_sum_differences(pencil.translates, forms, n, trace_vars))
             stalls = grown == rank ? stalls + 1 : 0
             rank = grown
         end
@@ -438,7 +459,7 @@ function trace_pencil(
         n > 1 && extend!(step(m + 1))
         return pencil
     end
-    return TracePencil(PencilTranslate[], forms)
+    return TracePencil(PencilTranslate[], forms, trace_vars)
 end
 
 function decompose_with_monodromy(
@@ -455,14 +476,19 @@ function decompose_with_monodromy(
     rtol = alg.rtol
     decomposition = WitnessSet[]
 
+    amb = W.ambient_vars
+
     if isempty(P) || dim(L) >= n
         for p in P
-            push!(decomposition, WitnessSet(G, L, [p]; irreducibility = Irreducibility.IRREDUCIBLE))
+            push!(
+                decomposition,
+                WitnessSet(G, L, [p]; ambient_vars = amb, irreducibility = Irreducibility.IRREDUCIBLE),
+            )
         end
         return decomposition, DecompositionCode.COMPLETE, alg.incomplete_tol, 0
     end
 
-    res = breakup_run(G, P, L, alg, rng, run)
+    res = breakup_run(G, P, L, alg, rng, run, amb)
     rejected = length(P) - statistics(res).valid_starts
 
     # One loop fragments a component into partial orbits and every run lists its
@@ -490,7 +516,7 @@ function decompose_with_monodromy(
         if iter > 1
             active = [master[k] for k in eachindex(master) if !done[k]]
             n_before = length(master)
-            res = breakup_run(G, active, L, alg, rng, run)
+            res = breakup_run(G, active, L, alg, rng, run, amb)
             absorb_monodromy_result!(identity, res, atol, rtol)
             running_degree += length(master) - n_before
         end
@@ -508,7 +534,7 @@ function decompose_with_monodromy(
 
             P_orbit = master[live_orbit]
             n_before = length(master)
-            res_orbit = breakup_run(G, P_orbit, L, alg, rng, run)
+            res_orbit = breakup_run(G, P_orbit, L, alg, rng, run, amb)
 
             # The trace-test run may discover points and connections; fold them in first.
             absorb_monodromy_result!(identity, res_orbit, atol, rtol)
@@ -519,15 +545,20 @@ function decompose_with_monodromy(
                     if !done[k] && identity_root!(identity, k) == root
             ]
 
-            if !(trace_gate(res_orbit) < alg.trace_tol)
+            if amb == n && !(trace_gate(res_orbit) < alg.trace_tol)
                 (statistics(res_orbit).trace_collected || discovered_new_points(res_orbit)) ||
                     (inconclusive += 1)
+                continue
+            elseif amb < n && discovered_new_points(res_orbit)
                 continue
             end
 
             P_grown = master[grown_orbit]
             filing_run = without_progress(run)
-            T = slice_traces(G, L, P_grown, identity.chart, rng, filing_run; alg.tracker_options)
+            T = slice_traces(
+                G, L, P_grown, identity.chart, rng, filing_run;
+                alg.tracker_options, trace_vars = amb,
+            )
             if isempty(T.traces)
                 inconclusive += 1
                 continue
@@ -535,10 +566,10 @@ function decompose_with_monodromy(
             tests = [T]
             T_long = slice_traces(
                 G, L, P_grown, identity.chart, rng, filing_run;
-                alg.tracker_options, step_scale = LONG_STEP,
+                alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
             )
             isempty(T_long.traces) || push!(tests, T_long)
-            pencil = trace_pencil(G, L, P_grown, identity.chart, rng, filing_run, alg.tracker_options)
+            pencil = trace_pencil(G, L, P_grown, identity.chart, rng, filing_run, alg.tracker_options, amb)
             if isempty(pencil.translates)
                 inconclusive += 1
                 continue
@@ -553,6 +584,7 @@ function decompose_with_monodromy(
                     decomposition,
                     WitnessSet(
                         G, L, master[grown_orbit[piece]];
+                        ambient_vars = amb,
                         irreducibility = Irreducibility.IRREDUCIBLE,
                     ),
                 )
@@ -576,7 +608,8 @@ function decompose_with_monodromy(
         push!(
             decomposition,
             WitnessSet(
-                G, L, copy(master[orbit]); irreducibility = Irreducibility.UNKNOWN,
+                G, L, copy(master[orbit]);
+                ambient_vars = amb, irreducibility = Irreducibility.UNKNOWN,
             ),
         )
     end
@@ -608,7 +641,7 @@ function decompose_with_monodromy(
             alg.trace_tol, alg.incomplete_tol, alg.tracker_options,
             executor = executor(run), seed = rand(rng, UInt32), show_progress = false,
         )
-        t = trace_test_on_slice(G, L, master[1:ninput], identity.chart, rng, opts, test_run)
+        t = trace_test_on_slice(G, L, master[1:ninput], identity.chart, rng, opts, test_run; trace_vars = amb)
         incomplete = return_code(t) == TraceTestCode.INCOMPLETE
         warning && incomplete && @warn "The witness set of codimension $(dim(L)) " *
             "fails its trace test (residual $(trace_residual(t))): components may be missing."
@@ -740,6 +773,7 @@ function witness_set(N::NumericalIrreducibleDecomposition, d::Integer)::WitnessS
         (lost == 0 && inc_queries == 0 && N.codes[d] != DecompositionCode.COMPLETE)
     W = WitnessSet(
         system(first(S)), L, Vector{ComplexF64}[copy(p) for V in parts for p in V.R];
+        ambient_vars = first(S).ambient_vars,
         geometry = first(S).geometry,
         irreducibility = one_component ? Irreducibility.IRREDUCIBLE : Irreducibility.UNKNOWN,
         inconclusive = inconclusive_points(N; dims = [Int(d)]),

@@ -15,28 +15,29 @@ using EnumX: @enumx
 
 using HomotopyContinuation: HomotopyContinuation,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,
-    expressions, nvariables, jacobian,
+    expressions, nvariables, jacobian, newton,
     AffineSubspace, SubspaceCoords, ExtrinsicDescription, IntrinsicDescription, extrinsic, is_linear,
     ambient_dim, rand_subspace, set_parameters!, slice,
     TotalDegree, Polyhedral, Continuation, Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates, CertifiedDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
     TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate, arrived_points,
-    Result, PathResult, Singularity, solution, results, nsolutions,
-    seed, is_success, is_failed, is_nonsingular, is_singular, path_results,
+    Result, PathResult, Singularity, results, nsolutions,
+    is_failed, is_nonsingular, is_singular, path_results,
     last_path_point, accuracy, UniquePoints, add_point!, clusters,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
     AbstractHomotopy, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
-    RunSettings, executor, show_progress, is_nested, with_seed, without_progress, nested_run,
+    RunSettings, executor, seed, show_progress, is_nested, with_seed, without_progress, nested_run,
     AbstractAlgorithm, AbstractResult,
     PathWork, WorkerPool, map_paths, NoReport, StepReport, NoStop,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
     find_start_pair, rebase, chart, InfNorm, EuclideanNorm
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
     is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable
-import HomotopyContinuation: solve, trace_test, system, subspace, solutions,
-    dim, codim, return_code, statistics, path_worker, algorithm_tracker_options,
+import HomotopyContinuation: solve, trace_test, system, subspace, solutions, solution,
+    dim, codim, return_code, statistics, is_success, path_worker, algorithm_tracker_options,
     algorithm_endgame_options, trace_tol, incomplete_tol
+using MultivariatePolynomials: differentiate
 import MultivariatePolynomials: degree
 
 include("utils.jl")
@@ -45,6 +46,7 @@ include("regeneration.jl")
 include("u_homotopy.jl")
 include("membership.jl")
 include("intersection.jl")
+include("deflation.jl")
 include("decomposition.jl")
 
 # The run keywords enter here for the problems this package owns, as in
@@ -56,14 +58,15 @@ end
 
 solve(::SlicedSystem, ::Union{Witness, Regeneration, IrreducibleDecomposition}, ::RunSettings) =
     throw(
-        ArgumentError(
-            "witness-set algorithms slice the system themselves; pass `system(S)` " *
-                "instead of a `SlicedSystem`.",
-        ),
-    )
+    ArgumentError(
+        "witness-set algorithms slice the system themselves; pass `system(S)` " *
+            "instead of a `SlicedSystem`.",
+    ),
+)
 
 export Witness, Regeneration, IrreducibleDecomposition, EquationSorting
 export WitnessSet, move_slice, membership, MembershipCode, WitnessSetCode
+export deflate, DeflationResult, deflations, is_regular
 public MembershipResult
 export inconclusive_points
 export irreducibility, Irreducibility

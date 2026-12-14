@@ -438,8 +438,9 @@ function remove_contained_points!(
             end
         end
         out[i] = WitnessSet(
-            Wi.F, Wi.L, P[keep .& .!inconclusive]; geometry = Wi.geometry,
-            inconclusive = P[keep .& inconclusive], inconclusive_queries = Wi.inconclusive_queries,
+            Wi.F, Wi.L, P[keep .& .!inconclusive]; ambient_vars = Wi.ambient_vars,
+            geometry = Wi.geometry, inconclusive = P[keep .& inconclusive],
+            inconclusive_queries = Wi.inconclusive_queries,
             lost_paths = Wi.lost_paths, monodromy_stopped = Wi.monodromy_stopped,
         )
     end
