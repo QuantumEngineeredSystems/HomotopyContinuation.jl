@@ -1,15 +1,12 @@
 [deps]
 BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
-DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
 DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
 FixedSizeArrays = "3821ddf9-e5b5-40d5-8e25-6813ab96b5e2"
 HomotopyContinuation = "f213a82b-91d6-5c5d-acf7-10f1c761b327"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MultivariatePolynomials = "102ac46a-7ee4-5c85-9060-abc95bfdeaa3"
-StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SymEngine = "123dc426-2d89-5057-bbad-38513e3affd8"
 
 [sources]
-DoubleDoubles = {path = "../lib/DoubleDoubles"}
-StraightLinePrograms = {path = "../lib/StraightLinePrograms"}
 HomotopyContinuation = {path = ".."}

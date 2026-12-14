@@ -3,10 +3,13 @@
 
 using BenchmarkTools
 using HomotopyContinuation
-using DoubleDoubles: DoubleF64
 using HomotopyContinuation: MatrixWorkspace, updated!, InfNorm
 using FixedSizeArrays: FixedSizeArray
 using LinearAlgebra: LinearAlgebra
+
+const DoubleF64 = Base.loaded_modules[
+    Base.PkgId(Base.UUID("ba749412-85c9-4890-8f46-83602627d9ef"), "DoubleDoubles"),
+].DoubleF64
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}
 
