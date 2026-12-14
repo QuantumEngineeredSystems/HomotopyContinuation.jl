@@ -54,9 +54,8 @@ include("../helpers/solution_sets.jl")
 
 @testset "Subspace homotopy through public continuation" begin
     @testset "intrinsic and extrinsic coordinates track exact witness points" begin
-        Random.seed!(11)
-        V = rand_subspace(3; dim = 1)
-        W = rand_subspace(3; dim = 1)
+        V = rand_subspace(3; dim = 1, seed = 11)
+        W = rand_subspace(3; dim = 1, seed = 12)
         starts = exact_quadric_slice_points(V)
         targets = exact_quadric_slice_points(W)
 
@@ -69,7 +68,7 @@ include("../helpers/solution_sets.jl")
         end
 
         for result in results
-            @test nfailed(result) == 0
+            @test statistics(result).failed == 0
             @test nsolutions(result) == 2
             @test same_solution_set(solutions(result), targets)
             for x in solutions(result)
@@ -81,17 +80,16 @@ include("../helpers/solution_sets.jl")
     end
 
     @testset "the same start slice can be continued to independent targets" begin
-        Random.seed!(29)
-        V = rand_subspace(3; dim = 1)
+        V = rand_subspace(3; dim = 1, seed = 29)
         starts = exact_quadric_slice_points(V)
-        targets = [rand_subspace(3; dim = 1) for _ in 1:3]
+        targets = [rand_subspace(3; dim = 1, seed = 29 + k) for k in 1:3]
 
         for (k, W) in enumerate(targets)
             result = solve(
                 SUBSPACE_QUADRIC, Continuation(starts, V => W); executor = SerialExecutor(), seed = UInt32(0x2900 + k), show_progress = false,
             )
             expected = exact_quadric_slice_points(W)
-            @test nfailed(result) == 0
+            @test statistics(result).failed == 0
             @test nsolutions(result) == 2
             @test same_solution_set(solutions(result), expected)
             @test all(x -> norm(extrinsic(W).A * x - extrinsic(W).b) < 1.0e-9, solutions(result))
@@ -114,8 +112,8 @@ include("../helpers/solution_sets.jl")
         G = System(g; variables = [x, y, w])
         at(h, v) = h(x => v[1], y => v[2], w => v[3])
 
-        L1 = LinearSubspace(reshape([1.0, 0.0, 0.0], 1, 3), [1.0])
-        L2 = LinearSubspace(reshape([-1.0, 1.0, 0.0], 1, 3), [1.0])
+        L1 = AffineSubspace(reshape([1.0, 0.0, 0.0], 1, 3), [1.0])
+        L2 = AffineSubspace(reshape([-1.0, 1.0, 0.0], 1, 3), [1.0])
         @test geodesic_distance(L1, L2) ≈ π / 2
 
         # (1, 1, 3) ∈ C ∩ {x = 1}, where p = -2 ≠ 0 and the Jacobian of g
@@ -127,7 +125,7 @@ include("../helpers/solution_sets.jl")
             result = solve(
                 G, Continuation([start], L1 => L2; coords); executor = SerialExecutor(), seed = UInt32(0x90), show_progress = false,
             )
-            @test nfailed(result) == 0
+            @test statistics(result).failed == 0
             @test nsolutions(result) == 1
             endpoint = only(solutions(result))
             @test maximum(h -> abs(at(h, endpoint)), f) < 1.0e-8
@@ -146,9 +144,9 @@ include("../helpers/solution_sets.jl")
         x = randn(rng, ComplexF64, 3)
         values = map((1, 2)) do s
             Random.seed!(s)
-            intrinsic = hom_value(IntrinsicSubspaceHomotopy(SUBSPACE_QUADRIC, V, W), v, 0.4 + 0.1im)
+            intrinsic = hom_value(IntrinsicSubspaceHomotopy(SUBSPACE_QUADRIC, V => W), v, 0.4 + 0.1im)
             Random.seed!(s + 10)
-            extrinsic = hom_value(ExtrinsicSubspaceHomotopy(SUBSPACE_QUADRIC, V, W), x, 0.4 + 0.1im)
+            extrinsic = hom_value(ExtrinsicSubspaceHomotopy(SUBSPACE_QUADRIC, V => W), x, 0.4 + 0.1im)
             return (intrinsic, extrinsic)
         end
         @test values[1] == values[2]
@@ -156,9 +154,9 @@ include("../helpers/solution_sets.jl")
 
     @testset "intrinsic evaluate!, Jacobian and taylor! agree with evaluate! derivatives" begin
         Random.seed!(12)
-        V = rand_subspace(3; dim = 1)
-        W = rand_subspace(3; dim = 1)
-        H = IntrinsicSubspaceHomotopy(SUBSPACE_QUADRIC, V, W)
+        V = rand_subspace(3; dim = 1, seed = 12)
+        W = rand_subspace(3; dim = 1, seed = 13)
+        H = IntrinsicSubspaceHomotopy(SUBSPACE_QUADRIC, V => W)
         @test size(H) == (1, 1)
         v = randn(ComplexF64, 1)
         h = 1.0e-6
@@ -190,12 +188,24 @@ include("../helpers/solution_sets.jl")
                 for _ in 1:2
         ]
         F = System(polys; variables = x)
-        A = rand_subspace(4; codim = 2)
-        B = rand_subspace(4; codim = 2)
-        H = ExtrinsicSubspaceHomotopy(F, A, B; gamma = 1)
+        A = rand_subspace(4; codim = 2, seed = 41)
+        B = rand_subspace(4; codim = 2, seed = 42)
+        H = ExtrinsicSubspaceHomotopy(F, A => B; gamma = 1)
         @test size(H) == (4, 4)
-        @test_throws ArgumentError ExtrinsicSubspaceHomotopy(F, A, B; gamma = 0)
-        @test_throws ArgumentError IntrinsicSubspaceHomotopy(F, A, B; gamma = NaN)
+        @test_throws ArgumentError ExtrinsicSubspaceHomotopy(F, A => B; gamma = 0)
+        @test_throws ArgumentError IntrinsicSubspaceHomotopy(F, A => B; gamma = NaN)
+        @test_throws ArgumentError ExtrinsicSubspaceHomotopy(
+            System(polys; variables = x[1:3], parameters = [x[4]]), A => B,
+        )
+        @test_throws ArgumentError IntrinsicSubspaceHomotopy(
+            F, A => rand_subspace(4; codim = 1, seed = 43),
+        )
+        @test_throws ArgumentError ExtrinsicSubspaceHomotopy(
+            F, rand_subspace(3; codim = 1, seed = 44) => rand_subspace(3; codim = 1, seed = 45),
+        )
+        @test_throws ArgumentError set_parameters!(
+            H, rand_subspace(4; codim = 1, seed = 46) => rand_subspace(4; codim = 1, seed = 47),
+        )
         on(L) = intrinsic(L).A * randn(ComplexF64, 2) .+ intrinsic(L).b
 
         # The system rows are F itself for every t; the slice rows vanish on A at

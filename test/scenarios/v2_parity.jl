@@ -6,7 +6,7 @@ using HomotopyContinuation
 using HomotopyContinuation: TotalDegree, Polyhedral, Result, PathResult,
     TrackerOptions, EndgameOptions,
     solutions, real_solutions, nsolutions, nreal, nresults, results,
-    nsingular, nnonsingular, nat_infinity, multiplicity,
+    nsingular, nnonsingular, multiplicity,
     is_success, is_real, is_singular, npaths, mixed_volume, @var
 using DynamicPolynomials: @polyvar
 using CommonSolve: CommonSolve
@@ -99,7 +99,7 @@ using CommonSolve: CommonSolve
             TotalDegree(); show_progress = false,
         )
         @test count(is_success, path_results(result)) == 2
-        @test nat_infinity(result) == 2
+        @test statistics(result).at_infinity == 2
     end
 
     # ── From v2 endgame_test.jl: "(x-10)^d" ─────────────────────────────
@@ -257,7 +257,7 @@ using CommonSolve: CommonSolve
         @test nnonsingular(result) == 693
         @test nsingular(result) == 0
         @test nresults(result) == 693
-        @test nat_infinity(result) == 207
+        @test statistics(result).at_infinity == 207
     end
 
     # ── From v2 polyhedral_test.jl: "affine + torus solutions" ───────────

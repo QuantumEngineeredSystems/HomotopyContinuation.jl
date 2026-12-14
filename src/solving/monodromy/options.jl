@@ -41,18 +41,43 @@ option of [`Monodromy`](@ref):
 end
 
 """
-    DuplicateCheck
+    AbstractDuplicateCheck
 
-How a monodromy run recognizes a solution it has already found, the
-`duplicate_check` option of [`Monodromy`](@ref):
-
-* `HEURISTIC`: by distance through [`UniquePoints`](@ref).
-* `CERTIFIED`: a solution is accepted only if it certifies as distinct from every
-  solution found so far; requires the HomotopyContinuationCertification package.
+Supertype of the `duplicate_check` option of [`Monodromy`](@ref), which decides how
+a monodromy run recognizes a solution it has already found:
+[`HeuristicDuplicates`](@ref) or [`CertifiedDuplicates`](@ref).
 """
-@enumx DuplicateCheck::Int8 begin
-    HEURISTIC
-    CERTIFIED
+abstract type AbstractDuplicateCheck end
+
+"""
+    HeuristicDuplicates()
+
+The default `duplicate_check` of [`Monodromy`](@ref): a solution is the same as one
+already found when it lies within the deduplication distance of it, as
+[`UniquePoints`](@ref) decides.
+"""
+struct HeuristicDuplicates <: AbstractDuplicateCheck end
+
+"""
+    CertifiedDuplicates(; max_precision = 256, refine = true)
+
+The `duplicate_check` of [`Monodromy`](@ref) that accepts a solution only if it
+certifies as distinct from every solution found so far, and discards an endpoint
+that certifies as neither. Needs `using HomotopyContinuationCertification`;
+[`Monodromy`](@ref) throws an `ArgumentError` without it.
+
+* `max_precision = 256`: largest precision, in bits, used when certifying. At
+  least `53`.
+* `refine = true`: refine an endpoint with Newton's method before certifying it.
+"""
+struct CertifiedDuplicates <: AbstractDuplicateCheck
+    max_precision::Int
+    refine::Bool
+end
+
+function CertifiedDuplicates(; max_precision::Int = 256, refine::Bool = true)
+    check_option(max_precision >= 53, :max_precision, max_precision, "at least 53")
+    return CertifiedDuplicates(max_precision, refine)
 end
 
 """
@@ -60,17 +85,17 @@ end
 
 The verdict on a solution offered to an accumulator of certified-distinct solutions:
 `CERTIFIED_DISTINCT` (certified, and distinct from every stored solution), `DUPLICATE`
-(certified, and the same true solution as a stored one) or `NOT_CERTIFIED`.
+(certified, and the same true solution as a stored one) or `INCONCLUSIVE`.
 """
 @enumx AddSolutionCode::Int8 begin
     CERTIFIED_DISTINCT
     DUPLICATE
-    NOT_CERTIFIED
+    INCONCLUSIVE
 end
 
 @noinline certification_required() = throw(
     ArgumentError(
-        "`duplicate_check = DuplicateCheck.CERTIFIED` needs Krawczyk certification: run " *
+        "`duplicate_check = CertifiedDuplicates()` needs Krawczyk certification: run " *
             "`using HomotopyContinuationCertification`.",
     ),
 )
@@ -83,7 +108,7 @@ abstract type DuplicateCheckStore end
     AbstractCertifiedSolutions
 
 Supertype of the accumulator of certified-distinct solutions that
-`duplicate_check = DuplicateCheck.CERTIFIED` files monodromy endpoints into.
+`duplicate_check = CertifiedDuplicates()` files monodromy endpoints into.
 `HomotopyContinuationCertification` provides the implementation.
 """
 abstract type AbstractCertifiedSolutions <: DuplicateCheckStore end
@@ -101,19 +126,16 @@ struct NoCandidate <: AbstractCertifiedCandidate end
 struct NoCertifiedSolutions <: DuplicateCheckStore end
 
 """
-    monodromy_certified_solutions(F, p::Vector{ComplexF64}, max_precision::Int,
-                                  refine_solution::Bool) -> AbstractCertifiedSolutions
+    monodromy_certified_solutions(F::System, p::Vector{ComplexF64},
+                                  check::CertifiedDuplicates) -> AbstractCertifiedSolutions
 
 An empty accumulator of certified-distinct solutions of `F` at the parameters `p`,
-which are empty for a parameter-free `F`. `max_precision` and `refine_solution` are
-the certification options. Hook of `duplicate_check = DuplicateCheck.CERTIFIED`,
-implemented by `HomotopyContinuationCertification`.
+which are empty for a parameter-free `F`, certified with the options of `check`.
+Hook of `duplicate_check = CertifiedDuplicates()`, implemented by
+`HomotopyContinuationCertification`. It has no fallback method, so a method exists
+exactly when that package is loaded.
 """
-function monodromy_certified_solutions(
-        ::SystemLike, ::Vector{ComplexF64}, ::Int, ::Bool,
-    )::AbstractCertifiedSolutions
-    return certification_required()
-end
+function monodromy_certified_solutions end
 
 """
     monodromy_certify_candidate(store::AbstractCertifiedSolutions,
@@ -169,7 +191,7 @@ always_false(args...) = false
 Sample a vector where each entry is drawn independently from the complex
 normal distribution by calling `randn(rng, ComplexF64)`.
 
-    independent_normal(rng, L::LinearSubspace)
+    independent_normal(rng, L::AffineSubspace)
 
 Creates a random linear subspace by calling [`rand_subspace`](@ref).
 
@@ -179,9 +201,9 @@ is `sampler(rng, p)`.
 independent_normal(rng::Random.AbstractRNG, p::AbstractVector)::Vector{ComplexF64} =
     randn(rng, ComplexF64, length(p))
 independent_normal(
-    rng::Random.AbstractRNG, L::LinearSubspace,
-)::LinearSubspace{ComplexF64} = convert(
-    LinearSubspace{ComplexF64}, rand_subspace(rng, ambient_dim(L); dim = dim(L)),
+    rng::Random.AbstractRNG, L::AffineSubspace,
+)::AffineSubspace{ComplexF64} = convert(
+    AffineSubspace{ComplexF64}, rand_subspace(rng, ambient_dim(L); dim = dim(L)),
 )
 
 """
@@ -190,7 +212,7 @@ independent_normal(
 Sample a vector `q` where each entry `q[i]` is drawn from the complex normal
 distribution with variance `|p[i]|^2`.
 
-    weighted_normal(rng, L::LinearSubspace)
+    weighted_normal(rng, L::AffineSubspace)
 
 Sample a linear subspace `A x = a` where the entries of `A` and `a` are drawn
 from the complex normal distribution with variances `|B[i,j]|^2` and `|b[i]|^2`,
@@ -204,13 +226,13 @@ is `sampler(rng, p)`.
 weighted_normal(rng::Random.AbstractRNG, p::AbstractVector)::Vector{ComplexF64} =
     randn(rng, ComplexF64, length(p)) .* abs.(p)
 function weighted_normal(
-        rng::Random.AbstractRNG, L::LinearSubspace,
-    )::LinearSubspace{ComplexF64}
+        rng::Random.AbstractRNG, L::AffineSubspace,
+    )::AffineSubspace{ComplexF64}
     E = extrinsic(L)
     B, b = E.A, E.b
     A = randn(rng, ComplexF64, size(B)...) .* abs.(B)
     a = randn(rng, ComplexF64, length(b)) .* abs.(b)
-    return convert(LinearSubspace{ComplexF64}, LinearSubspace(A, a))
+    return convert(AffineSubspace{ComplexF64}, AffineSubspace(A, a))
 end
 
 """
@@ -248,22 +270,20 @@ show_field(io::IO, ::Symbol, x::MonodromyOptions)::Nothing = show_fields(io, x)
 
 # Every setting of a monodromy run: the user's `MonodromyOptions` and the values a
 # stage fixes.
-struct MonodromySettings{D, GA <: GroupActions, CB, PS}
+struct MonodromySettings{D, GA <: GroupActions, CB, PS, DC <: AbstractDuplicateCheck}
     monodromy_options::MonodromyOptions
     group_actions::GA
     loop_finished_callback::CB
     parameter_sampler::PS
     equivalence_classes::Bool
-    trace_test::Bool
-    trace_test_tol::Float64
+    stop_on_trace_test::Bool
+    trace_tol::Float64
     # `typemax(Int)` is the no-target sentinel, which no solution count reaches.
     target_solutions_count::Int
     min_solutions::Int
     max_loops_no_progress::Int
-    permutations::Bool
-    duplicate_check::DuplicateCheck.T
-    certification_max_precision::Int
-    certification_refine_solution::Bool
+    record_permutations::Bool
+    duplicate_check::DC
     distance::D
     triangle_inequality::Bool
     unique_points_atol::Float64
@@ -300,14 +320,14 @@ const MONODROMY_ENDGAME = EndgameOptions(; endgame_start = 0.0)
 
 """
     Monodromy(starts, p; options...)
-    Monodromy(starts, L::LinearSubspace; options...)
+    Monodromy(starts, L::AffineSubspace; options...)
     Monodromy(; options...)
 
 Find solutions of `F(x; p)` by tracking loops in the parameter space of `F`.
 
 `solve(F, Monodromy(starts, p))` bases the loops at the parameters `p`, where the
 points `starts` (one point or a collection) are solutions, and
-`solve(F, Monodromy(starts, L))` loops the [`LinearSubspace`](@ref) `L` that
+`solve(F, Monodromy(starts, L))` loops the [`AffineSubspace`](@ref) `L` that
 `starts` lie on, which intersects `F = 0` with `L`. Without starts and base,
 `solve(F, Monodromy())` computes a start pair itself, which needs the parameters to
 occur linearly in `F`.
@@ -345,7 +365,7 @@ generation.
   new random parameters `q` near `p`, see [`independent_normal`](@ref) and
   [`weighted_normal`](@ref). Drawing from the given `rng` is what makes the run's `seed`
   determine the result.
-* `permutations = false`: record the permutation of the solutions each loop
+* `record_permutations = false`: record the permutation of the solutions each loop
   induces. The target count then stops the run only at the end of a loop
   generation, so it may return more solutions than `target_solutions_count`, the
   same ones on every executor.
@@ -378,25 +398,24 @@ Stopping:
   `monodromy_options`. Non-negative.
 * `min_solutions = 0`: the stop by `max_loops_no_progress` applies only once this
   many solutions are found. Non-negative.
-* `trace_test = true`: for loops of linear subspaces, stop once the trace test
+* `stop_on_trace_test = true`: for loops of linear subspaces, stop once the trace test
   passes.
-* `trace_test_tol = 1e-6`: the trace test passes when the trace is collinear up to
-  this relative tolerance. Positive.
+* `trace_tol = 1e-6`: the trace test passes when the trace residual, the second
+  difference of the traces relative to the norms of the points, is below this
+  tolerance. Positive and finite.
 
 Deduplication:
-* `duplicate_check = DuplicateCheck.HEURISTIC`: how a new solution is recognized as
-  one already found. `DuplicateCheck.HEURISTIC` deduplicates by distance through
-  [`UniquePoints`](@ref). `DuplicateCheck.CERTIFIED` accepts a solution only if it
-  certifies as distinct from every solution found so far, and discards an endpoint
-  that certifies as neither; the accepted solutions are the certified interval
-  midpoints, so [`solutions`](@ref) returns certified approximations, and the
-  `certified_duplicates` and `discarded_uncertified` keys of
-  [`statistics`](@ref) report the counts. Needs
-  `using HomotopyContinuationCertification`.
-* `certification_max_precision = 256`: largest precision, in bits, used when
-  certifying under `DuplicateCheck.CERTIFIED`. At least `53`.
-* `certification_refine_solution = true`: refine an endpoint with Newton's method
-  before certifying it under `DuplicateCheck.CERTIFIED`.
+* `duplicate_check = HeuristicDuplicates()`: how a new solution is recognized as
+  one already found, an [`AbstractDuplicateCheck`](@ref).
+  [`HeuristicDuplicates`](@ref) deduplicates by distance through
+  [`UniquePoints`](@ref). [`CertifiedDuplicates`](@ref) accepts a solution only if
+  it certifies as distinct from every solution found so far, and discards an
+  endpoint that certifies as neither; the accepted solutions are the certified
+  interval midpoints, so [`solutions`](@ref) returns certified approximations, and
+  the `certified_duplicates` and `discarded_uncertified` keys of
+  [`statistics`](@ref) report the counts. It needs
+  `using HomotopyContinuationCertification`, and without it the constructor throws
+  an `ArgumentError`.
 * `distance = InfNorm()`: the distance `distance(x, y)` of the deduplication.
 * `triangle_inequality`: whether `distance` satisfies the triangle inequality,
   which speeds up the deduplication. Derived from `distance` by default.
@@ -421,13 +440,26 @@ struct NoBase end
 
 monodromy_base(::NoBase)::NoBase = NoBase()
 monodromy_base(p::AbstractVector{<:Number})::Vector{ComplexF64} = Vector{ComplexF64}(p)
-monodromy_base(L::LinearSubspace)::LinearSubspace{ComplexF64} =
-    copy(convert(LinearSubspace{ComplexF64}, L))
+monodromy_base(L::AffineSubspace)::AffineSubspace{ComplexF64} =
+    copy(convert(AffineSubspace{ComplexF64}, L))
 
 monodromy_starts(x::AbstractVector{<:Number})::Vector{Vector{ComplexF64}} =
     [Vector{ComplexF64}(x)]
-monodromy_starts(starts::StartsLike)::Vector{Vector{ComplexF64}} = start_points(starts)
-monodromy_starts(x) = bad_starts(x)
+# A `Result` drops a regular endpoint its clustering merges with a singular one; a
+# `ResultIterator` never clusters and keeps it.
+monodromy_starts(
+    starts::Union{AbstractVector{<:AbstractVector{<:Number}}, Result, ResultIterator},
+)::Vector{Vector{ComplexF64}} = start_points(starts)
+
+@noinline function monodromy_starts(starts)
+    Base.@nospecialize starts
+    throw(
+        ArgumentError(
+            "monodromy starts must be a point, a vector of points, a `Result` or a " *
+                "`ResultIterator`, got a $(typeof(starts)).",
+        ),
+    )
+end
 
 check_monodromy_base(::Type{NoBase}, ::SubspaceCoords.T, ::GroupActions)::Nothing =
     nothing
@@ -443,7 +475,7 @@ function check_monodromy_base(
     return nothing
 end
 function check_monodromy_base(
-        ::Type{LinearSubspace{ComplexF64}}, ::SubspaceCoords.T, actions::GroupActions,
+        ::Type{AffineSubspace{ComplexF64}}, ::SubspaceCoords.T, actions::GroupActions,
     )::Nothing
     has_actions(actions) && throw(
         ArgumentError(
@@ -461,7 +493,7 @@ Monodromy(; options...) = Monodromy(Vector{ComplexF64}[], NoBase(); options...)
 
 The algorithm `Monodromy(starts, base; options...)` for the options of `alg`, a
 `Monodromy(; options...)` without starts and base. `base` is a parameter vector or
-a [`LinearSubspace`](@ref), checked against the options as the constructor checks
+an [`AffineSubspace`](@ref), checked against the options as the constructor checks
 it. Throws an `ArgumentError` when `alg` has a base already.
 """
 function rebase(alg::Monodromy, starts, base)::Monodromy
@@ -487,7 +519,7 @@ function Monodromy(
         catch_interrupt::Bool = true,
         warning::Bool = true,
         parameter_sampler = independent_normal,
-        permutations::Bool = false,
+        record_permutations::Bool = false,
         single_loop_per_start_solution::Bool = false,
         loop_finished_callback = always_false,
         group_actions = (),
@@ -495,17 +527,15 @@ function Monodromy(
         target_solutions_count::Int = typemax(Int),
         max_loops_no_progress::Int = target_solutions_count == typemax(Int) ? 5 : typemax(Int),
         min_solutions::Int = 0,
-        trace_test::Bool = true,
-        trace_test_tol::Real = 1.0e-6,
-        duplicate_check::DuplicateCheck.T = DuplicateCheck.HEURISTIC,
-        certification_max_precision::Int = 256,
-        certification_refine_solution::Bool = true,
+        stop_on_trace_test::Bool = true,
+        trace_tol::Real = 1.0e-6,
+        duplicate_check::AbstractDuplicateCheck = HeuristicDuplicates(),
         distance = InfNorm(),
         triangle_inequality::Bool = satisfies_triangle_inequality(distance),
         unique_points_atol::Real = 1.0e-14,
         unique_points_rtol = EndpointRtol(),
     )
-    check_option(trace_test_tol > 0, :trace_test_tol, trace_test_tol, "positive")
+    check_option(0 < trace_tol < Inf, :trace_tol, trace_tol, "positive and finite")
     check_option(
         target_solutions_count >= 1, :target_solutions_count, target_solutions_count,
         "at least 1",
@@ -515,10 +545,7 @@ function Monodromy(
         max_loops_no_progress >= 0, :max_loops_no_progress, max_loops_no_progress,
         "non-negative",
     )
-    check_option(
-        certification_max_precision >= 53, :certification_max_precision,
-        certification_max_precision, "at least 53",
-    )
+    check_duplicate_check(duplicate_check)
     check_option(
         unique_points_atol >= 0, :unique_points_atol, unique_points_atol, "non-negative",
     )
@@ -532,15 +559,13 @@ function Monodromy(
         loop_finished_callback,
         parameter_sampler,
         equivalence_classes & has_actions(actions),
-        trace_test,
-        Float64(trace_test_tol),
+        stop_on_trace_test,
+        Float64(trace_tol),
         target_solutions_count,
         min_solutions,
         max_loops_no_progress,
-        permutations,
+        record_permutations,
         duplicate_check,
-        certification_max_precision,
-        certification_refine_solution,
         distance,
         triangle_inequality,
         Float64(unique_points_atol),
@@ -554,6 +579,15 @@ function Monodromy(
     )
 end
 
+check_duplicate_check(::HeuristicDuplicates)::Nothing = nothing
+function check_duplicate_check(::CertifiedDuplicates)::Nothing
+    hasmethod(
+        monodromy_certified_solutions,
+        Tuple{System, Vector{ComplexF64}, CertifiedDuplicates},
+    ) || certification_required()
+    return nothing
+end
+
 # Unannotated on purpose: an annotation would assert the UnionAll and lose the
 # concrete `System` parameters.
 monodromy_system(F::SystemLike) = F
@@ -561,6 +595,6 @@ monodromy_system(F::FixedParameterSystem) = as_system(F)
 monodromy_system(::SlicedSystem) = throw(
     ArgumentError(
         "Monodromy does not take a `SlicedSystem`: to move the slice, pass " *
-            "`system(S)` with `Monodromy(starts, linear_subspace(S))`.",
+            "`system(S)` with `Monodromy(starts, subspace(S))`.",
     ),
 )

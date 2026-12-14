@@ -306,12 +306,12 @@ track_cube(H, tracker_options = TrackerOptions()) = only(
         @test is_failed(path)
         @test !is_success(path)
         @test !is_singular(path)
-        @test return_code(path) == PathResultCode.PATH_TERMINATED_MAX_STEPS
+        @test return_code(path) == PathCode.TERMINATED_MAX_STEPS
     end
 
     @testset "a NaN double-double residual during precision escalation does not corrupt the state" begin
         H = EscalationDDNaNOnce(0)
-        path = track(Tracker(H), [2.0], 1.0, 0.0)
+        path = track(Tracker(H), [2.0], 1.0 => 0.0)
         @test H.dd_calls >= 2
         @test is_success(path)
         @test only(solution(path)) ≈ 1.0 + 1.0e-11 atol = 1.0e-10

@@ -1,4 +1,4 @@
-@enumx NewtonCode::Int8 begin
+@enumx CorrectorCode::Int8 begin
     NEWT_CONVERGED
     NEWT_TERMINATED
     NEWT_MAX_ITERS
@@ -6,7 +6,7 @@
 end
 
 struct NewtonCorrectorResult
-    return_code::NewtonCode.T
+    return_code::CorrectorCode.T
     accuracy::Float64
     iters::Int
     ω::Float64
@@ -110,7 +110,7 @@ function extended_prec_refinement_step!(
         LA.ldiv!(NC.Δx, J, NC.r, norm)
     end
 
-    return weighted_norm(NC.Δx, norm)
+    return norm(NC.Δx)
 end
 
 function newton!(
@@ -151,11 +151,11 @@ function newton!(
             mixed_refine!(Δx, J, r, norm, ā^2)
         end
 
-        norm_Δx = weighted_norm(Δx, norm)
+        norm_Δx = norm(Δx)
 
         if !isfinite(norm_Δx)
             return NewtonCorrectorResult(
-                NewtonCode.NEWT_SINGULARITY, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
+                CorrectorCode.NEWT_SINGULARITY, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
             )
         end
 
@@ -167,7 +167,7 @@ function newton!(
             norm_Δx₀ = norm_Δx
             if !first_correction && 0.125 * norm_Δx₀ * ω > h_a
                 return NewtonCorrectorResult(
-                    NewtonCode.NEWT_TERMINATED, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
+                    CorrectorCode.NEWT_TERMINATED, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
                 )
             end
         else
@@ -185,7 +185,7 @@ function newton!(
 
             if θ > ā
                 return NewtonCorrectorResult(
-                    NewtonCode.NEWT_TERMINATED, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
+                    CorrectorCode.NEWT_TERMINATED, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
                 )
             end
         end
@@ -199,24 +199,24 @@ function newton!(
 
             if extended_precision
                 LA.ldiv!(Δx, J, r, norm)
-                μ_low = weighted_norm(Δx, norm)
+                μ_low = norm(Δx)
                 evaluate_residual!(NC, H, x̄, t, true)
             end
             LA.ldiv!(Δx, J, r)
             if extended_precision
                 mixed_refine!(Δx, J, r, norm, ā^2)
             end
-            norm_Δx_next = weighted_norm(Δx, norm)
+            norm_Δx_next = norm(Δx)
 
             if !isfinite(norm_Δx_next)
                 return NewtonCorrectorResult(
-                    NewtonCode.NEWT_SINGULARITY, norm_Δx_next, k + 2, ω, θ, μ_low, norm_Δx₀,
+                    CorrectorCode.NEWT_SINGULARITY, norm_Δx_next, k + 2, ω, θ, μ_low, norm_Δx₀,
                 )
             end
 
             if norm_Δx_next > sqrt(norm_Δx)
                 return NewtonCorrectorResult(
-                    NewtonCode.NEWT_TERMINATED,
+                    CorrectorCode.NEWT_TERMINATED,
                     norm_Δx_next,
                     k + 2,
                     ω,
@@ -233,13 +233,13 @@ function newton!(
             if norm_Δx_next > 2.0 * μ || accurate_μ
                 evaluate_residual!(NC, H, x̄, t, extended_precision && norm_Δx_next > 2.0 * μ)
                 LA.ldiv!(Δx, J, r, norm)
-                μ = weighted_norm(Δx, norm)
+                μ = norm(Δx)
             else
                 μ = norm_Δx_next
             end
             if !isfinite(μ)
                 return NewtonCorrectorResult(
-                    NewtonCode.NEWT_SINGULARITY, μ, k + 2, ω, θ, μ_low, norm_Δx₀,
+                    CorrectorCode.NEWT_SINGULARITY, μ, k + 2, ω, θ, μ_low, norm_Δx₀,
                 )
             end
 
@@ -253,7 +253,7 @@ function newton!(
             end
 
             return NewtonCorrectorResult(
-                NewtonCode.NEWT_CONVERGED,
+                CorrectorCode.NEWT_CONVERGED,
                 max(μ, eps()),
                 k + 2,
                 ω,
@@ -270,7 +270,7 @@ function newton!(
     end
 
     return NewtonCorrectorResult(
-        NewtonCode.NEWT_MAX_ITERS, max(μ, eps()), NEWTON_MAX_ITERS, ω, θ, μ_low, norm_Δx₀,
+        CorrectorCode.NEWT_MAX_ITERS, max(μ, eps()), NEWTON_MAX_ITERS, ω, θ, μ_low, norm_Δx₀,
     )
 end
 
@@ -292,7 +292,7 @@ function init_newton!(
 
     linearize!(NC, H, x₀, t, J, extended_precision)
     LA.ldiv!(Δx, J, r, norm)
-    v = weighted_norm(Δx, norm) + eps()
+    v = norm(Δx) + eps()
 
     # Perturb from x₀ directly: using x₀ - Δx would couple the perturbation
     # direction to the Newton correction quality
@@ -310,7 +310,7 @@ function init_newton!(
 
         linearize!(NC, H, x̄, t, J, extended_precision)
         LA.ldiv!(Δx, J, r, norm)
-        norm_Δx₀ = weighted_norm(Δx, norm)
+        norm_Δx₀ = norm(Δx)
 
         if isnan(norm_Δx₀)
             ε = ε * sqrt(ε)
@@ -325,7 +325,7 @@ function init_newton!(
         # small corrections.
         evaluate_residual!(NC, H, x̄, t, extended_precision)
         LA.ldiv!(Δx, J, r, norm)
-        norm_Δx₁ = weighted_norm(Δx, norm) + eps()  # prevent zero-division in ω estimate
+        norm_Δx₁ = norm(Δx) + eps()  # prevent zero-division in ω estimate
 
         if norm_Δx₁ < a * norm_Δx₀
             @inbounds for i in eachindex(x̄)
@@ -339,7 +339,7 @@ function init_newton!(
                 result = newton!(
                     x̄, NC, H, x̄, t, J, norm, ω, a^7 / ω, true, extended_precision, true,
                 )
-                if result.return_code == NewtonCode.NEWT_CONVERGED
+                if result.return_code == CorrectorCode.NEWT_CONVERGED
                     ω = result.ω
                     μ = result.accuracy
                     valid = true

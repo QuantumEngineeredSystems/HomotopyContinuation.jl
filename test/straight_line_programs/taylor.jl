@@ -7,7 +7,7 @@ include("../helpers/cauchy_oracle.jl")
 using FixedSizeArrays: FixedSizeVectorDefault
 const Vec{T} = FixedSizeVectorDefault{T}
 
-# `ParameterHomotopy(F, p₁, p₀)` evaluates `F(x(s); p(t) + (p₁ - p₀) s)`: order 1
+# `ParameterHomotopy(F, p₁ => p₀)` evaluates `F(x(s); p(t) + (p₁ - p₀) s)`: order 1
 # takes a point `x` and differentiates along the parameter only, orders 2 and 3 take
 # a `TaylorVector` series for `x`. The oracle is the Cauchy integral of the same
 # scalar function along the same input series.
@@ -88,7 +88,7 @@ operands(x, y, z, w, e, a) = (x + a, y - 2a, z + a / 2, w + a / 3, e + a / 5)
     )
     scales = equation_scales(F)
     p₁, p₀, t = 0.3 + 0.1im, -0.1 + 0.05im, 0.4 + 0.1im
-    H = ParameterHomotopy(F, [p₁], [p₀])
+    H = ParameterHomotopy(F, [p₁] => [p₀])
     a_t, da = t * p₁ + (1 - t) * p₀, p₁ - p₀
     series = [
         (1.3 + 0.4im, 0.3 - 0.2im, -0.15 + 0.25im, 0.05 + 0.1im),
@@ -132,7 +132,7 @@ end
         [[(x + a)^r for r in 1:5]; (y + 2a)^3];
         variables = [x, y], parameters = [a],
     )
-    H = ParameterHomotopy(F, [1.0], [0.0])
+    H = ParameterHomotopy(F, [1.0] => [0.0])
     series = [(0.0im, 0.0im, 0.0im, 0.0im), (0.0im, 0.0im, -3.0 + 0.0im, 0.0im)]
     scales = equation_scales(F)
     for K in 1:3

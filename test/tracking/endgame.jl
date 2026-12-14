@@ -65,7 +65,7 @@ include("../helpers/test_systems.jl")
         for c in (1.5, 3, -1.5, 10, 2 + 1im), seed in UInt32.(1:10)
             result = solve(System([(u - c)^2]), TotalDegree(); seed = seed, show_progress = false)
             @test count(is_success, path_results(result)) == 2
-            @test nat_infinity(result) == 0
+            @test statistics(result).at_infinity == 0
             @test nsingular(result) == 1
         end
     end
@@ -82,14 +82,14 @@ include("../helpers/test_systems.jl")
 
         @test is_failed(path)
         @test !is_success(path)
-        @test return_code(path) == PathResultCode.PATH_TERMINATED_INVALID_START_SINGULAR_JACOBIAN
+        @test return_code(path) == PathCode.TERMINATED_INVALID_START_SINGULAR_JACOBIAN
         @test !is_singular(path) && !is_at_infinity(path)
         @test steps(path) == 0
         @test last_path_point(path) == (ComplexF64[2, 0], 1.0)
-        @test nfailed(result) == 1
+        @test statistics(result).failed == 1
         @test nsolutions(result) == 0
         @test nsingular(result) == 0
-        @test nat_infinity(result) == 0
+        @test statistics(result).at_infinity == 0
     end
 
     @testset "paths at infinity are distinguished from finite solutions" begin
@@ -104,8 +104,8 @@ include("../helpers/test_systems.jl")
             TotalDegree(); seed = UInt32(0x1f1f), show_progress = false,
         )
         @test count(is_success, path_results(result)) == 2
-        @test nat_infinity(result) == 2
-        @test nfailed(result) == 0
+        @test statistics(result).at_infinity == 2
+        @test statistics(result).failed == 0
     end
 
     @testset "max_coord_growth bounds the growth demanded of a diverging coordinate" begin
@@ -302,7 +302,7 @@ include("../helpers/test_systems.jl")
         unlabelled = run_with(false)
         @test all(is_failed, unlabelled)
         @test !any(is_at_infinity, unlabelled)
-        @test all(p -> return_code(p) == PathResultCode.PATH_TERMINATED_ACCURACY, unlabelled)
+        @test all(p -> return_code(p) == PathCode.TERMINATED_ACCURACY, unlabelled)
     end
 
     @testset "only_nonsingular is respected on rejected steps" begin
@@ -317,8 +317,8 @@ include("../helpers/test_systems.jl")
     @testset "singular endgame preserves inner accuracy-limit failure codes" begin
         @polyvar x
         # Tight singular_max_accuracy forces give-up on the 6-fold root; paths whose
-        # inner tracker hit the accuracy limit must keep PATH_TERMINATED_ACCURACY
-        # instead of being reported as PATH_TERMINATED_MAX_STEPS. The step budgets are
+        # inner tracker hit the accuracy limit must keep TERMINATED_ACCURACY
+        # instead of being reported as TERMINATED_MAX_STEPS. The step budgets are
         # far above what any path needs, so only the accuracy limit can end a path:
         # with the defaults, which limit comes first depends on rounding.
         result = solve(
@@ -331,7 +331,7 @@ include("../helpers/test_systems.jl")
             ); executor = SerialExecutor(), seed = UInt32(0x6006), show_progress = false,
         )
         @test all(
-            p -> return_code(p) == PathResultCode.PATH_TERMINATED_ACCURACY,
+            p -> return_code(p) == PathCode.TERMINATED_ACCURACY,
             path_results(result),
         )
     end

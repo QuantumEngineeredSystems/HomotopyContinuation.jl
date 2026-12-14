@@ -104,7 +104,7 @@ end
 function verify_endpoint_residual!(eg::EndgameTracker)::Float64
     state = eg.state
     tracker = eg.tracker
-    isfinite(inf_norm(state.solution)) || return NaN
+    isfinite(InfNorm()(state.solution)) || return NaN
     ensure_endgame_scaling!(state, tracker)
     ws = tracker.state.jacobian.workspace
     evaluate_and_jacobian!(

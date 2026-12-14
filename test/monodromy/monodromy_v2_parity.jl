@@ -1,8 +1,7 @@
 using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
-using HomotopyContinuation: find_start_pair, permutations,
-    verify_solution_completeness,
+using HomotopyContinuation: find_start_pair, monodromy_permutations,
     SymmetricGroup, multiplicities, InfNorm
 using DynamicPolynomials: @polyvar, subs, differentiate, monomials, coefficient
 
@@ -256,10 +255,10 @@ end
     F = System([c₁ * c₂, a * w[1] + b * w[2] - c]; variables = w, parameters = [a, b, c])
     S = solve(
         F,
-        Monodromy([[1.0, 0.0]], [1, 1, 1]; permutations = true, max_loops_no_progress = 20); executor = SerialExecutor(), seed = UInt32(0xbe01), show_progress = false,
+        Monodromy([[1.0, 0.0]], [1, 1, 1]; record_permutations = true, max_loops_no_progress = 20); executor = SerialExecutor(), seed = UInt32(0xbe01), show_progress = false,
     )
-    A = permutations(S)
-    B = permutations(S; reduced = false)
+    A = monodromy_permutations(S)
+    B = monodromy_permutations(S; reduced = false)
 
     @test size(A) == (2, 2)
     @test A == [1 2; 2 1] || A == [2 1; 1 2]
@@ -271,14 +270,13 @@ end
         [subs(f, a => 1, b => 1, c => 1) for f in [c₁ * c₂, a * w[1] + b * w[2] - c]];
         variables = w,
     )
-    Random.seed!(0xbe02)
-    start_res = solve(F₁, TotalDegree(); show_progress = false)
+    start_res = solve(F₁, TotalDegree(); seed = UInt32(0xbe02), show_progress = false)
     @test nsolutions(start_res) == 4
     S4 = solve(
         F,
-        Monodromy(solutions(start_res), [1, 1, 1]; permutations = true); executor = SerialExecutor(), seed = UInt32(0xbe03), show_progress = false,
+        Monodromy(solutions(start_res), [1, 1, 1]; record_permutations = true); executor = SerialExecutor(), seed = UInt32(0xbe03), show_progress = false,
     )
-    C = permutations(S4)
+    C = monodromy_permutations(S4)
     @test size(C, 1) == 4
 end
 
@@ -291,12 +289,12 @@ end
     Random.seed!(0xf002)
     r = solve(
         F, Continuation(solutions(mres), base_point(mres) => randn(ComplexF64, 4));
-        show_progress = false,
+        seed = UInt32(0xf002), show_progress = false,
     )
     @test nsolutions(r) == 21
 end
 
-@testset "verify_solution_completeness (circle + line)" begin
+@testset "parameter trace test (circle + line)" begin
     @polyvar x y a b c
     f = x^2 + y^2 - 1
     l = a * x + b * y + c
@@ -313,17 +311,13 @@ end
     @test nsolutions(mres) == 2
     sols = solutions(mres)
     p123 = [1.0 + 0im, 2.0 + 0im, 3.0 + 0im]
-    @test verify_solution_completeness(sys, sols, p123, TraceTest(); show_progress = false) ==
-        Completeness.COMPLETE
-    @test verify_solution_completeness(sys, sols[1:1], p123, TraceTest(); show_progress = false) !=
-        Completeness.COMPLETE
+    @test return_code(trace_test(sys, sols, p123; show_progress = false)) ==
+        TraceTestCode.COMPLETE
+    @test return_code(trace_test(sys, sols[1:1], p123; show_progress = false)) !=
+        TraceTestCode.COMPLETE
     # an impossibly strict trace tolerance rejects even the full set
-    @test verify_solution_completeness(
-        sys,
-        sols,
-        p123,
-        TraceTest(; trace_test_tol = 1.0e-60); show_progress = false,
-    ) != Completeness.COMPLETE
+    @test return_code(trace_test(sys, sols, p123; trace_tol = 1.0e-60, show_progress = false)) !=
+        TraceTestCode.COMPLETE
 end
 
 @testset "unique_points tolerances" begin

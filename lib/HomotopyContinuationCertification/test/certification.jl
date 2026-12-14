@@ -5,14 +5,14 @@ using HomotopyContinuation:
     nsolutions, Expression, differentiate, TotalDegree, Monodromy, SerialExecutor
 using HomotopyContinuationCertification:
     Certification, certify, certificates, is_certified, is_complex, is_positive,
-    interval, krawczyk_interval, solution, solution_candidate, index,
-    real_solutions, nreal, ncandidates, ncertified, nuncertified, nduplicates,
-    statistics, CertificationStatistics,
+    enclosure, krawczyk_enclosure, solution, solution_candidate, certificate_index,
+    real_solutions, nreal, statistics,
     ExtendedSolutionCertificate, SolutionCertificate, CertificationResult,
     write_certificates, DistinctCertifiedSolutions, add_solution!, add_solutions!, AddSolutionCode
 import DynamicPolynomials as DP
 import Arblib
 using LinearAlgebra: det
+using Random: Random
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Certification tests: certify(), the Krawczyk operator, the arbitrary-precision
@@ -74,12 +74,12 @@ end
 
         cert = certify(F, result, Certification(); show_progress = false)
         @test cert isa CertificationResult
-        @test ncertified(cert) == 18
+        @test statistics(cert).certified == 18
         @test nsolutions(cert) == 18
         @test nreal(cert) == 4
         @test count(is_complex, certificates(cert)) == 14
         @test length(real_solutions(cert)) == 4
-        @test statistics(cert) == CertificationStatistics(18, 18, 0, 0, 18, 4)
+        @test statistics(cert) == (; candidates = 18, certified = 18, uncertified = 0, duplicates = 0)
 
         # write_certificates writes a non-empty text representation
         fn = tempname()
@@ -90,7 +90,7 @@ end
         cert_nothread = certify(
             F, result, Certification(); executor = SerialExecutor(), show_progress = false,
         )
-        @test ncertified(cert_nothread) == 18
+        @test statistics(cert_nothread).certified == 18
 
         # Double solutions: each true solution appears twice, grouped as duplicates
         S = solutions(result)
@@ -98,9 +98,9 @@ end
             F, [S; S],
             Certification(; extended_certificate = true); show_progress = false,
         )
-        @test ncertified(cert2) == 36
+        @test statistics(cert2).certified == 36
         @test nsolutions(cert2) == 18
-        @test nduplicates(cert2) == 18
+        @test statistics(cert2).duplicates == 18
         @test count(is_real, certificates(cert2; multiple_results = true)) == 8
         @test nreal(cert2) == 4
         @test length(certificates(cert2; only_real = true)) == 4
@@ -112,7 +112,7 @@ end
         res = solve(F, TotalDegree(); show_progress = false)
         cert = certify(F, res, Certification(); show_progress = false)
         @test cert isa CertificationResult
-        @test ncertified(cert) == 2
+        @test statistics(cert).certified == 2
         @test nreal(cert) == 2
         @test nsolutions(cert) == 2
         @test solutions(cert) == map(solution, certificates(cert))
@@ -121,7 +121,7 @@ end
             @test is_certified(c)
             @test is_real(c)
             @test !is_complex(c)
-            @test size(interval(c)) == (2, 1)
+            @test size(enclosure(c)) == (2, 1)
             v = solution(c)      # midpoint of the enclosure
             # the enclosed point satisfies the system to high accuracy
             @test abs(v[1]^2 + v[2]^2 - 1) < 1.0e-12
@@ -162,14 +162,14 @@ end
 
         # certify against the parametric system at those parameter values
         cert = certify(C, cands, u₀, Certification(); show_progress = false)
-        @test ncertified(cert) == 36
+        @test statistics(cert).certified == 36
         @test nsolutions(cert) == 36
         @test nreal(cert) == 8
 
         # invalid solutions: random points certify (almost) none
         invalid = [100 .* randn(ComplexF64, 3) for _ in 1:10]
         cert_bad = certify(C, invalid, u₀, Certification(); show_progress = false)
-        @test ncertified(cert_bad) < 10
+        @test statistics(cert_bad).certified < 10
     end
 
     @testset "positive" begin
@@ -223,7 +223,7 @@ end
         cert = certify(
             F, real_sols, real_conics, Certification(); show_progress = false,
         )
-        @test ncertified(cert) == 3264
+        @test statistics(cert).certified == 3264
         @test nreal(cert) == 3264
 
         # certifying a parametric system without parameters is an error
@@ -244,7 +244,7 @@ end
             [real_sols; real_sols[1:100]]; show_progress = false,
         )
         @test length(solutions(dcs2)) == 3264
-        @test nduplicates(dcs2) == 100
+        @test statistics(dcs2).duplicates == 100
     end
 
     @testset "DistinctCertifiedSolutions incremental API" begin
@@ -262,7 +262,8 @@ end
         @test status == AddSolutionCode.DUPLICATE
         @test representative == 1
 
-        @test statistics(dcs) == CertificationStatistics(2, 2, 0, 1, 1, 1)
+        @test statistics(dcs) == (; candidates = 2, certified = 2, uncertified = 0, duplicates = 1)
+        @test (nsolutions(dcs), nreal(dcs)) == (1, 1)
         @test real_solutions(dcs) == [real.(only(solutions(dcs)))]
 
         # A point far from any solution cannot be certified.
@@ -270,9 +271,11 @@ end
         C = System([xe^2 + ye^2 - 1, xe - ye]; variables = [xe, ye])
         not_certified = DistinctCertifiedSolutions(C, Certification(; max_precision = 64))
         status, representative = add_solution!(not_certified, ComplexF64[100.0, -70.0], 3)
-        @test status == AddSolutionCode.NOT_CERTIFIED
+        @test status == AddSolutionCode.INCONCLUSIVE
         @test representative == 0
-        @test statistics(not_certified) == CertificationStatistics(1, 0, 1, 0, 0, 0)
+        @test statistics(not_certified) ==
+            (; candidates = 1, certified = 0, uncertified = 1, duplicates = 0)
+        @test (nsolutions(not_certified), nreal(not_certified)) == (0, 0)
 
         # Two solutions equidistant from the reference point land in the same
         # interval-tree key, so the tree must separate them by their intervals.
@@ -295,9 +298,9 @@ end
         add_solutions!(batches, [sols[2], sols[1]]; executor = SerialExecutor())
         @test length(solutions(batches)) == 2
         @test nsolutions(batches) == 2
-        @test nduplicates(batches) == 1
-        @test ncandidates(batches) == 3
-        @test nuncertified(batches) == 0
+        @test statistics(batches).duplicates == 1
+        @test statistics(batches).candidates == 3
+        @test statistics(batches).uncertified == 0
 
         left = add_solutions!(DistinctCertifiedSolutions(F, alg), sols[1:1]; executor = SerialExecutor())
         right = add_solutions!(
@@ -305,7 +308,7 @@ end
         )
         merge!(left, right)
         @test length(solutions(left)) == 2
-        @test nduplicates(left) == 1
+        @test statistics(left).duplicates == 1
     end
 
     @testset "duplicate detection" begin
@@ -313,11 +316,11 @@ end
         F = System([x^2 + y^2 - 1, x - y])
         s = solutions(solve(F, TotalDegree(); show_progress = false))[1]
         cert = certify(F, [s, s, s], Certification(); show_progress = false)
-        @test ncertified(cert) == 3
+        @test statistics(cert).certified == 3
         @test nsolutions(cert) == 1
-        @test nduplicates(cert) == 2
-        @test index.(certificates(cert)) == [1]
-        @test index.(certificates(cert; multiple_results = true)) == [1, 2, 3]
+        @test statistics(cert).duplicates == 2
+        @test certificate_index.(certificates(cert)) == [1]
+        @test certificate_index.(certificates(cert; multiple_results = true)) == [1, 2, 3]
         @test length(solutions(cert)) == 1
     end
 
@@ -327,12 +330,12 @@ end
         res = solve(F, TotalDegree(); show_progress = false)
         s = solutions(res)[1]
         cert = certify(F, s, Certification(); show_progress = false)
-        @test ncertified(cert) == 1
-        @test index(only(certificates(cert))) == 1
+        @test statistics(cert).certified == 1
+        @test certificate_index(only(certificates(cert))) == 1
 
         pr = path_results(res)[1]
         certpr = certify(F, pr, Certification(); show_progress = false)
-        @test ncertified(certpr) == 1
+        @test statistics(certpr).certified == 1
     end
 
     @testset "extended certificate" begin
@@ -343,11 +346,11 @@ end
             F, res,
             Certification(; extended_certificate = true); show_progress = false,
         )
-        @test ncertified(cert) == 2
+        @test statistics(cert).certified == 2
         for c in certificates(cert)
             @test c isa ExtendedSolutionCertificate
-            @test size(interval(c)) == (2, 1)
-            @test size(krawczyk_interval(c)) == (2, 1)
+            @test size(enclosure(c)) == (2, 1)
+            @test size(krawczyk_enclosure(c)) == (2, 1)
         end
     end
 
@@ -364,7 +367,7 @@ end
         @test nsolutions(monres) == 2
         cert = certify(F, monres, Certification(); show_progress = false)
         @test nsolutions(cert) >= 1
-        @test ncertified(cert) == nsolutions(monres)
+        @test statistics(cert).certified == nsolutions(monres)
     end
 
     @testset "certify a MonodromyResult on a linear subspace" begin
@@ -372,7 +375,7 @@ end
         # sliced system the solutions solve.
         @polyvar z[1:2]
         G = System([z[1]^2 + z[2]^2 - 1]; variables = z)
-        L = HCN.LinearSubspace([1.0 + 0im 0.0 + 0im], [0.0 + 0im])
+        L = HCN.AffineSubspace([1.0 + 0im 0.0 + 0im], [0.0 + 0im])
         r = solve(
             G, Monodromy([[0.0 + 0im, 1.0 + 0im], [0.0 + 0im, -1.0 + 0im]], L; target_solutions_count = 2); executor = SerialExecutor(), show_progress = false, seed = UInt32(0x51ce),
         )
@@ -425,7 +428,7 @@ end
         @test is_real(c)
         @test !is_complex(c)
         @test precision(c) == 128
-        @test size(interval(c)) == (2, 1)
+        @test size(enclosure(c)) == (2, 1)
         v = solution(c)
         @test abs(v[1]^2 + v[2]^2 - 1) < 1.0e-14
         @test abs(v[1] - v[2]) < 1.0e-14
@@ -452,8 +455,8 @@ end
         ce = run_arb(F, ComplexF64[sqrt(0.5), sqrt(0.5)], ComplexF64[]; extended = true)
         @test ce isa ExtendedSolutionCertificate
         @test is_certified(ce)
-        @test size(interval(ce)) == (2, 1)
-        @test size(krawczyk_interval(ce)) == (2, 1)
+        @test size(enclosure(ce)) == (2, 1)
+        @test size(krawczyk_enclosure(ce)) == (2, 1)
         @test size(ce.Y) == (2, 2)
     end
 
@@ -466,7 +469,7 @@ end
             Fr, [ComplexF64[2, 1], ComplexF64[-2, -1]],
             Certification(); show_progress = false,
         )
-        @test ncertified(cr) == 2
+        @test statistics(cr).certified == 2
         @test nreal(cr) == 2
 
         # A certificate at 53 bits means the interval `sqrt` carried it, not Arb.
@@ -477,7 +480,7 @@ end
             Fq, [ComplexF64[xi, 1 - xi] for xi in xs], ComplexF64[2.0, 3.0],
             Certification(); show_progress = false,
         )
-        @test ncertified(cq) == 2
+        @test statistics(cq).certified == 2
         @test nreal(cq) == 2
         @test all(c -> precision(c) == 53, certificates(cq))
 
@@ -485,7 +488,7 @@ end
         ct = certify(
             Ft, [ComplexF64[0, 0]], Certification(); show_progress = false,
         )
-        @test ncertified(ct) == 1
+        @test statistics(ct).certified == 1
         @test precision(only(certificates(ct))) == 53
 
         # A certificate at 53 bits means the interval path carried it, not Arb.
@@ -493,14 +496,14 @@ end
         ce = certify(
             Fe, [ComplexF64[0.4, 0.3]], Certification(); show_progress = false,
         )
-        @test ncertified(ce) == 1
+        @test statistics(ce).certified == 1
         @test precision(only(certificates(ce))) == 53
 
         Fi = System([asin(x / 4) - asin(0.1), acos(y / 4) - acos(0.05)])
         ci = certify(
             Fi, [ComplexF64[0.4, 0.2]], Certification(); show_progress = false,
         )
-        @test ncertified(ci) == 1
+        @test statistics(ci).certified == 1
         @test precision(only(certificates(ci))) == 53
 
         Fp = System([(x + 1)^(3 // 2) - 2, y^2 - 4])
@@ -508,7 +511,7 @@ end
             Fp, [ComplexF64[2^(2 / 3) - 1, 2.0], ComplexF64[2^(2 / 3) - 1, -2.0]],
             Certification(); show_progress = false,
         )
-        @test ncertified(cp) == 2
+        @test statistics(cp).certified == 2
         @test nreal(cp) == 2
 
         Fc = System([x^2 + im * y, x - y])
@@ -642,7 +645,7 @@ end
     ]
 
     r = certify(F, [sol], p, Certification(); show_progress = false)
-    @test ncertified(r) == 1
+    @test statistics(r).certified == 1
     cert = only(certificates(r))
     @test is_certified(cert)
     @test precision(cert) > 53
@@ -657,15 +660,32 @@ end
     F = System([x^2, y - 1]; variables = [x, y])
     r = certify(F, [[0.0, 1.0]], Certification(); show_progress = false)
 
-    @test ncandidates(r) == 1
-    @test ncertified(r) == 0
-    @test nuncertified(r) == 1
+    @test statistics(r).candidates == 1
+    @test statistics(r).certified == 0
+    @test statistics(r).uncertified == 1
     @test isempty(certificates(r))
     cert = only(certificates(r; multiple_results = true))
     @test !is_certified(cert)
-    @test_throws ArgumentError interval(cert)
+    @test_throws ArgumentError enclosure(cert)
     @test_throws ArgumentError solution(cert)
     @test occursin("is_certified = false", sprint(show, cert))
     @test isempty(solutions(r))
     @test_throws ArgumentError certify(F, 1.0, Certification(); show_progress = false)
+end
+
+@testset "certification draws no randomness" begin
+    @polyvar z w
+    F = System([z^2 - 1, w - z]; variables = [z, w])
+    candidates = [ComplexF64[1, 1], ComplexF64[-1, -1], ComplexF64[1 + 1.0e-13, 1]]
+    Random.seed!(0x5eed)
+    before = copy(Random.default_rng())
+    runs = map(1:2) do _
+        certify(F, candidates, Certification(); executor = SerialExecutor(), show_progress = false)
+    end
+    distinct = DistinctCertifiedSolutions(F)
+    add_solutions!(distinct, candidates; executor = SerialExecutor())
+    @test Random.default_rng() == before
+    @test certificate_index.(certificates(runs[1])) ==
+        certificate_index.(certificates(runs[2])) == [1, 2]
+    @test nsolutions(distinct) == 2
 end

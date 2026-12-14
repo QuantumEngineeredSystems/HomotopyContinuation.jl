@@ -11,6 +11,7 @@ const SEED = UInt32(0x1234)
 
 const WORKLOADS = (
     :witness_set_build,
+    :move_slice,
     :witness_monodromy,
     :membership,
     :trace_test,
@@ -30,10 +31,15 @@ end
 
 run(::Val{:witness_set_build}) = sphere_witness_set()
 
+run(::Val{:move_slice}) = move_slice(
+    sphere_witness_set(), rand_subspace(3; codim = 2, seed = SEED); executor = SerialExecutor(), seed = SEED,
+    show_progress = false,
+)
+
 function run(::Val{:membership})
     W = sphere_witness_set()
     return membership(
-        ComplexF64[0.6, 0.8, 0.0], W, Membership(); executor = SerialExecutor(), seed = SEED, show_progress = false,
+        W, ComplexF64[0.6, 0.8, 0.0]; executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
 end
 
@@ -41,7 +47,7 @@ function run(::Val{:trace_test})
     @polyvar z[1:3]
     Q = System([z[1]^4 + 2z[2]^4 + 3z[3]^4 + z[1] * z[2] - 1]; variables = z)
     W = solve(Q, Witness(); executor = SerialExecutor(), seed = UInt32(5), show_progress = false)
-    return trace_residual(trace_test(W, Witness(); seed = UInt32(1)))
+    return trace_residual(trace_test(W; seed = UInt32(1)))
 end
 
 function sphere_and_plane()
@@ -50,12 +56,12 @@ function sphere_and_plane()
 end
 
 run(::Val{:regeneration}) = map(
-    W -> (undecided_points(W), undecided_queries(W), nlost_paths(W), return_code(W)),
+    W -> (inconclusive_points(W), statistics(W), return_code(W)),
     solve(sphere_and_plane(), Regeneration(); executor = SerialExecutor(), seed = SEED, show_progress = false),
 )
 run(::Val{:regeneration_unsorted}) = solve(
     sphere_and_plane(),
-    Regeneration(; sorted = EquationSorting.UNSORTED); executor = SerialExecutor(), seed = SEED, show_progress = false,
+    Regeneration(; equation_sorting = EquationSorting.UNSORTED); executor = SerialExecutor(), seed = SEED, show_progress = false,
 )
 
 function run(::Val{:intersection})
@@ -64,21 +70,21 @@ function run(::Val{:intersection})
         System([x^2 + y^2 + z^2 - 1]; variables = [x, y, z]),
         Witness(); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
-    return intersect(W, x + y + z - 1, Intersection(); executor = SerialExecutor(), seed = SEED, show_progress = false)
+    return intersect(W, System([x + y + z - 1]; variables = [x, y, z]); executor = SerialExecutor(), seed = SEED, show_progress = false)
 end
 
 function run(::Val{:decomposition})
     N = solve(
-        sphere_and_plane(), Decomposition(); executor = SerialExecutor(), seed = SEED,
+        sphere_and_plane(), IrreducibleDecomposition(); executor = SerialExecutor(), seed = SEED,
     )
-    return N, return_code(N), nlost_paths(N)
+    return N, return_code(N), statistics(N)
 end
 
 function run(::Val{:witness_monodromy})
     @polyvar z[1:3]
     F = System([z[1]^2 + 2z[2]^2 + 3z[3]^2 + z[1] * z[2] - 1]; variables = z)
     return solve(
-        F, Witness(Monodromy(); dim = 2); executor = SerialExecutor(), seed = UInt32(99),
+        F, Witness(; solver = Monodromy(), dim = 2); executor = SerialExecutor(), seed = UInt32(99),
         show_progress = false,
     )
 end

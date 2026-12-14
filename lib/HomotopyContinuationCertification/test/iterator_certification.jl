@@ -1,14 +1,12 @@
 using Test
+using Random: Random
 using HomotopyContinuation:
-    @var, System, Polyhedral, SerialExecutor, ThreadedExecutor, fix_parameters, result_iterator,
+    @var, System, Polyhedral, SerialExecutor, ThreadedExecutor, fix_parameters, init,
     restrict, selection, is_success, solve, solutions, slice, rand_subspace,
     ParameterHomotopy, select_paths, Continuation, solution, is_singular
 using HomotopyContinuationCertification:
     IteratorCertification, IteratorCertificationResult, BSPPartition,
-    Certification, certify, bsp, ntracked, nstart_solutions,
-    ncandidates, ncertified, nuncertified, nduplicates, nsolutions, nreal,
-    real_solutions, statistics, CertificationStatistics,
-    nleaves, max_leaf_size, oversized_leaves, unsplittable_leaves, nleaf_splits,
+    Certification, certify, bsp, nsolutions, nreal, real_solutions, statistics,
     BSPLeafEntry, build_partition, ensure_leaf!, inside
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -29,35 +27,49 @@ quiet(;
     max_depth, certify_oversized_leaves,
 )
 
+@testset "iterator certification draws no randomness" begin
+    @var x y
+    F = System([x^2 - 1, y - 1]; variables = [x, y])
+    ri = init(F; executor = SerialExecutor(), seed = 0x17, show_progress = false)
+    Random.seed!(0x5eed)
+    before = copy(Random.default_rng())
+    res = certify(F, ri, quiet(; boundaries = -3:3); executor = SerialExecutor())
+    @test Random.default_rng() == before
+    @test nsolutions(res) == 2
+end
+
 @testset "iterator certification: parameter-free" begin
     @var x y
     F = System([x^2 - 1, y - 1]; variables = [x, y])
-    ri = result_iterator(F)
+    ri = init(F; show_progress = false)
 
     res = certify(F, ri, quiet(; leaf_size_bound = 2, boundaries = -3:3))
 
     @test res isa IteratorCertificationResult
     @test bsp(res) isa BSPPartition
-    @test ncertified(res) == 2
+    @test statistics(res).certified == 2
     @test nsolutions(res) == 2
-    @test nuncertified(res) == 0
-    @test nduplicates(res) == 0
+    @test statistics(res).uncertified == 0
+    @test statistics(res).duplicates == 0
     @test nreal(res) == 2
-    @test statistics(res) == CertificationStatistics(2, 2, 0, 0, 2, 2)
+    @test keys(statistics(res)) == (
+        :candidates, :certified, :uncertified, :duplicates, :tracked, :start_solutions,
+        :leaves, :max_leaf_size, :oversized_leaves, :unsplittable_leaves, :leaf_splits,
+    )
     @test sort(real_solutions(res)) ≈ [[-1.0, 1.0], [1.0, 1.0]]
     @test sort(map(s -> real.(s), solutions(res; only_real = true))) ≈
         [[-1.0, 1.0], [1.0, 1.0]]
-    @test nstart_solutions(res) == 2
-    @test ncandidates(res) == 2
-    @test ntracked(res) >= length(ri)
+    @test statistics(res).start_solutions == 2
+    @test statistics(res).candidates == 2
+    @test statistics(res).tracked >= length(ri)
     # -3:3 cuts the line into eight leaves, but the roots are x = ±1, which lie
     # on two of the cuts: each enclosure straddles one, and the two leaves
     # sharing it merge.
-    @test nleaves(res) == 6
-    @test max_leaf_size(res) == 1
-    @test nleaf_splits(res) == 0
-    @test oversized_leaves(res) == 0
-    @test unsplittable_leaves(res) == 0
+    @test statistics(res).leaves == 6
+    @test statistics(res).max_leaf_size == 1
+    @test statistics(res).leaf_splits == 0
+    @test statistics(res).oversized_leaves == 0
+    @test statistics(res).unsplittable_leaves == 0
 end
 
 # Two conics sharing a factor: 7 paths by polyhedral, 3 solutions.
@@ -72,68 +84,68 @@ PARAMETRIC = System(
 PARAMS = [0.257, -0.139, -1.73, -0.199, 1.79, -1.32]
 
 @testset "iterator certification: parametric" begin
-    ri = result_iterator(fix_parameters(PARAMETRIC, PARAMS), Polyhedral())
+    ri = init(fix_parameters(PARAMETRIC, PARAMS), Polyhedral(); show_progress = false)
     # Certified against the parametric system at an enclosure of `PARAMS`, which
     # is a stronger statement than certifying the substituted system.
     res = certify(PARAMETRIC, ri, PARAMS, quiet())
 
-    @test nstart_solutions(res) == 7
-    @test ntracked(res) >= length(ri)
-    @test ncandidates(res) == 3
-    @test ncertified(res) == 3
+    @test statistics(res).start_solutions == 7
+    @test statistics(res).tracked >= length(ri)
+    @test statistics(res).candidates == 3
+    @test statistics(res).certified == 3
     @test nsolutions(res) == 3
 end
 
 @testset "iterator certification: restricted iterator" begin
-    ri = result_iterator(fix_parameters(PARAMETRIC, PARAMS), Polyhedral())
+    ri = init(fix_parameters(PARAMETRIC, PARAMS), Polyhedral(); show_progress = false)
     finite = restrict(ri, select_paths(is_success, ri))
     res = certify(
         PARAMETRIC, finite, PARAMS,
         quiet(; coordinate = 2, certify_oversized_leaves = true),
     )
 
-    @test nstart_solutions(res) == 7
-    @test ntracked(res) >= length(finite)
-    @test ncandidates(res) == 3
-    @test ncertified(res) == 3
+    @test statistics(res).start_solutions == 7
+    @test statistics(res).tracked >= length(finite)
+    @test statistics(res).candidates == 3
+    @test statistics(res).certified == 3
     @test nsolutions(res) == 3
 end
 
 @testset "iterator certification: lazily filtered iterator" begin
-    ri = result_iterator(fix_parameters(PARAMETRIC, PARAMS), Polyhedral())
+    ri = init(fix_parameters(PARAMETRIC, PARAMS), Polyhedral(); show_progress = false)
     res = certify(
         PARAMETRIC, Iterators.filter(is_success, ri), PARAMS, quiet(),
     )
 
-    @test ncandidates(res) == 3
+    @test statistics(res).candidates == 3
     @test nsolutions(res) == 3
     # A predicate no path passes leaves nothing to certify.
     none = certify(PARAMETRIC, Iterators.filter(Returns(false), ri), PARAMS, quiet())
-    @test ncandidates(none) == 0
-    @test ncertified(none) == 0
+    @test statistics(none).candidates == 0
+    @test statistics(none).certified == 0
     @test nsolutions(none) == 0
-    @test ntracked(none) == 7
+    @test statistics(none).tracked == 7
 end
 
 @testset "iterator certification: iterator as start solutions" begin
     @var u v p
     F = System([v - u^2 + p, v - u^3 - p]; variables = [u, v], parameters = [p])
 
-    first_iter = result_iterator(F, Continuation([[1, 1], [-1, 1]], [0] => [-1]))
+    first_iter = init(F, Continuation([[1, 1], [-1, 1]], [0] => [-1]); show_progress = false)
     starts = [solution(p) for p in first_iter if is_success(p) && !is_singular(p)]
-    second_iter = result_iterator(F, Continuation(starts, [-1] => [-2]))
+    second_iter = init(F, Continuation(starts, [-1] => [-2]); show_progress = false)
 
     res = certify(F, second_iter, [-2], quiet(; max_depth = 0))
     results = collect(second_iter)
     nsuccess = count(is_success, results)
 
-    @test nstart_solutions(res) == length(starts)
-    @test ntracked(res) >= length(results)
-    @test ncandidates(res) == nsuccess
-    @test nsolutions(res) == ncertified(res)
-    @test ncertified(res) <= nsuccess
+    @test statistics(res).start_solutions == length(starts)
+    @test statistics(res).tracked >= length(results)
+    @test statistics(res).candidates == nsuccess
+    @test nsolutions(res) == statistics(res).certified
+    @test statistics(res).certified <= nsuccess
     # `max_depth = 0` forbids every split.
-    @test nleaf_splits(res) == 0
+    @test statistics(res).leaf_splits == 0
 end
 
 @testset "iterator certification: subspace-move iterator" begin
@@ -144,11 +156,11 @@ end
     F = System([x^2 + y^2 - 4]; variables = [x, y])
     L₀ = rand_subspace(2; codim = 1)
     L₁ = rand_subspace(2; codim = 1)
-    ri = result_iterator(F, Continuation(solutions(solve(slice(F, L₀))), L₀ => L₁))
+    ri = init(F, Continuation(solutions(solve(slice(F, L₀))), L₀ => L₁); show_progress = false)
 
     res = certify(System(slice(F, L₁)), ri, quiet())
 
-    @test ncertified(res) == 2
+    @test statistics(res).certified == 2
     @test nsolutions(res) == 2
 end
 
@@ -157,22 +169,22 @@ end
     # refined until every solution is separated.
     @var x y
     F = System([x^2 + y^2 - 4, x * y - 1]; variables = [x, y])
-    ri = result_iterator(F)
+    ri = init(F; show_progress = false)
     res = certify(
         F, ri,
         quiet(; leaf_size_bound = 1, boundaries = Float64[]),
     )
 
-    @test ncertified(res) == 4
+    @test statistics(res).certified == 4
     @test nsolutions(res) == 4
-    @test nleaf_splits(res) == 3
-    @test max_leaf_size(res) == 1
-    @test oversized_leaves(res) == 0
-    @test unsplittable_leaves(res) == 0
-    @test nleaves(res) == 4
+    @test statistics(res).leaf_splits == 3
+    @test statistics(res).max_leaf_size == 1
+    @test statistics(res).oversized_leaves == 0
+    @test statistics(res).unsplittable_leaves == 0
+    @test statistics(res).leaves == 4
     # Refinement re-tracks nothing: one pass places the four solutions, and one
     # pass per terminal leaf certifies it.
-    @test ntracked(res) == 8
+    @test statistics(res).tracked == 8
 end
 
 @testset "iterator certification: split balance and pass count" begin
@@ -184,20 +196,20 @@ end
     F = System(
         [x^5 + 2y^5 + x^2 * y - 3, 2x^5 - y^5 + x * y^2 + 1]; variables = [x, y],
     )
-    ri = result_iterator(F)
+    ri = init(F; show_progress = false)
     res = certify(
         F, ri, quiet(; leaf_size_bound = 3, boundaries = Float64[]),
     )
 
-    @test ncertified(res) == 25
+    @test statistics(res).certified == 25
     @test nsolutions(res) == 25
-    @test max_leaf_size(res) <= 3
-    @test oversized_leaves(res) == 0
+    @test statistics(res).max_leaf_size <= 3
+    @test statistics(res).oversized_leaves == 0
     # One pass places all 25, then each terminal leaf is tracked once more.
-    @test ntracked(res) == 50
+    @test statistics(res).tracked == 50
     # A balanced cut splits by count, so the tree stays shallow: 25 enclosures at
     # 3 per leaf need at most a handful of leaves, not one per solution.
-    @test nleaves(res) <= 12
+    @test statistics(res).leaves <= 12
 end
 
 @testset "iterator certification: merged leaves" begin
@@ -207,16 +219,16 @@ end
     @var x y
     F = System([x^3 - x, y - 1]; variables = [x, y])
     res = certify(
-        F, result_iterator(F),
+        F, init(F; show_progress = false),
         quiet(; leaf_size_bound = 1, boundaries = -1:1),
     )
 
-    @test ncertified(res) == 3
+    @test statistics(res).certified == 3
     @test nsolutions(res) == 3
-    @test nleaves(res) == 3
-    @test nleaf_splits(res) == 2
-    @test max_leaf_size(res) == 1
-    @test oversized_leaves(res) == 0
+    @test statistics(res).leaves == 3
+    @test statistics(res).leaf_splits == 2
+    @test statistics(res).max_leaf_size == 1
+    @test statistics(res).oversized_leaves == 0
 end
 
 @testset "iterator certification: an enclosure ending on a cut merges" begin
@@ -240,15 +252,12 @@ end
     alg = quiet(; leaf_size_bound = 1, boundaries = Float64[])
     # The same iterator both times: a fresh one would draw its own seed, and
     # which solution the iterator yields first is what picks the split points.
-    ri = result_iterator(F)
+    ri = init(F; show_progress = false)
 
     serial = certify(F, ri, alg; executor = SerialExecutor())
     threaded = certify(F, ri, alg; executor = ThreadedExecutor(; ntasks = min(4, Threads.nthreads())))
 
-    for f in (
-            statistics, solutions, ntracked, nleaves, max_leaf_size, nleaf_splits,
-            oversized_leaves, unsplittable_leaves,
-        )
+    for f in (statistics, solutions)
         @test f(serial) == f(threaded)
     end
 end
@@ -261,24 +270,25 @@ end
     # At a = 1 the roots are (±1, 0); at a = 4 they are (±2, ±3/2), separated in
     # the first coordinate.
     F = System([x^2 - a, x * y - a + 1]; variables = [x, y], parameters = [a])
-    H = ParameterHomotopy(F, [1.0], [4.0])
+    H = ParameterHomotopy(F, [1.0] => [4.0])
     G = fix_parameters(F, [4.0])
     alg = quiet(; leaf_size_bound = 1, boundaries = Float64[])
-    ri = result_iterator(H, Continuation([[1.0, 0.0], [-1.0, 0.0]]))
+    ri = init(H, Continuation([[1.0, 0.0], [-1.0, 0.0]]); show_progress = false)
 
     serial = certify(G, ri, alg; executor = SerialExecutor())
     threaded = certify(G, ri, alg; executor = ThreadedExecutor(; ntasks = 4))
 
-    @test ncertified(serial) == 2
-    for f in (ncertified, nsolutions, ntracked, nleaves, max_leaf_size)
-        @test f(serial) == f(threaded)
+    @test statistics(serial).certified == 2
+    @test nsolutions(serial) == nsolutions(threaded)
+    for key in (:certified, :tracked, :leaves, :max_leaf_size)
+        @test statistics(serial)[key] == statistics(threaded)[key]
     end
 end
 
 @testset "iterator certification: oversized leaves" begin
     @var x y
     F = System([x^2 + y^2 - 4, x * y - 1]; variables = [x, y])
-    ri = result_iterator(F)
+    ri = init(F; show_progress = false)
     # No depth to split with, so the single leaf stays oversized. It is reported
     # either way, and only certified when asked for. Leaving it out of the distinct
     # counts is warned about: the count is otherwise a silent undercount.
@@ -286,9 +296,9 @@ end
         F, ri,
         quiet(; leaf_size_bound = 1, boundaries = Float64[], max_depth = 0),
     )
-    @test oversized_leaves(skipped) == 1
-    @test max_leaf_size(skipped) == 4
-    @test ncertified(skipped) == 4
+    @test statistics(skipped).oversized_leaves == 1
+    @test statistics(skipped).max_leaf_size == 4
+    @test statistics(skipped).certified == 4
     @test nsolutions(skipped) == 0
 
     certified = certify(
@@ -298,14 +308,14 @@ end
             certify_oversized_leaves = true,
         ),
     )
-    @test oversized_leaves(certified) == 1
+    @test statistics(certified).oversized_leaves == 1
     @test nsolutions(certified) == 4
 end
 
 @testset "iterator certification: option and input errors" begin
     @var x y
     F = System([x^2 - 1, y - 1]; variables = [x, y])
-    ri = result_iterator(F)
+    ri = init(F; show_progress = false)
 
     @test_throws ArgumentError IteratorCertification(; leaf_size_bound = 0)
     @test_throws ArgumentError IteratorCertification(; coordinate = 0)
@@ -338,7 +348,7 @@ end
     F = System([x^2 - 1, y - 1]; variables = [x, y])
     res = redirect_stdout(devnull) do
         certify(
-            F, result_iterator(F),
+            F, init(F; show_progress = false),
             IteratorCertification(; boundaries = -3:3),
         )
     end
@@ -348,7 +358,7 @@ end
 @testset "iterator certification: show" begin
     @var x y
     F = System([x^2 - 1, y - 1]; variables = [x, y])
-    res = certify(F, result_iterator(F), quiet(; boundaries = -3:3))
+    res = certify(F, init(F; show_progress = false), quiet(; boundaries = -3:3))
 
     @test occursin("2 distinct certified", sprint(show, res))
     plain = sprint((io, r) -> show(io, MIME("text/plain"), r), res)
@@ -363,17 +373,17 @@ end
 @testset "iterator certification: partition accessors" begin
     @var x y
     F = System([x^2 - 1, y - 1]; variables = [x, y])
-    res = certify(F, result_iterator(F), quiet(; boundaries = -3:3))
+    res = certify(F, init(F; show_progress = false), quiet(; boundaries = -3:3))
     partition = bsp(res)
 
-    @test length(partition) == nleaves(res)
+    @test length(partition) == statistics(res).leaves
     ls = collect(partition)
-    @test length(ls) == nleaves(res)
+    @test length(ls) == statistics(res).leaves
     @test eltype(ls) == eltype(BSPPartition)
     # The leaves tile the line in increasing order, from -Inf to Inf.
     @test first(ls).lo == -Inf
     @test last(ls).hi == Inf
     @test all(ls[i].hi == ls[i + 1].lo for i in 1:(length(ls) - 1))
-    @test sum(leaf -> leaf.nenclosures, ls) == ncertified(res)
-    @test count(leaf -> leaf.unsplittable, ls) == unsplittable_leaves(res)
+    @test sum(leaf -> leaf.nenclosures, ls) == statistics(res).certified
+    @test count(leaf -> leaf.unsplittable, ls) == statistics(res).unsplittable_leaves
 end

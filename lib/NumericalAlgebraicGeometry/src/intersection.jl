@@ -1,109 +1,102 @@
-"""
-    Intersection(; trace_tol, atol, rtol, monodromy_options, options...)
-
-Intersect a [`WitnessSet`](@ref) with another witness set or with a hypersurface,
-by one regeneration step followed by a monodromy fill-up.
-
-## Options
-
-* `trace_tol`, `atol`, `rtol`, `monodromy_options`: as for
-  [`Regeneration`](@ref), with the same defaults, for the fill-up.
-* `options...`: the keywords `tracker_options` and `endgame_options` of the
-  regeneration step, with the default `endgame_options` of
-  [`Regeneration`](@ref). One regeneration step renders no bar of its own: the
-  run's `show_progress` applies to the witness set computed for a hypersurface
-  argument.
-"""
-struct Intersection <: AbstractAlgorithm
-    tracker_options::TrackerOptions
-    endgame_options::EndgameOptions
-    monodromy_options::MonodromyOptions
-    trace_tol::Float64
-    atol::Float64
-    rtol::Float64
-end
-
-function Intersection(;
-        atol::Real = 1.0e-14,
-        rtol::Real = sqrt(eps()),
-        trace_tol::Real = 1.0e-6,
-        tracker_options::TrackerOptions = TrackerOptions(),
-        endgame_options::EndgameOptions = WITNESS_ENDGAME,
-        monodromy_options::MonodromyOptions = MonodromyOptions(),
-    )
-    check_option(trace_tol > 0, :trace_tol, trace_tol, "positive")
-    check_point_tolerances(atol, rtol)
-    return Intersection(
-        tracker_options, endgame_options, monodromy_options, Float64(trace_tol), atol,
-        rtol,
-    )
-end
-
-algorithm_tracker_options(alg::Intersection)::TrackerOptions = alg.tracker_options
-algorithm_endgame_options(alg::Intersection)::EndgameOptions = alg.endgame_options
+const IntersectionOptions = @NamedTuple{
+    trace_tol::Float64, atol::Float64, rtol::Float64, tracker_options::TrackerOptions,
+    endgame_options::EndgameOptions, monodromy_options::MonodromyOptions,
+}
 
 # Points and subspaces are stored in ordered ambient coordinates, so equal dimension
 # is insufficient.
 check_same_ambient_variables(F::System, G::System)::Nothing =
     variables(F) == variables(G) ? nothing : throw(
         ArgumentError(
-            "witness sets must use the same ambient variables in the same order.",
+            "the hypersurface must use the variables of the witness set in the same " *
+            "order, $(variables(F)), but it uses $(variables(G)).",
         ),
     )
+
+check_single_equation(G::System)::Nothing =
+    size(G)[1] == 1 ? nothing : throw(
+        ArgumentError(
+            "`intersect` needs a hypersurface, a system of one equation, but the " *
+            "given system has $(size(G)[1]) equations.",
+        ),
+    )
+
+hypersurface_geometry(V::WitnessSet, ::Geometry.T)::Geometry.T = V.geometry
+hypersurface_geometry(V::System, geometry::Geometry.T)::Geometry.T =
+    geometry == Geometry.PROJECTIVE && !is_homogeneous(V) ? Geometry.AFFINE : geometry
 
 flag_u_value(flag) = extrinsic(flag[1][1]).b[1]
 
 """
-    intersect(W::WitnessSet, H::WitnessSet, alg = Intersection(); run...)
+    intersect(W::WitnessSet, V; trace_tol, atol, rtol, tracker_options, endgame_options, monodromy_options, run...) -> Vector{WitnessSet}
 
-Intersect the witness set `W` with the witness set `H` of a single hypersurface,
-returning the witness sets of `V(system(W)) ∩ V(system(H))` obtained by one
-u-regeneration step, one per dimension.
+Intersect the witness set `W` with the hypersurface `V`, a `System` of one equation
+in the variables of `W` or the [`WitnessSet`](@ref) of one, and return the witness
+sets of `V(system(W)) ∩ V`, one per dimension in decreasing order, obtained by one
+u-regeneration step followed by a monodromy fill-up. The witness set of a `System`
+is computed first. `W` and `V` are both projective or both affine; a homogeneous
+`System` meets an affine `W` as an affine hypersurface. A `System` must be
+polynomial: for a rational equation, pass the `System` of its numerator.
 
 Always a `Vector`, including when the intersection has a single dimension:
 unwrapping that case would make the return type depend on the result rather than on
-the arguments. As for [`Regeneration`](@ref), a witness set that may miss points
-says so in its [`return_code`](@ref) and is returned even without points.
+the arguments. Dimensions without points are omitted. As for
+[`Regeneration`](@ref), a witness set that may miss points says so in its
+[`return_code`](@ref).
 
-    intersect(W::WitnessSet, f, alg = Intersection(); run...)
+## Options
 
-Compute a witness set `H` for the hypersurface `f` and return `intersect(W, H)`.
+* `trace_tol = 1e-6`, `atol = 1e-14`, `rtol = sqrt(eps())`,
+  `monodromy_options = MonodromyOptions()`: as for [`Regeneration`](@ref), with the
+  same defaults, for the fill-up.
+* `tracker_options = TrackerOptions()`, `endgame_options`: the
+  [`TrackerOptions`](@ref) and [`EndgameOptions`](@ref) of the regeneration step and
+  of the witness set of a `System`, with the default `endgame_options` of
+  [`Regeneration`](@ref).
+
+The run keywords are those of [`solve`](@ref). The run's `show_progress` draws the
+bar of the witness set computed for a `System`; the regeneration step and the
+fill-up run without one.
 """
-function Base.intersect(W::WitnessSet, h, args...; run...)
-    any(a -> a isa RunSettings, args) && throw(MethodError(intersect, (W, h, args...)))
-    return intersect(W, h, args..., RunSettings(; run...))
+function Base.intersect(
+        W::WitnessSet, V::Union{System, WitnessSet};
+        trace_tol::Real = 1.0e-6, atol::Real = 1.0e-14, rtol::Real = sqrt(eps()),
+        tracker_options::TrackerOptions = TrackerOptions(),
+        endgame_options::EndgameOptions = WITNESS_ENDGAME,
+        monodromy_options::MonodromyOptions = MonodromyOptions(), run...,
+    )
+    check_option(0 < trace_tol < Inf, :trace_tol, trace_tol, "positive and finite")
+    check_point_tolerances(atol, rtol)
+    G = V isa WitnessSet ? system(V) : V
+    check_single_equation(G)
+    check_same_ambient_variables(system(W), G)
+    check_regeneration_input(system(W), "`intersect`")
+    check_regeneration_input(G, "`intersect`")
+    W.geometry == hypersurface_geometry(V, W.geometry) || throw(
+        ArgumentError(
+            "cannot intersect a projective set with an affine one; both must be " *
+                "projective or both affine.",
+        ),
+    )
+    opts = (;
+        trace_tol = Float64(trace_tol), atol = Float64(atol), rtol = Float64(rtol),
+        tracker_options, endgame_options, monodromy_options,
+    )
+    return intersect(W, V, opts, RunSettings(; run...))
 end
 
-Base.intersect(W::WitnessSet, h, run::RunSettings) = intersect(W, h, Intersection(), run)
-
 function Base.intersect(
-        W::WitnessSet,
-        H::WitnessSet,
-        alg::Intersection,
-        run::RunSettings,
+        W::WitnessSet, H::WitnessSet, opts::IntersectionOptions, run::RunSettings,
     )
-    tracker_options = algorithm_tracker_options(alg)
-    endgame_options = algorithm_endgame_options(alg)
-    atol = alg.atol
-    rtol = alg.rtol
+    tracker_options = opts.tracker_options
+    endgame_options = opts.endgame_options
+    atol = opts.atol
+    rtol = opts.rtol
     rng = Random.MersenneTwister(seed(run))
-    size(system(H))[1] == 1 ||
-        throw(ArgumentError("The second argument must be defined by a single equation."))
-    size(system(W))[2] == size(system(H))[2] ||
-        throw(ArgumentError("Witness sets must be in the same ambient space."))
-    check_same_ambient_variables(system(W), system(H))
-    check_regeneration_input(system(W), "`intersect`")
-    check_regeneration_input(system(H), "`intersect`")
 
     vars = collect(variables(system(W)))
     u = fresh_variable(vars)
     vars_u = [vars; u]
-    W.geometry == H.geometry || throw(
-        ArgumentError(
-            "cannot intersect a projective witness set with an affine one; both " *
-                "must be projective or both affine.",
-        ),
-    )
     geometry = W.geometry
 
     eqs = regeneration_equations(system(W))
@@ -112,8 +105,8 @@ function Base.intersect(
     ℓ_coeffs = geometry == Geometry.PROJECTIVE ? randn(rng, length(vars)) : Float64[]
     ℓ = linear_form([eqs; h], vars, ℓ_coeffs)
 
-    flagW = get_flag(1:2, linear_subspace(W), rng)
-    flagH = get_flag(1:1, linear_subspace(H), rng)
+    flagW = get_flag(1:2, subspace(W), rng)
+    flagH = get_flag(1:1, subspace(H), rng)
     cW = flag_u_value(flagW)
     cH = flag_u_value(flagH)
 
@@ -150,7 +143,7 @@ function Base.intersect(
     for Wi in Ws
         isempty(Wi.R) || (Wi.R = unique_points(Wi.R; atol = atol, rtol = rtol))
     end
-    fill_up!(Ws, alg, fill_state, run)
+    fill_up!(Ws, opts, fill_state, run)
 
     G = System([eqs; h]; parameters = empty(vars), variables = vars)
     out = WitnessSet{typeof(G)}[]
@@ -159,33 +152,17 @@ function Base.intersect(
     end
     remove_contained_points!(out, rng, run, atol, rtol)
     filter!(has_points, out)
-    return out
+    return map(W -> as_run_output(W, seed(run)), out)
 end
-
-Base.intersect(
-    W::WitnessSet, f::MP.AbstractPolynomialLike, alg::Intersection,
-    run::RunSettings,
-) = intersect(W, Expression(f), alg, run)
 
 function Base.intersect(
-        W::WitnessSet,
-        f::Expression,
-        alg::Intersection,
-        run::RunSettings,
+        W::WitnessSet, V::System, opts::IntersectionOptions, run::RunSettings,
     )
     rng = Random.MersenneTwister(seed(run))
-    H = hypersurface_witness_set(
-        f, as_variables(collect(variables(system(W)))), rng, alg, run, W.geometry,
-    )
-    return intersect(W, H, alg, nested_run(run, rand(rng, UInt32)))
+    H = hypersurface_witness_set(V, rng, opts, run, W.geometry)
+    out = intersect(W, H, opts, nested_run(run, rand(rng, UInt32)))
+    return map(W -> as_run_output(W, seed(run)), out)
 end
-
-hypersurface_witness(alg::Intersection)::Witness{TotalDegree} = Witness(
-    TotalDegree(;
-        tracker_options = algorithm_tracker_options(alg),
-        endgame_options = algorithm_endgame_options(alg),
-    ),
-)
 
 # Matches the flag the regeneration step builds.
 hypersurface_slice(rng::Random.MersenneTwister, n::Int, geometry::Geometry.T) =
@@ -193,30 +170,18 @@ hypersurface_slice(rng::Random.MersenneTwister, n::Int, geometry::Geometry.T) =
     rand_subspace(rng, n; dim = 1)
 
 function hypersurface_witness_set(
-        f::Expression, vars::Vector{Expression}, rng::Random.MersenneTwister,
-        alg::Intersection, run::RunSettings, geometry::Geometry.T,
+        V::System, rng::Random.MersenneTwister, opts::IntersectionOptions,
+        run::RunSettings, geometry::Geometry.T,
     )::WitnessSet
-    extra = variables(f; parameters = vars)
-    isempty(extra) || throw(
-        ArgumentError(
-            "the hypersurface must be given in the variables of the witness set, " *
-                "but `$(f)` also uses $(join(extra, ", ")).",
+    alg = Witness(;
+        solver = TotalDegree(;
+            tracker_options = opts.tracker_options, endgame_options = opts.endgame_options,
         ),
     )
-    (p, q) = num_den(f)
-    !(is_polynomial(p, vars) && is_polynomial(q, vars)) && throw(
-        ArgumentError(
-            "`intersect` needs a hypersurface that is polynomial or rational in " *
-                "the variables, but `$(f)` is neither.",
-        ),
-    )
-    h = System([f]; parameters = Expression[], variables = vars)
-    return with_numerator_system(f, h, vars) do G, Q
-        Wp = solve(
-            G, hypersurface_slice(rng, length(vars), geometry),
-            hypersurface_witness(alg), with_seed(run, rand(rng, UInt32)),
-        )
-        R = drop_poles(Q, solutions(Wp))
-        WitnessSet(h, linear_subspace(Wp), R; geometry = geometry)
-    end
+    # An affine slice of a homogeneous hypersurface is wanted here, when the witness
+    # set it meets is affine, so the slice bypasses `Witness(; subspace)`.
+    L = hypersurface_slice(rng, nvariables(V), geometry)
+    hyper_run = with_seed(run, rand(rng, UInt32))
+    Wp = witness_set_on_slice(V, L, Random.MersenneTwister(seed(hyper_run)), alg, hyper_run)
+    return WitnessSet(V, subspace(Wp), solutions(Wp); geometry = geometry)
 end

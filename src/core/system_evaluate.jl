@@ -3,7 +3,7 @@ const EvaluableSystem = Union{SystemEvaluator, CloneableSystem, AbstractSystem}
 # A bare `AbstractSystem` is evaluated directly: wrapping it in a `SystemEvaluator` per
 # call costs more than the evaluation.
 evaluation_target(S::SystemEvaluator)::SystemEvaluator = S
-evaluation_target(F::CloneableSystem)::SystemEvaluator = clone_system_evaluator(F)
+evaluation_target(F::CloneableSystem)::SystemEvaluator = system_evaluator(F)
 evaluation_target(F::AbstractSystem) = F
 
 evaluate_once!(u::FSVec{ComplexF64}, F::System, x::FSVec{ComplexF64}, p::FSVec{ComplexF64})::Nothing =
@@ -100,17 +100,17 @@ end
 Whether `F` maps real points to real values, i.e. whether its coefficients are real.
 
 Exact for a [`System`](@ref), decided from the coefficients themselves. Any other
-system is decided by evaluating at one random real point, and so is correct with
-probability one.
+system is decided by evaluating at one fixed generic real point, and so is correct
+with probability one; the answer for a given `F` is always the same.
 """
 is_real(F::System)::Bool = has_real_coefficients(expressions(F))
 
 function is_real(
-        F::Union{SystemEvaluator, CompositionSystem, FixedParameterSystem, AbstractSystem};
-        rng::Random.AbstractRNG = Random.default_rng(),
+        F::Union{SystemEvaluator, CompositionSystem, FixedParameterSystem, AbstractSystem},
     )::Bool
     S = evaluation_target(F)
     m, n = size(F)
+    rng = Random.Xoshiro(0x7265616c)
     u = FSVec{ComplexF64}(undef, m)
     x = FSVec{ComplexF64}(randn(rng, n))
     p = FSVec{ComplexF64}(randn(rng, nparameters(F)))

@@ -86,8 +86,8 @@ A fixed composition is rebuilt symbolically first, as `System(C)` does.
 System(F::FixedParameterSystem)::System = as_system(F)
 
 # Rebuilt per worker: the bound evaluator owns mutable tapes that must not be shared.
-clone_system_evaluator(F::FixedParameterSystem)::SystemEvaluator =
-    bound_evaluator(clone_system_evaluator(F.system), F.parameters)
+system_evaluator(F::FixedParameterSystem)::SystemEvaluator =
+    bound_evaluator(system_evaluator(F.system), F.parameters)
 
 degrees(F::FixedParameterSystem)::Vector{Int} = degrees(F.system)
 nvariables(F::FixedParameterSystem)::Int = nvariables(F.system)

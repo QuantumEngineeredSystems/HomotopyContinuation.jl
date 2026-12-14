@@ -216,7 +216,7 @@ end
 
 The result of [`certify`](@ref) for a `ResultIterator`. It holds the distinct
 certified solutions, read with [`solutions`](@ref) and [`real_solutions`](@ref),
-the counts of [`ncandidates`](@ref) and its family, and the partition the
+the counts of [`statistics`](@ref), and the partition the
 solutions were filed into, but not their certificates: the point of this route is
 that the certificates are never all held at once.
 """
@@ -237,29 +237,6 @@ Return the [`BSPPartition`](@ref) of the real line the solutions were filed into
 """
 bsp(R::IteratorCertificationResult)::BSPPartition = R.bsp
 
-"""
-    nstart_solutions(R::IteratorCertificationResult)
-
-Return the number of start solutions of the underlying solve. A restricted
-iterator tracks fewer paths than this.
-"""
-nstart_solutions(R::IteratorCertificationResult)::Int = R.nstart_solutions
-
-"""
-    ntracked(R::IteratorCertificationResult)
-
-Return the number of paths tracked over all passes. A refinement pass tracks the
-paths of one leaf again, so a path can count more than once.
-"""
-ntracked(R::IteratorCertificationResult)::Int = R.stats.ntracked
-
-
-# A leaf left oversized and uncertified holds certified candidates that are neither
-# distinct solutions nor duplicates.
-ncandidates(R::IteratorCertificationResult)::Int = R.stats.ncandidates
-ncertified(R::IteratorCertificationResult)::Int = R.stats.certified
-nuncertified(R::IteratorCertificationResult)::Int = ncandidates(R) - ncertified(R)
-nduplicates(R::IteratorCertificationResult)::Int = R.stats.duplicates
 nsolutions(R::IteratorCertificationResult)::Int = length(R.points)
 nreal(R::IteratorCertificationResult)::Int = count(point -> point.real, R.points)
 
@@ -267,43 +244,6 @@ solutions(
     R::IteratorCertificationResult; only_real::Bool = false,
 )::Vector{Vector{ComplexF64}} =
     Vector{ComplexF64}[point.solution for point in R.points if !only_real || point.real]
-
-"""
-    nleaves(R::IteratorCertificationResult)
-
-Return the number of leaves in the final partition.
-"""
-nleaves(R::IteratorCertificationResult)::Int = length(R.bsp)
-
-"""
-    max_leaf_size(R::IteratorCertificationResult)
-
-Return the number of enclosures in the largest leaf.
-"""
-max_leaf_size(R::IteratorCertificationResult)::Int = maximum(R.bsp.counts; init = 0)
-
-"""
-    oversized_leaves(R::IteratorCertificationResult)
-
-Return the number of leaves holding more than `leaf_size_bound` enclosures.
-"""
-oversized_leaves(R::IteratorCertificationResult)::Int =
-    count(>(R.options.leaf_size_bound), R.bsp.counts)
-
-"""
-    unsplittable_leaves(R::IteratorCertificationResult)
-
-Return the number of leaves that could not be refined further in the chosen
-coordinate.
-"""
-unsplittable_leaves(R::IteratorCertificationResult)::Int = count(R.bsp.unsplittable)
-
-"""
-    nleaf_splits(R::IteratorCertificationResult)
-
-Return the number of leaf splits performed.
-"""
-nleaf_splits(R::IteratorCertificationResult)::Int = R.stats.splits
 
 Base.show(io::IO, R::IteratorCertificationResult) = print(
     io, "IteratorCertificationResult with ", nsolutions(R),
@@ -315,21 +255,21 @@ function Base.show(io::IO, ::MIME"text/plain", R::IteratorCertificationResult)
     println(io, "===========================")
     show_counts(io, R)
     println(io)
-    println(io, "• ", ntracked(R), " paths tracked over all passes")
-    println(io, "• max leaf size: ", max_leaf_size(R))
-    println(io, "• ", nleaves(R), " leaves")
-    oversized = oversized_leaves(R)
-    if oversized > 0
+    s = statistics(R)
+    println(io, "• ", s.tracked, " paths tracked over all passes")
+    println(io, "• max leaf size: ", s.max_leaf_size)
+    println(io, "• ", s.leaves, " leaves")
+    if s.oversized_leaves > 0
         println(
-            io, "• ", oversized, " oversized leaves remain (",
-            unsplittable_leaves(R), " unsplittable in this coordinate)",
+            io, "• ", s.oversized_leaves, " oversized leaves remain (",
+            s.unsplittable_leaves, " unsplittable in this coordinate)",
         )
     end
     return
 end
 
 payload_index(entry::BSPLeafEntry)::Int = entry.index
-payload_index(cert::AbstractSolutionCertificate)::Int = index(cert)
+payload_index(cert::AbstractSolutionCertificate)::Int = certificate_index(cert)
 
 struct IteratorCertificationContext{
         S <: System,
@@ -387,7 +327,7 @@ function certified_pass(
         end
         cert = certify_solution(
             ctx.system, solution(path_result), ctx.cert_params, cache, k,
-            ctx.is_real_system, CertT, alg.max_precision, alg.refine_solution,
+            ctx.is_real_system, CertT, alg.max_precision, alg.refine,
         )
         Base.@lock lk begin
             stats.ntracked += 1
@@ -437,7 +377,7 @@ function finish_progress!(
 end
 
 function project(cert::AbstractSolutionCertificate, coordinate::Int)
-    I = interval(cert)::AcbMatrix
+    I = enclosure(cert)::AcbMatrix
     re = real(IComplexF64(Arblib.ref(I, coordinate, 1)))
     return re.lo, re.hi
 end
@@ -651,7 +591,7 @@ function certify_iterator(
     selected = findall(selection(ri))
     ntasks = min(replay_ntasks(ri, exec), max(length(selected), 1))
     ctx = IteratorCertificationContext(
-        F, cert_params, is_real(F), predicate, CertT, alg, randn(ComplexF64, n),
+        F, cert_params, is_real(F), predicate, CertT, alg, default_reference_point(n),
         cache_set(F, cache, ntasks), selected,
         IteratorCertificationStats(), CertifiedPoint[], meter,
     )

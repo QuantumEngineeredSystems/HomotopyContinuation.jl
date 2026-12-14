@@ -76,8 +76,8 @@ Each budget is exact zero or a comparison between two measurements of the same r
 | `start_parameters!` / `target_parameters!` / `set_parameters!` (`ParameterHomotopy` & `AffineChartHomotopy`) | 0 | `== 0` |
 | `set_parameters!` + `track!` on `Tracker` and `EndgameTracker` | 0 | `== 0` |
 | `ParameterSweep` extra target vs worker setup (2 paths) | 7,823 vs 17,225 | target `<` setup |
-| `target_parameters!` / `set_subspaces!` on cached subspace homotopy (`gamma = 1`) | 0 | `== 0` |
-| `set_subspaces!` on cached subspace homotopy (non-unit `gamma`) | 0 | `== 0` |
+| `target_parameters!` / `set_parameters!` on cached subspace homotopy (`gamma = 1`) | 0 | `== 0` |
+| `set_parameters!` on cached subspace homotopy (non-unit `gamma`) | 0 | `== 0` |
 | `target_parameters!` on uncached subspace homotopy, before vs after 20 more retargets | 72,072 / 75,248 | equal |
 | `ResultIterator` first / next `iterate`, `N = 4` vs `N = 256` start paths | 15,472 / 496 | equal across `N` |
 | `ResultIterator` first / next `iterate`, 16 vs 81 `TotalDegree` paths | 21,056 / 656 | equal across path counts and steps |

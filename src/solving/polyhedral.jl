@@ -85,7 +85,7 @@ function path_worker(plan::TrackingPlan{PolyhedralRoute})::PolyhedralWorkerState
     )
     coeff_H = CoefficientHomotopy(
         SystemEvaluator(r.support_system),
-        reduce(vcat, r.start_coeffs), reduce(vcat, r.target_coeffs),
+        reduce(vcat, r.start_coeffs) => reduce(vcat, r.target_coeffs),
     )
     coeff_tracker = endgame_tracker(coeff_H, plan.tracker_options, plan.endgame_options)
     n = size(toric_eval)[2]
@@ -302,7 +302,7 @@ padded_support(A::Matrix{Int32}, only_torus::Bool)::Matrix{Int32} =
     only_torus ? A .- minimum(A; dims = 2) :
     has_zero_column(A) ? A : hcat(A, zeros(Int32, size(A, 1)))
 
-function CommonSolve.init(
+function solve_cache(
         F::System, alg::Polyhedral,
         run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
@@ -415,7 +415,7 @@ function track_toric_phase!(
     while tracker.state.code == TrackerCode.TRACKING
         step!(tracker)
     end
-    if tracker.state.code != TrackerCode.TRACKER_SUCCESS
+    if tracker.state.code != TrackerCode.SUCCESS
         return tracker.state.code
     end
 
@@ -452,7 +452,7 @@ function track_polyhedral_path!(
         toric_tracker, toric_H, x₀, min_w, max_w, support, lifting, cell,
     )
 
-    if code != TrackerCode.TRACKER_SUCCESS
+    if code != TrackerCode.SUCCESS
         return PathResult(
             toric_tracker; path_number = k, start_solution = Vector{ComplexF64}(x₀),
         )

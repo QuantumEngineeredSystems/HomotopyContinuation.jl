@@ -165,7 +165,7 @@ end
     n = length(x)
     @inbounds begin
         ξ1 = x[1]
-        normu = euclidean_norm(x)
+        normu = EuclideanNorm()(x)
         if iszero(normu)
             return zero(ComplexF64)
         end
@@ -496,17 +496,11 @@ function refinement_step!(
 end
 
 @inline function relative_correction(
-        δx::AbstractVector{ComplexF64}, x::AbstractVector{ComplexF64}, norm::WeightedNorm,
+        δx::AbstractVector{ComplexF64}, x::AbstractVector{ComplexF64},
+        norm::Union{WeightedNorm, InfNorm},
     )::Float64
-    norm_x = weighted_norm(x, norm)
-    return iszero(norm_x) ? weighted_norm(δx, norm) : weighted_norm(δx, norm) / norm_x
-end
-
-@inline function relative_correction(
-        δx::AbstractVector{ComplexF64}, x::AbstractVector{ComplexF64}, ::InfNorm,
-    )::Float64
-    norm_x = inf_norm(x)
-    return iszero(norm_x) ? inf_norm(δx) : inf_norm(δx) / norm_x
+    norm_x = norm(x)
+    return iszero(norm_x) ? norm(δx) : norm(δx) / norm_x
 end
 
 function iterative_refinement!(

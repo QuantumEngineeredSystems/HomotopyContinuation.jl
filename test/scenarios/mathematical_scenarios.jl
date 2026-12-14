@@ -25,7 +25,7 @@ include("../helpers/solution_sets.jl")
 
         algorithm = TotalDegree()
         results = [solve(F, algorithm; executor = SerialExecutor(), seed = UInt32(0x5101), show_progress = false) for F in systems]
-        @test all(r -> nfailed(r) == 0, results)
+        @test all(r -> statistics(r).failed == 0, results)
         @test all(r -> nsolutions(r) == nsolutions(first(results)), results)
         @test all(r -> same_solution_set(solutions(r), solutions(first(results))), results)
         for (F, result) in zip(systems, results), sol in solutions(result)
@@ -53,7 +53,7 @@ include("../helpers/solution_sets.jl")
         @test length(tracked) == length(targets)
         for ((result, p), target) in zip(tracked, targets)
             @test p == target
-            @test nfailed(result) == 0
+            @test statistics(result).failed == 0
             @test nsolutions(result) == 4
             for sol in solutions(result)
                 @test abs(sol[1]^2 + sol[2]^2 - target[1]) < 1.0e-8

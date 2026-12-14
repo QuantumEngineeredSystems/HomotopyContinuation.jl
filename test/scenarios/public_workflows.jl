@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: init, solve!
 
 include("../helpers/solution_sets.jl")
 
@@ -10,7 +11,7 @@ include("../helpers/solution_sets.jl")
         result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x44), show_progress = false)
 
         @test nsolutions(result) == 4
-        @test nfailed(result) == 0
+        @test statistics(result).failed == 0
         @test length(real_solutions(result)) == 4
         for sol in solutions(result)
             @test abs(sol[1]^2 - 1) < 1.0e-8
@@ -66,7 +67,7 @@ end
     generated = solve(compiled, algorithm; executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
     threaded = solve(interpreted, algorithm; executor = ThreadedExecutor(), seed = UInt32(0x1234), show_progress = false)
 
-    @test nfailed(serial) == 0
+    @test statistics(serial).failed == 0
     @test nsolutions(serial) == nsolutions(generated) == nsolutions(threaded)
     @test same_solution_set(solutions(serial), solutions(generated))
     @test same_solution_set(solutions(serial), solutions(threaded))
@@ -79,7 +80,7 @@ end
         F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x42), show_progress = false,
     )
 
-    @test nfailed(result) == 0
+    @test statistics(result).failed == 0
     @test nsolutions(result) == 2
     @test same_solution_set(
         solutions(result),
@@ -90,7 +91,7 @@ end
 @testset "public subspace route" begin
     @polyvar x y
     F = System([x^2 + y^2 - 5]; variables = [x, y])
-    L = LinearSubspace(reshape([1.0, 0.0], 1, 2), [1.0])
+    L = AffineSubspace(reshape([1.0, 0.0], 1, 2), [1.0])
 
     sliced = solve(
         slice(F, L), TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false,
@@ -112,26 +113,24 @@ end
     )
     @test nsolutions(result) == 2
     @test return_code(result) == MonodromyCode.SUCCESS
-    @test verify_solution_completeness(
-        F, result, TraceTest(); show_progress = false,
-    ) == Completeness.COMPLETE
+    @test return_code(trace_test(result; show_progress = false)) == TraceTestCode.COMPLETE
 end
 
 @testset "public lazy result route" begin
     @polyvar x y
     F = System([x^2 + y^2 - 5]; variables = [x, y])
-    L = LinearSubspace(reshape([1.0, 0.0], 1, 2), [1.0])
+    L = AffineSubspace(reshape([1.0, 0.0], 1, 2), [1.0])
 
     first_result = first(
-        result_iterator(
-            slice(F, L), TotalDegree(); seed = UInt32(0x1234),
+        init(
+            slice(F, L), TotalDegree(); seed = UInt32(0x1234), show_progress = false,
         )
     )
     @test is_success(first_result)
 
-    result = Result(
-        result_iterator(
-            slice(F, L), TotalDegree(); seed = UInt32(0x1234),
+    result = solve!(
+        init(
+            slice(F, L), TotalDegree(); seed = UInt32(0x1234), show_progress = false,
         )
     )
     @test nsolutions(result) == 2

@@ -112,11 +112,11 @@ function Base.show(io::IO, ri::ResultIterator)
 end
 
 """
-    seed(ri::ResultIterator)
+    statistics(ri::ResultIterator) -> NamedTuple
 
-The random seed of the underlying solve.
+The seed of the underlying solve, under the key `seed`.
 """
-seed(ri::ResultIterator)::UInt32 = ri.cache.plan.seed
+statistics(ri::ResultIterator)::@NamedTuple{seed::UInt32} = (; seed = ri.cache.plan.seed)
 
 """
     start_solutions(ri::ResultIterator)
@@ -213,29 +213,17 @@ function trace(ri::ResultIterator)::Vector{ComplexF64}
 end
 
 """
-    Result(ri::ResultIterator)
+    HC.init(problem, alg = TotalDegree(); executor, seed, show_progress) -> ResultIterator
 
-Track every selected path and assemble a full [`Result`](@ref), including
-solution clustering and (for an overdetermined system) excess-solution
-reclassification.
-"""
-function Result(ri::ResultIterator)::Result
-    prs = collect(ri)
-    return finalize_result(prs, length(prs), seed(ri), ri.cache.plan.excess_checkers)
-end
+Set up the run of `solve(problem, alg; executor, seed, show_progress)` without
+tracking any path, and return a [`ResultIterator`](@ref) over its paths. `alg` is
+a [`TotalDegree`](@ref), [`Polyhedral`](@ref) or [`Continuation`](@ref), and
+`problem` anything `solve` takes with it; any other algorithm is an
+`ArgumentError`.
 
-
-"""
-    result_iterator(F, alg = TotalDegree(); seed) -> ResultIterator
-    result_iterator(F, alg::Continuation; seed)
-    result_iterator(H::AbstractHomotopy, alg::Continuation; seed)
-
-Build a [`ResultIterator`](@ref) for the same problems [`solve`](@ref) accepts,
-tracking paths lazily instead of all at once. Iterating is serial and shows no
-progress, so `seed` is the one run keyword it takes.
-
-The nonsingular endpoints of a `ResultIterator` `ri` start another
-[`Continuation`](@ref) as
+Iterating the result tracks one path at a time, serially and without progress;
+`HC.solve!` tracks every selected path with the run's `executor` and
+`show_progress`. The nonsingular endpoints start another `Continuation` as
 `[solution(p) for p in ri if is_success(p) && !is_singular(p)]`.
 
 # Example
@@ -243,24 +231,39 @@ The nonsingular endpoints of a `ResultIterator` `ri` start another
 @polyvar x y
 F = System([x^2 + y^2 - 5])
 L = rand_subspace(2; codim = 1)
-ri = result_iterator(slice(F, L))
+ri = HC.init(slice(F, L))
 first(ri)                  # tracks exactly one path
 real_paths = filter(is_real, ri)
 
-# Record which paths are worth tracking, then replay only those.
+# Record which paths are worth tracking, then run only those.
 keep = select_paths(is_success, ri)
-restrict(ri, keep)
+HC.solve!(restrict(ri, keep))
 ```
 """
-result_iterator(
-    problem::Union{CloneableSystem, HomotopyLike}, args...;
-    seed::Integer = rand(Random.RandomDevice(), UInt32),
-)::ResultIterator = ResultIterator(
-    CommonSolve.init(
-        problem, args...,
-        RunSettings(; executor = SerialExecutor(), seed, show_progress = false),
-    ),
-)
+CommonSolve.init(F::CloneableSystem, run::RunSettings)::ResultIterator =
+    CommonSolve.init(F, TotalDegree(), run)
+
+CommonSolve.init(
+    problem::Union{CloneableSystem, HomotopyLike}, alg::PathsAlgorithm, run::RunSettings,
+)::ResultIterator = ResultIterator(solve_cache(problem, alg, run))
+
+CommonSolve.init(
+    ::Union{CloneableSystem, HomotopyLike}, alg::AbstractAlgorithm, ::RunSettings,
+) = unsupported_paths_algorithm("HC.init", alg)
+
+"""
+    HC.solve!(ri::ResultIterator) -> Result
+
+Track every path `ri` selects with the executor and progress setting of the run
+`HC.init` set up, and assemble their [`Result`](@ref), clustered and with the
+excess solutions of an overdetermined system reclassified. For an `ri` that
+selects every path this is the `Result` of `solve` with the same arguments.
+"""
+function CommonSolve.solve!(ri::ResultIterator)::Result
+    cache, idxs = ri.cache, findall(ri.mask)
+    cache.show_progress && return track_paths_with_progress(cache, idxs)
+    return track_paths(cache, idxs)
+end
 
 # Nonsingular endpoints only: a singular endpoint is no regular start point.
 start_points(ri::ResultIterator)::Vector{Vector{ComplexF64}} =

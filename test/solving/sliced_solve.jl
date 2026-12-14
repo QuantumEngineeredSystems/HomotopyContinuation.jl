@@ -42,7 +42,7 @@ end
         @test isempty(HomotopyContinuation.chart(G))
         @test length(HomotopyContinuation.chart(slice(projective, projective_slice))) == 3
         @test system(G) === F
-        @test linear_subspace(G) == L
+        @test subspace(G) == L
         @test_throws ArgumentError slice(projective, rand_subspace(2; codim = 1))
     end
 
@@ -103,7 +103,7 @@ end
         F = System([x^2 + y^2 - 5, x * y - 1]; variables = [x, y])
         result = solve(slice(F, rand_subspace(2; codim = 1)), TotalDegree(); show_progress = false)
         @test nsolutions(result) == 0
-        @test nexcess_solutions(result) > 0
+        @test statistics(result).excess_solution > 0
     end
 
     @testset "Polyhedral sliced solve" begin
@@ -125,7 +125,7 @@ end
         serial = solve(slice(F, L), alg; executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
         threaded = solve(slice(F, L), alg; executor = ThreadedExecutor(), seed = UInt32(0x1234), show_progress = false)
         @test nsolutions(serial) == nsolutions(threaded) == 2
-        @test seed(serial) == seed(threaded) == UInt32(0x1234)
+        @test statistics(serial).seed == statistics(threaded).seed == UInt32(0x1234)
         @test nsolutions(solve(slice(F, L), TotalDegree(); executor = SerialExecutor(), show_progress = false)) == 2
     end
 

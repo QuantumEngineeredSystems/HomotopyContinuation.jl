@@ -7,7 +7,7 @@ BoundParameterSystem(system::S, p::AbstractVector{<:Number}) where {S} =
     BoundParameterSystem{S}(system, FSVec{ComplexF64}(Vector{ComplexF64}(p)))
 
 clone_system(F::BoundParameterSystem)::BoundParameterSystem =
-    BoundParameterSystem(clone_system_evaluator(F.system), F.p)
+    BoundParameterSystem(system_evaluator(F.system), F.p)
 
 Base.size(F::BoundParameterSystem)::Tuple{Int, Int} = size(F.system)
 nparameters(::BoundParameterSystem)::Int = 0

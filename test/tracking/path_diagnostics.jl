@@ -7,10 +7,10 @@ using HomotopyContinuation
     result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
     paths = path_results(result)
 
-    @test nfailed(result) == 0
+    @test statistics(result).failed == 0
     @test npaths(result) == length(paths)
     @test nsolutions(result) == 2
-    @test seed(result) == UInt32(0x1234)
+    @test statistics(result).seed == UInt32(0x1234)
 
     @testset "successful endpoints satisfy the mathematical system" begin
         for path in paths
@@ -55,15 +55,15 @@ using HomotopyContinuation
         @test isempty(results(result; singularity = Singularity.SINGULAR))
     end
 
-    @testset "aggregate statistics agree with public result queries" begin
+    @testset "statistics count the paths by outcome" begin
         stats = statistics(result)
-        @test stats isa ResultStatistics
-        @test stats.total == nsolutions(result)
-        @test stats.nonsingular == nnonsingular(result)
-        @test stats.singular == nsingular(result)
-        @test stats.real == nreal(result)
-        @test stats.at_infinity == nat_infinity(result)
-        @test stats.failed == nfailed(result)
+        @test keys(stats) == (:success, :at_infinity, :excess_solution, :failed, :seed)
+        @test stats.success == count(is_success, paths)
+        @test stats.at_infinity == count(is_at_infinity, paths)
+        @test stats.excess_solution == count(is_excess_solution, paths)
+        @test stats.failed == count(is_failed, paths)
+        @test stats.success + stats.at_infinity + stats.excess_solution + stats.failed ==
+            npaths(result)
     end
 
     @testset "text display exposes useful diagnostics" begin

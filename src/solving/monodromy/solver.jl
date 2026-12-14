@@ -28,17 +28,17 @@ function retarget!(
         ws::MonodromyWorkerState{Vector{ComplexF64}}, p::Vector{ComplexF64},
         q::Vector{ComplexF64},
     )::Nothing
-    set_parameters!(ws.parameter[1], p, q)
+    set_parameters!(ws.parameter[1], p => q)
     return nothing
 end
 function retarget!(
-        ws::MonodromyWorkerState{LinearSubspace{ComplexF64}},
-        p::LinearSubspace{ComplexF64}, q::LinearSubspace{ComplexF64},
+        ws::MonodromyWorkerState{AffineSubspace{ComplexF64}},
+        p::AffineSubspace{ComplexF64}, q::AffineSubspace{ComplexF64},
     )::Nothing
     if isempty(ws.intrinsic)
-        set_subspaces!(ws.extrinsic[1], p, q)
+        set_parameters!(ws.extrinsic[1], p => q)
     else
-        set_subspaces!(ws.intrinsic[1], p, q)
+        set_parameters!(ws.intrinsic[1], p => q)
     end
     return nothing
 end
@@ -52,7 +52,7 @@ function set_loop_segment!(
     throw(ArgumentError("Vector-parameter loops have 3 segments, got $segment."))
 end
 function set_loop_segment!(
-        ws::MonodromyWorkerState, loop::MonodromyLoop{LinearSubspace{ComplexF64}},
+        ws::MonodromyWorkerState, loop::MonodromyLoop{AffineSubspace{ComplexF64}},
         segment::Int,
     )::Nothing
     segment == 1 && return retarget!(ws, loop.p, loop.p₀₁)
@@ -114,8 +114,8 @@ function track_middle_segment!(
     )::Bool
     tr = ws.tracker.tracker
     u = tracker_input!(ws)
-    code = track!(tr, u, complex(1.0), complex(0.0), ω, μ, extended_precision)
-    code == TrackerCode.TRACKER_SUCCESS || return false
+    code = resume_track!(tr, u, complex(1.0), complex(0.0), ω, μ, extended_precision)
+    code == TrackerCode.SUCCESS || return false
     tracker_output!(ws, tr.state.x)
     return true
 end
@@ -146,9 +146,8 @@ mutable struct MonodromySolver{
     const certified_solutions::CS
     const options::MO
     statistics::MonodromyStatistics
-    # The extra row of ones keeps the colinearity test meaningful for one and two
-    # variables.
     const trace::Matrix{ComplexF64}
+    trace_scale::Float64
     trace_paths::Int
     trace_dropped::Int
 end
@@ -203,7 +202,7 @@ function monodromy_solver_from_builder(
         group_actions = group_actions,
         triangle_inequality = options.triangle_inequality,
     )
-    trace = zeros(ComplexF64, n + 1, 3)
+    trace = zeros(ComplexF64, n, 3)
     return MonodromySolver(
         LoopWork(builder),
         WorkerPool([worker]),
@@ -213,6 +212,7 @@ function monodromy_solver_from_builder(
         options,
         MonodromyStatistics(),
         trace,
+        0.0,
         0,
         0,
     )
@@ -230,12 +230,12 @@ struct MonodromyBuilder{S <: SystemLike, P}
 end
 
 (builder::MonodromyBuilder)() =
-    monodromy_worker(clone_system_evaluator(builder.system), builder)
+    monodromy_worker(system_evaluator(builder.system), builder)
 
 function monodromy_worker(
         sys_eval::SystemEvaluator, b::MonodromyBuilder{S, Vector{ComplexF64}},
     )::MonodromyWorkerState{Vector{ComplexF64}} where {S}
-    H = ParameterHomotopy(sys_eval, b.base, b.base)
+    H = ParameterHomotopy(sys_eval, b.base => b.base)
     parameter = ParameterHomotopy[H]
     intrinsic = IntrinsicSubspaceHomotopy[]
     extrinsic = ExtrinsicSubspaceHomotopy[]
@@ -247,19 +247,19 @@ function monodromy_worker(
 end
 
 function monodromy_worker(
-        sys_eval::SystemEvaluator, b::MonodromyBuilder{S, LinearSubspace{ComplexF64}},
-    )::MonodromyWorkerState{LinearSubspace{ComplexF64}} where {S}
+        sys_eval::SystemEvaluator, b::MonodromyBuilder{S, AffineSubspace{ComplexF64}},
+    )::MonodromyWorkerState{AffineSubspace{ComplexF64}} where {S}
     L = b.base
     parameter = ParameterHomotopy[]
     if b.coords == SubspaceCoords.INTRINSIC
         base_eval = isempty(b.chart) ? sys_eval :
             SystemEvaluator(AffineChartSystem(sys_eval, b.chart))
-        Hi = IntrinsicSubspaceHomotopy(base_eval, L, L; gamma = b.gamma)
+        Hi = IntrinsicSubspaceHomotopy(base_eval, L => L; gamma = b.gamma)
         return monodromy_worker_state(
             Hi, b, parameter, IntrinsicSubspaceHomotopy[Hi], ExtrinsicSubspaceHomotopy[],
         )
     end
-    He = ExtrinsicSubspaceHomotopy(sys_eval, L, L; gamma = b.gamma)
+    He = ExtrinsicSubspaceHomotopy(sys_eval, L => L; gamma = b.gamma)
     intrinsic = IntrinsicSubspaceHomotopy[]
     extrinsic = ExtrinsicSubspaceHomotopy[He]
     isempty(b.chart) &&
@@ -321,7 +321,7 @@ end
 
 @noinline certification_needs_equations(F) = throw(
     ArgumentError(
-        "`duplicate_check = DuplicateCheck.CERTIFIED` certifies the equations of a " *
+        "`duplicate_check = CertifiedDuplicates()` certifies the equations of a " *
             "`System`, which a $(typeof(F)) does not carry.",
     ),
 )
@@ -330,45 +330,34 @@ with_certified_system(fn::F, G::System, chart::Vector{ComplexF64}) where {F} =
     isempty(chart) ? fn(G) :
     fn(rebuild_sliced(G, full_subspace(nvariables(G)), chart))
 with_certified_system(
-    fn::F, G::System, L::LinearSubspace{ComplexF64}, chart::Vector{ComplexF64},
+    fn::F, G::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
 ) where {F} = fn(rebuild_sliced(G, L, chart))
 with_certified_system(::F, G::SystemLike, ::Vector{ComplexF64}) where {F} =
     certification_needs_equations(G)
 with_certified_system(
-    ::F, G::SystemLike, ::LinearSubspace{ComplexF64}, ::Vector{ComplexF64},
+    ::F, G::SystemLike, ::AffineSubspace{ComplexF64}, ::Vector{ComplexF64},
 ) where {F} = certification_needs_equations(G)
 
+with_certified_accumulator(
+    f::Fn, ::SystemLike, ::HeuristicDuplicates, base, ::Vector{ComplexF64},
+) where {Fn} = f(NoCertifiedSolutions())
+
 function with_certified_accumulator(
-        f::Fn, F::SystemLike, options::MonodromySettings, p::Vector{ComplexF64},
+        f::Fn, F::SystemLike, check::CertifiedDuplicates, p::Vector{ComplexF64},
         chart::Vector{ComplexF64},
     ) where {Fn}
-    options.duplicate_check == DuplicateCheck.CERTIFIED ||
-        return f(NoCertifiedSolutions())
     return with_certified_system(F, chart) do G
-        f(
-            monodromy_certified_solutions(
-                G, p, options.certification_max_precision,
-                options.certification_refine_solution,
-            ),
-        )
+        f(monodromy_certified_solutions(G, p, check))
     end
 end
 
 function with_certified_accumulator(
-        f::Fn, F::SystemLike, options::MonodromySettings,
-        L::LinearSubspace{ComplexF64}, chart::Vector{ComplexF64},
+        f::Fn, F::SystemLike, check::CertifiedDuplicates,
+        L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
     ) where {Fn}
-    options.duplicate_check == DuplicateCheck.CERTIFIED ||
-        return f(NoCertifiedSolutions())
     # The sliced system is parameter-free.
     return with_certified_system(F, L, chart) do G
-        f(
-            monodromy_certified_solutions(
-                G, ComplexF64[],
-                options.certification_max_precision,
-                options.certification_refine_solution,
-            ),
-        )
+        f(monodromy_certified_solutions(G, ComplexF64[], check))
     end
 end
 
@@ -385,8 +374,8 @@ function with_monodromy_solver(
         F, copy(p), chart, n, tracker_options, complex(1.0),
         SubspaceCoords.EXTRINSIC,
     )
-    worker = monodromy_worker(clone_system_evaluator(F), builder)
-    return with_certified_accumulator(F, options, copy(p), chart) do cs
+    worker = monodromy_worker(system_evaluator(F), builder)
+    return with_certified_accumulator(F, options.duplicate_check, copy(p), chart) do cs
         with_monodromy_solver_from_builder(
             f, worker, builder, n, options, chart, projective, cs,
         )
@@ -394,7 +383,7 @@ function with_monodromy_solver(
 end
 
 function with_monodromy_solver(
-        f::Fn, F::SystemLike, L::LinearSubspace{ComplexF64}, options::MonodromySettings,
+        f::Fn, F::SystemLike, L::AffineSubspace{ComplexF64}, options::MonodromySettings,
         tracker_options::TrackerOptions, coords::SubspaceCoords.T,
         rng::Random.AbstractRNG,
         start_solutions::AbstractVector{<:AbstractVector},
@@ -410,7 +399,7 @@ function with_monodromy_solver(
         F, copy(L), chart, n, tracker_options, gamma,
         use_intrinsic(coords, L) ? SubspaceCoords.INTRINSIC : SubspaceCoords.EXTRINSIC,
     )
-    return with_certified_accumulator(F, options, L, chart) do cs
+    return with_certified_accumulator(F, options.duplicate_check, L, chart) do cs
         with_monodromy_solver_from_builder(
             f, builder(), builder, n, options, drawn, projective, cs,
         )
@@ -429,7 +418,7 @@ function add_loop!(
         ),
     )
     Threads.atomic_add!(MS.statistics.generated_loops, 1)
-    if MS.options.permutations
+    if MS.options.record_permutations
         push!(MS.statistics.permutations, zeros(Int, length(MS.unique_points)))
     end
     return MS
@@ -448,14 +437,14 @@ end
 
 function reset_trace!(MS::MonodromySolver)::Nothing
     MS.trace .= 0
-    MS.trace[end, :] .= 1
+    MS.trace_scale = 0.0
     MS.trace_paths = 0
     MS.trace_dropped = 0
     return nothing
 end
 
 # A trace that lost paths is short by their contribution, so a failed
-# colinearity test is attributed through this first.
+# trace test is attributed through this first.
 trace_complete(MS::MonodromySolver)::Bool = MS.trace_dropped == 0
 
 # The trace is a sum over all `nsolutions` points along the newest loop. A stop inside
@@ -463,12 +452,26 @@ trace_complete(MS::MonodromySolver)::Bool = MS.trace_dropped == 0
 trace_conclusive(MS::MonodromySolver, nsolutions::Int)::Bool =
     nsolutions > 0 && MS.trace_paths == nsolutions && trace_complete(MS)
 
-# The trace matrix is `[s₋₁ s₀ s₁; 1 1 1]` for the sums `s` over three parallel
-# slices; its smallest over largest singular value measures how far they are from a
-# line.
-function trace_colinearity(M::Matrix{ComplexF64})::Float64
-    σ = LA.svdvals(M)
-    return σ[3] / σ[1]
+"""
+    trace_residual(sums::AbstractMatrix{ComplexF64}, scale::Float64) -> Float64
+
+The trace residual of the sums `sums = [s₋ s₀ s₊]` of the points on three equally
+spaced slices, whose norms sum to `scale` over the three: `‖s₋ - 2s₀ + s₊‖ / scale`.
+The sums of a complete set of points move affinely with the slice, so the residual
+vanishes exactly then, up to the points' relative accuracy, and it does not change
+when the coordinates are scaled. A non-positive or non-finite `scale` gives `NaN`.
+"""
+function trace_residual(sums::AbstractMatrix{ComplexF64}, scale::Float64)::Float64
+    # The scale of the points and not the spread of the sums: the sums of a complete
+    # fiber in the parameter form can stand still. Summed over the three slices, since
+    # one of them may hold only the origin.
+    size(sums, 2) == 3 || throw(
+        ArgumentError(
+            "`trace_residual` requires a 3-column matrix, got $(size(sums, 2)) columns.",
+        ),
+    )
+    (isfinite(scale) && scale > 0) || return NaN
+    return LA.norm(view(sums, :, 1) - 2 * view(sums, :, 2) + view(sums, :, 3)) / scale
 end
 
 # The outer `max` keeps the clamp bounds ordered when sqrt(accuracy) < 1e-14.
@@ -500,6 +503,9 @@ function accumulate_trace!(MS::MonodromySolver, columns::Matrix{ComplexF64})::No
     for j in 1:3, i in axes(columns, 1)
         MS.trace[i, j] += columns[i, j]
     end
+    for j in 1:3
+        MS.trace_scale += LA.norm(view(columns, :, j))
+    end
     MS.trace_paths += 1
     return nothing
 end
@@ -513,7 +519,7 @@ function track_loop!(
     x = ws.x_buffer
     copyto!(x, x_start)
 
-    if P === LinearSubspace{ComplexF64} && collect_trace
+    if P === AffineSubspace{ComplexF64} && collect_trace
         x₀ = copy(x)
         set_loop_segment!(ws, loop, 1)
         track_middle_segment!(ws, ω, μ, extended_precision) ||
@@ -536,7 +542,7 @@ function track_loop!(
 
     retarget!(ws, loop.p₂, loop.p)
     u = tracker_input!(ws)
-    track!(
+    resume_track!(
         ws.tracker, u, complex(1.0), complex(0.0), tr.state.ω, tr.state.μ,
         tr.state.extended_prec,
     )

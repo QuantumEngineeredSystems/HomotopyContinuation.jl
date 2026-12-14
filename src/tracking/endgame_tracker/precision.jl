@@ -87,7 +87,7 @@ function classify_in_double_double!(
     @inbounds for i in eachindex(state.solution)
         state.solution[i] = ComplexF64(B.x[i])
     end
-    state.accuracy = weighted_norm(B.δ, norm)
+    state.accuracy = norm(B.δ)
     state.cond = quadratic ? κ : Inf
     return nothing
 end
@@ -100,10 +100,10 @@ function converges_quadratically!(
         norm::WeightedNorm, κ::Float64,
     )::Bool
     newton_step!(B, H, col_scaling)
-    δ₁ = weighted_norm(B.δ, norm)
+    δ₁ = norm(B.δ)
     isfinite(jacobian_cond!(B, H, col_scaling)) || return false
     newton_step!(B, H, col_scaling)
-    return δ₁ <= κ * eps()^2 || weighted_norm(B.δ, norm) <= QUADRATIC_CONVERGENCE * δ₁
+    return δ₁ <= κ * eps()^2 || norm(B.δ) <= QUADRATIC_CONVERGENCE * δ₁
 end
 
 dd_abs(z::ComplexDF64)::Float64 = abs(ComplexF64(z))

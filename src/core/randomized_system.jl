@@ -35,7 +35,7 @@ Base.size(R::RandomizedSystem)::Tuple{Int, Int} = (size(R.system)[2], size(R.sys
 nparameters(R::RandomizedSystem)::Int = nparameters(R.system)
 
 clone_system(R::RandomizedSystem)::RandomizedSystem =
-    RandomizedSystem(clone_system_evaluator(R.system), R.A, R.perm)
+    RandomizedSystem(system_evaluator(R.system), R.A, R.perm)
 
 function randomize_values!(
         u::FSVec{ComplexF64}, A::FSMat{ComplexF64}, perm::Vector{Int},

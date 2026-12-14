@@ -133,7 +133,7 @@ end
         result = solve(F, Continuation(solutions(starts), G); show_progress = false)
         @test nsolutions(result) == 4
         @test max_distance(solutions(result), reference) < 1.0e-8
-        ri = result_iterator(G, TotalDegree())
+        ri = init(G, TotalDegree(); show_progress = false)
         nonsingular = [solution(p) for p in ri if is_success(p) && !is_singular(p)]
         @test nsolutions(solve(F, Continuation(nonsingular, G); show_progress = false)) == 4
     end
@@ -148,7 +148,7 @@ end
         serial = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false)
         threaded = solve(F, alg; executor = ThreadedExecutor(), seed = UInt32(0x1234), show_progress = false)
         @test public_path_parity(serial, threaded)
-        @test seed(serial) == seed(threaded) == UInt32(0x1234)
+        @test statistics(serial).seed == statistics(threaded).seed == UInt32(0x1234)
 
         other = solve(
             F, Continuation(starts, G); executor = SerialExecutor(), seed = UInt32(0x99), show_progress = false,
@@ -212,7 +212,7 @@ end
             [x^2 - a, x * y - a + b];
             variables = [x, y], parameters = [a, b],
         )
-        H = ParameterHomotopy(family, [1, 0], [2, 4])
+        H = ParameterHomotopy(family, [1, 0] => [2, 4])
         result = solve(H, Continuation([[1.0, 1.0]]); show_progress = false)
         @test nsolutions(result) == 1
         @test max_distance(solutions(result), [[sqrt(2), -sqrt(2)]]) < 1.0e-8
@@ -239,14 +239,14 @@ end
     @testset "explicit homotopy input validation" begin
         @polyvar x y a
         family = System([x^2 - a, y - 1]; variables = [x, y], parameters = [a])
-        H = ParameterHomotopy(family, [1], [4])
+        H = ParameterHomotopy(family, [1] => [4])
         @test_throws ArgumentError solve(
             H, Continuation([[1.0]]); show_progress = false,
         )
 
         underdetermined = System([x * y - a]; variables = [x, y], parameters = [a])
         @test_throws ArgumentError solve(
-            ParameterHomotopy(underdetermined, [1], [4]), Continuation([[1.0, 1.0]]); show_progress = false,
+            ParameterHomotopy(underdetermined, [1] => [4]), Continuation([[1.0, 1.0]]); show_progress = false,
         )
     end
 
@@ -261,6 +261,6 @@ end
         first_result = solve!(cache)
         second_result = solve!(cache)
         @test public_path_parity(first_result, second_result)
-        @test seed(first_result) == seed(second_result) == UInt32(11)
+        @test statistics(first_result).seed == statistics(second_result).seed == UInt32(11)
     end
 end

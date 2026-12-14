@@ -1,4 +1,4 @@
-using Test, Random
+using Test
 using HomotopyContinuation
 using HomotopyContinuation: find_start_pair
 using DynamicPolynomials: @polyvar
@@ -43,7 +43,7 @@ include("../helpers/solution_sets.jl")
 
         result = solve(
             F,
-            Monodromy(; permutations = true); executor = SerialExecutor(), seed = UInt32(4242), show_progress = false,
+            Monodromy(; record_permutations = true); executor = SerialExecutor(), seed = UInt32(4242), show_progress = false,
         )
         @test nsolutions(result) == 2
         @test return_code(result) in (MonodromyCode.SUCCESS, MonodromyCode.HEURISTIC_STOP)
@@ -56,7 +56,7 @@ include("../helpers/solution_sets.jl")
         @test !statistics(result).trace_collected
         @test_throws ArgumentError trace_residual(result)
 
-        perm = permutations(result)
+        perm = monodromy_permutations(result)
         @test size(perm, 1) == 2
         @test all(j -> sort(perm[:, j]) == [1, 2], axes(perm, 2))
         @test any(j -> perm[:, j] == [2, 1], axes(perm, 2))
@@ -122,6 +122,7 @@ include("../helpers/solution_sets.jl")
             variables = z,
         )
         @test_throws ArgumentError Monodromy(; unique_points_rtol = NaN)
+        @test_throws ArgumentError Monodromy(; trace_tol = Inf)
         @test_throws ArgumentError Monodromy(; unique_points_rtol = "invalid")
         @test_throws ArgumentError solve(Q, Monodromy(); executor = SerialExecutor(), show_progress = false)
     end
@@ -137,14 +138,14 @@ include("../helpers/solution_sets.jl")
             [q[i] + sum(a[i, j] * x[j] for j in 1:3) + b[i] for i in 1:3];
             variables = x, parameters = [vec(a); b],
         )
-        algorithm = Monodromy(; permutations = true)
+        algorithm = Monodromy(; record_permutations = true)
         serial = solve(F, algorithm; executor = SerialExecutor(), seed = UInt32(4242), show_progress = false)
         @test nsolutions(serial) > 2
         for exec in (ThreadedExecutor(), ThreadedExecutor(; ntasks = 1))
             r = solve(F, algorithm; executor = exec, seed = UInt32(4242), show_progress = false)
             @test return_code(r) == return_code(serial)
             @test solutions(r) == solutions(serial)
-            @test permutations(r) == permutations(serial)
+            @test monodromy_permutations(r) == monodromy_permutations(serial)
         end
     end
 
@@ -200,34 +201,32 @@ include("../helpers/solution_sets.jl")
             F,
             Monodromy(; target_solutions_count = 2); executor = SerialExecutor(), seed = UInt32(21), show_progress = false,
         )
-        @test verify_solution_completeness(F, result, TraceTest(); show_progress = false) ==
-            Completeness.COMPLETE
-
-        incomplete = verify_solution_completeness(
-            F,
-            [solutions(result)[1]],
-            Vector(base_point(result)),
-            TraceTest(); seed = UInt32(1), show_progress = false,
-        )
-        @test incomplete == Completeness.INCOMPLETE
+        @test return_code(trace_test(result; show_progress = false)) == TraceTestCode.COMPLETE
 
         s = solutions(result)
         q0 = Vector(base_point(result))
-        verdict(sols) = verify_solution_completeness(
-            F, sols, q0, TraceTest(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
+        verdict(sols; kwargs...) = trace_test(
+            F, sols, q0; executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
+            kwargs...,
         )
+        @test return_code(verdict(s)) == TraceTestCode.COMPLETE
+        @test incomplete_tol(verdict(s)) == Inf
+        # The parameter form proves no point missing, since a complete fiber of a
+        # reducible incidence variety can leave a nonlinear trace.
+        @test return_code(verdict([s[1]])) == TraceTestCode.INCONCLUSIVE
         # A repeated point is one witness, not two.
-        @test verdict([s[1], s[1]]) == Completeness.INCOMPLETE
-        # A non-solution cannot be continued, so the trace is short a summand
-        # and no verdict is possible.
-        @test verdict([s[1], s[1] .+ 0.3]) == Completeness.INCONCLUSIVE
+        @test return_code(verdict([s[1], s[1]])) == TraceTestCode.INCONCLUSIVE
+        # A non-solution cannot be continued, so the trace is short a summand.
+        lost = verdict([s[1], s[1] .+ 0.3])
+        @test return_code(lost) == TraceTestCode.INCONCLUSIVE
+        @test isnan(trace_residual(lost))
         # Paths that cannot reach the auxiliary fiber leave no witnesses to test.
-        starved = TraceTest(; tracker_options = TrackerOptions(; max_steps = 1))
-        @test verify_solution_completeness(F, s, q0, starved; executor = SerialExecutor(), seed = UInt32(1), show_progress = false) ==
-            Completeness.INCONCLUSIVE
+        starved = verdict(s; tracker_options = TrackerOptions(; max_steps = 1))
+        @test return_code(starved) == TraceTestCode.INCONCLUSIVE
+        @test isnan(trace_residual(starved))
     end
 
-    @testset "the default completeness verdict holds the trace to 1e-14" begin
+    @testset "the parameter trace test holds the trace to 1e-14 by default" begin
         @polyvar x y a b c
         F = System(
             [x^2 + y^2 - 1, a * x + b * y + c]; variables = [x, y], parameters = [a, b, c],
@@ -239,15 +238,42 @@ include("../helpers/solution_sets.jl")
             ComplexF64[-0.6 - 0.8im, -1.2 + 0.4im] .+ 1.0e-10,
             ComplexF64[-0.6 + 0.8im, -1.2 - 0.4im] .+ 1.0e-10,
         ]
-        @test verify_solution_completeness(F, roots, p) == Completeness.INCOMPLETE
-        # A seed for reproducibility keeps the default tolerance.
-        @test verify_solution_completeness(
-            F, roots, p, TraceTest(); seed = UInt32(1), show_progress = false,
-        ) == Completeness.INCOMPLETE
-        loose = TraceTest(; trace_test_tol = 1.0e-6)
-        @test verify_solution_completeness(F, roots, p, loose; seed = UInt32(1), show_progress = false) == Completeness.COMPLETE
-        @test_throws ArgumentError TraceTest(; trace_test_tol = 0)
-        @test_throws ArgumentError TraceTest(; max_loops_no_progress = -1)
+        opts = (; seed = UInt32(1), show_progress = false)
+        t = trace_test(F, roots, p; opts...)
+        @test return_code(t) == TraceTestCode.INCONCLUSIVE
+        @test trace_tol(t) == 1.0e-14
+        @test 1.0e-14 < trace_residual(t) < 1.0e-6
+        @test return_code(trace_test(F, roots, p; trace_tol = 1.0e-6, opts...)) ==
+            TraceTestCode.COMPLETE
+        @test_throws ArgumentError trace_test(F, roots, p; trace_tol = 0)
+        @test_throws ArgumentError trace_test(F, roots, p; trace_tol = Inf)
+        @test_throws ArgumentError trace_test(F, roots, p; trace_tol = 1.0e-6, incomplete_tol = 1.0e-8)
+        @test_throws ArgumentError trace_test(F, roots, p; incomplete_tol = NaN)
+    end
+
+    # On the incidence variety of `x^2 - p^2`, the two lines `x = ±p` are separate
+    # components: the point `p` alone is complete on the components through it, and
+    # the complete fiber `{p, -p}` has a nonlinear trace.
+    @testset "the parameter trace test never says INCOMPLETE" begin
+        @polyvar x q
+        F = System([x^2 - q^2]; variables = [x], parameters = [q])
+        p = ComplexF64[0.7 + 0.2im]
+        opts = (; executor = SerialExecutor(), seed = UInt32(3), show_progress = false)
+        @test return_code(trace_test(F, [p], p; opts...)) == TraceTestCode.COMPLETE
+        both = trace_test(F, [p, -p], p; opts...)
+        @test return_code(both) == TraceTestCode.INCONCLUSIVE
+        @test trace_residual(both) > 1.0e-6
+        @test incomplete_tol(both) == Inf
+    end
+
+    @testset "the trace test of a monodromy result needs a System" begin
+        @polyvar x q u
+        C = System([u^2 - 1]; variables = [u]) ∘
+            System([x^2 + q]; variables = [x], parameters = [q])
+        R = solve(
+            C, Monodromy(; max_loops_no_progress = 2); seed = UInt32(1), show_progress = false,
+        )
+        @test_throws ArgumentError trace_test(R)
     end
 
     @testset "start admission: singular non-roots are rejected, near-roots refined" begin
@@ -311,11 +337,13 @@ include("../helpers/solution_sets.jl")
         @test nsolutions(heuristic) == 2
         @test !statistics(heuristic).certified_check
         @test statistics(heuristic).discarded_uncertified == 0
+        @test system(heuristic) === F
+        @test trace_tol(heuristic) == 1.0e-6
 
         @test_throws TypeError Monodromy(; duplicate_check = :certified)
-        @test_throws ArgumentError solve(
-            F,
-            Monodromy(; duplicate_check = DuplicateCheck.CERTIFIED); executor = SerialExecutor(), show_progress = false,
+        # Without HomotopyContinuationCertification loaded.
+        @test_throws ArgumentError Monodromy(;
+            duplicate_check = HomotopyContinuation.CertifiedDuplicates(),
         )
     end
     # The trace sums one path per solution along the newest loop. A stop inside a
@@ -324,8 +352,7 @@ include("../helpers/solution_sets.jl")
         @polyvar x y z
         Q = System([x^4 + y^4 + z^4 + x * y - 1]; variables = [x, y, z])
         q0 = ComplexF64[1, 0, 0]
-        Random.seed!(0x51ab)
-        L = rand_subspace(3; dim = 1, through = q0)
+        L = rand_subspace(3; dim = 1, through = q0, seed = 0x51ab)
         opts = (; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
         full = solve(Q, Monodromy([q0], L); opts...)
         @test nsolutions(full) == 4
@@ -335,6 +362,70 @@ include("../helpers/solution_sets.jl")
         )
         @test nsolutions(stopped) == 4
         @test !statistics(stopped).trace_collected
+
+        # The collected trace is read at the run's threshold, whatever the keywords.
+        stored = trace_test(full; trace_tol = 1.0e-300, incomplete_tol = 1.0e-299)
+        @test return_code(stored) == TraceTestCode.COMPLETE
+        @test trace_tol(stored) == trace_tol(full)
+        @test incomplete_tol(stored) == Inf
+        @test trace_residual(stored) == trace_residual(full)
+        @test statistics(stored).seed == statistics(full).seed
+        # Without one, the witness-set test runs on the run's slice.
+        fresh = trace_test(stopped; opts...)
+        @test return_code(fresh) == TraceTestCode.COMPLETE
+        @test trace_tol(fresh) == 1.0e-14
+    end
+
+    @testset "the in-run trace test does not depend on the scale of the coordinates" begin
+        # A normaliser that overflowed, vanished, or is negative bounds nothing.
+        @test isnan(trace_residual(ComplexF64[1 2 3], Inf))
+        @test isnan(trace_residual(ComplexF64[1 2 3], 0.0))
+        @test isnan(trace_residual(ComplexF64[1 2 3], -1.0))
+        @test_throws ArgumentError trace_residual(ComplexF64[1 2], 1.0)
+        @polyvar x y a
+        F_nop = System([x^2 - 1]; variables = [x])
+        F_p = System([x^2 - a]; variables = [x], parameters = [a])
+        @test_throws ArgumentError trace_test(F_nop, [[1.0]], [1.0])
+        @test_throws ArgumentError trace_test(F_p, [[1.0]], [1.0, 2.0])
+        @test_throws ArgumentError trace_test(F_p, [[1.0, 2.0]], [1.0])
+        @test_throws ArgumentError solve(F_p, Monodromy([[1.0]], [1.0, 2.0]); show_progress = false)
+        @test_throws ArgumentError solve(F_p, Monodromy([[1.0, 2.0]], [1.0]); show_progress = false)
+        @test_throws ArgumentError solve(
+            F_p, Monodromy([[1.0]], rand_subspace(1; dim = 0, seed = 1)); show_progress = false,
+        )
+        # Antipodal fiber points in 2D and projective parameter monodromy trace_test.
+        F_anti = System([x^2 - a, y - x]; variables = [x, y], parameters = [a])
+        @test return_code(
+            trace_test(
+                F_anti, [[1.0, 1.0], [-1.0, -1.0]], [1.0];
+                executor = SerialExecutor(), seed = UInt32(5), show_progress = false,
+            ),
+        ) == TraceTestCode.COMPLETE
+        F_proj = System([a * x^2 - y^2]; variables = [x, y], parameters = [a])
+        M_proj = solve(
+            F_proj, Monodromy(; max_loops_no_progress = 3);
+            executor = SerialExecutor(), seed = UInt32(6), show_progress = false,
+        )
+        @test nsolutions(M_proj) == 2
+        @test return_code(
+            trace_test(M_proj; executor = SerialExecutor(), seed = UInt32(7), show_progress = false),
+        ) == TraceTestCode.COMPLETE
+        M_empty = solve(
+            F_p, Monodromy([[10.0]], [1.0]);
+            executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
+        )
+        @test return_code(M_empty) == MonodromyCode.INVALID_STARTVALUE
+        @test_throws ArgumentError trace_test(M_empty)
+        for r in (1.0, 1.0e5)
+            F = System([x^2 + y^2 - r^2]; variables = [x, y])
+            q0 = ComplexF64[r, 0]
+            L = rand_subspace(Random.MersenneTwister(7), 2; dim = 1, through = q0)
+            M = solve(
+                F, Monodromy([q0], L);
+                executor = SerialExecutor(), seed = UInt32(4), show_progress = false,
+            )
+            @test return_code(M) != MonodromyCode.SUCCESS || nsolutions(M) == 2
+        end
     end
 
 end

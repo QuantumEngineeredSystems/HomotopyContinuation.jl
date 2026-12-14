@@ -19,17 +19,16 @@ using Random: Xoshiro
             rng = Xoshiro(0x5eed)
             W = solve(F_curve, Witness(); executor = SerialExecutor(), seed = wseed, show_progress = false)
             P = [solutions(W); [randn(rng, 3) for _ in 1:3]]
-            alg = Membership()
-            expected = membership(P, W, alg; executor = SerialExecutor(), seed = wseed, show_progress = false)
+            expected = membership(W, P; executor = SerialExecutor(), seed = wseed, show_progress = false)
             L = rand_subspace(rng, 3; codim = 1)
-            moved = solutions(solve(W, L, Witness(); executor = SerialExecutor(), seed = wseed, show_progress = false))
-            trace = trace_test(W, Witness(); executor = SerialExecutor(), seed = wseed)
+            moved = solutions(move_slice(W, L; executor = SerialExecutor(), seed = wseed, show_progress = false))
+            trace = trace_test(W; executor = SerialExecutor(), seed = wseed)
             for exec in (DistributedExecutor(), DistributedExecutor(; batch_size = 1), lockstep)
-                @test membership(P, W, alg; executor = exec, seed = wseed, show_progress = false) == expected
+                @test membership(W, P; executor = exec, seed = wseed, show_progress = false) == expected
                 @test solutions(
-                    solve(W, L, Witness(); executor = exec, seed = wseed, show_progress = false),
+                    move_slice(W, L; executor = exec, seed = wseed, show_progress = false),
                 ) == moved
-                @test isequal(trace_test(W, Witness(); executor = exec, seed = wseed), trace)
+                @test isequal(trace_test(W; executor = exec, seed = wseed), trace)
             end
         end
     finally

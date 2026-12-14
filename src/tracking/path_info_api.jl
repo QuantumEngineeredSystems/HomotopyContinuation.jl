@@ -1,5 +1,5 @@
 """
-    path_iterator(H::AbstractHomotopy, x₀, t₁ = 1.0, t₀ = 0.0;
+    path_iterator(H::AbstractHomotopy, x₀, t₁ => t₀ = 1.0 => 0.0;
                   tracker_options = TrackerOptions()) -> PathIterator
 
 Iterate over the accepted steps of the path of `H` starting at `x₀` from `t₁` to
@@ -10,36 +10,16 @@ the start point; iteration ends at the target or as soon as the path fails.
 """
 function path_iterator(
         H::AbstractHomotopy, x₀::AbstractVector{<:Number},
-        t₁::Real = 1.0, t₀::Real = 0.0;
+        interval::Pair{<:Number, <:Number} = 1.0 => 0.0;
         tracker_options::TrackerOptions = TrackerOptions(),
-    )::PathIterator{Float64}
+    )::PathIterator
     return path_iterator(
-        Tracker(HomotopyEvaluator(H); options = tracker_options),
-        x₀, ComplexF64(t₁), ComplexF64(t₀), Float64,
+        Tracker(HomotopyEvaluator(H); options = tracker_options), x₀, interval,
     )
-end
-
-function path_iterator(
-        H::AbstractHomotopy, x₀::AbstractVector{<:Number},
-        t₁::Number, t₀::Number = 0.0;
-        tracker_options::TrackerOptions = TrackerOptions(),
-    )::PathIterator{ComplexF64}
-    return path_iterator(
-        Tracker(HomotopyEvaluator(H); options = tracker_options),
-        x₀, ComplexF64(t₁), ComplexF64(t₀), ComplexF64,
-    )
-end
-
-function path_iterator(
-        tracker::Tracker, x₀::AbstractVector{<:Number},
-        t₁::ComplexF64, t₀::ComplexF64, ::Type{T},
-    )::PathIterator{T} where {T <: Union{Float64, ComplexF64}}
-    init!(tracker, x₀, t₁, t₀)
-    return PathIterator{T}(tracker)
 end
 
 """
-    path_info(H::AbstractHomotopy, x₀, t₁ = 1.0, t₀ = 0.0;
+    path_info(H::AbstractHomotopy, x₀, t₁ => t₀ = 1.0 => 0.0;
               tracker_options = TrackerOptions()) -> PathInfo
 
 Track one path of `H` from `t₁` to `t₀` and record every attempted step.
@@ -48,12 +28,11 @@ continuation algorithms.
 """
 function path_info(
         H::AbstractHomotopy, x₀::AbstractVector{<:Number},
-        t₁::Number = 1.0, t₀::Number = 0.0;
+        interval::Pair{<:Number, <:Number} = 1.0 => 0.0;
         tracker_options::TrackerOptions = TrackerOptions(),
     )::PathInfo
     return path_info(
-        Tracker(HomotopyEvaluator(H); options = tracker_options),
-        x₀, t₁, t₀,
+        Tracker(HomotopyEvaluator(H); options = tracker_options), x₀, interval,
     )
 end
 
@@ -62,4 +41,4 @@ end
 
 Whether single-path diagnostic tracking reached its requested target.
 """
-is_success(info::PathInfo)::Bool = info.return_code == TrackerCode.TRACKER_SUCCESS
+is_success(info::PathInfo)::Bool = info.return_code == TrackerCode.SUCCESS

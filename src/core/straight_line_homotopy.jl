@@ -18,8 +18,7 @@ struct StraightLineHomotopy <: AbstractHomotopy
 end
 
 function StraightLineHomotopy(
-        start::SystemEvaluator, target::SystemEvaluator;
-        γ::ComplexF64,
+        start::SystemEvaluator, target::SystemEvaluator, γ::ComplexF64,
     )
     m, n = size(target)
     size(start) == (m, n) || throw(
@@ -68,14 +67,14 @@ function StraightLineHomotopy(
     γ = ComplexF64(gamma)
     (iszero(γ) || !isfinite(γ)) &&
         throw(ArgumentError("`gamma` must be a nonzero finite number, got $gamma."))
-    return StraightLineHomotopy(clone_system_evaluator(G), clone_system_evaluator(F); γ)
+    return StraightLineHomotopy(system_evaluator(G), system_evaluator(F), γ)
 end
 
 Base.size(H::StraightLineHomotopy) = size(H.target)
 
 clone_homotopy(H::StraightLineHomotopy)::StraightLineHomotopy =
     StraightLineHomotopy(
-    clone_system_evaluator(H.start), clone_system_evaluator(H.target); γ = H.γ,
+    system_evaluator(H.start), system_evaluator(H.target), H.γ,
 )
 
 function evaluate!(
@@ -137,10 +136,24 @@ function taylor!(
     return nothing
 end
 
-@inline function copy_prefix!(
+"""
+    taylor_prefix!(dst::TaylorVector{K}, src::TaylorVector{N}) -> nothing
+
+Copy the first `K` coefficients of every series in `src` into `dst`, which has the
+same length and `K ≤ N`, so that a `TaylorVector` built for a higher order feeds a
+`taylor!` call of a lower order.
+"""
+@inline function taylor_prefix!(
         dst::TaylorVector{K, T},
         src::TaylorVector{N, T},
     )::Nothing where {K, N, T}
+    (K <= N && size(dst.data, 2) == size(src.data, 2)) || throw(
+        ArgumentError(
+            "`taylor_prefix!` requires `K <= N` and equal vector lengths, got " *
+                "`TaylorVector{$K}` of length $(size(dst.data, 2)) and " *
+                "`TaylorVector{$N}` of length $(size(src.data, 2)).",
+        ),
+    )
     @inbounds for j in axes(src.data, 2), i in 1:K
         dst.data[i, j] = src.data[i, j]
     end
@@ -151,7 +164,7 @@ function taylor!(
         u::FSVec{ComplexF64}, ::Val{2}, H::StraightLineHomotopy,
         tx::TaylorVector{3, ComplexF64}, t::ComplexF64,
     )::Nothing
-    copy_prefix!(H.tx1, tx)
+    taylor_prefix!(H.tx1, tx)
     taylor!(H.u_cross_start, Val(1), H.start, H.tx1, EMPTY_PARAMS)
     taylor!(H.u_cross_target, Val(1), H.target, H.tx1, EMPTY_PARAMS)
     taylor!(H.u_start, Val(2), H.start, tx, EMPTY_PARAMS)
@@ -168,7 +181,7 @@ function taylor!(
         u::FSVec{ComplexF64}, ::Val{3}, H::StraightLineHomotopy,
         tx::TaylorVector{4, ComplexF64}, t::ComplexF64,
     )::Nothing
-    copy_prefix!(H.tx2, tx)
+    taylor_prefix!(H.tx2, tx)
     taylor!(H.u_cross_start, Val(2), H.start, H.tx2, EMPTY_PARAMS)
     taylor!(H.u_cross_target, Val(2), H.target, H.tx2, EMPTY_PARAMS)
     taylor!(H.u_start, Val(3), H.start, tx, EMPTY_PARAMS)

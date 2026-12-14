@@ -12,7 +12,7 @@ using HomotopyContinuation
             Polyhedral(); executor = SerialExecutor(), seed = UInt32(0x6301), show_progress = false,
         )
 
-        @test nfailed(result) == 0
+        @test statistics(result).failed == 0
         @test nsolutions(result) == 5
         @test npaths(result) == 5
         for sol in solutions(result)
@@ -28,7 +28,7 @@ using HomotopyContinuation
             TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x6302), show_progress = false,
         )
 
-        @test nfailed(result) == 0
+        @test statistics(result).failed == 0
         @test npaths(result) == 2
         @test nsolutions(result) == 0
         @test nsingular(result) == 1
@@ -46,7 +46,7 @@ using HomotopyContinuation
             TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x6303), show_progress = false,
         )
 
-        @test nfailed(result) == 0
+        @test statistics(result).failed == 0
         @test nsolutions(result) == 4
         orbit_result = recluster(result; group_actions = s -> ([s[2], s[1]],))
         @test nsolutions(orbit_result) == 2

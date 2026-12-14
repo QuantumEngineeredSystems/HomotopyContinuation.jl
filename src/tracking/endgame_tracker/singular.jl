@@ -50,8 +50,8 @@ function predict_endpoint!(eg::EndgameTracker)::Float64
 
     # Accuracy estimate (MSW92 eq. 7)
     p = state.sample_times[3] / state.sample_times[2]
-    diff = inf_distance(state.prediction, state.prev_prediction)
-    norm_pred = inf_norm(state.prediction)
+    diff = InfNorm()(state.prediction, state.prev_prediction)
+    norm_pred = InfNorm()(state.prediction)
     acc = diff / abs(p^4 - 1.0)
     if norm_pred > 1.0e-8
         acc /= norm_pred
@@ -74,7 +74,7 @@ function clamp_singular_solution!(eg::EndgameTracker)::Float64
     end
     # Error of the clamped vector, bounded by the prediction error plus the
     # displacement clamping introduced. Relative, as `state.accuracy` is.
-    norm_sol = inf_norm(state.solution)
+    norm_sol = InfNorm()(state.solution)
     return state.accuracy + (norm_sol > 1.0e-8 ? clamped / norm_sol : clamped)
 end
 
@@ -211,7 +211,7 @@ function singular_endgame_step!(eg::EndgameTracker)::Nothing
         end
     end
 
-    if tracker.state.code != TrackerCode.TRACKER_SUCCESS
+    if tracker.state.code != TrackerCode.SUCCESS
         give_up!(eg, tracker_code_to_endgame_code(tracker.state.code))
         return nothing
     end

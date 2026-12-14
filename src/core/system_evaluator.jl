@@ -46,7 +46,7 @@ SystemEvaluator(F::StartPairSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.StartPair(F)
 
 sliced_evaluator(
-    inner::SystemEvaluator, L::LinearSubspace, chart::Vector{ComplexF64},
+    inner::SystemEvaluator, L::AffineSubspace, chart::Vector{ComplexF64},
 )::SystemEvaluator = SystemEvaluator(LinearRowsSystem(inner, L, chart))
 
 randomized_evaluator(
@@ -57,7 +57,7 @@ composition_evaluator(
     g::SystemEvaluator, f::SystemEvaluator, f_scale::AbstractVector{Float64},
 )::SystemEvaluator = SystemEvaluator(ComposedSystem(g, f, f_scale))
 
-function clone_system_evaluator(S::SystemEvaluator)::SystemEvaluator
+function system_evaluator(S::SystemEvaluator)::SystemEvaluator
     return @match S begin
         SystemBackend.Kernels(sys) => SystemEvaluator(EvaluatorKernels(sys))
         SystemBackend.TotalDegreeStart(sys) => SystemEvaluator(clone_system(sys))
@@ -72,7 +72,7 @@ end
 
 # Rebuilding ensures copied evaluators never alias mutable interpreter tapes.
 Base.deepcopy_internal(S::SystemEvaluator, stackdict::IdDict)::SystemEvaluator =
-    get!(() -> clone_system_evaluator(S), stackdict, S)
+    get!(() -> system_evaluator(S), stackdict, S)
 
 function Base.size(S::SystemEvaluator)::Tuple{Int, Int}
     return @match S begin

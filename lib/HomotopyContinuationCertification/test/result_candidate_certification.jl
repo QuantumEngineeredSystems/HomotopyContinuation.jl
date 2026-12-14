@@ -2,7 +2,7 @@ using Test
 import HomotopyContinuation as HCN
 using HomotopyContinuation: @polyvar, System, Result, TotalDegree, solve, solutions,
     results, path_results
-using HomotopyContinuationCertification: Certification, certify, ncandidates, ncertified
+using HomotopyContinuationCertification: Certification, certify, statistics
 
 @testset "certify takes the nonsingular solutions of a Result" begin
     @polyvar x
@@ -19,12 +19,12 @@ using HomotopyContinuationCertification: Certification, certify, ncandidates, nc
 
     @test isempty(solutions(result))
     cert = certify(F, result, quiet; show_progress = false)
-    @test ncandidates(cert) == 0
-    @test ncertified(cert) == 0
+    @test statistics(cert).candidates == 0
+    @test statistics(cert).certified == 0
 
     # Handing over the path results gives the Krawczyk test the singular ones too,
     # and it decides the root is a simple solution.
     every = certify(F, results(result), quiet; show_progress = false)
-    @test ncandidates(every) == 1
-    @test ncertified(every) == 1
+    @test statistics(every).candidates == 1
+    @test statistics(every).certified == 1
 end
