@@ -1,9 +1,7 @@
 using Test
-using HomotopyContinuation: Expression, System, @var, subs, variables, degree,
-    expand, monomials, dense_poly, rand_poly, coefficients,
-    coeffs_as_dense_poly, to_number, evaluate, jacobian, is_real, compose, fix_parameters
-using StraightLinePrograms: horner, to_dict, exponents_coefficients, poly_from_exponents_coefficients
+using MultivariatePolynomials: coefficients, degree, monomials
 using Random: Random, MersenneTwister
+using StraightLinePrograms
 
 @testset "expand" begin
     @var x y
@@ -163,53 +161,4 @@ end
         -0.222 * (-4.49 * (0.5 + 1.0 * x^2) + 1.0 * y^2),
     ]
     @test evaluate(constraints, Dict(x => 0.25, y => 0.75)) isa Vector{ComplexF64}
-end
-
-@testset "evaluate and jacobian on systems" begin
-    @var x y a
-    F = System([x^2 + y, x * y]; variables = [x, y])
-    @test F([2, 3]) == [7.0, 6.0]
-    @test F([2, 3]) isa Vector{ComplexF64}
-    @test jacobian(F, [2, 3]) == [4.0 1.0; 3.0 2.0]
-    @test evaluate(F, [2, 3]) == F([2, 3])
-    @test F([2im, 3]) isa Vector{ComplexF64}
-
-    P = System([x^2 + a, x * y]; variables = [x, y], parameters = [a])
-    @test P([2, 3], [5]) == [9.0, 6.0]
-    @test size(jacobian(P, [2, 3], [5])) == (2, 2)
-    @test_throws ArgumentError P([2, 3])
-    @test_throws ArgumentError P([2, 3, 4], [5])
-
-    @test_throws ArgumentError F([1, 2, 3])
-
-    G = System([x + y]; variables = [x, y])
-    C = compose(G, F)
-    @test C([2, 3]) == [13.0]
-
-    @testset "issue #511: a float system evaluates" begin
-        @var z[1:1]
-        R = System(1.0 * z .^ 2; variables = z)
-        @test R([2]) isa Vector{ComplexF64}
-        @test R([2]) == [4.0]
-    end
-end
-
-@testset "is_real" begin
-    @var x
-    @test is_real(System([x - 1]))
-    @test !is_real(System([x - 1 + 1.0e-16 * im]))
-    @test is_real(System([x^2 - 2 * x + 1]))
-    @test !is_real(System([im * x]))
-
-    @var y a
-    P = System([x^2 + a * y]; variables = [x, y], parameters = [a])
-    @test is_real(P)
-    @test !is_real(System([im * a * x]; variables = [x], parameters = [a]))
-
-    Random.seed!(0x5eed)
-    before = copy(Random.default_rng())
-    @test is_real(fix_parameters(P, [2.0]))
-    @test !is_real(fix_parameters(P, [2.0im]))
-    @test is_real(compose(System([x^2 - 1]), System([x + 3])))
-    @test Random.default_rng() == before
 end

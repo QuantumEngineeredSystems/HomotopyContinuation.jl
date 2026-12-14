@@ -1,6 +1,8 @@
 using Test
-using HomotopyContinuation
-using StraightLinePrograms: is_polynomial
+using MultivariatePolynomials: degree, differentiate
+using StraightLinePrograms
+using StraightLinePrograms: EMPTY_PARAMS, Evaluator, FSMat, FSVec, SystemSpec,
+    evaluate_and_jacobian!, lower
 
 @testset "Principal logarithm" begin
     @var x
@@ -19,11 +21,16 @@ using StraightLinePrograms: is_polynomial
         x0 = 0.3 + 0.2im
         truth = log(x0 + 2)
         jac_truth = inv(x0 + 2)
+        spec = SystemSpec([log(x + 2)], [x], Expression[])
+        u = FSVec{ComplexF64}(zeros(ComplexF64, 1))
+        U = FSMat{ComplexF64}(zeros(ComplexF64, 1, 1))
+        xv = FSVec{ComplexF64}(ComplexF64[x0])
 
         for mode in (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPILED_ALL)
-            F = System([log(x + 2)]; variables = [x], compile = mode)
-            @test only(evaluate(F, [x0])) ≈ truth rtol = 1.0e-12
-            @test jacobian(F, [x0])[1, 1] ≈ jac_truth rtol = 1.0e-12
+            E = Evaluator(lower(spec, mode))
+            evaluate_and_jacobian!(u, U, E, xv, EMPTY_PARAMS)
+            @test u[1] ≈ truth rtol = 1.0e-12
+            @test U[1, 1] ≈ jac_truth rtol = 1.0e-12
         end
     end
 end

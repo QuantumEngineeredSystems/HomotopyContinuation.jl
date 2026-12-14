@@ -1,9 +1,9 @@
 using Test
 using Random: Random
-using HomotopyContinuation
-using DoubleDoubles: DoubleF64, ComplexDF64
-using StraightLinePrograms: Interpreter, execute!
-using HomotopyContinuation: instruction_sequences
+using DoubleDoubles: ComplexDF64, DoubleF64
+using StraightLinePrograms
+using StraightLinePrograms: EMPTY_PARAMS, Evaluator, FSMat, FSVec, SystemSpec,
+    evaluate_and_jacobian!, instruction_sequences, lower
 
 relerr(a, b) = Float64(abs(a - b) / abs(b))
 
@@ -18,34 +18,42 @@ relerr(a, b) = Float64(abs(a - b) / abs(b))
         (y / x, ComplexF64[1.0e-140, 1.0e-200], (X, Y) -> Y / X, (X, Y) -> [1 => -Y / X^2, 2 => 1 / X]),
         (y / x, ComplexF64[1.0e155 + 1.0e155im, 1.0e150], (X, Y) -> Y / X, (X, Y) -> [2 => 1 / X]),
     )
+    u = FSVec{ComplexF64}(zeros(ComplexF64, 1))
+    U = FSMat{ComplexF64}(zeros(ComplexF64, 1, 2))
     for (f, v, exact, dexact) in cases
-        F = System([f]; variables = [x, y], compile = mode)
+        E = Evaluator(lower(SystemSpec([f], [x, y], Expression[]), mode))
+        evaluate_and_jacobian!(u, U, E, FSVec{ComplexF64}(v), EMPTY_PARAMS)
         X, Y = Complex{BigFloat}.(v)
-        @test relerr(evaluate(F, v)[1], exact(X, Y)) < 1.0e-14
-        J = jacobian(F, v)
+        @test relerr(u[1], exact(X, Y)) < 1.0e-14
         for (j, d) in dexact(X, Y)
-            @test relerr(J[1, j], d) < 1.0e-14
+            @test relerr(U[1, j], d) < 1.0e-14
         end
     end
 end
 
 @testset "compiled and interpreted division agree bit for bit" begin
     @var x y
-    f = [x / (1 + x * y) - y^-3, (x + y) / (x - y)]
-    I = System(f; variables = [x, y], compile = CompileMode.INTERPRETED)
-    C = System(f; variables = [x, y], compile = CompileMode.COMPILED)
+    spec = SystemSpec([x / (1 + x * y) - y^-3, (x + y) / (x - y)], [x, y], Expression[])
+    I = Evaluator(lower(spec, CompileMode.INTERPRETED))
+    C = Evaluator(lower(spec, CompileMode.COMPILED))
+    ui = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    uc = FSVec{ComplexF64}(zeros(ComplexF64, 2))
+    Ui = FSMat{ComplexF64}(zeros(ComplexF64, 2, 2))
+    Uc = FSMat{ComplexF64}(zeros(ComplexF64, 2, 2))
     rng = Random.Xoshiro(0x5d17)
     for _ in 1:100
-        v = randn(rng, ComplexF64, 2)
-        @test evaluate(C, v) == evaluate(I, v)
-        @test jacobian(C, v) == jacobian(I, v)
+        v = FSVec{ComplexF64}(randn(rng, ComplexF64, 2))
+        evaluate_and_jacobian!(ui, Ui, I, v, EMPTY_PARAMS)
+        evaluate_and_jacobian!(uc, Uc, C, v, EMPTY_PARAMS)
+        @test collect(uc) == collect(ui)
+        @test collect(Uc) == collect(Ui)
     end
 end
 
 @testset "double-double division keeps full precision across the exponent range" begin
     @var x y
-    F = System([x^-20, y / x]; variables = [x, y])
-    I = Interpreter(Vector{ComplexDF64}, instruction_sequences(F).evaluate)
+    kernels = lower(SystemSpec([x^-20, y / x], [x, y], Expression[]), CompileMode.INTERPRETED)
+    I = Interpreter(Vector{ComplexDF64}, instruction_sequences(kernels).evaluate)
     big_complex(z) = Complex{BigFloat}(BigFloat(real(z)), BigFloat(imag(z)))
     dd(z) = ComplexDF64(DoubleF64(real(z)), DoubleF64(imag(z)))
     # The numerator 1e-300 flushes the low limb of an unscaled product, and 1.5e308
