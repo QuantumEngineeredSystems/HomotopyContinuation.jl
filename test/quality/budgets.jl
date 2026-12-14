@@ -121,11 +121,11 @@ alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
             # An uncached retarget costs the same however many retargets came before, so
             # the geodesic cache stays bounded. Both measurements find the cache full.
             L_fresh = rand_subspace(rng, 3; codim = 2)
-            for _ in 1:10
+            for _ in 1:70
                 target_parameters!(H_gamma, rand_subspace(rng, 3; codim = 2))
             end
             early = alloc_target_parameters(H_gamma, L_fresh)
-            for _ in 1:20
+            for _ in 1:70
                 target_parameters!(H_gamma, rand_subspace(rng, 3; codim = 2))
             end
             @test alloc_target_parameters(H_gamma, L_fresh) == early

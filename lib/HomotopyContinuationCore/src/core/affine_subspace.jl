@@ -236,13 +236,49 @@ Base.broadcastable(A::IntrinsicDescription) = Ref(A)
 IntrinsicDescription(E::ExtrinsicDescription{T}) where {T} =
     solution_space(E.A, E.b; orthonormal = true)
 
-# The SVD gives an orthonormal kernel basis and the minimum-norm offset whether or not
-# the rows of `M` are orthonormal.
+is_blas_float(::Type)::Bool = false
+is_blas_float(::Type{Float32})::Bool = true
+is_blas_float(::Type{Float64})::Bool = true
+is_blas_float(::Type{ComplexF32})::Bool = true
+is_blas_float(::Type{ComplexF64})::Bool = true
+
+# Householder QR gives an orthonormal kernel basis and the minimum-norm offset when
+# `M` has full row rank, avoiding a full n×n SVD. Falls back to SVD if near-singular.
 function solution_space(M::Matrix{T}, c::Vector{T}; orthonormal::Bool = false)::IntrinsicDescription{T} where {T}
     m, n = size(M)
     if m == 0
         I_n = Matrix{T}(LA.I, n, n)
         return IntrinsicDescription{T}(I_n, zeros(T, n), copy(I_n), Matrix{T}(LA.I, n + 1, n + 1))
+    end
+    if is_blas_float(T)
+        F = LA.qr!(Matrix{T}(M'))
+        use_qr = orthonormal
+        if !use_qr
+            R = LA.UpperTriangular(@view F.factors[1:m, 1:m])
+            cond_r = LA.cond(R, 1)
+            use_qr = isfinite(cond_r) && cond_r * sqrt(eps(real(T))) < one(real(T))
+        end
+        if use_qr
+            A = zeros(T, (n, n - m))
+            @inbounds for j in 1:(n - m)
+                A[m + j, j] = one(T)
+            end
+            LA.lmul!(F.Q, A)
+            b = if all_entries_zero(c)
+                zeros(T, (n,))
+            elseif orthonormal
+                M' * c
+            else
+                R = LA.UpperTriangular(@view F.factors[1:m, 1:m])
+                eb = copy(c)
+                LA.ldiv!(R', eb)
+                y = zeros(T, (n,))
+                copyto!(@view(y[1:m]), eb)
+                LA.lmul!(F.Q, y)
+                y
+            end
+            return IntrinsicDescription(A, b; orthonormal = true)
+        end
     end
     svd = LA.svd(M; full = true)
     A = Matrix((@view svd.Vt[(m + 1):end, :])')
@@ -257,9 +293,23 @@ function solution_space(M::Matrix{T}, c::Vector{T}; orthonormal::Bool = false)::
 end
 
 function ExtrinsicDescription(I::IntrinsicDescription{T})::ExtrinsicDescription{T} where {T}
-    svd = LA.svd(I.A; full = true)
-    n = size(I.A, 2)
-    A = Matrix((@view svd.U[:, (n + 1):end])')
+    n_rows, k = size(I.A)
+    if is_blas_float(T)
+        if k == 0
+            A = Matrix{T}(LA.I, n_rows, n_rows)
+        else
+            F = LA.qr!(copy(I.X))
+            Q_perp = zeros(T, (n_rows, n_rows - k))
+            @inbounds for j in 1:(n_rows - k)
+                Q_perp[k + j, j] = one(T)
+            end
+            LA.lmul!(F.Q, Q_perp)
+            A = Matrix(Q_perp')
+        end
+    else
+        svd = LA.svd(I.A; full = true)
+        A = Matrix((@view svd.U[:, (k + 1):end])')
+    end
     b = if all_entries_zero(I.b)
         zeros(eltype(A), size(A, 1))
     else
@@ -314,6 +364,23 @@ function AffineSubspace(
         return AffineSubspace{F}(E, I_desc)
     end
     b_F = Vector{F}(b)
+    if is_blas_float(F)
+        qr_fac = LA.qr!(Matrix{F}(A'))
+        R = LA.UpperTriangular(@view qr_fac.factors[1:m, 1:m])
+        c = LA.cond(R, 1)
+        if isfinite(c) && c * sqrt(eps(real(F))) < one(real(F))
+            E_b = copy(b_F)
+            LA.ldiv!(R', E_b)
+            Q = Matrix{F}(LA.I, n, n)
+            LA.lmul!(qr_fac.Q, Q)
+            E_A = Matrix((@view Q[:, 1:m])')
+            I_A = Matrix(@view Q[:, (m + 1):n])
+            I_b = all_entries_zero(E_b) ? zeros(F, n) : (E_A' * E_b)
+            E = ExtrinsicDescription(E_A, E_b; orthonormal = true)
+            I_desc = IntrinsicDescription(I_A, I_b; orthonormal = true)
+            return AffineSubspace{F}(E, I_desc)
+        end
+    end
     svd = LA.svd(Matrix{F}(A); full = true)
     (!iszero(svd.S[1]) && svd.S[end] > svd.S[1] * eps(real(F)) * max(m, n)) ||
         throw(ArgumentError("Extrinsic matrix A must have full row rank."))
@@ -544,6 +611,21 @@ function random_subspace(
     return linear ? AffineSubspace(A) : AffineSubspace(A, randn(rng, T, n - k))
 end
 
+# Project the rows of `A` onto the orthogonal complement of `x̂ = x / ‖x‖`;
+# normalizing first keeps the projection finite for any representable `x`.
+function project_rows_orthogonal!(A::AbstractMatrix{T}, x::AbstractVector{<:Number})::Nothing where {T}
+    ν = LA.norm(x)
+    iszero(ν) && return nothing
+    xhat = Vector{T}(undef, length(x))
+    @inbounds for j in eachindex(x)
+        xhat[j] = T(x[j] / ν)
+    end
+    α = Vector{T}(undef, size(A, 1))
+    LA.mul!(α, A, xhat)
+    LA.mul!(A, α, xhat', -one(T), one(T))
+    return nothing
+end
+
 function random_subspace(
         rng::Random.AbstractRNG, ::Type{T}, n::Int, k::Int, linear::Bool,
         x::AbstractVector{<:Number},
@@ -558,11 +640,11 @@ function random_subspace(
             ),
         )
     end
-    if linear
-        N = LA.nullspace(Matrix(x'))'
-        return AffineSubspace(Matrix{T}(randn(rng, eltype(N), n - k, size(N, 1)) * N))
-    end
     A = randn(rng, T, n - k, n)
+    if linear
+        project_rows_orthogonal!(A, x)
+        return AffineSubspace(A)
+    end
     return AffineSubspace(A, Vector{T}(A * x))
 end
 
@@ -617,20 +699,7 @@ function redraw_subspace!(
         LA.mul!(b, A, x)
     else
         fill!(b, zero(eltype(b)))
-        # Project the rows onto the complement of x̂ = x / ‖x‖; normalizing
-        # first keeps the projection finite for any representable `x`.
-        ν = LA.norm(x)
-        if !iszero(ν)
-            for i in axes(A, 1)
-                α = zero(eltype(A))
-                for j in axes(A, 2)
-                    α += A[i, j] * (x[j] / ν)
-                end
-                for j in axes(A, 2)
-                    A[i, j] -= α * conj(x[j] / ν)
-                end
-            end
-        end
+        project_rows_orthogonal!(A, x)
     end
     return AffineSubspace(Matrix(A), Vector(b))
 end
@@ -692,34 +761,7 @@ function geodesic_distance(A::IntrinsicDescription{T1}, B::IntrinsicDescription{
     return sqrt(acc)
 end
 
-function thin_qr_Q(F::LA.QRPivoted{T})::Matrix{T} where {T}
-    m, k = size(F.factors)
-    r = min(m, k)
-    Q = zeros(T, m, k)
-    @inbounds for j in 1:r
-        Q[j, j] = one(T)
-    end
-    fac = F.factors
-    τ = F.τ
-    @inbounds for col in r:-1:1
-        τc = τ[col]
-        iszero(τc) && continue
-        for j in col:k
-            dot = Q[col, j]
-            for i in (col + 1):m
-                dot = muladd(conj(fac[i, col]), Q[i, j], dot)
-            end
-            dot *= τc
-            Q[col, j] -= dot
-            for i in (col + 1):m
-                Q[i, j] -= fac[i, col] * dot
-            end
-        end
-    end
-    return Q
-end
-
-# The factors Q, Θ and U of Corollary 4.3 in LKK19 for the geodesic from `A`
+# The factors Q, Θ, U and V of Corollary 4.3 in LKK19 for the geodesic from `A`
 # (parameter 0) to `B` (parameter 1).
 grassmannian_svd(A::AffineSubspace, B::AffineSubspace) =
     grassmannian_svd(extrinsic(A), extrinsic(B))
@@ -728,7 +770,10 @@ grassmannian_svd(A::E1, B::E2) where {E1 <: ExtrinsicDescription, E2 <: Extrinsi
 grassmannian_svd(A::I1, B::I2) where {I1 <: IntrinsicDescription, I2 <: IntrinsicDescription} =
     grassmannian_svd(A.X, B.X)
 
-function grassmannian_svd(A::Matrix{T1}, B::Matrix{T2}) where {T1 <: Number, T2 <: Number}
+grassmannian_svd_uv(A::E1, B::E2) where {E1 <: ExtrinsicDescription, E2 <: ExtrinsicDescription} =
+    grassmannian_svd_uv(Matrix(transpose(A.A)), Matrix(transpose(B.A)))
+
+function grassmannian_svd_uv(A::Matrix{T1}, B::Matrix{T2}) where {T1 <: Number, T2 <: Number}
     # Here A and B are assumed to be Stiefel matrices representing linear spaces.
     T = float(promote_type(T1, T2))
     n, k = size(A)
@@ -743,12 +788,19 @@ function grassmannian_svd(A::Matrix{T1}, B::Matrix{T2}) where {T1 <: Number, T2 
     LA.mul!(ABV, A', MV)
     LA.mul!(MV, A, ABV, -one(T), one(T))
     F = LA.qr!(MV, LA.ColumnNorm())
-    Q = thin_qr_Q(F)
-    R = F.factors
+    R_diag = Vector{T}(undef, k)
+    @inbounds for i in 1:k
+        R_diag[i] = F.factors[i, i]
+    end
+    Q = zeros(T, (n, k))
+    @inbounds for j in 1:k
+        Q[j, j] = one(T)
+    end
+    LA.lmul!(F.Q, Q)
     Q′ = similar(Q)
     Θ = Vector{Float64}(undef, k)
     @inbounds for (i, j) in enumerate(F.p)
-        r = R[i, i]
+        r = R_diag[i]
         sinθ = abs(r)
         phase = iszero(sinθ) ? one(r) : r / sinθ
         for l in 1:n
@@ -759,6 +811,11 @@ function grassmannian_svd(A::Matrix{T1}, B::Matrix{T2}) where {T1 <: Number, T2 
         Θ[j] = atan(sinθ, Σ[j])
     end
 
+    return Q′, Θ, U, V
+end
+
+function grassmannian_svd(A::Matrix{T1}, B::Matrix{T2}) where {T1 <: Number, T2 <: Number}
+    Q′, Θ, U, _ = grassmannian_svd_uv(A, B)
     return Q′, Θ, U
 end
 
@@ -780,13 +837,24 @@ geodesic(A::AffineSubspace, B::AffineSubspace) = geodesic(A.intrinsic, B.intrins
 function geodesic(A::IntrinsicDescription, B::IntrinsicDescription)
     # Direction from B (t = 0) to A (t = 1), offset t*a + (1-t)*b.
     Q, Θ, U = grassmannian_svd(B, A)
-    return t -> AffineSubspace(
-        IntrinsicDescription(
-            B.X * U * LA.diagm(cos.(t .* Θ)) * U' + Q * LA.diagm(sin.(t .* Θ)) * U',
-            t .* A.b + (1 - t) .* B.b;
-            orthonormal = true,
-        ),
-    )
+    BU = B.X * U
+    n, k = size(BU)
+    return t -> begin
+        M = similar(BU)
+        @inbounds for j in 1:k
+            s, c = sincos(t * Θ[j])
+            for i in 1:n
+                M[i, j] = BU[i, j] * c + Q[i, j] * s
+            end
+        end
+        AffineSubspace(
+            IntrinsicDescription(
+                M * U',
+                t .* A.b + (1 - t) .* B.b;
+                orthonormal = true,
+            ),
+        )
+    end
 end
 
 """

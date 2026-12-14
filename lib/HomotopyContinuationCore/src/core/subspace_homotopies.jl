@@ -13,7 +13,7 @@ end
 
 # The cache holds copies of the frames because `copy!(::AffineSubspace,
 # ::AffineSubspace)` may overwrite a subspace the caller handed in.
-const GEODESIC_CACHE_CAPACITY = 8
+const GEODESIC_CACHE_CAPACITY = 64
 
 mutable struct GeodesicCache
     const start_frames::Vector{Matrix{ComplexF64}}
@@ -93,11 +93,13 @@ end
 function GrassmannianGeodesic(
         start::ExtrinsicDescription{ComplexF64}, target::ExtrinsicDescription{ComplexF64},
     )
-    Q, Θ, U = grassmannian_svd(target, start)
+    Q, Θ, U, V = grassmannian_svd_uv(target, start)
     Q_cos = transpose(target.A) * U
     γ1 = geodesic_start_frame(Q_cos, Q, Θ)
+    # `target.A` and `start.A` have orthonormal rows, so `transpose(Q_cos) * target.A' == transpose(U)`
+    # and `transpose(γ1) * start.A' == transpose(V)`.
     return GrassmannianGeodesic(
-        Q, Q_cos, Θ, U, γ1, transpose(γ1) * start.A', transpose(Q_cos) * target.A',
+        Q, Q_cos, Θ, U, γ1, Matrix(transpose(V)), Matrix(transpose(U)),
     )
 end
 
@@ -140,10 +142,10 @@ mutable struct IntrinsicSubspaceHomotopy <: AbstractHomotopy
     const offset_t_cache::Base.RefValue{ComplexF64}
     const J::FSMat{ComplexF64}
     const x::FSVec{ComplexF64}
-    const ẋ::FSVec{ComplexF64}
     const x_high::FSVec{ComplexDF64}
     const taylor_t_cache::Base.RefValue{ComplexF64}
     const taylor_γ::NTuple{4, Matrix{ComplexF64}}
+    const tx1::TaylorVector{2, ComplexF64}
     const tx2::TaylorVector{3, ComplexF64}
     const tx3::TaylorVector{4, ComplexF64}
     # |gamma| = 1, or exactly 1 when disabled.
@@ -167,7 +169,12 @@ end
 
 function apply_gamma(g::ComplexF64, L::AffineSubspace{ComplexF64})::AffineSubspace{ComplexF64}
     isone(g) && return L
-    return AffineSubspace(g .* extrinsic(L).A, g .* extrinsic(L).b)
+    E = extrinsic(L)
+    # |g| == 1 preserves row orthonormality of E.A and leaves the solution set L.intrinsic unchanged.
+    return AffineSubspace{ComplexF64}(
+        ExtrinsicDescription(g .* E.A, g .* E.b; orthonormal = true),
+        L.intrinsic,
+    )
 end
 
 function check_subspace_evaluator(
@@ -208,6 +215,7 @@ function IntrinsicSubspaceHomotopy(
     a = intrinsic(start_c).b
     b = intrinsic(target_c).b
 
+    tx3 = TaylorVector{4, ComplexF64}(n)
     return IntrinsicSubspaceHomotopy(
         system,
         start_c,
@@ -221,12 +229,12 @@ function IntrinsicSubspaceHomotopy(
         Ref(complex(NaN, NaN)),
         FSMat{ComplexF64}(zeros(ComplexF64, size(system))),
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
-        FSVec{ComplexF64}(zeros(ComplexF64, n)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
         Ref(complex(NaN, NaN)),
         ntuple(_ -> similar(Q), 4),
-        TaylorVector{3, ComplexF64}(n),
-        TaylorVector{4, ComplexF64}(n),
+        TaylorVector{2, ComplexF64}(tx3.data),
+        TaylorVector{3, ComplexF64}(tx3.data),
+        tx3,
         g,
     )
 end
@@ -493,17 +501,15 @@ function update_taylor_γ!(H::SubspaceHomotopy, t::Number)
         s, c = sincos(t * Θⱼ)
         c¹ = -s * Θⱼ
         s¹ = c * Θⱼ
-        Θⱼ_2 = 0.5 * Θⱼ^2
-        c² = -c * Θⱼ_2
-        s² = -s * Θⱼ_2
-        Θⱼ_3 = Θⱼ_2 * Θⱼ / 3
-        c³ = s * Θⱼ_3
-        s³ = -c * Θⱼ_3
+        s2 = -0.5 * Θⱼ^2
+        s3 = s2 / 3.0
         for i in 1:n
-            γ[i, j] = Q_cos[i, j] * c + Q[i, j] * s
-            γ¹[i, j] = Q_cos[i, j] * c¹ + Q[i, j] * s¹
-            γ²[i, j] = Q_cos[i, j] * c² + Q[i, j] * s²
-            γ³[i, j] = Q_cos[i, j] * c³ + Q[i, j] * s³
+            g0 = Q_cos[i, j] * c + Q[i, j] * s
+            g1 = Q_cos[i, j] * c¹ + Q[i, j] * s¹
+            γ[i, j] = g0
+            γ¹[i, j] = g1
+            γ²[i, j] = g0 * s2
+            γ³[i, j] = g1 * s3
         end
     end
     return nothing
@@ -653,14 +659,18 @@ function evaluate!(
     γ = γ!(H, t)
     offset_at_t!(H, t)
     n, k = size(γ)
+    x_high = H.x_high
+    off = H.offset
     @inbounds for i in 1:n
-        acc = ComplexDF64(H.offset[i])
-        for j in 1:k
-            acc += γ[i, j] * v[j]
-        end
-        H.x_high[i] = acc
+        x_high[i] = ComplexDF64(off[i])
     end
-    evaluate!(u, H.system, H.x_high, EMPTY_PARAMS)
+    @inbounds for j in 1:k
+        vj = v[j]
+        for i in 1:n
+            x_high[i] += γ[i, j] * vj
+        end
+    end
+    evaluate!(u, H.system, x_high, EMPTY_PARAMS)
     return nothing
 end
 
@@ -683,16 +693,16 @@ function taylor!(
     )::Nothing
     γ = γ!(H, t)
     γ̇ = γ̇!(H, t)
+    x, x¹ = vectors(H.tx1)
 
-    mul_matvec!(H.x, γ, v)
-    mul_matvec!(H.ẋ, γ̇, v)
+    mul_matvec!(x, γ, v)
+    mul_matvec!(x¹, γ̇, v)
 
     offset_at_t!(H, t)
-    add_vec!(H.x, H.offset)
-    add_vec!(H.ẋ, H.a_minus_b)
+    add_vec!(x, H.offset)
+    add_vec!(x¹, H.a_minus_b)
 
-    evaluate_and_jacobian!(u, H.J, H.system, H.x, EMPTY_PARAMS)
-    LA.mul!(u, H.J, H.ẋ)
+    taylor!(u, Val(1), H.system, H.tx1, EMPTY_PARAMS)
     return nothing
 end
 

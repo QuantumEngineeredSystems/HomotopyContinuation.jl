@@ -6,8 +6,11 @@ struct RandomizedSystem{S} <: AbstractSystem
     A::FSMat{ComplexF64}
     perm::Vector{Int}
     u_full::FSVec{ComplexF64}
+    u_full2::FSVec{ComplexF64}
     U_full::FSMat{ComplexF64}
+    V_low::FSMat{ComplexF64}
     ū_full::FSVec{ComplexDF64}
+    ū_full2::FSVec{ComplexDF64}
     Ū_full::FSMat{ComplexDF64}
 end
 
@@ -27,7 +30,10 @@ function RandomizedSystem(
     return RandomizedSystem(
         system, A, perm,
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
+        FSVec{ComplexF64}(zeros(ComplexF64, m)),
         FSMat{ComplexF64}(zeros(ComplexF64, m, n)),
+        FSMat{ComplexF64}(zeros(ComplexF64, m - n, n)),
+        FSVec{ComplexDF64}(zeros(ComplexDF64, m)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, m)),
         FSMat{ComplexDF64}(zeros(ComplexDF64, m, n)),
     )
@@ -88,10 +94,44 @@ function randomize_values!(
     return nothing
 end
 
+const RANDOMIZE_BLAS_MIN_WORK = 256
+
 function randomize_jacobian!(
-        U::FSMat{T}, A::FSMat{ComplexF64}, perm::Vector{Int},
-        V::FSMat{T},
-    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
+        U::FSMat{ComplexF64}, A::FSMat{ComplexF64}, perm::Vector{Int},
+        V::FSMat{ComplexF64}, V_low::FSMat{ComplexF64},
+    )::Nothing
+    n, k_extra = size(A)
+    ncols = size(U, 2)
+    if n * k_extra >= RANDOMIZE_BLAS_MIN_WORK && size(U, 1) == n
+        @inbounds for k in 1:ncols
+            for i in 1:n
+                U[i, k] = V[perm[i], k]
+            end
+            for j in 1:k_extra
+                V_low[j, k] = V[perm[n + j], k]
+            end
+        end
+        LA.mul!(U, A, V_low, one(ComplexF64), one(ComplexF64))
+        return nothing
+    end
+    @inbounds for k in 1:ncols
+        for i in 1:n
+            U[i, k] = V[perm[i], k]
+        end
+        for j in 1:k_extra
+            v_jk = V[perm[n + j], k]
+            for i in 1:n
+                U[i, k] += A[i, j] * v_jk
+            end
+        end
+    end
+    return nothing
+end
+
+function randomize_jacobian!(
+        U::FSMat{ComplexDF64}, A::FSMat{ComplexF64}, perm::Vector{Int},
+        V::FSMat{ComplexDF64}, ::FSMat{ComplexF64},
+    )::Nothing
     n = size(A, 1)
     @inbounds for k in axes(U, 2)
         for i in 1:n
@@ -109,6 +149,8 @@ end
 
 @inline rand_u_buf(R::RandomizedSystem, ::Type{ComplexF64}) = R.u_full
 @inline rand_u_buf(R::RandomizedSystem, ::Type{ComplexDF64}) = R.ū_full
+@inline rand_u2_buf(R::RandomizedSystem, ::Type{ComplexF64}) = R.u_full2
+@inline rand_u2_buf(R::RandomizedSystem, ::Type{ComplexDF64}) = R.ū_full2
 @inline rand_U_buf(R::RandomizedSystem, ::Type{ComplexF64}) = R.U_full
 @inline rand_U_buf(R::RandomizedSystem, ::Type{ComplexDF64}) = R.Ū_full
 
@@ -148,7 +190,7 @@ for T in (ComplexF64, ComplexDF64)
             Ub = rand_U_buf(R, $T)
             evaluate_and_jacobian!(ub, Ub, R.system, x, p)
             randomize_values!(u, R.A, R.perm, ub)
-            randomize_jacobian!(U, R.A, R.perm, Ub)
+            randomize_jacobian!(U, R.A, R.perm, Ub, R.V_low)
             return nothing
         end
 
@@ -176,11 +218,11 @@ for T in (ComplexF64, ComplexDF64)
                 u_prev::FSVec{$T}, u_curr::FSVec{$T}, v::Val{K},
                 R::RandomizedSystem, tx::TaylorVector{N, $T}, p::$P_vec,
             )::Nothing where {K, N}
-            ub = rand_u_buf(R, $T)
-            taylor!(ub, Val(K - 1), R.system, TaylorVector{K, $T}(tx.data), p)
-            randomize_values!(u_prev, R.A, R.perm, ub)
-            taylor!(ub, v, R.system, tx, p)
-            randomize_values!(u_curr, R.A, R.perm, ub)
+            ub_prev = rand_u_buf(R, $T)
+            ub_curr = rand_u2_buf(R, $T)
+            taylor_pair!(ub_prev, ub_curr, v, R.system, tx, p)
+            randomize_values!(u_prev, R.A, R.perm, ub_prev)
+            randomize_values!(u_curr, R.A, R.perm, ub_curr)
             return nothing
         end
     end

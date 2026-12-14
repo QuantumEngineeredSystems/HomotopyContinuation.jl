@@ -144,6 +144,34 @@ end
         u::FSVec{ComplexF64}, H::StraightLineHomotopy,
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
+    if iszero(t)
+        evaluate!(u, H.target, x, EMPTY_PARAMS)
+        return nothing
+    elseif isone(t)
+        γ = H.γ
+        @match H.start begin
+            SystemBackend.TotalDegreeStart(start_sys) => begin
+                umem = u.mem
+                xmem = x.mem
+                smem = start_sys.scales.mem
+                degs = start_sys.degrees
+                @inbounds for i in 1:length(degs)
+                    umem[i] = γ * (smem[i] * total_degree_value(xmem[i], degs[i]))
+                end
+            end
+            _ => begin
+                evaluate!(u, H.start, x, EMPTY_PARAMS)
+                if !isone(γ)
+                    umem = u.mem
+                    m = length(H.u_target)
+                    @inbounds @simd for i in 1:m
+                        umem[i] *= γ
+                    end
+                end
+            end
+        end
+        return nothing
+    end
     evaluate!(H.u_target, H.target, x, EMPTY_PARAMS)
     @match H.start begin
         SystemBackend.TotalDegreeStart(start_sys) => begin
@@ -177,6 +205,37 @@ end
         u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, H::StraightLineHomotopy,
         x::FSVec{ComplexDF64}, t::ComplexF64,
     )::Nothing
+    if iszero(t)
+        evaluate!(u, H.target, x, EMPTY_PARAMS)
+        return nothing
+    elseif isone(t)
+        γ = ComplexDF64(H.γ)
+        U = eltype(u)
+        @match H.start begin
+            SystemBackend.TotalDegreeStart(start_sys) => begin
+                umem = u.mem
+                xmem = x.mem
+                smem = start_sys.scales.mem
+                degs = start_sys.degrees
+                @inbounds for i in 1:length(degs)
+                    umem[i] = U(γ * (smem[i] * total_degree_value(xmem[i], degs[i])))
+                end
+            end
+            _ => begin
+                if isone(H.γ)
+                    evaluate!(u, H.start, x, EMPTY_PARAMS)
+                else
+                    evaluate!(H.ū_start, H.start, x, EMPTY_PARAMS)
+                    umem = u.mem
+                    usmem = H.ū_start.mem
+                    @inbounds for i in eachindex(usmem)
+                        umem[i] = U(γ * usmem[i])
+                    end
+                end
+            end
+        end
+        return nothing
+    end
     evaluate!(H.ū_target, H.target, x, EMPTY_PARAMS)
     @match H.start begin
         SystemBackend.TotalDegreeStart(start_sys) => begin
@@ -299,6 +358,68 @@ for V in (ComplexF64, ComplexDF64)
                 u::FSVec{$V}, U::FSMat{$V},
                 H::StraightLineHomotopy, x::FSVec{$V}, t::ComplexF64,
             )::Nothing
+            if iszero(t)
+                evaluate_and_jacobian!(u, U, H.target, x, EMPTY_PARAMS)
+                return nothing
+            elseif isone(t)
+                γ = $V(H.γ)
+                u_target = sl_u_target(H, $V)
+                m = length(u_target)
+                n = size(U, 2)
+                strideU = size(U, 1)
+                @match H.start begin
+                    SystemBackend.TotalDegreeStart(start_sys) => begin
+                        Umem = U.mem
+                        if strideU == m
+                            @inbounds for idx in 1:(m * n)
+                                Umem[idx] = zero($V)
+                            end
+                        else
+                            @inbounds for j in 1:n
+                                colU = (j - 1) * strideU
+                                for i in 1:m
+                                    Umem[colU + i] = zero($V)
+                                end
+                            end
+                        end
+                        umem = u.mem
+                        xmem = x.mem
+                        smem = start_sys.scales.mem
+                        degs = start_sys.degrees
+                        @inbounds for i in 1:m
+                            deg = degs[i]
+                            s_i = smem[i]
+                            x_i = xmem[i]
+                            umem[i] = γ * (s_i * total_degree_value(x_i, deg))
+                            Umem[(i - 1) * strideU + i] =
+                                γ * (s_i * total_degree_jacobian_entry(x_i, deg))
+                        end
+                    end
+                    _ => begin
+                        evaluate_and_jacobian!(u, U, H.start, x, EMPTY_PARAMS)
+                        if !isone(H.γ)
+                            umem = u.mem
+                            @inbounds @simd for i in 1:m
+                                umem[i] *= γ
+                            end
+                            Umem = U.mem
+                            if strideU == m
+                                @inbounds @simd for idx in 1:(m * n)
+                                    Umem[idx] *= γ
+                                end
+                            else
+                                @inbounds for j in 1:n
+                                    colU = (j - 1) * strideU
+                                    @simd for i in 1:m
+                                        Umem[colU + i] *= γ
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                return nothing
+            end
             u_target = sl_u_target(H, $V)
             evaluate_and_jacobian!(u_target, U, H.target, x, EMPTY_PARAMS)
             @match H.start begin
