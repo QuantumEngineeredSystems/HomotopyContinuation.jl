@@ -879,6 +879,28 @@ function Base.acos(z::ComplexDF64)::ComplexDF64
     return ComplexDF64(imag(w), -real(w))
 end
 
+# atan(z) = (1 / 2i) log((1 + iz) / (1 - iz)), cut along Re z = 0, |Im z| ≥ 1.
+function Base.atan(z::ComplexDF64)::ComplexDF64
+    x, y = real(z), imag(z)
+    iszero(y) && return ComplexDF64(atan(x), y)
+    if iszero(x)
+        isnan(y) && return ComplexDF64(double_nan, double_nan)
+        isinf(y) && return ComplexDF64(
+            signbit(x.hi) ? -double_pi2 : double_pi2,
+            DoubleF64(copysign(0.0, y.hi)),
+        )
+        ay = abs(y)
+        re_part = ay > one(DoubleF64) ? (signbit(x.hi) ? -double_pi2 : double_pi2) : x
+        im_part = ay == one(DoubleF64) ? DoubleF64(copysign(Inf, y.hi)) :
+            mul_pwr2(log(abs((one(DoubleF64) + y) / (one(DoubleF64) - y))), 0.5)
+        return ComplexDF64(re_part, im_part)
+    end
+    u = ComplexDF64(one(DoubleF64) - y, x)
+    v = ComplexDF64(one(DoubleF64) + y, -x)
+    w = log(u / v)
+    return ComplexDF64(mul_pwr2(imag(w), 0.5), mul_pwr2(-real(w), 0.5))
+end
+
 function Base.show(io::IO, x::DoubleF64)
     return Printf.@printf io "%.32g" big(x)
 end

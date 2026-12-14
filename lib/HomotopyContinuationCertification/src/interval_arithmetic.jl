@@ -603,6 +603,16 @@ function Base.acos(z::IComplex{Float64})::IComplex{Float64}
     return IComplex(imag(w), -real(w))
 end
 
+# atan(z) = (1 / 2i) log((1 + iz) / (1 - iz)); division and `log` reject the cut
+# Re z = 0, |Im z| ≥ 1.
+function Base.atan(z::IComplex{Float64})::IComplex{Float64}
+    x, y = real(z), imag(z)
+    u = IComplex(one(Interval{Float64}) - y, x)
+    v = IComplex(one(Interval{Float64}) + y, -x)
+    w = log(u / v)
+    return IComplex(imag(w) / 2.0, -real(w) / 2.0)
+end
+
 # An integer exponent goes through `power_by_squaring` instead, with no branch cut.
 Base.:^(z::IComplex{Float64}, w::IComplex{Float64})::IComplex{Float64} = exp(w * log(z))
 

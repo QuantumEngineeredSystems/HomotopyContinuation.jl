@@ -101,5 +101,7 @@ public Jacobian
 public copy_df64!, residual!, refinement_step!, refinement_step_with_norm!
 public reflector!, reflectorApply!, ldiv_adj_upper!
 public frobenius_ldiv_diff_norm2!, inf_norm_matrix, scaled_inverse_inf_norm_est!
+public ExtendedLinearWorkspace, extended_factorize!, extended_ldiv!
+public dd_abs, dd_lu_factor!, dd_lu_solve!
 
 end # module

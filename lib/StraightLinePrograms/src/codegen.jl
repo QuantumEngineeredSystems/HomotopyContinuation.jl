@@ -1492,7 +1492,7 @@ function should_cache_taylor_node(
     if op in (
             OpType.OP_SIN, OpType.OP_COS, OpType.OP_LOG,
             OpType.OP_SINH, OpType.OP_COSH, OpType.OP_TAN,
-            OpType.OP_TANH, OpType.OP_ASIN, OpType.OP_ACOS,
+            OpType.OP_TANH, OpType.OP_ASIN, OpType.OP_ACOS, OpType.OP_ATAN,
         )
         return iszero(needed_3 & 0x0c)
     end

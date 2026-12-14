@@ -1,49 +1,8 @@
 # LU with partial pivoting of `B.J` in place, `false` on an exactly zero pivot.
-function lu_factor!(B::PrecisionBuffers)::Bool
-    J, n = B.J, size(B.J, 1)
-    @inbounds for k in 1:n
-        p = k
-        for i in (k + 1):n
-            dd_abs(J[i, k]) > dd_abs(J[p, k]) && (p = i)
-        end
-        B.piv[k] = p
-        if p != k
-            for j in 1:n
-                J[k, j], J[p, j] = J[p, j], J[k, j]
-            end
-        end
-        iszero(J[k, k]) && return false
-        d = inv(J[k, k])
-        for i in (k + 1):n
-            J[i, k] *= d
-            for j in (k + 1):n
-                J[i, j] -= J[i, k] * J[k, j]
-            end
-        end
-    end
-    return true
-end
+lu_factor!(B::PrecisionBuffers)::Bool = dd_lu_factor!(B.J, B.piv)
 
 # Solves with the LU of `lu_factor!` in place on `B.col`.
-function lu_solve!(B::PrecisionBuffers)::Nothing
-    J, n = B.J, size(B.J, 1)
-    @inbounds begin
-        for i in 1:n
-            p = B.piv[i]
-            B.col[i], B.col[p] = B.col[p], B.col[i]
-        end
-        for i in 1:n, j in 1:(i - 1)
-            B.col[i] -= J[i, j] * B.col[j]
-        end
-        for i in n:-1:1
-            for j in (i + 1):n
-                B.col[i] -= J[i, j] * B.col[j]
-            end
-            B.col[i] /= J[i, i]
-        end
-    end
-    return nothing
-end
+lu_solve!(B::PrecisionBuffers)::Nothing = dd_lu_solve!(B.col, B.J, B.piv)
 
 # ‖J⁻¹‖∞ with the inverse formed column by column from the LU of `lu_factor!`.
 function inverse_inf_norm!(B::PrecisionBuffers)::Float64

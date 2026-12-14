@@ -3,6 +3,26 @@
     HERMITE
 end
 
+struct ExtendedPredictorWorkspace
+    linear::ExtendedLinearWorkspace
+    base::FSVec{ComplexDF64}
+    tx3::TaylorVector{4, ComplexDF64}
+    tv2::TaylorVector{3, ComplexDF64}
+end
+
+function ExtendedPredictorWorkspace(
+        n::Int, linear::ExtendedLinearWorkspace,
+    )::ExtendedPredictorWorkspace
+    tx3 = TaylorVector{4, ComplexDF64}(n)
+    tv2 = TaylorVector{3, ComplexDF64}(tx3.data)
+    return ExtendedPredictorWorkspace(
+        linear,
+        FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
+        tx3,
+        tv2,
+    )
+end
+
 mutable struct Predictor
     method::PredictionMethod.T
     const order::Int
@@ -18,9 +38,15 @@ mutable struct Predictor
     const prev_tx1::TaylorVector{2, ComplexF64}   # Previous [x, dx] for Hermite
     prev_t::ComplexF64
     winding_number::Int
+    const extended::ExtendedPredictorWorkspace
+    used_extended_precision::Bool
 end
 
-function Predictor(m::Int, n::Int)
+function Predictor(
+        m::Int, n::Int,
+        ext_linear::ExtendedLinearWorkspace = ExtendedLinearWorkspace(m == n ? n : 0),
+    )
+    ext_n = size(ext_linear.A, 1)
     return Predictor(
         PredictionMethod.PADE21,
         4,
@@ -36,6 +62,8 @@ function Predictor(m::Int, n::Int)
         TaylorVector{2, ComplexF64}(n),
         complex(NaN),
         1,
+        ExtendedPredictorWorkspace(ext_n, ext_linear),
+        false,
     )
 end
 
@@ -44,7 +72,23 @@ function reset_history!(pred::Predictor)::Nothing
     pred.prev_t = complex(NaN)
     pred.winding_number = 1
     pred.local_error = NaN
+    pred.used_extended_precision = false
     return nothing
+end
+
+function predictor_is_finite(pred::Predictor)::Bool
+    tx3_mem = pred.tx3.data.mem
+    n = size(pred.tx3.data, 2)
+    if pred.winding_number > 1
+        @inbounds for i in 1:n
+            isfinite(tx3_mem[4 * i - 3]) && isfinite(tx3_mem[4 * i - 2]) || return false
+        end
+    else
+        @inbounds for idx in eachindex(tx3_mem)
+            isfinite(tx3_mem[idx]) || return false
+        end
+    end
+    return true
 end
 
 function compute_trust_region!(pred::Predictor)::Nothing

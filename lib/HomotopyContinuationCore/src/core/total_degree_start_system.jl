@@ -50,7 +50,7 @@ end
 
 function evaluate!(
         u::FSVec{ComplexF64}, F::TotalDegreeStartSystem,
-        x::FSVec{ComplexDF64}, ::FSVec{ComplexF64},
+        x::FSVec{ComplexDF64}, ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     @inbounds for i in eachindex(u)
         u[i] = ComplexF64(F.scales[i] * total_degree_value(x[i], F.degrees[i]))
@@ -60,7 +60,7 @@ end
 
 function evaluate!(
         u::FSVec{ComplexDF64}, F::TotalDegreeStartSystem,
-        x::FSVec{ComplexDF64}, ::FSVec{ComplexF64},
+        x::FSVec{ComplexDF64}, ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     @inbounds for i in eachindex(u)
         u[i] = F.scales[i] * total_degree_value(x[i], F.degrees[i])
@@ -69,10 +69,11 @@ function evaluate!(
 end
 
 function evaluate_and_jacobian!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
-        F::TotalDegreeStartSystem, x::FSVec{ComplexF64}, ::FSVec{ComplexF64},
-    )::Nothing
-    fill!(U, zero(ComplexF64))
+        u::FSVec{T}, U::FSMat{T},
+        F::TotalDegreeStartSystem, x::FSVec{T},
+        ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
+    fill!(U, zero(T))
     @inbounds for i in eachindex(u)
         degree = F.degrees[i]
         s_i = F.scales[i]
@@ -84,18 +85,18 @@ function evaluate_and_jacobian!(
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, ::Val{1}, ::TotalDegreeStartSystem,
-        ::FSVec{ComplexF64}, ::TaylorVector{2, ComplexF64},
-    )::Nothing
-    fill!(u, zero(ComplexF64))
+        u::FSVec{T}, ::Val{1}, ::TotalDegreeStartSystem,
+        ::FSVec{T}, ::TaylorVector{2, P},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
+    fill!(u, zero(T))
     return nothing
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, ::Val{K}, F::TotalDegreeStartSystem,
-        tx::TaylorVector{N, ComplexF64},
-        ::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
-    )::Nothing where {K, N}
+        u::FSVec{T}, ::Val{K}, F::TotalDegreeStartSystem,
+        tx::TaylorVector{N, T},
+        ::Union{FSVec{P}, TaylorVector{<:Any, P}},
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     @inbounds for i in eachindex(u)
         u[i] = F.scales[i] * taylor_op_pow_int(tx[i], F.degrees[i])[K]
     end
@@ -103,10 +104,10 @@ function taylor!(
 end
 
 function taylor_pair!(
-        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, ::Val{2},
-        F::TotalDegreeStartSystem, tx::TaylorVector{3, ComplexF64},
-        ::FSVec{ComplexF64},
-    )::Nothing
+        u_prev::FSVec{T}, u_curr::FSVec{T}, ::Val{2},
+        F::TotalDegreeStartSystem, tx::TaylorVector{3, T},
+        ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     data = tx.data
     @inbounds for i in eachindex(u_prev, u_curr)
         s_i = F.scales[i]
@@ -125,8 +126,8 @@ function taylor_pair!(
             x1 = data[2, i]
             x2 = data[3, i]
             x0_2 = x0 * x0
-            u_prev[i] = (3.0 * s_i) * (x0_2 * x1)
-            u_curr[i] = (3.0 * s_i) * (x0_2 * x2 + x0 * (x1 * x1))
+            u_prev[i] = s_i * (3.0 * (x0_2 * x1))
+            u_curr[i] = s_i * (3.0 * (x0_2 * x2 + x0 * (x1 * x1)))
         else
             p_i = taylor_op_pow_int(tx[i], d)
             u_prev[i] = s_i * p_i[1]
@@ -137,10 +138,10 @@ function taylor_pair!(
 end
 
 function taylor_pair!(
-        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, ::Val{3},
-        F::TotalDegreeStartSystem, tx::TaylorVector{4, ComplexF64},
-        ::FSVec{ComplexF64},
-    )::Nothing
+        u_prev::FSVec{T}, u_curr::FSVec{T}, ::Val{3},
+        F::TotalDegreeStartSystem, tx::TaylorVector{4, T},
+        ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     data = tx.data
     @inbounds for i in eachindex(u_prev, u_curr)
         s_i = F.scales[i]
@@ -162,7 +163,7 @@ function taylor_pair!(
             x3 = data[4, i]
             x0_2 = x0 * x0
             x1_2 = x1 * x1
-            u_prev[i] = (3.0 * s_i) * (x0_2 * x2 + x0 * x1_2)
+            u_prev[i] = s_i * (3.0 * (x0_2 * x2 + x0 * x1_2))
             u_curr[i] = s_i * (3.0 * (x0_2 * x3 + 2.0 * (x0 * x1 * x2)) + x1_2 * x1)
         else
             p_i = taylor_op_pow_int(tx[i], d)

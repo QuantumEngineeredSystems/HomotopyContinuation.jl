@@ -261,10 +261,10 @@ let
 
         @noinline function execute_taylor_l0!(
                 vK::Val{K},
-                tape::Vector{TruncatedTaylorSeries{4, ComplexF64}},
+                tape::Vector{TruncatedTaylorSeries{4, T}},
                 instructions::Vector{Instruction},
                 runs::Vector{ExecRunT},
-            )::Nothing where {K}
+            )::Nothing where {K, T <: Union{ComplexF64, ComplexDF64}}
             nruns = length(runs)
             GC.@preserve tape instructions runs begin
                 tptr = pointer(tape)
@@ -282,10 +282,10 @@ let
         @noinline function execute_incremental_taylor!(
                 vK::Val{K},
                 vL::Val{L},
-                tape::Vector{TruncatedTaylorSeries{4, ComplexF64}},
+                tape::Vector{TruncatedTaylorSeries{4, T}},
                 instructions::Vector{Instruction},
                 runs::Vector{ExecRunT},
-            )::Nothing where {K, L}
+            )::Nothing where {K, L, T <: Union{ComplexF64, ComplexDF64}}
             nruns = length(runs)
             GC.@preserve tape instructions runs begin
                 tptr = pointer(tape)
@@ -581,13 +581,13 @@ end
 
 @inline function load_taylor_inputs!(
         vK::Val{K},
-        tape::Vector{TTS{4, ComplexF64}},
+        tape::Vector{TTS{4, T}},
         seq::InstructionSequence,
         prev_order::Int,
         ::Bool,
-        tx::TaylorVector{N, ComplexF64},
-        p::FSVec{ComplexF64},
-    )::Int where {K, N}
+        tx::TaylorVector{N, T},
+        p::FSVec{P},
+    )::Int where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     vr = seq.variables_range
     voff = first(vr) - 1
     nv = length(vr)
@@ -603,7 +603,7 @@ end
                 unsafe_store!(tptr, pad_taylor4(tx[i]), voff + i)
             end
             @inbounds for i in 1:np
-                unsafe_store!(tptr, TTS{4, ComplexF64}(pmem[i]), poff + i)
+                unsafe_store!(tptr, TTS{4, T}(T(pmem[i])), poff + i)
             end
             return -1
         end
@@ -617,7 +617,7 @@ end
         end
         @inbounds for i in 1:np
             k = poff + i
-            new_p = TTS{4, ComplexF64}(pmem[i])
+            new_p = TTS{4, T}(T(pmem[i]))
             if max_match >= 0
                 max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
             end
@@ -629,13 +629,13 @@ end
 
 @inline function load_taylor_inputs!(
         vK::Val{1},
-        tape::Vector{TTS{4, ComplexF64}},
+        tape::Vector{TTS{4, T}},
         seq::InstructionSequence,
         prev_order::Int,
         affine_params::Bool,
-        x::FSVec{ComplexF64},
-        tp::TaylorVector{2, ComplexF64},
-    )::Int
+        x::FSVec{T},
+        tp::TaylorVector{2, P},
+    )::Int where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     vr = seq.variables_range
     voff = first(vr) - 1
     nv = length(vr)
@@ -644,21 +644,21 @@ end
     np = length(pr)
     xmem = x.mem
     max_match = min(prev_order, 1)
-    z = zero(ComplexF64)
+    z = zero(T)
     GC.@preserve tape begin
         tptr = pointer(tape)
         if max_match < 0
             @inbounds for i in 1:nv
-                unsafe_store!(tptr, TTS{4, ComplexF64}((xmem[i], z, z, z)), voff + i)
+                unsafe_store!(tptr, TTS{4, T}((xmem[i], z, z, z)), voff + i)
             end
             @inbounds for i in 1:np
-                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+                unsafe_store!(tptr, pad_taylor4(T, tp[i]), poff + i)
             end
             return -1
         end
         @inbounds for i in 1:nv
             k = voff + i
-            new_v = TTS{4, ComplexF64}((xmem[i], z, z, z))
+            new_v = TTS{4, T}((xmem[i], z, z, z))
             if max_match >= 0
                 max_match = shrink_match_order(unsafe_load(tptr, k), new_v, max_match, vK)
             end
@@ -666,26 +666,27 @@ end
         end
         if max_match < 0
             @inbounds for i in 1:np
-                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+                unsafe_store!(tptr, pad_taylor4(T, tp[i]), poff + i)
             end
             return -1
         end
         if affine_params
             @inbounds for i in 1:np
                 k = poff + i
-                p0, p1 = tp[i].val
+                p0_raw, p1_raw = tp[i].val
+                p0, p1 = T(p0_raw), T(p1_raw)
                 old = unsafe_load(tptr, k)
                 c0 = old.val[1] !== p0
                 c1 = old.val[2] !== p1
                 if c0 | c1
                     max_match = ifelse(c0, -1, min(max_match, 0))
-                    unsafe_store!(tptr, TTS{4, ComplexF64}((p0, p1, z, z)), k)
+                    unsafe_store!(tptr, TTS{4, T}((p0, p1, z, z)), k)
                 end
             end
         else
             @inbounds for i in 1:np
                 k = poff + i
-                new_p = pad_taylor4(tp[i])
+                new_p = pad_taylor4(T, tp[i])
                 if max_match >= 0
                     max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
                 end
@@ -698,16 +699,16 @@ end
 
 # Orders 2 and 3 of an affine parameter series `tp::TaylorVector{2}` are identically zero,
 # so when the previous call on this tape also loaded affine parameters and `(p₀, p₁)` did
-# not change, neither `max_match` nor the 64-byte tape slot needs updating.
+# not change, neither `max_match` nor the tape slot needs updating.
 @inline function load_taylor_inputs!(
         vK::Val{K},
-        tape::Vector{TTS{4, ComplexF64}},
+        tape::Vector{TTS{4, T}},
         seq::InstructionSequence,
         prev_order::Int,
         affine_params::Bool,
-        tx::TaylorVector{N, ComplexF64},
-        tp::TaylorVector{2, ComplexF64},
-    )::Int where {K, N}
+        tx::TaylorVector{N, T},
+        tp::TaylorVector{2, P},
+    )::Int where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     vr = seq.variables_range
     voff = first(vr) - 1
     nv = length(vr)
@@ -722,7 +723,7 @@ end
                 unsafe_store!(tptr, pad_taylor4(tx[i]), voff + i)
             end
             @inbounds for i in 1:np
-                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+                unsafe_store!(tptr, pad_taylor4(T, tp[i]), poff + i)
             end
             return -1
         end
@@ -736,27 +737,28 @@ end
         end
         if max_match < 0
             @inbounds for i in 1:np
-                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+                unsafe_store!(tptr, pad_taylor4(T, tp[i]), poff + i)
             end
             return -1
         end
         if affine_params
-            z = zero(ComplexF64)
+            z = zero(T)
             @inbounds for i in 1:np
                 k = poff + i
-                p0, p1 = tp[i].val
+                p0_raw, p1_raw = tp[i].val
+                p0, p1 = T(p0_raw), T(p1_raw)
                 old = unsafe_load(tptr, k)
                 c0 = old.val[1] !== p0
                 c1 = old.val[2] !== p1
                 if c0 | c1
                     max_match = ifelse(c0, -1, min(max_match, 0))
-                    unsafe_store!(tptr, TTS{4, ComplexF64}((p0, p1, z, z)), k)
+                    unsafe_store!(tptr, TTS{4, T}((p0, p1, z, z)), k)
                 end
             end
         else
             @inbounds for i in 1:np
                 k = poff + i
-                new_p = pad_taylor4(tp[i])
+                new_p = pad_taylor4(T, tp[i])
                 if max_match >= 0
                     max_match = shrink_match_order(unsafe_load(tptr, k), new_p, max_match, vK)
                 end
@@ -769,13 +771,13 @@ end
 
 @inline function load_taylor_inputs!(
         vK::Val{K},
-        tape::Vector{TTS{4, ComplexF64}},
+        tape::Vector{TTS{4, T}},
         seq::InstructionSequence,
         prev_order::Int,
         ::Bool,
-        tx::TaylorVector{N, ComplexF64},
-        tp::TaylorVector{M, ComplexF64},
-    )::Int where {K, N, M}
+        tx::TaylorVector{N, T},
+        tp::TaylorVector{M, P},
+    )::Int where {K, N, M, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     vr = seq.variables_range
     voff = first(vr) - 1
     nv = length(vr)
@@ -790,7 +792,7 @@ end
                 unsafe_store!(tptr, pad_taylor4(tx[i]), voff + i)
             end
             @inbounds for i in 1:np
-                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+                unsafe_store!(tptr, pad_taylor4(T, tp[i]), poff + i)
             end
             return -1
         end
@@ -804,13 +806,13 @@ end
         end
         if max_match < 0
             @inbounds for i in 1:np
-                unsafe_store!(tptr, pad_taylor4(tp[i]), poff + i)
+                unsafe_store!(tptr, pad_taylor4(T, tp[i]), poff + i)
             end
             return -1
         end
         @inbounds for i in 1:np
             k = poff + i
-            new_p = pad_taylor4(tp[i])
+            new_p = pad_taylor4(T, tp[i])
             old_p = unsafe_load(tptr, k)
             if old_p !== new_p
                 max_match = shrink_match_order(old_p, new_p, max_match, vK)
@@ -822,8 +824,8 @@ end
 end
 
 @inline function run_incremental_taylor!(
-        vK::Val{1}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
-    )::Nothing
+        vK::Val{1}, max_match::Int, I::Interpreter{Vector{TTS{4, T}}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     if max_match < 1
         execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
     end
@@ -831,8 +833,8 @@ end
 end
 
 @inline function run_incremental_taylor!(
-        vK::Val{2}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
-    )::Nothing
+        vK::Val{2}, max_match::Int, I::Interpreter{Vector{TTS{4, T}}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     if max_match < 0
         execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
     elseif max_match <= 1
@@ -842,8 +844,8 @@ end
 end
 
 @inline function run_incremental_taylor!(
-        vK::Val{3}, max_match::Int, I::Interpreter{Vector{TTS{4, ComplexF64}}},
-    )::Nothing
+        vK::Val{3}, max_match::Int, I::Interpreter{Vector{TTS{4, T}}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     if max_match < 1
         execute_taylor_l0!(vK, I.tape, I.sequence.instructions, I.runs)
     elseif max_match <= 2
@@ -853,19 +855,19 @@ end
 end
 
 @noinline function execute_taylor!(
-        u::FSVec{ComplexF64},
+        u::FSVec{T},
         vK::Val{1},
-        I::Interpreter{Vector{TTS{4, ComplexF64}}},
+        I::Interpreter{Vector{TTS{4, T}}},
         prev_order::Int,
         affine_params::Bool,
-        x::FSVec{ComplexF64},
-        tp::TaylorVector{2, ComplexF64},
-    )::Int
+        x::FSVec{T},
+        tp::TaylorVector{2, P},
+    )::Int where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     seq = I.sequence
     tape = I.tape
     max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, x, tp)
     run_incremental_taylor!(vK, max_match, I)
-    seq.all_u_assigned || fill!(u, zero(ComplexF64))
+    seq.all_u_assigned || fill!(u, zero(T))
     umem = u.mem
     ua = seq.u_assignments
     nua = length(ua)
@@ -881,19 +883,19 @@ end
 end
 
 @noinline function execute_taylor!(
-        u::FSVec{ComplexF64},
+        u::FSVec{T},
         vK::Val{K},
-        I::Interpreter{Vector{TTS{4, ComplexF64}}},
+        I::Interpreter{Vector{TTS{4, T}}},
         prev_order::Int,
         affine_params::Bool,
-        tx::TaylorVector{N, ComplexF64},
-        p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
-    )::Int where {K, N}
+        tx::TaylorVector{N, T},
+        p::Union{FSVec{P}, TaylorVector{<:Any, P}},
+    )::Int where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     seq = I.sequence
     tape = I.tape
     max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
-    seq.all_u_assigned || fill!(u, zero(ComplexF64))
+    seq.all_u_assigned || fill!(u, zero(T))
     umem = u.mem
     ua = seq.u_assignments
     nua = length(ua)
@@ -909,22 +911,22 @@ end
 end
 
 @noinline function execute_taylor_pair!(
-        u_prev::FSVec{ComplexF64},
-        u_curr::FSVec{ComplexF64},
+        u_prev::FSVec{T},
+        u_curr::FSVec{T},
         vK::Val{K},
-        I::Interpreter{Vector{TTS{4, ComplexF64}}},
+        I::Interpreter{Vector{TTS{4, T}}},
         prev_order::Int,
         affine_params::Bool,
-        tx::TaylorVector{N, ComplexF64},
-        p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
-    )::Int where {K, N}
+        tx::TaylorVector{N, T},
+        p::Union{FSVec{P}, TaylorVector{<:Any, P}},
+    )::Int where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     seq = I.sequence
     tape = I.tape
     max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
     if !seq.all_u_assigned
-        fill!(u_prev, zero(ComplexF64))
-        fill!(u_curr, zero(ComplexF64))
+        fill!(u_prev, zero(T))
+        fill!(u_curr, zero(T))
     end
     upmem = u_prev.mem
     ucmem = u_curr.mem

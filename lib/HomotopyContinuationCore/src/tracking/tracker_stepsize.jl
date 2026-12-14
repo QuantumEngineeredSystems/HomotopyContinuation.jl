@@ -80,8 +80,35 @@ function update_stepsize!(
     return nothing
 end
 
+# Detect a path stuck in extended precision near a numerically singular point, where
+# steps are accepted but so small that relative progress toward the target stalls.
+function update_stall!(state::TrackerState, opts::TrackerOptions)::Bool
+    m = opts.extended_precision_stall_steps
+    if m == 0 || !state.extended_prec
+        state.stall_steps = 0
+        return false
+    end
+    dist = dist_to_target(state.segment)
+    if state.stall_steps == 0
+        # Capture the distance before this accepted step so progress is measured over
+        # `m` full steps (including `m == 1`).
+        state.stall_dist = dist + state.Δs_prev
+    end
+    state.stall_steps += 1
+    if state.stall_steps < m
+        return false
+    end
+    state.stall_steps = 0
+    state.stall_dist > 0.0 || return false
+    progress = (state.stall_dist - dist) / state.stall_dist
+    return !(progress >= opts.extended_precision_stall_progress)
+end
+
 function check_terminated!(
-        state::TrackerState, opts::TrackerOptions, consts::TrackerConstants,
+        state::TrackerState,
+        opts::TrackerOptions,
+        consts::TrackerConstants,
+        stalled::Bool = false,
     )::Nothing
     if is_done(state.segment)
         state.code = TrackerCode.SUCCESS
@@ -98,7 +125,8 @@ function check_terminated!(
             state.code = TrackerCode.TERMINATED_ACCURACY_LIMIT
         elseif !(abs(state.segment.Δs) >= opts.min_step_size) ||
                 fast_abs(state.segment.t′ - state.segment.t) <=
-                2eps(fast_abs(state.segment.t))
+                2eps(fast_abs(state.segment.t)) ||
+                stalled
             state.code = TrackerCode.TERMINATED_STEP_SIZE_TOO_SMALL
         end
     end
@@ -114,6 +142,8 @@ function resume_from!(tracker::Tracker, t₁::ComplexF64, t₀::ComplexF64)::Tra
     reinit!(state.segment, t₁, t₀)
     state.code = TrackerCode.TRACKING
     state.Δs_prev = 0.0
+    state.stall_steps = 0
+    state.stall_dist = Inf
 
     Δs = compute_initial_stepsize(state, tracker.predictor, tracker.options, tracker.constants)
     propose_step!(state.segment, Δs)

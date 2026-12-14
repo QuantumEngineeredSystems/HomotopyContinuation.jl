@@ -302,6 +302,28 @@ end
     end
 end
 
+@noinline function extended_jacobian_supported_wrapped(H::HomotopyEvaluator)::Bool
+    return @match H begin
+        HomotopyBackend.Charted(inner, _) => extended_jacobian_supported(inner)
+        _ => false
+    end
+end
+
+# Whether `H` implements double-double Jacobians and Taylor series for full adaptive
+# precision. User-defined `AbstractHomotopy`s, subspace homotopies, and toric homotopies
+# stay on residual-only extended precision.
+@inline function extended_jacobian_supported(H::HomotopyEvaluator)::Bool
+    return @match H begin
+        HomotopyBackend.StraightLine(h) => extended_jacobian_supported(h)
+        HomotopyBackend.Parameter(h) => extended_jacobian_supported(h)
+        HomotopyBackend.Coefficient(h) => extended_jacobian_supported(h)
+        _ => extended_jacobian_supported_wrapped(H)
+    end
+end
+
+@inline extended_supported(H::HomotopyEvaluator, n::Int)::Bool =
+    size(H) == (n, n) && extended_jacobian_supported(H)
+
 @noinline function evaluate_and_jacobian_wrapped_homotopy!(
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, H::HomotopyEvaluator,
         x::FSVec{ComplexF64}, t::ComplexF64,
@@ -398,4 +420,59 @@ for (K, N) in ((2, 3), (3, 4))
             return nothing
         end
     end
+end
+
+@noinline function evaluate_and_jacobian_df64_wrapped_homotopy!(
+        u::FSVec{ComplexDF64}, U::FSMat{ComplexDF64}, H::HomotopyEvaluator,
+        x::FSVec{ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    @match H begin
+        HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Charted(inner, chart) =>
+            evaluate_and_jacobian_on_chart!(u, U, inner, chart, x, t)
+        _ => throw_extended_unsupported()
+    end
+    return nothing
+end
+
+@inline function evaluate_and_jacobian!(
+        u::FSVec{ComplexDF64}, U::FSMat{ComplexDF64}, H::HomotopyEvaluator,
+        x::FSVec{ComplexDF64}, t::ComplexF64,
+    )::Nothing
+    @match H begin
+        HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
+        _ => evaluate_and_jacobian_df64_wrapped_homotopy!(u, U, H, x, t)
+    end
+    return nothing
+end
+
+@noinline function taylor_df64_wrapped_homotopy!(
+        u::FSVec{ComplexDF64}, v::Val{K}, H::HomotopyEvaluator,
+        tx::TX, t::ComplexF64,
+    )::Nothing where {K, TX <: Union{FSVec{ComplexDF64}, TaylorVector{<:Any, ComplexDF64}}}
+    @match H begin
+        HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Charted(inner, chart) => taylor_on_chart!(u, v, inner, chart, tx, t)
+        _ => throw_extended_unsupported()
+    end
+    return nothing
+end
+
+@inline function taylor!(
+        u::FSVec{ComplexDF64}, v::Val{K}, H::HomotopyEvaluator,
+        tx::TX, t::ComplexF64,
+    )::Nothing where {K, TX <: Union{FSVec{ComplexDF64}, TaylorVector{<:Any, ComplexDF64}}}
+    @match H begin
+        HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
+        HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
+        _ => taylor_df64_wrapped_homotopy!(u, v, H, tx, t)
+    end
+    return nothing
 end

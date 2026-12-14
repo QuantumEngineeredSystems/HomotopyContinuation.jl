@@ -14,25 +14,25 @@ nparameters(::BoundParameterSystem)::Int = 0
 
 function evaluate!(
         u::FSVec{T}, F::BoundParameterSystem,
-        x::FSVec{S}, ::FSVec{ComplexF64},
+        x::FSVec{S}, ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, S <: Union{T, ComplexDF64}}
     evaluate!(u, F.system, x, F.p)
     return nothing
 end
 
 function evaluate_and_jacobian!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, F::BoundParameterSystem,
-        x::FSVec{ComplexF64}, ::FSVec{ComplexF64},
-    )::Nothing
+        u::FSVec{T}, U::FSMat{T}, F::BoundParameterSystem,
+        x::FSVec{T}, ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     evaluate_and_jacobian!(u, U, F.system, x, F.p)
     return nothing
 end
 
 function taylor!(
-        u::FSVec{ComplexF64}, ::Val{1}, ::BoundParameterSystem,
-        ::FSVec{ComplexF64}, ::TaylorVector{2, ComplexF64},
-    )::Nothing
-    fill!(u, zero(ComplexF64))
+        u::FSVec{T}, ::Val{1}, ::BoundParameterSystem,
+        ::FSVec{T}, ::TaylorVector{2, P},
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
+    fill!(u, zero(T))
     return nothing
 end
 
@@ -40,17 +40,17 @@ end
 # constant call on the wrapped system.
 for (K, N) in ((1, 2), (2, 3), (3, 4))
     @eval function taylor!(
-            u::FSVec{ComplexF64}, v::Val{$K}, F::BoundParameterSystem,
-            tx::TaylorVector{$N, ComplexF64}, ::FSVec{ComplexF64},
-        )::Nothing
+            u::FSVec{T}, v::Val{$K}, F::BoundParameterSystem,
+            tx::TaylorVector{$N, T}, ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+        )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
         taylor!(u, v, F.system, tx, F.p)
         return nothing
     end
 
     @eval function taylor!(
-            u::FSVec{ComplexF64}, v::Val{$K}, F::BoundParameterSystem,
-            tx::TaylorVector{$N, ComplexF64}, ::TaylorVector{<:Any, ComplexF64},
-        )::Nothing
+            u::FSVec{T}, v::Val{$K}, F::BoundParameterSystem,
+            tx::TaylorVector{$N, T}, ::TaylorVector{<:Any, P},
+        )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
         taylor!(u, v, F.system, tx, F.p)
         return nothing
     end
@@ -58,9 +58,10 @@ end
 
 for (K, N) in ((2, 3), (3, 4))
     @eval function taylor_pair!(
-            u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{$K},
-            F::BoundParameterSystem, tx::TaylorVector{$N, ComplexF64}, ::FSVec{ComplexF64},
-        )::Nothing
+            u_prev::FSVec{T}, u_curr::FSVec{T}, v::Val{$K},
+            F::BoundParameterSystem, tx::TaylorVector{$N, T},
+            ::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+        )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
         taylor_pair!(u_prev, u_curr, v, F.system, tx, F.p)
         return nothing
     end

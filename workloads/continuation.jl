@@ -16,6 +16,7 @@ const CONTINUATION = (
     :find_start_pair,
     :path_info,
     :tracker_track,
+    :tracker_extended_precision,
     :endgame_tracker_track,
     :newton_standard,
     :newton_extended_underdetermined,
@@ -146,6 +147,16 @@ function run(::Val{:tracker_track})
     H = parameter_homotopy()
     set_parameters!(H, [1.0, 0.0] => [2.0, 4.0])
     return track(Tracker(H), [1.0, 1.0], 1.0 => 0.5)
+end
+
+function run(::Val{:tracker_extended_precision})
+    @var x y p q
+    F = System(
+        [x + y - 1, x + y - 1 + p * ((1 + q) * y - 1)];
+        variables = [x, y], parameters = [p, q],
+    )
+    H = ParameterHomotopy(F, [2.0^-60, 1.0] => [1.0, 0.0])
+    return track(Tracker(H), [0.5, 0.5])
 end
 
 run(::Val{:endgame_tracker_track}) = track(EndgameTracker(parameter_homotopy()), [1.0, 1.0])

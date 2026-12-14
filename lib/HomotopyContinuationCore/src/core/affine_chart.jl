@@ -63,9 +63,9 @@ end
 end
 
 @inline function evaluate_and_jacobian_on_chart!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, inner, chart::AffineChart,
-        x::FSVec{ComplexF64}, t::ComplexF64,
-    )::Nothing
+        u::FSVec{T}, U::FSMat{T}, inner, chart::AffineChart,
+        x::FSVec{T}, t::ComplexF64,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     evaluate_and_jacobian!(u, U, inner, x, t)
     m, n = size(inner)
     evaluate_chart_rows!(u, chart, x, m)
@@ -76,9 +76,9 @@ end
 # Zero here: a homotopy is the outermost wrapper and the predictor zeroes the
 # highest-order row of `tx` before each call.
 @inline function taylor_on_chart!(
-        u::FSVec{ComplexF64}, v::Val, inner, chart::AffineChart,
-        tx::Union{FSVec{ComplexF64}, TaylorVector}, t::ComplexF64,
-    )::Nothing
+        u::FSVec{T}, v::Val, inner, chart::AffineChart,
+        tx::Union{FSVec{T}, TaylorVector}, t::ComplexF64,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     taylor!(u, v, inner, tx, t)
     zero_chart_rows!(u, chart, size(inner)[1])
     return nothing
@@ -89,20 +89,24 @@ evaluate!(
     x::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, t::ComplexF64,
 )::Nothing = evaluate_on_chart!(u, H.homotopy, H.chart, x, t)
 
-evaluate_and_jacobian!(
-    u::FSVec{ComplexF64}, U::FSMat{ComplexF64},
-    H::AffineChartHomotopy, x::FSVec{ComplexF64}, t::ComplexF64,
-)::Nothing = evaluate_and_jacobian_on_chart!(u, U, H.homotopy, H.chart, x, t)
-
-taylor!(
-    u::FSVec{ComplexF64}, ::Val{1}, H::AffineChartHomotopy,
-    x::FSVec{ComplexF64}, t::ComplexF64,
-)::Nothing = taylor_on_chart!(u, Val(1), H.homotopy, H.chart, x, t)
+function evaluate_and_jacobian!(
+        u::FSVec{T}, U::FSMat{T},
+        H::AffineChartHomotopy, x::FSVec{T}, t::ComplexF64,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
+    return evaluate_and_jacobian_on_chart!(u, U, H.homotopy, H.chart, x, t)
+end
 
 function taylor!(
-        u::FSVec{ComplexF64}, v::Val{K}, H::AffineChartHomotopy,
-        tx::TaylorVector{N, ComplexF64}, t::ComplexF64,
-    )::Nothing where {K, N}
+        u::FSVec{T}, ::Val{1}, H::AffineChartHomotopy,
+        x::FSVec{T}, t::ComplexF64,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
+    return taylor_on_chart!(u, Val(1), H.homotopy, H.chart, x, t)
+end
+
+function taylor!(
+        u::FSVec{T}, v::Val{K}, H::AffineChartHomotopy,
+        tx::TaylorVector{N, T}, t::ComplexF64,
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}}
     return taylor_on_chart!(u, v, H.homotopy, H.chart, tx, t)
 end
 

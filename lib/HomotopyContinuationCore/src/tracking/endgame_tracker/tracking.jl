@@ -34,6 +34,7 @@ function step!(eg::EndgameTracker)::Nothing
     prev_τ = ts.τ
     prev_ext = ts.extended_prec
     prev_used_ext = ts.used_extended_prec
+    prev_full_ext = tracker.corrector.full_extended_precision
     prev_cond = ts.cond_J_ẋ
     is_jump_to_zero && copyto!(eg.alpha.previous, ts.x)
 
@@ -68,9 +69,12 @@ function step!(eg::EndgameTracker)::Nothing
             ts.norm_Δx₀ = NaN
             ts.extended_prec = prev_ext
             ts.used_extended_prec = prev_used_ext
+            tracker.corrector.full_extended_precision = prev_full_ext
             ts.cond_J_ẋ = prev_cond
             ts.code = TrackerCode.TRACKING
             ts.last_steps_failed = 0
+            ts.stall_steps = 0
+            ts.stall_dist = Inf
             pred.prev_t = complex(NaN)
             init!(ts.norm, ts.x)
             Δs = min(

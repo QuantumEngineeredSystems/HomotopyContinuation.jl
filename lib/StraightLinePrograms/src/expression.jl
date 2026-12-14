@@ -52,7 +52,7 @@ const HALF_NODE = SymExpr.ENum(HALF_EXACT)
 
 A symbolic expression in variables declared with [`@var`](@ref): a number, a
 variable, or sums, products and powers of expressions and the functions `sqrt`,
-`exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `sinh`, `cosh` and `tanh`
+`exp`, `log`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `sinh`, `cosh` and `tanh`
 applied to them. An `Expression` is a `Number`, so ordinary arithmetic,
 broadcasting and matrix products build expressions. Numeric constants are kept
 exactly, as complex rationals; sums, products and integer powers of them are
@@ -447,6 +447,7 @@ function unary_name(kind::SUnaryKind.T)::String
     kind == SUnaryKind.UNARY_TAN && return "tan"
     kind == SUnaryKind.UNARY_ASIN && return "asin"
     kind == SUnaryKind.UNARY_ACOS && return "acos"
+    kind == SUnaryKind.UNARY_ATAN && return "atan"
     kind == SUnaryKind.UNARY_SINH && return "sinh"
     kind == SUnaryKind.UNARY_COSH && return "cosh"
     return "tanh"
@@ -503,6 +504,7 @@ Base.log(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_LOG, 
 Base.tan(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_TAN, a.node))
 Base.asin(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_ASIN, a.node))
 Base.acos(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_ACOS, a.node))
+Base.atan(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_ATAN, a.node))
 Base.sinh(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_SINH, a.node))
 Base.cosh(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_COSH, a.node))
 Base.tanh(a::Expression)::Expression = Expression(efn_node(SUnaryKind.UNARY_TANH, a.node))
@@ -819,6 +821,8 @@ function unary_derivative(kind::SUnaryKind.T, a::SymExprT)::SymExprT
                 epow_node(efn_node(SUnaryKind.UNARY_SQRT, one_minus_square(a)), -1),
             ],
         )
+    elseif kind == SUnaryKind.UNARY_ATAN
+        return epow_node(eadd_node(SymExprT[one_node(), epow_node(a, 2)]), -1)
     elseif kind == SUnaryKind.UNARY_SINH
         return efn_node(SUnaryKind.UNARY_COSH, a)
     elseif kind == SUnaryKind.UNARY_COSH

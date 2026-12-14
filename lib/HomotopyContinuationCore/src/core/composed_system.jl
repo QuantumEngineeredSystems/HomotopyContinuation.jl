@@ -70,7 +70,7 @@ end
 # unrounded.
 function evaluate!(
         u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, C::ComposedSystem,
-        x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
+        x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     evaluate!(C.f_ū, C.f, x, p)
     unscale_values!(C.f_ū, C.f_scale)

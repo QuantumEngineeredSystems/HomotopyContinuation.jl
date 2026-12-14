@@ -50,7 +50,7 @@ end
 # precision corrector.
 function run(::Val{:transcendental_evaluate})
     @var x y
-    F = System([sin(x) * exp(y) - log(1 + x^2), cos(x * y) + tanh(y) - x]; variables = [x, y])
+    F = System([sin(x) * exp(y) - log(1 + x^2) + atan(x), cos(x * y) + tanh(y) - x]; variables = [x, y])
     x0 = ComplexF64[0.3, 0.7]
     return evaluate(F, x0), jacobian(F, x0), newton(F, x0; extended_precision = true)
 end

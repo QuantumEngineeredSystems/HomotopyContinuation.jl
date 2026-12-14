@@ -386,11 +386,11 @@ include("../helpers/test_systems.jl")
 
     @testset "singular endgame preserves inner accuracy-limit failure codes" begin
         @polyvar x
-        # Tight singular_max_accuracy forces give-up on the 6-fold root; paths whose
-        # inner tracker hit the accuracy limit must keep TERMINATED_ACCURACY
-        # instead of being reported as TERMINATED_MAX_STEPS. The step budgets are
-        # far above what any path needs, so only the accuracy limit can end a path:
-        # with the defaults, which limit comes first depends on rounding.
+        # Tight singular_max_accuracy forces give-up on paths that cannot resolve the
+        # 6-fold root to 1e-9; paths whose inner tracker hit the accuracy limit must keep
+        # TERMINATED_ACCURACY instead of being reported as TERMINATED_MAX_STEPS. The step
+        # budgets are far above what any path needs, so only the accuracy limit can end
+        # a failing path.
         result = solve(
             System([(x - 10)^6]),
             TotalDegree(;
@@ -401,9 +401,15 @@ include("../helpers/test_systems.jl")
                 ),
             ); executor = SerialExecutor(), seed = UInt32(0x6006), show_progress = false,
         )
+        failed_paths = failed(result)
+        @test !isempty(failed_paths)
         @test all(
             p -> return_code(p) == PathCode.TERMINATED_ACCURACY,
-            path_results(result),
+            failed_paths,
+        )
+        @test all(
+            p -> abs(only(solution(p)) - 10.0) < 1.0e-8 && is_singular(p),
+            filter(is_success, path_results(result)),
         )
     end
 

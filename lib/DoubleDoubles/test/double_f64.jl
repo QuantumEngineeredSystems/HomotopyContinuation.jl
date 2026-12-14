@@ -452,7 +452,7 @@ end
     @test abs(bigc(z * w) - (big(1.0) + 2im) * (big(3.0) + 4im)) < 1.0e-29
     @test abs(bigc(z / w) - (big(1.0) + 2im) / (big(3.0) + 4im)) < 1.0e-30
 
-    fs = (sin, cos, sqrt, exp, log, tan, tanh, sinh, cosh, asin, acos)
+    fs = (sin, cos, sqrt, exp, log, tan, tanh, sinh, cosh, asin, acos, atan)
     zb = big(0.7) - big(1.3) * im
     @testset "$f near the origin" for f in fs
         @test abs(bigc(f(ComplexDF64(DoubleF64(0.7), DoubleF64(-1.3)))) - f(zb)) / abs(f(zb)) < 1.0e-29
@@ -462,7 +462,7 @@ end
         for (a, b) in ((30.0, 45.0), (-2.5, 0.4), (100.0, -0.5), (0.3, 1.0e-20))
             v = ComplexDF64(DoubleF64(a), DoubleF64(b))
             vb = BigFloat(a) + BigFloat(b) * im
-            for f in (log, tan, tanh, asin, acos)
+            for f in (log, tan, tanh, asin, acos, atan)
                 @test abs(bigc(f(v)) - f(vb)) / abs(f(vb)) < 1.0e-27
             end
         end
@@ -472,8 +472,28 @@ end
     @test tanh(ComplexDF64(DoubleF64(50.0), DoubleF64(1.0))) == ComplexDF64(one(DoubleF64))
     @test tan(ComplexDF64(DoubleF64(1.0), DoubleF64(-50.0))) ==
         ComplexDF64(zero(DoubleF64), -one(DoubleF64))
-    for f in (tan, tanh, log, asin, acos)
+    for f in (tan, tanh, log, asin, acos, atan)
         @test abs(f(ComplexDF64(DoubleF64(1.0e6), DoubleF64(3.0e6)))) < Inf
+    end
+
+    # Imaginary axis and branch cut signs of ComplexDF64 atan match Base.atan(::ComplexF64).
+    for x in (0.0, -0.0), y in (-Inf, -2.0, -1.0, -0.5, 0.5, 1.0, 2.0, Inf, NaN)
+        z = ComplexDF64(DoubleF64(x), DoubleF64(y))
+        r = atan(z)
+        ref = atan(complex(x, y))
+        if isnan(y)
+            @test isnan(real(r)) && isnan(imag(r))
+        else
+            @test signbit(real(r)) == signbit(real(ref))
+            @test signbit(imag(r)) == signbit(imag(ref))
+            if abs(y) == 1.0
+                @test iszero(real(r)) && isinf(imag(r))
+            elseif isinf(y)
+                @test ComplexF64(r) == ref
+            else
+                @test ComplexF64(r) ≈ ref rtol = 1.0e-15 atol = 1.0e-15
+            end
+        end
     end
 
     @testset "hypot" begin

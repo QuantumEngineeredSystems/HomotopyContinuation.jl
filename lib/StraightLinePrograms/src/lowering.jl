@@ -256,8 +256,7 @@ function lower(spec::SystemSpec, mode::CompileMode.T)::EvaluatorKernels
     taylor, tape_len = mode == CompileMode.COMPILED_ALL ?
         compiled_taylor_kernels(spec.eval_sequence, has_params, spec.from_support) :
         (uncompiled_taylor_kernels(), 0)
-    taylor_seq = (mode == CompileMode.COMPILED_ALL && !has_params) ?
-        spec.eval_sequence : unaliased_taylor_sequence(spec.eval_sequence)
+    taylor_seq = unaliased_taylor_sequence(spec.eval_sequence)
     return EvaluatorKernels(
         spec, taylor_seq, mode,
         compile_exec_runs(spec.eval_sequence.instructions),
@@ -413,8 +412,8 @@ end
 end
 
 @inline function check_taylor_dims(
-        u::FSVec{ComplexF64}, spec::SystemSpec, x_len::Int, p_len::Int,
-    )::Nothing
+        u::FSVec{T}, spec::SystemSpec, x_len::Int, p_len::Int,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     m, n = spec.size
     (length(u) >= m && x_len >= n && p_len >= spec.nparameters) ||
         throw_slp_dim_mismatch()
@@ -422,9 +421,9 @@ end
 end
 
 @inline function check_taylor_pair_dims(
-        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64},
+        u_prev::FSVec{T}, u_curr::FSVec{T},
         spec::SystemSpec, x_len::Int, p_len::Int,
-    )::Nothing
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}}
     m, n = spec.size
     (
         length(u_prev) >= m && length(u_curr) >= m &&
@@ -489,8 +488,8 @@ function evaluate_and_jacobian_once!(
     return nothing
 end
 
-mutable struct IncrementalTaylorInterpreter
-    const interpreter::Interpreter{Vector{TruncatedTaylorSeries{4, ComplexF64}}}
+mutable struct IncrementalTaylorInterpreter{T}
+    const interpreter::Interpreter{Vector{TruncatedTaylorSeries{4, T}}}
     order::Int
     affine_params::Bool
 end
@@ -508,7 +507,9 @@ mutable struct Evaluator
     const interp_f64::Interpreter{Vector{ComplexF64}}
     const interp_jac::Interpreter{Vector{ComplexF64}}
     const interp_df64::Interpreter{Vector{ComplexDF64}}
-    const interp_taylor::IncrementalTaylorInterpreter
+    const interp_jac_df64::Interpreter{Vector{ComplexDF64}}
+    const interp_taylor::IncrementalTaylorInterpreter{ComplexF64}
+    const interp_taylor_df64::IncrementalTaylorInterpreter{ComplexDF64}
     const compiled_tape::Memory{ComplexF64}
     const has_params::Bool
 end
@@ -536,6 +537,9 @@ function Evaluator(kernels::EvaluatorKernels)::Evaluator
         Interpreter{Vector{TruncatedTaylorSeries{4, ComplexF64}}}(
             kernels.taylor_sequence, runs, TruncatedTaylorSeries{4, ComplexF64}[],
         )
+    taylor_interp_df64 = Interpreter(
+        Vector{TruncatedTaylorSeries{4, ComplexDF64}}, kernels.taylor_sequence, runs,
+    )
     tlen = kernels.mode == CompileMode.COMPILED_ALL ? kernels.compiled_tape_length : 0
     compiled_tape = Memory{ComplexF64}(undef, tlen)
     if tlen > 0
@@ -546,7 +550,9 @@ function Evaluator(kernels::EvaluatorKernels)::Evaluator
         interp_f64,
         interp_jac,
         Interpreter(Vector{ComplexDF64}, seq, runs),
+        Interpreter(Vector{ComplexDF64}, spec.jacobian_sequence, kernels.jacobian_runs),
         IncrementalTaylorInterpreter(taylor_interp, -1, false),
+        IncrementalTaylorInterpreter(taylor_interp_df64, -1, false),
         compiled_tape,
         has_params,
     )
@@ -590,7 +596,7 @@ end
 
 @noinline function execute_eval_df64_evaluator!(
         u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, E::Evaluator,
-        x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
+        x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     check_eval_dims(u, E.kernels.spec, x, p)
     execute_eval_fw!(u, E.interp_df64, x, p)
@@ -606,12 +612,25 @@ end
     return nothing
 end
 
-@noinline function execute_taylor_evaluator!(
-        u::FSVec{ComplexF64}, v::Val{1}, E::Evaluator,
-        x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64}, is_aff::Bool,
+@noinline function execute_jac_df64_evaluator!(
+        u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+        U::Union{FSMat{ComplexF64}, FSMat{ComplexDF64}}, E::Evaluator,
+        x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
+    check_jac_dims(u, U, E.kernels.spec, x, p)
+    execute_jac_fw!(u, U, E.interp_jac_df64, x, p)
+    return nothing
+end
+
+@inline taylor_interpreter(E::Evaluator, ::Type{ComplexF64}) = E.interp_taylor
+@inline taylor_interpreter(E::Evaluator, ::Type{ComplexDF64}) = E.interp_taylor_df64
+
+@noinline function execute_taylor_evaluator!(
+        u::FSVec{T}, v::Val{1}, E::Evaluator,
+        x::FSVec{T}, tp::TaylorVector{2, P}, is_aff::Bool,
+    )::Nothing where {T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     check_taylor_dims(u, E.kernels.spec, length(x), length(tp))
-    inc = E.interp_taylor
+    inc = taylor_interpreter(E, T)
     inc.order = execute_taylor!(
         u, v, inc.interpreter, inc.order, inc.affine_params, x, tp,
     )
@@ -620,13 +639,13 @@ end
 end
 
 @noinline function execute_taylor_evaluator!(
-        u::FSVec{ComplexF64}, v::Val{K}, E::Evaluator,
-        tx::TaylorVector{N, ComplexF64},
-        p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
+        u::FSVec{T}, v::Val{K}, E::Evaluator,
+        tx::TaylorVector{N, T},
+        p::Union{FSVec{P}, TaylorVector{<:Any, P}},
         is_aff::Bool,
-    )::Nothing where {K, N}
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     check_taylor_dims(u, E.kernels.spec, length(tx), length(p))
-    inc = E.interp_taylor
+    inc = taylor_interpreter(E, T)
     inc.order = execute_taylor!(
         u, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
     )
@@ -635,12 +654,12 @@ end
 end
 
 @noinline function execute_taylor_pair_evaluator!(
-        u_prev::FSVec{ComplexF64}, u_curr::FSVec{ComplexF64}, v::Val{K}, E::Evaluator,
-        tx::TaylorVector{N, ComplexF64},
-        p::Union{FSVec{ComplexF64}, TaylorVector{<:Any, ComplexF64}},
-    )::Nothing where {K, N}
+        u_prev::FSVec{T}, u_curr::FSVec{T}, v::Val{K}, E::Evaluator,
+        tx::TaylorVector{N, T},
+        p::Union{FSVec{P}, TaylorVector{<:Any, P}},
+    )::Nothing where {K, N, T <: Union{ComplexF64, ComplexDF64}, P <: Union{ComplexF64, ComplexDF64}}
     check_taylor_pair_dims(u_prev, u_curr, E.kernels.spec, length(tx), length(p))
-    inc = E.interp_taylor
+    inc = taylor_interpreter(E, T)
     inc.order = execute_taylor_pair!(
         u_prev, u_curr, v, inc.interpreter, inc.order, inc.affine_params, tx, p,
     )
@@ -659,7 +678,7 @@ end
 
 @inline function evaluate!(
         u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, E::Evaluator,
-        x::FSVec{ComplexDF64}, p::FSVec{ComplexF64},
+        x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     execute_eval_df64_evaluator!(u, E, x, p)
     return nothing
@@ -671,6 +690,17 @@ end
     )::Nothing
     (E.kernels.mode != CompileMode.INTERPRETED && eval_jac_compiled!(u, U, E.kernels, x, p)) ||
         execute_jac_evaluator!(u, U, E, x, p)
+    return nothing
+end
+
+# Double-double Jacobians and Taylor series are always interpreted so compiled modes pay
+# no double-double code-generation cost.
+@inline function evaluate_and_jacobian!(
+        u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+        U::Union{FSMat{ComplexF64}, FSMat{ComplexDF64}}, E::Evaluator,
+        x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+    )::Nothing
+    execute_jac_df64_evaluator!(u, U, E, x, p)
     return nothing
 end
 
@@ -891,6 +921,87 @@ for (K, N, idx) in ((2, 3, 6), (3, 4, 7))
                     )
                 end
             elseif E.has_params
+                execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, tp)
+            else
+                execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, EMPTY_PARAMS)
+            end
+            return nothing
+        end
+    end
+end
+
+# Double-double Taylor evaluation always uses the incremental double-double interpreter.
+@inline function taylor!(
+        u::FSVec{ComplexDF64}, v::Val{1}, E::Evaluator,
+        x::FSVec{ComplexDF64}, tp::TaylorVector{2, P},
+    )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
+    if !E.has_params
+        check_taylor_dims(u, E.kernels.spec, length(x), 0)
+        fill!(u, zero(ComplexDF64))
+    else
+        execute_taylor_evaluator!(u, v, E, x, tp, true)
+    end
+    return nothing
+end
+
+for (K, N) in ((1, 2), (2, 3), (3, 4))
+    @eval begin
+        @inline function taylor!(
+                u::FSVec{ComplexDF64}, v::Val{$K}, E::Evaluator,
+                tx::TaylorVector{$N, ComplexDF64},
+                p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+            )::Nothing
+            execute_taylor_evaluator!(u, v, E, tx, p, false)
+            return nothing
+        end
+
+        @inline function taylor!(
+                u::FSVec{ComplexDF64}, v::Val{$K}, E::Evaluator,
+                tx::TaylorVector{$N, ComplexDF64},
+                tp::TaylorVector{2, P},
+            )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
+            if E.has_params
+                execute_taylor_evaluator!(u, v, E, tx, tp, true)
+            else
+                execute_taylor_evaluator!(u, v, E, tx, EMPTY_PARAMS, false)
+            end
+            return nothing
+        end
+    end
+end
+
+for (K, N) in ((2, 3), (3, 4))
+    @eval begin
+        @inline function taylor!(
+                u::FSVec{ComplexDF64}, v::Val{$K}, E::Evaluator,
+                tx::TaylorVector{$N, ComplexDF64},
+                tp::TaylorVector{$N, P},
+            )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
+            if E.has_params
+                execute_taylor_evaluator!(u, v, E, tx, tp, false)
+            else
+                execute_taylor_evaluator!(u, v, E, tx, EMPTY_PARAMS, false)
+            end
+            return nothing
+        end
+
+        @inline function taylor_pair!(
+                u_prev::FSVec{ComplexDF64}, u_curr::FSVec{ComplexDF64},
+                v::Val{$K}, E::Evaluator,
+                tx::TaylorVector{$N, ComplexDF64},
+                p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
+            )::Nothing
+            execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, p)
+            return nothing
+        end
+
+        @inline function taylor_pair!(
+                u_prev::FSVec{ComplexDF64}, u_curr::FSVec{ComplexDF64},
+                v::Val{$K}, E::Evaluator,
+                tx::TaylorVector{$N, ComplexDF64},
+                tp::TaylorVector{$N, P},
+            )::Nothing where {P <: Union{ComplexF64, ComplexDF64}}
+            if E.has_params
                 execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, tp)
             else
                 execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, EMPTY_PARAMS)
