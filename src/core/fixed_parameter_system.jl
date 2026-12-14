@@ -77,6 +77,14 @@ end
 fix_parameters(C::CompositionSystem, p::AbstractVector{<:Number})::FixedParameterSystem =
     FixedParameterSystem(C, p)
 
+"""
+    System(F::FixedParameterSystem) -> System
+
+The equations of `F` with its parameter values substituted, without parameters.
+A fixed composition is rebuilt symbolically first, as `System(C)` does.
+"""
+System(F::FixedParameterSystem)::System = as_system(F)
+
 # Rebuilt per worker: the bound evaluator owns mutable tapes that must not be shared.
 clone_system_evaluator(F::FixedParameterSystem)::SystemEvaluator =
     bound_evaluator(clone_system_evaluator(F.system), F.parameters)
@@ -92,8 +100,6 @@ parameters(::FixedParameterSystem)::Vector{Expression} = Expression[]
 Base.size(F::FixedParameterSystem)::Tuple{Int, Int} = size(F.system)
 # Conservative: binding values can only create homogeneity, never destroy it.
 is_homogeneous(F::FixedParameterSystem)::Bool = is_homogeneous(F.system)
-
-const CloneableSystem = Union{System, CompositionSystem, FixedParameterSystem}
 
 bound_evaluator(
     inner::SystemEvaluator, p::AbstractVector{<:Number},

@@ -22,8 +22,8 @@ end
 same_group_points(a, b, groups) =
     length(a) == length(b) && all(u -> any(v -> group_proportional(u, v, groups), b), a)
 
-run_td(F, seed_value, exec = Serial()) =
-    solve(F, TotalDegree(; seed = UInt32(seed_value), show_progress = false), exec)
+run_td(F, seed_value, exec = SerialExecutor()) =
+    solve(F, TotalDegree(); executor = exec, seed = UInt32(seed_value), show_progress = false)
 
 # Multihomogeneous Bezout number: the coefficient of ∏ⱼ aⱼ^kⱼ in ∏ᵢ Σⱼ D[j, i]·aⱼ,
 # expanded one equation at a time.
@@ -101,8 +101,8 @@ end
         @test npaths(plain) == 4
         @test npaths(grouped) == 2
         for F in (plain, grouped, projective, overdetermined)
-            alg = TotalDegree(; seed = UInt32(5), show_progress = false)
-            @test npaths(F, alg) == npaths(solve(F, alg, Serial()))
+            alg = TotalDegree()
+            @test npaths(F, alg; seed = UInt32(5)) == npaths(solve(F, alg; executor = SerialExecutor(), seed = UInt32(5), show_progress = false))
         end
     end
 
@@ -139,7 +139,7 @@ end
         end
 
         @test same_group_points(solutions(run_td(F, 99)), solutions(reference), groups)
-        @test same_group_points(solutions(run_td(F, 5, Threaded())), solutions(reference), groups)
+        @test same_group_points(solutions(run_td(F, 5, ThreadedExecutor())), solutions(reference), groups)
         for mode in (CompileMode.COMPILED, CompileMode.COMPILED_ALL)
             compiled = System(
                 [x * y - 2v * w, x^2 - 4 * v^2];
@@ -198,25 +198,22 @@ end
             randn(MersenneTwister(0x07), ComplexF64, 2, 4), zeros(ComplexF64, 2),
         )
         @test_throws ArgumentError solve(
-            F, Polyhedral(; seed = UInt32(1), show_progress = false), Serial(),
+            F, Polyhedral(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
         @test_throws "variable groups" solve(
-            F, L, TotalDegree(; seed = UInt32(1), show_progress = false), Serial(),
+            slice(F, L), TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
         @test_throws "variable groups" solve(
-            F, L, Polyhedral(; seed = UInt32(1), show_progress = false), Serial(),
+            slice(F, L), Polyhedral(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
-        @test_throws "variable groups" solve(F, Witness())
         @test_throws "positive-dimensional" solve(
-            F,
-            rand_subspace(4; codim = 1),
-            TotalDegree(; seed = UInt32(1), show_progress = false),
-            Serial(),
+            slice(F, rand_subspace(4; codim = 1)),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
 
         projective = System([x^2 + y^2 - v^2, x * y - v^2]; variable_groups = [[x, y, v]])
         @test nsolutions(
-            solve(projective, Polyhedral(; seed = UInt32(1), show_progress = false), Serial()),
+            solve(projective, Polyhedral(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false),
         ) == 4
     end
 
@@ -261,9 +258,9 @@ end
             @test group_degrees(polys, groups) == reduce(hcat, degs)
             @test oracle_count(polys, groups) == expected
             F = System(polys; variable_groups = groups)
-            alg = TotalDegree(; seed = UInt32(0x51), show_progress = false)
-            @test npaths(F, alg) == expected
-            result = solve(F, alg, Serial())
+            alg = TotalDegree()
+            @test npaths(F, alg; seed = UInt32(0x51)) == expected
+            result = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0x51), show_progress = false)
             @test npaths(result) == expected
             @test nsolutions(result) == expected
             @test nnonsingular(result) == expected

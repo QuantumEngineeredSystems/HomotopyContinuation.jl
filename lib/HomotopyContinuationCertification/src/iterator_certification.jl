@@ -366,7 +366,7 @@ function certified_pass(
         ::Type{Payload},
         ri::ResultIterator,
         ctx::IteratorCertificationContext{S, Pred, CertT},
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
     ) where {K, Payload, S, Pred, CertT}
     payloads = Payload[]
     lk = ReentrantLock()
@@ -444,7 +444,7 @@ end
 
 function entry_pass(
         ri::ResultIterator, ctx::IteratorCertificationContext,
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
     )
     coordinate = ctx.options.coordinate
     return certified_pass(
@@ -456,7 +456,7 @@ end
 certificate_pass(
     ri::ResultIterator,
     ctx::IteratorCertificationContext{S, Pred, CertT},
-    exec::Union{Serial, Threaded},
+    exec::Union{SerialExecutor, ThreadedExecutor},
 ) where {S, Pred, CertT} =
     certified_pass((_, cert) -> cert, CertT, ri, ctx, exec)
 
@@ -528,7 +528,7 @@ end
 function process_leaf!(
         bsp::BSPPartition, i::Int, ri::ResultIterator,
         entries::Vector{BSPLeafEntry}, depth::Int,
-        ctx::IteratorCertificationContext, exec::Union{Serial, Threaded},
+        ctx::IteratorCertificationContext, exec::Union{SerialExecutor, ThreadedExecutor},
     )::Int
     options = ctx.options
     lo, hi = leaf_lo(bsp, i), leaf_hi(bsp, i)
@@ -560,7 +560,7 @@ end
 function split_and_recurse!(
         bsp::BSPPartition, i::Int, cut::Float64, entries::Vector{BSPLeafEntry},
         ri::ResultIterator, depth::Int,
-        ctx::IteratorCertificationContext, exec::Union{Serial, Threaded},
+        ctx::IteratorCertificationContext, exec::Union{SerialExecutor, ThreadedExecutor},
     )::Int
     left_entries, right_entries = partition_entries(entries, cut)
     split_leaf!(bsp, i, cut)
@@ -582,7 +582,7 @@ end
 function certify_leaf!(
         leaf_iter::ResultIterator, lo::Float64, hi::Float64, expected::Int,
         ctx::IteratorCertificationContext{S, Pred, CertT},
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
     )::Nothing where {S, Pred, CertT}
     certs = certificate_pass(leaf_iter, ctx, exec)
     # The partition rests on reproducible enclosures; a re-tracked leaf with fewer of them,
@@ -614,7 +614,7 @@ end
 # index would not.
 function assign_initial_leaves!(
         bsp::BSPPartition, ri::ResultIterator,
-        ctx::IteratorCertificationContext, exec::Union{Serial, Threaded},
+        ctx::IteratorCertificationContext, exec::Union{SerialExecutor, ThreadedExecutor},
     )
     entries = entry_pass(ri, ctx, exec)
     by_leaf = Dict{Float64, Vector{BSPLeafEntry}}()
@@ -634,7 +634,7 @@ function certify_iterator(
         cache::CertificationCache,
         ::Type{CertT},
         alg::IteratorCertification,
-        exec::Union{Serial, Threaded},
+        exec::Union{SerialExecutor, ThreadedExecutor},
         meter::Union{ProgressMeter.ProgressUnknown, NoProgress},
     )::IteratorCertificationResult where {Pred, CertT <: AbstractSolutionCertificate}
     m, n = size(F)
@@ -709,7 +709,8 @@ iterator_and_predicate(it) = throw(
 const IteratorLike = Union{ResultIterator, Iterators.Filter}
 
 """
-    certify(F, ri::ResultIterator, [p], alg = IteratorCertification(), exec = Threaded())
+    certify(F, ri::ResultIterator, [p], alg = IteratorCertification(); executor,
+            show_progress, cache)
 
 Certify the solutions a `ResultIterator` tracks without ever holding every
 certificate at once, and return an [`IteratorCertificationResult`](@ref).
@@ -730,14 +731,15 @@ the successful results passing `f`.
 
 The counts returned are of certified enclosures, not of paths: `p` is enclosed
 and what is certified is `F` at that enclosure, exactly as for the other `certify`
-methods.
+methods. The `executor`, `show_progress` and `cache` keywords are as there.
 """
 function certify(
         F::System,
         it::IteratorLike,
         p::AbstractVector,
-        alg::IteratorCertification = IteratorCertification(),
-        exec::Union{Serial, Threaded} = Threaded();
+        alg::IteratorCertification = IteratorCertification();
+        executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(),
+        show_progress::Bool = true,
         cache::CertificationCache = CertificationCache(F),
     )::IteratorCertificationResult
     ri, predicate = iterator_and_predicate(it)
@@ -746,21 +748,24 @@ function certify(
         SolutionCertificate
     # The progress branch is taken once, so each call compiles against one
     # concrete progress type instead of a union.
-    return if alg.certification.show_progress
+    return if show_progress
         certify_iterator(
-            ri, F, predicate, cert_params, cache, CertT, alg, exec,
+            ri, F, predicate, cert_params, cache, CertT, alg, executor,
             make_progress_spinner("Certifying iterator... ", PROGRESS_DT, true),
         )
     else
-        certify_iterator(ri, F, predicate, cert_params, cache, CertT, alg, exec, NoProgress())
+        certify_iterator(
+            ri, F, predicate, cert_params, cache, CertT, alg, executor, NoProgress(),
+        )
     end
 end
 
 certify(
-    F::System, it::IteratorLike, alg::IteratorCertification = IteratorCertification(),
-    exec::Union{Serial, Threaded} = Threaded();
+    F::System, it::IteratorLike, alg::IteratorCertification = IteratorCertification();
+    executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(),
+    show_progress::Bool = true,
     cache::CertificationCache = CertificationCache(F),
-) = certify(F, it, ComplexF64[], alg, exec; cache)
+) = certify(F, it, ComplexF64[], alg; executor, show_progress, cache)
 
 # `Certification` would hold every certificate at once; an explicit error beats a
 # `MethodError` or silently collecting the iterator.
@@ -776,13 +781,13 @@ eager_alg_error() = throw(
 # `cache` is accepted so that supplying it reaches the message rather than a
 # `MethodError`. Its default throws that message too, so no cache is built.
 certify(
-    ::System, ::IteratorLike, ::AbstractVector, ::Certification,
-    ::Union{Serial, Threaded} = Threaded();
+    ::System, ::IteratorLike, ::AbstractVector, ::Certification;
+    executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(), show_progress::Bool = true,
     cache::CertificationCache = eager_alg_error(),
 ) = eager_alg_error()
 
 certify(
-    ::System, ::IteratorLike, ::Certification,
-    ::Union{Serial, Threaded} = Threaded();
+    ::System, ::IteratorLike, ::Certification;
+    executor::Union{SerialExecutor, ThreadedExecutor} = ThreadedExecutor(), show_progress::Bool = true,
     cache::CertificationCache = eager_alg_error(),
 ) = eager_alg_error()

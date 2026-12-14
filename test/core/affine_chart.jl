@@ -52,10 +52,7 @@ include("../helpers/cauchy_oracle.jl")
         start = ComplexF64[1, 1, 1]
         start ./= sum(chart .* start)
         result = solve(
-            A,
-            [start],
-            Continuation(; seed = UInt32(0x00aff1ce), show_progress = false),
-            Serial(),
+            A, Continuation([start]); executor = SerialExecutor(), seed = UInt32(0x00aff1ce), show_progress = false,
         )
         @test nsolutions(result) == 1
         target = only(solutions(result))

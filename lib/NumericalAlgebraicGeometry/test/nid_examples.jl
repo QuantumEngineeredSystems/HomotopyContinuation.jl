@@ -1,7 +1,5 @@
 using Test, Random
-using HomotopyContinuation
-using HomotopyContinuation: TrackerOptions, linear_subspace,
-    is_linear, dim, EquationSorting
+using HomotopyContinuation, NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 
@@ -80,13 +78,13 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         )
 
         seed = UInt32(0x1234)
-        N_Bricard6R = solve(Bricard6R, Decomposition(Regeneration(; show_progress = false); seed))
+        N_Bricard6R = solve(Bricard6R, Decomposition(); seed = seed)
         @test degrees(N_Bricard6R) == Dict(1 => [8])
         @test ncomponents(N_Bricard6R) == 1
 
         N_Bricard6R_c4 = solve(
-            Bricard6R,
-            Decomposition(Regeneration(; show_progress = false, max_codim = 4); seed),
+            solve(Bricard6R, Regeneration(; max_codim = 4); seed = seed),
+            Decomposition(); seed = seed,
         )
         @test ncomponents(N_Bricard6R_c4) == 0
     end
@@ -124,7 +122,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
         # assertion on an unseeded run is flaky. Seed for a deterministic
         # check; reproducibility relies on regeneration/decompose drawing
         # their randomness from the (seeded) global RNG.
-        N_ACR = solve(System(F_ACR), Decomposition(Regeneration(; show_progress = false); seed = UInt32(0x1234)))
+        N_ACR = solve(System(F_ACR), Decomposition(); seed = UInt32(0x1234))
         @test degrees(N_ACR) == Dict(4 => [7])
     end
 
@@ -137,7 +135,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
 
         F = System([s * l * p for s in S for l in L for p in P])
 
-        NID = solve(F, Decomposition(Regeneration(; show_progress = false); seed = 0x7a4845b9))
+        NID = solve(F, Decomposition(); seed = 0x7a4845b9)
 
         @test ncomponents(NID; dims = [0]) == 1
         @test degrees(NID)[0] == [1]
@@ -167,18 +165,18 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             return a != rand()
         end
 
-        reg = () -> solve(F, Regeneration(; seed = s, show_progress = false), Serial())
+        reg = () -> solve(F, Regeneration(); executor = SerialExecutor(), seed = s, show_progress = false)
         R1, R2 = from_two_states(reg)
         @test degree.(R1) == degree.(R2)
         @test !advances_ambient(reg)
 
-        dec = () -> solve(F, Decomposition(Regeneration(; show_progress = false); seed = s), Serial())
+        dec = () -> solve(F, Decomposition(); executor = SerialExecutor(), seed = s)
         N1, N2 = from_two_states(dec)
         @test degrees(N1) == degrees(N2)
         @test !advances_ambient(dec)
 
-        W = solve(System([x^2 + y^2 - 5]), Witness(; seed = s, show_progress = false))
-        cut = () -> only(intersect(W, x - y, Intersection(; seed = s)))
+        W = solve(System([x^2 + y^2 - 5]), Witness(); seed = s, show_progress = false)
+        cut = () -> only(intersect(W, x - y, Intersection(); seed = s))
         I1, I2 = from_two_states(cut)
         @test degree(I1) == degree(I2)
         @test !advances_ambient(cut)
@@ -188,7 +186,7 @@ rand_poly(vars, d; homogeneous = false) = rand_poly(Float64, vars, d; homogeneou
             [x^2 + y^2 - 1, a * x + b * y + c];
             variables = [x, y], parameters = [a, b, c],
         )
-        mono = () -> solve(Fp, Monodromy(; seed = s, show_progress = false), Serial())
+        mono = () -> solve(Fp, Monodromy(); executor = SerialExecutor(), seed = s, show_progress = false)
         M1, M2 = from_two_states(mono)
         by = t -> (round(real(t[1]); digits = 8), round(imag(t[1]); digits = 8))
         @test sort(solutions(M1); by = by) ≈ sort(solutions(M2); by = by)

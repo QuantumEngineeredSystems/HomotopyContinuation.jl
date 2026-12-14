@@ -24,7 +24,7 @@ using CommonSolve: CommonSolve
                     2.3x^2 + 1.2y^2 + 5x + 2y - 5,
                 ]
             ),
-            TotalDegree(; show_progress = false),
+            TotalDegree(); show_progress = false,
         )
         @test nsolutions(result) == 2
     end
@@ -40,7 +40,7 @@ using CommonSolve: CommonSolve
                     2.3x^2 + 1.2y^2 + 5x + 2y - 5,
                 ]
             ),
-            Polyhedral(; show_progress = false),
+            Polyhedral(); show_progress = false,
         )
         @test nsolutions(result) == 2
     end
@@ -51,7 +51,7 @@ using CommonSolve: CommonSolve
         @polyvar x y
         f₁ = (x^4 + y^4 - 1) * (x^2 + y^2 - 2) + x^5 * y
         f₂ = x^2 + 2x * y^2 - 2y^2 - 1 / 2
-        result = solve(System([f₁, f₂]), TotalDegree(; show_progress = false))
+        result = solve(System([f₁, f₂]), TotalDegree(); show_progress = false)
         @test nsolutions(result) == 18
     end
 
@@ -62,15 +62,11 @@ using CommonSolve: CommonSolve
         F = System([x^2 - a, x * y - a + b]; parameters = [a, b])
         # Solve at start parameters
         F_start = System([x^2 - 1, x * y - 1])
-        r1 = solve(F_start, TotalDegree(; show_progress = false))
+        r1 = solve(F_start, TotalDegree(); show_progress = false)
         @test nsolutions(r1) >= 1
         # Track to target parameters
         r2 = solve(
-            F,
-            solutions(r1),
-            [1.0, 0.0],
-            [2.0, 4.0],
-            Continuation(; show_progress = false),
+            F, Continuation(solutions(r1), [1.0, 0.0] => [2.0, 4.0]); show_progress = false,
         )
         @test nsolutions(r2) >= 1
         for sol in solutions(r2)
@@ -86,10 +82,7 @@ using CommonSolve: CommonSolve
         f = prod(x - i for i in 1:12)
         result = solve(
             System([f]),
-            TotalDegree(;
-                endgame_options = EndgameOptions(; only_nonsingular = true),
-                show_progress = false,
-            ),
+            TotalDegree(; endgame_options = EndgameOptions(; only_nonsingular = true)); show_progress = false,
         )
         @test nsolutions(result) == 12
         sols = sort(real.(first.(solutions(result))); by = abs)
@@ -103,7 +96,7 @@ using CommonSolve: CommonSolve
         @polyvar x y
         result = solve(
             System([2.3x^2 + 1.2y^2 + 3x - 2y + 3, 2.3x^2 + 1.2y^2 + 5x + 2y - 5]),
-            TotalDegree(; show_progress = false),
+            TotalDegree(); show_progress = false,
         )
         @test count(is_success, path_results(result)) == 2
         @test nat_infinity(result) == 2
@@ -117,7 +110,7 @@ using CommonSolve: CommonSolve
 
     @testset "(x-10)^d singular roots, d=$d" for d in (2, 6)
         @var x
-        result = solve(System([(x - 10)^d]), TotalDegree(; show_progress = false))
+        result = solve(System([(x - 10)^d]), TotalDegree(); show_progress = false)
         @test count(r -> winding_number(r) == d, path_results(result)) == d
         @test nresults(result) == 1
         @test nsingular(result) == 1
@@ -131,7 +124,7 @@ using CommonSolve: CommonSolve
         a = [0.257, -0.139, -1.73, -0.199, 1.79, -1.32]
         f1 = (a[1] * x^d + a[2] * y) * (a[3] * x + a[4] * y) + 1
         f2 = (a[1] * x^d + a[2] * y) * (a[5] * x + a[6] * y) + 1
-        result = solve(System([f1, f2]), TotalDegree(; show_progress = false))
+        result = solve(System([f1, f2]), TotalDegree(); show_progress = false)
         @test count(is_success, path_results(result)) == d + 1
     end
 
@@ -146,7 +139,7 @@ using CommonSolve: CommonSolve
                 10x^2 * z + 10y^2 * z - 6z^3,
             ]
         )
-        result = solve(F, TotalDegree(; seed = UInt32(1), show_progress = false))
+        result = solve(F, TotalDegree(); seed = UInt32(1), show_progress = false)
         # A dead path keeps its last winding number estimate, so the count below alone
         # does not catch one.
         @test count(is_success, path_results(result)) == 12
@@ -166,7 +159,7 @@ using CommonSolve: CommonSolve
                 (18 + 3im) * x * y + 7im * y^2 - (3 - 18im) * x * z - 14y * z - 7im * z^2,
             ]
         )
-        result = solve(F, TotalDegree(; seed = UInt32(12345), show_progress = false))
+        result = solve(F, TotalDegree(); seed = UInt32(12345), show_progress = false)
         @test nresults(result) == 2
         @test nsingular(result) == 1
         @test nnonsingular(result) == 1
@@ -178,7 +171,7 @@ using CommonSolve: CommonSolve
         @polyvar z[1:5]
         eqs = [sum(prod(z[((k - 1) % 5) + 1] for k in j:(j + m)) for j in 1:5) for m in 0:3]
         push!(eqs, prod(z) - 1)
-        result = solve(System(eqs), Polyhedral(; show_progress = false))
+        result = solve(System(eqs), Polyhedral(); show_progress = false)
         @test nsolutions(result) == 70
     end
 
@@ -193,7 +186,7 @@ using CommonSolve: CommonSolve
                 (a[1] * x^2 + a[2] * y) * (a[5] * x + a[6] * y) + 1,
             ]
         )
-        result = solve(F, TotalDegree(; show_progress = false))
+        result = solve(F, TotalDegree(); show_progress = false)
 
         @test nresults(result) == 3
         @test nsolutions(result) >= 3
@@ -213,7 +206,7 @@ using CommonSolve: CommonSolve
         @polyvar x y
         result = solve(
             System([(29 / 16) * x^3 - 2x * y, x^2 - y]),
-            TotalDegree(; show_progress = false),
+            TotalDegree(); show_progress = false,
         )
         @test nresults(result) >= 1
         # v2: "Result with 1 solution" — has 1 singular solution at origin
@@ -232,8 +225,8 @@ using CommonSolve: CommonSolve
         @test npaths(f, Polyhedral(; only_torus = true)) == 3
         @test mixed_volume(f) == 3
 
-        @test npaths(solve(f, TotalDegree(; show_progress = false))) == 16
-        @test npaths(solve(f, Polyhedral(; show_progress = false))) == 8
+        @test npaths(solve(f, TotalDegree(); show_progress = false)) == 16
+        @test npaths(solve(f, Polyhedral(); show_progress = false)) == 8
     end
 
     # ── From v2 endgame_test.jl: "Mohab" (large system) ─────────────────
@@ -259,7 +252,7 @@ using CommonSolve: CommonSolve
                     88,
             ],
         )
-        result = solve(F, TotalDegree(; show_progress = false))
+        result = solve(F, TotalDegree(); show_progress = false)
         @test npaths(result) == 900
         @test nnonsingular(result) == 693
         @test nsingular(result) == 0
@@ -273,13 +266,13 @@ using CommonSolve: CommonSolve
         @polyvar x y
         f = System([2y + 3y^2 - x * y^3, x + 4x^2 - 2x^3 * y])
 
-        affine = solve(f, Polyhedral(; only_torus = false, show_progress = false))
+        affine = solve(f, Polyhedral(; only_torus = false); show_progress = false)
         @test npaths(affine) == 8
         @test count(is_success, path_results(affine)) == 6
         @test nsolutions(affine) == 6
 
         # Dividing out the lowest monomial keeps only the roots with no zero coordinate.
-        torus = solve(f, Polyhedral(; only_torus = true, show_progress = false))
+        torus = solve(f, Polyhedral(; only_torus = true); show_progress = false)
         @test npaths(torus) == 3
         @test count(is_success, path_results(torus)) == 3
         @test nsolutions(torus) == 3

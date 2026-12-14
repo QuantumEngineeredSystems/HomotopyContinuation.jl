@@ -7,31 +7,66 @@ struct SubspaceRoute <: PathRoute
     coords::SubspaceCoords.T
 end
 
-worker_pool(::SubspaceRoute)::WorkerPool{SubspaceWorkerState} =
-    WorkerPool{SubspaceWorkerState}()
+worker_pool(::SubspaceRoute)::WorkerPool{SubspaceTracker} =
+    WorkerPool{SubspaceTracker}()
 
-path_worker(plan::TrackingPlan{SubspaceRoute})::SubspaceWorkerState =
+path_worker(plan::TrackingPlan{SubspaceRoute})::SubspaceTracker =
     subspace_worker(plan.route, plan.tracker_options, plan.endgame_options)
 
-function subspace_worker(
-        r::SubspaceRoute, tracker_options::TrackerOptions, endgame_options::EndgameOptions,
-    )::SubspaceWorkerState
-    ev = clone_system_evaluator(r.system)
-    charted = isempty(r.chart) ? ev : SystemEvaluator(AffineChartSystem(ev, r.chart))
-    intrinsic_ev = r.coords == SubspaceCoords.INTRINSIC ? charted : ev
-    intrinsic = IntrinsicSubspaceHomotopy(intrinsic_ev, r.start, r.target; gamma = r.gamma)
-    extrinsic = ExtrinsicSubspaceHomotopy(ev, r.start, r.target; gamma = r.gamma)
-    eg = if r.coords == SubspaceCoords.INTRINSIC
+subspace_worker(
+    r::SubspaceRoute, tracker_options::TrackerOptions, endgame_options::EndgameOptions,
+)::SubspaceTracker = SubspaceTracker(
+    r.system, r.start, r.target;
+    chart = r.chart, gamma = r.gamma, coords = r.coords, tracker_options, endgame_options,
+)
+
+function SubspaceTracker(
+        F::System, start::LinearSubspace, target::LinearSubspace;
+        chart::AbstractVector{<:Number} = ComplexF64[], gamma::Number = DEFAULT_GAMMA,
+        coords::SubspaceCoords.T = SubspaceCoords.INTRINSIC,
+        tracker_options::TrackerOptions = TrackerOptions(),
+        endgame_options::EndgameOptions = EndgameOptions(),
+    )::SubspaceTracker
+    check_parameter_free(F, "`SubspaceTracker`")
+    check_subspace_pair(F, start, target)
+    chart = Vector{ComplexF64}(chart)
+    isempty(chart) || length(chart) == nvariables(F) || throw(
+        ArgumentError("The chart has length $(length(chart)), expected $(nvariables(F))."),
+    )
+    resolved = use_intrinsic(coords, start) ? SubspaceCoords.INTRINSIC :
+        SubspaceCoords.EXTRINSIC
+    ev = clone_system_evaluator(F)
+    charted = isempty(chart) ? ev : SystemEvaluator(AffineChartSystem(ev, chart))
+    intrinsic_ev = resolved == SubspaceCoords.INTRINSIC ? charted : ev
+    intrinsic = IntrinsicSubspaceHomotopy(intrinsic_ev, start, target; gamma)
+    extrinsic = ExtrinsicSubspaceHomotopy(ev, start, target; gamma)
+    eg = if resolved == SubspaceCoords.INTRINSIC
         endgame_tracker(intrinsic, tracker_options, endgame_options)
-    elseif isempty(r.chart)
+    elseif isempty(chart)
         endgame_tracker(extrinsic, tracker_options, endgame_options)
     else
         endgame_tracker(
-            AffineChartHomotopy(extrinsic, r.chart), tracker_options, endgame_options,
+            AffineChartHomotopy(extrinsic, chart), tracker_options, endgame_options,
         )
     end
     u = FSVec{ComplexF64}(zeros(ComplexF64, size(intrinsic)[2]))
-    return SubspaceWorkerState(r.coords, intrinsic, extrinsic, eg, u)
+    ws = SubspaceTracker(resolved, intrinsic, extrinsic, eg, u)
+    check_subspace_dimensions(ws)
+    return ws
+end
+
+track(T::SubspaceTracker, x₀::AbstractVector{<:Number})::PathResult =
+    track_path!(T, convert(Vector{ComplexF64}, x₀), 0)
+
+function set_subspaces!(
+        T::SubspaceTracker, start::LinearSubspace, target::LinearSubspace,
+    )::Nothing
+    if T.coords == SubspaceCoords.INTRINSIC
+        set_subspaces!(T.intrinsic, start, target)
+    else
+        set_subspaces!(T.extrinsic, start, target)
+    end
+    return nothing
 end
 
 # Copied: the caller's `starts` outlives the result and a sweep reuses it per target.
@@ -43,7 +78,7 @@ function track_path!(
 end
 
 function track_path!(
-        ws::SubspaceWorkerState, x₀::Vector{ComplexF64}, k::Int,
+        ws::SubspaceTracker, x₀::Vector{ComplexF64}, k::Int,
     )::PathResult
     if ws.coords == SubspaceCoords.EXTRINSIC
         track!(ws.tracker, x₀)
@@ -58,136 +93,72 @@ end
 function check_subspace_pair(
         F::System, V::LinearSubspace, W::LinearSubspace,
     )::Nothing
+    check_subspace_pair(V, W)
     n = nvariables(F)
-    ambient_dim(V) == n && ambient_dim(W) == n || throw(
+    ambient_dim(V) == n || throw(
         ArgumentError(
-            "The subspaces live in dimensions $(ambient_dim(V)) and " *
-                "$(ambient_dim(W)), but the system has $n variables.",
-        ),
-    )
-    dim(V) == dim(W) || throw(
-        ArgumentError(
-            "The start subspace has dimension $(dim(V)) and the target subspace " *
-                "$(dim(W)); tracking between subspaces requires equal dimensions.",
+            "The subspaces live in dimension $(ambient_dim(V)), but the system has " *
+                "$n variables.",
         ),
     )
     return nothing
 end
 
-function check_subspace_square(ws::SubspaceWorkerState)::Nothing
+# More equations than unknowns is a variety cut out by more equations than its
+# codimension, which the least-squares Newton steps track; fewer leaves solution
+# curves instead of points.
+function check_subspace_dimensions(ws::SubspaceTracker)::Nothing
     m, n = size(ws.tracker.tracker.homotopy)
     regime = ws.coords == SubspaceCoords.INTRINSIC ? "intrinsic" : "extrinsic"
-    m == n || throw(
+    m >= n || throw(
         ArgumentError(
             "The $regime subspace homotopy has $m equation(s) in $n unknown(s). " *
-                "Tracking between subspaces requires a square homotopy; check the " *
-                "dimension of the subspaces against the number of equations.",
+                "Tracking between subspaces requires at least as many equations as " *
+                "unknowns; check the dimension of the subspaces against the number " *
+                "of equations.",
         ),
     )
     return nothing
 end
 
-# The first worker is built here, because the square check reads its homotopy.
+# The first worker is built here, because the dimension check reads its homotopy.
 function init_subspace(
         G::System, starts::Vector{Vector{ComplexF64}},
-        L_start::LinearSubspace, L_target::LinearSubspace,
+        L_start::LinearSubspace{ComplexF64}, L_target::LinearSubspace{ComplexF64},
         chart::Vector{ComplexF64}, gamma::ComplexF64,
-        exec::E, alg::AbstractAlgorithm,
+        run::RunSettings{E}, alg::Union{Continuation{SubspaceEnds}, ParameterSweep},
     )::SolveCache{E} where {E <: AbstractExecutor}
     coords = use_intrinsic(alg.coords, L_start) ? SubspaceCoords.INTRINSIC :
         SubspaceCoords.EXTRINSIC
-    route = SubspaceRoute(
-        G, convert(LinearSubspace{ComplexF64}, L_start),
-        convert(LinearSubspace{ComplexF64}, L_target), chart, gamma, coords,
-    )
-    plan = TrackingPlan(route, starts, alg)
+    route = SubspaceRoute(G, L_start, L_target, chart, gamma, coords)
+    plan = TrackingPlan(route, starts, alg.common, run)
     worker = path_worker(plan)
-    check_subspace_square(worker)
-    return SolveCache(exec, plan, alg, WorkerPool([worker]))
+    check_subspace_dimensions(worker)
+    return SolveCache(run, plan, alg, WorkerPool([worker]))
 end
 
 # The chart row is part of the tracked system, so a projective representative
 # off the chart is not a solution of it.
 function subspace_solve_setup(
-        F::System, starts::StartsLike, L_start::LinearSubspace, L_target::LinearSubspace,
-        seed::UInt32,
-    )
-    check_parameter_free(F, "`solve(F, starts, L_start, L_target)`")
-    G = F
-    check_subspace_pair(G, L_start, L_target)
+        F::System, points::Vector{Vector{ComplexF64}},
+        L_start::LinearSubspace, L_target::LinearSubspace, seed::UInt32,
+    )::Tuple{Vector{ComplexF64}, ComplexF64}
+    check_parameter_free(F, "A `Continuation` between subspaces")
+    check_subspace_pair(F, L_start, L_target)
     rng = Random.MersenneTwister(seed)
     gamma = random_gamma(rng)
-    points = start_points(starts)
-    projective = is_linear(L_start) && is_linear(L_target) && is_homogeneous(G)
-    chart = projective ? randn(rng, ComplexF64, nvariables(G)) : ComplexF64[]
-    if projective
-        for x in points
-            on_chart!(x, chart)
-        end
-    end
-    return G, points, chart, gamma
+    projective = is_linear(L_start) && is_linear(L_target) && is_homogeneous(F)
+    chart = projective ? random_affine_chart(rng, F) : ComplexF64[]
+    projective && place_on_chart!(points, chart)
+    return chart, gamma
 end
 
 function CommonSolve.init(
-        F::CloneableSystem, starts::StartsLike, L_start::LinearSubspace,
-        L_target::LinearSubspace, alg::Continuation = Continuation(),
-        exec::E = Threaded(),
+        F::CloneableSystem, alg::Continuation{SubspaceEnds}, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    G, points, chart, gamma = subspace_solve_setup(
-        as_system(F), starts, L_start, L_target, algorithm_seed(alg),
-    )
-    return init_subspace(G, points, L_start, L_target, chart, gamma, exec, alg)
-end
-
-"""
-    solve(F::System, starts, L_start::LinearSubspace, L_target::LinearSubspace,
-          alg = Continuation(), exec = Threaded())
-
-Track the solutions `starts` of `V(F) ∩ L_start` to `V(F) ∩ L_target`. The start
-points and the returned solutions are ambient, i.e. in the coordinates of `F`.
-
-The algorithm's `coords` option chooses the tracking coordinates:
-`SubspaceCoords.INTRINSIC` tracks inside the subspace (`F(A(t)v + a(t))`),
-`SubspaceCoords.EXTRINSIC` in ambient space (`[F(x); A(t)x - a(t)]`). The default
-`SubspaceCoords.AUTO` picks intrinsic when `dim(L_start) <= codim(L_start)`.
-
-`F` must be parameter-free; fix the values first with [`fix_parameters`](@ref).
-
-# Example
-```julia
-@polyvar x y
-F = System([x^2 + y^2 - 5])
-L₁ = rand_subspace(2; codim = 1)
-L₂ = rand_subspace(2; codim = 1)
-S₁ = solutions(solve(F, L₁))
-result = solve(F, S₁, L₁, L₂)
-```
-"""
-function solve(
-        F::CloneableSystem, starts::StartsLike, L_start::LinearSubspace,
-        L_target::LinearSubspace, alg::Continuation = Continuation(),
-        exec::E = Threaded(),
-    )::Result where {E <: AbstractExecutor}
-    return CommonSolve.solve!(
-        CommonSolve.init(F, starts, L_start, L_target, alg, exec),
-    )
-end
-
-for f in (:(solve), :(CommonSolve.init))
-    @eval begin
-        $f(
-            F::CloneableSystem, starts::StartsLike, L_start::LinearSubspace,
-            L_target::LinearSubspace, exec::E,
-        ) where {E <: AbstractExecutor} =
-            $f(F, starts, L_start, L_target, Continuation(), exec)
-
-        $f(
-            ::CloneableSystem, starts, ::LinearSubspace, ::LinearSubspace,
-            ::Continuation = Continuation(), ::AbstractExecutor = Threaded(),
-        ) = bad_starts(starts)
-        $f(
-            ::CloneableSystem, starts, ::LinearSubspace, ::LinearSubspace,
-            ::AbstractExecutor,
-        ) = bad_starts(starts)
-    end
+    G = as_system(F)
+    L₁, L₀ = alg.ends.start, alg.ends.target
+    points = tracked_starts(alg)
+    chart, gamma = subspace_solve_setup(G, points, L₁, L₀, run.seed)
+    return init_subspace(G, points, L₁, L₀, chart, gamma, run, alg)
 end

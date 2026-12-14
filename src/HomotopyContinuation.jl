@@ -53,8 +53,7 @@ export is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_exce
 export return_code, PathResultCode
 export is_failed
 export TotalDegree, Polyhedral, Result, PathResult, mixed_volume
-export Continuation, Sweep, Monodromy, Witness, Membership
-export Regeneration, Intersection, Decomposition, EquationSorting
+export Continuation, ParameterSweep, Monodromy
 export excess_residual_tol
 export path_results, seed, npaths, failed, at_infinity
 export recluster, clusters, cluster_of
@@ -74,29 +73,26 @@ export LinearSubspace, ExtrinsicDescription, IntrinsicDescription
 export intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords
 export rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
 export IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_subspaces!, set_parameters!
-export AffineChartHomotopy, on_affine_chart, with_linear_subspace_homotopy
-export find_start_pair, StartPair, is_parameterized
+export AffineChartHomotopy, on_affine_chart
 export verify_solution_completeness, Completeness, TraceTest
-export MonodromyResult, MonodromyCode, is_heuristic_stop, permutations, trace
+export MonodromyResult, MonodromyCode, permutations, trace
 export trace_residual, has_trace_test, base_point
-export ReuseLoops, DuplicateCheck, ncertified, ndiscarded_uncertified
+export ReuseLoops, DuplicateCheck, MonodromyOptions
 export independent_normal, weighted_normal
 export slice
 export ResultIterator, result_iterator, selection, select_paths, restrict, start_solutions
 export total_degree_start_solutions
-export WitnessSet, trace_test, TraceTestResult, TraceTestCode, membership, MembershipCode
-export undecided_points, undecided_queries, nlost_paths, WitnessSetCode
-export system, linear_subspace, irreducibility, Irreducibility, degree
-export NumericalIrreducibleDecomposition
-export ncomponents, witness_sets, degrees
-export irreducible_components, unresolved_witness_sets, unresolved_degree, DecompositionCode
+export trace_test, TraceTestResult, TraceTestCode
+export system, linear_subspace, degree, degrees
 export newton, NewtonResult, NewtonCache, NewtonReturnCode
-export Serial, Threaded, DistributedExecutor
+export SerialExecutor, ThreadedExecutor, DistributedExecutor
 export SemialgebraicSetsHCSolver
 export write_solutions, read_solutions, write_parameters, read_parameters
 
 @public TaylorVector, DoubleF64, ComplexDF64
 @public evaluate!, evaluate_and_jacobian!, taylor!
+@public StraightLineHomotopy, SubspaceTracker
+@public SlicedSystem, chart
 @public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 @public skeel_row_scaling!, apply_row_scaling!
 @public inf_norm, inf_distance, euclidean_norm, euclidean_distance
@@ -109,10 +105,13 @@ export write_solutions, read_solutions, write_parameters, read_parameters
 @public monodromy_file_certified!, monodromy_certified_endpoint
 @public TrackerCode, EndgameCode, start_parameters!, target_parameters!
 @public AbstractSolutionResult, AbstractResult, AbstractHomotopy
-@public AbstractExecutor, DEFAULT_REAL_TOL
+@public AbstractExecutor, DEFAULT_REAL_TOL, chart
+@public RunSettings, executor, show_progress, ntasks, worker_ids, batch_size
 @public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
-@public map_queue!, with_loop_trackers
-@public EndpointRtol
+@public map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop
+@public EndpointRtol, find_start_pair, rebase
+@public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
+@public algorithm_tracker_options, algorithm_endgame_options
 
 const MP = MultivariatePolynomials
 
@@ -123,7 +122,7 @@ using StraightLinePrograms: @var, @unique_var, Expression, subs, to_number,
     TaylorVector, InstructionSequence, Interpreter, execute!, CompileMode,
     DoubleF64, ComplexDF64, FSVec, FSMat,
     stable_sort!, stable_sortperm, isgreater_than, insertion_sort!,
-    is_variable, variable, variable_array,
+    is_variable, variable_array,
     unique_variable, map_subscripts, as_variables, as_expressions,
     divide_coefficients, expression_scale, has_real_coefficients,
     expression_degrees, weighted_degrees, variable_group_degrees, default_variables,
@@ -144,7 +143,7 @@ include("solving/support.jl")
 include("core/linear_subspace.jl")
 include("core/total_degree_start_system.jl")
 include("core/affine_chart_system.jl")
-include("core/sliced_system.jl")
+include("core/linear_rows_system.jl")
 include("core/randomized_system.jl")
 include("core/composed_system.jl")
 include("core/bound_parameter_system.jl")
@@ -154,6 +153,7 @@ include("core/system.jl")
 include("core/serialization.jl")
 include("core/composition_system.jl")
 include("core/fixed_parameter_system.jl")
+include("core/sliced_system.jl")
 include("core/straight_line_homotopy.jl")
 include("core/linear_parameter_homotopy.jl")
 include("core/subspace_homotopies.jl")
@@ -198,12 +198,8 @@ include("solving/track_paths.jl")
 include("solving/sweep.jl")
 include("solving/result_iterator.jl")
 include("solving/monodromy.jl")
-include("solving/witness/witness_set.jl")
-include("solving/witness/regeneration.jl")
-include("solving/witness/u_homotopy.jl")
-include("solving/witness/membership.jl")
-include("solving/witness/intersection.jl")
-include("solving/nid.jl")
+include("solving/trace_test.jl")
+include("solving/run_keywords.jl")
 
 include("precompile.jl")
 

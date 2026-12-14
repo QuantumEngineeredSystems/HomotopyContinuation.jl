@@ -12,7 +12,7 @@ include("../helpers/test_systems.jl")
 
         quadratic = solve(
             System([(x - 10)^2]),
-            TotalDegree(; seed = UInt32(0xabcd), show_progress = false),
+            TotalDegree(); seed = UInt32(0xabcd), show_progress = false,
         )
         @test nresults(quadratic) == 1
         @test nsingular(quadratic) == 1
@@ -21,7 +21,7 @@ include("../helpers/test_systems.jl")
 
         sextic = solve(
             System([(x - 10)^6]),
-            TotalDegree(; seed = UInt32(0x6006), show_progress = false),
+            TotalDegree(); seed = UInt32(0x6006), show_progress = false,
         )
         @test count(path -> winding_number(path) == 6, path_results(sextic)) >= 4
     end
@@ -30,8 +30,7 @@ include("../helpers/test_systems.jl")
         @polyvar x
         result = solve(
             System([(x - 10)^3 * (x - 1)]),
-            TotalDegree(; seed = UInt32(3), show_progress = false),
-            Serial(),
+            TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false,
         )
         paths = path_results(result)
         @test all(is_success, paths)
@@ -50,7 +49,7 @@ include("../helpers/test_systems.jl")
         # every path and its derivatives vanish identically.
         for c in (2, 3, -1.5), seed in UInt32.(1:3)
             for F in (System([(x - c)^2, y - 1]), System([(x - c)^2 + (y - 1), y - 1]))
-                result = solve(F, TotalDegree(; seed = seed, show_progress = false), Serial())
+                result = solve(F, TotalDegree(); executor = SerialExecutor(), seed = seed, show_progress = false)
                 @test count(is_success, path_results(result)) == 2
                 @test all(p -> winding_number(p) == 2, path_results(result))
                 @test nsingular(result) == 1
@@ -64,7 +63,7 @@ include("../helpers/test_systems.jl")
         # At a double root both H and its Jacobian are pure rounding noise, so a
         # residual measured against the Jacobian row size is noise over noise.
         for c in (1.5, 3, -1.5, 10, 2 + 1im), seed in UInt32.(1:10)
-            result = solve(System([(u - c)^2]), TotalDegree(; seed = seed, show_progress = false))
+            result = solve(System([(u - c)^2]), TotalDegree(); seed = seed, show_progress = false)
             @test count(is_success, path_results(result)) == 2
             @test nat_infinity(result) == 0
             @test nsingular(result) == 1
@@ -77,9 +76,7 @@ include("../helpers/test_systems.jl")
         F = System([x^2 - 4, y^2 - 9])
         # At (2, 0) the row 2y of G's Jacobian vanishes and G does not vanish.
         result = solve(
-            G, F, [ComplexF64[2, 0]],
-            Continuation(; seed = UInt32(0x52), show_progress = false),
-            Serial(),
+            F, Continuation([ComplexF64[2, 0]], G); executor = SerialExecutor(), seed = UInt32(0x52), show_progress = false,
         )
         path = only(path_results(result))
 
@@ -104,7 +101,7 @@ include("../helpers/test_systems.jl")
                     2.3x^2 + 1.2y^2 + 5x + 2y - 5,
                 ],
             ),
-            TotalDegree(; seed = UInt32(0x1f1f), show_progress = false),
+            TotalDegree(); seed = UInt32(0x1f1f), show_progress = false,
         )
         @test count(is_success, path_results(result)) == 2
         @test nat_infinity(result) == 2
@@ -119,13 +116,7 @@ include("../helpers/test_systems.jl")
         diverge(max_coord_growth) = only(
             path_results(
                 solve(
-                    F, [ComplexF64[1]], ComplexF64[1], ComplexF64[0],
-                    Continuation(;
-                        seed = UInt32(0x56),
-                        endgame_options = EndgameOptions(; max_coord_growth),
-                        show_progress = false,
-                    ),
-                    Serial(),
+                    F, Continuation([ComplexF64[1]], ComplexF64[1] => ComplexF64[0]; endgame_options = EndgameOptions(; max_coord_growth)); executor = SerialExecutor(), seed = UInt32(0x56), show_progress = false,
                 ),
             ),
         )
@@ -147,15 +138,11 @@ include("../helpers/test_systems.jl")
         diverge(max_coord_growth) = only(
             path_results(
                 solve(
-                    F, [ComplexF64[1]], ComplexF64[1], ComplexF64[0],
-                    Continuation(;
-                        seed = UInt32(0x56),
-                        endgame_options = EndgameOptions(;
+                    F, Continuation(
+                        [ComplexF64[1]], ComplexF64[1] => ComplexF64[0]; endgame_options = EndgameOptions(;
                             max_coord_growth, min_cond_growth = 0.0,
-                        ),
-                        show_progress = false,
-                    ),
-                    Serial(),
+                        )
+                    ); executor = SerialExecutor(), seed = UInt32(0x56), show_progress = false,
                 ),
             ),
         )
@@ -175,10 +162,7 @@ include("../helpers/test_systems.jl")
                 f2 = (a[1] * x^d + a[2] * y) * (a[5] * x + a[6] * y) + 1
                 result = solve(
                     System([f1, f2]),
-                    TotalDegree(;
-                        seed = UInt32(0x1000 + d),
-                        show_progress = false,
-                    ),
+                    TotalDegree(); seed = UInt32(0x1000 + d), show_progress = false,
                 )
                 @test count(is_success, path_results(result)) == d + 1
             end
@@ -195,7 +179,7 @@ include("../helpers/test_systems.jl")
                 10x^2 * z + 10y^2 * z - 6z^3,
             ],
         )
-        result = solve(F, TotalDegree(; seed = UInt32(1), show_progress = false))
+        result = solve(F, TotalDegree(); seed = UInt32(1), show_progress = false)
 
         @test count(is_success, path_results(result)) == 12
         @test count(path -> winding_number(path) == 3, path_results(result)) == 12
@@ -216,7 +200,7 @@ include("../helpers/test_systems.jl")
         )
         result = solve(
             F,
-            TotalDegree(; seed = UInt32(12345), show_progress = false),
+            TotalDegree(); seed = UInt32(12345), show_progress = false,
         )
         @test nresults(result) == 2
         @test nsingular(result) == 1
@@ -234,7 +218,7 @@ include("../helpers/test_systems.jl")
         )
         for seed in UInt32(0x5eed) .+ UInt32.(0:7)
             L = rand_subspace(MersenneTwister(seed), 3; codim = 1)
-            result = solve(F, L, TotalDegree(; seed, show_progress = false))
+            result = solve(slice(F, L), TotalDegree(); seed = seed, show_progress = false)
             @test nnonsingular(result) == 8
         end
     end
@@ -247,8 +231,7 @@ include("../helpers/test_systems.jl")
         F = System([(x - 1)^2 - p^2, (y - 1) - (x - 1) / 2]; variables = [x, y], parameters = [p])
         for (c, seed) in ((0.7 + 0.3im, 1), (0.4906654828297057 + 0.8367326214332934im, 219))
             result = solve(
-                F, [[1 + c, 1 + c / 2], [1 - c, 1 - c / 2]], [c], [0.0],
-                Continuation(; seed = UInt32(seed), show_progress = false),
+                F, Continuation([[1 + c, 1 + c / 2], [1 - c, 1 - c / 2]], [c] => [0.0]); seed = UInt32(seed), show_progress = false,
             )
             @test nsingular(result) == 1
             @test nsolutions(result) == 0
@@ -261,7 +244,7 @@ include("../helpers/test_systems.jl")
         @var x
         result = solve(
             System([((x - 1)^2 - 1.0e-10) * (x + 2) * (x - 3im)]),
-            TotalDegree(; seed = UInt32(2), show_progress = false),
+            TotalDegree(); seed = UInt32(2), show_progress = false,
         )
         @test nnonsingular(result) == 4
         @test nsolutions(result) == 4 && isapprox(
@@ -276,7 +259,7 @@ include("../helpers/test_systems.jl")
         @var x
         result = solve(
             System([(x - 1) * (x - 1 - 2.0e-15)]),
-            TotalDegree(; seed = UInt32(1), show_progress = false),
+            TotalDegree(); seed = UInt32(1), show_progress = false,
         )
         @test nnonsingular(result) == 2
     end
@@ -292,7 +275,7 @@ include("../helpers/test_systems.jl")
             )
             starts = [[1 + σ * c, 1 + τ * s * c] for σ in (1, -1) for τ in (1, -1)]
             result = solve(
-                F, starts, [c], [0.0], Continuation(; seed = UInt32(1), show_progress = false),
+                F, Continuation(starts, [c] => [0.0]); seed = UInt32(1), show_progress = false,
             )
             @test all(is_singular, path_results(result))
             @test nnonsingular(result) == 0
@@ -306,14 +289,10 @@ include("../helpers/test_systems.jl")
             solve(
                 F,
                 TotalDegree(;
-                    seed = UInt32(1),
-                    tracker_options = TrackerOptions(; extended_precision = false),
-                    endgame_options = EndgameOptions(;
+                    tracker_options = TrackerOptions(; extended_precision = false), endgame_options = EndgameOptions(;
                         max_residual = 1.0e-17, at_infinity_check,
-                    ),
-                    show_progress = false,
-                ),
-                Serial(),
+                    )
+                ); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
             ),
         )
 
@@ -330,12 +309,7 @@ include("../helpers/test_systems.jl")
         @polyvar z
         result = solve(
             System([(z - 2)^3]),
-            TotalDegree(;
-                seed = UInt32(1),
-                endgame_options = EndgameOptions(; only_nonsingular = true),
-                show_progress = false,
-            ),
-            Serial(),
+            TotalDegree(; endgame_options = EndgameOptions(; only_nonsingular = true)); executor = SerialExecutor(), seed = UInt32(1), show_progress = false,
         )
         @test all(path -> winding_number(path) == 0, path_results(result))
     end
@@ -350,14 +324,11 @@ include("../helpers/test_systems.jl")
         result = solve(
             System([(x - 10)^6]),
             TotalDegree(;
-                seed = UInt32(0x6006),
                 endgame_options = EndgameOptions(;
                     singular_max_accuracy = 1.0e-9,
                     max_endgame_steps = 100_000, max_endgame_extended_steps = 100_000,
-                ),
-                show_progress = false,
-            ),
-            Serial(),
+                )
+            ); executor = SerialExecutor(), seed = UInt32(0x6006), show_progress = false,
         )
         @test all(
             p -> return_code(p) == PathResultCode.PATH_TERMINATED_ACCURACY,
@@ -398,7 +369,7 @@ include("../helpers/test_systems.jl")
         F = System([(x - 1)^3 + (y - 2) * z, (y - 2)^2 - z^3 + (x - 1) * z, z^2 + (x - 1) * (y - 2)])
         at_root(p) = norm(solution(p) - [1, 2, 0], Inf) < 1.0e-6
         for seed in UInt32.(1:3)
-            paths = path_results(solve(F, TotalDegree(; seed, show_progress = false)))
+            paths = path_results(solve(F, TotalDegree(); seed = seed, show_progress = false))
             @test count(p -> is_success(p) && is_singular(p) && at_root(p), paths) == 9
         end
     end
@@ -407,12 +378,12 @@ include("../helpers/test_systems.jl")
         polys, vars, _ = cyclic_system(7)
         F = System(polys; variables = vars)
 
-        td = solve(F, TotalDegree(; seed = UInt32(1), show_progress = false))
+        td = solve(F, TotalDegree(); seed = UInt32(1), show_progress = false)
         @test npaths(td) == 5040
         @test nsolutions(td) == 924
 
         @test mixed_volume(F) == 924
-        ph = solve(F, Polyhedral(; seed = UInt32(1), show_progress = false))
+        ph = solve(F, Polyhedral(); seed = UInt32(1), show_progress = false)
         @test npaths(ph) == 924
         @test nsolutions(ph) == 924
     end

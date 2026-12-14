@@ -89,7 +89,8 @@ function evaluate_and_jacobian!(
         C.f_U[i, j] *= scale[i]
     end
     evaluate_and_jacobian!(u, C.g_U, C.g, C.f_u, p)
-    LA.mul!(U, C.g_U, C.f_U)
+    # A wrapper that appends rows passes a taller `U`; only the first rows are ours.
+    LA.mul!(view(U, axes(C.g_U, 1), :), C.g_U, C.f_U)
     return nothing
 end
 

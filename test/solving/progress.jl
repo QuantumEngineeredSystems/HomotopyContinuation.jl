@@ -20,7 +20,7 @@ end
 
     @testset "show_progress = false keeps solve silent" begin
         result, out = run_capture() do
-            solve(F, TotalDegree(; seed = UInt32(1), show_progress = false), Serial())
+            solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
         end
         @test nsolutions(result) == 2
         @test !occursin("Tracking", out)
@@ -28,10 +28,10 @@ end
 
     @testset "show_progress = true is accepted by serial and threaded solve" begin
         serial, _ = run_capture() do
-            solve(F, TotalDegree(; seed = UInt32(1), show_progress = true), Serial())
+            solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(1), show_progress = true)
         end
         threaded, _ = run_capture() do
-            solve(F, TotalDegree(; seed = UInt32(1), show_progress = true), Threaded())
+            solve(F, TotalDegree(); executor = ThreadedExecutor(), seed = UInt32(1), show_progress = true)
         end
         @test nsolutions(serial) == 2
         @test nsolutions(threaded) == 2

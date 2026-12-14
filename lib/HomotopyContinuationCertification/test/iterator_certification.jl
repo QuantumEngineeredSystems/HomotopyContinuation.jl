@@ -1,8 +1,8 @@
 using Test
 using HomotopyContinuation:
-    @var, System, Polyhedral, Serial, Threaded, fix_parameters, result_iterator,
+    @var, System, Polyhedral, SerialExecutor, ThreadedExecutor, fix_parameters, result_iterator,
     restrict, selection, is_success, solve, solutions, slice, rand_subspace,
-    ParameterHomotopy, select_paths
+    ParameterHomotopy, select_paths, Continuation, solution, is_singular
 using HomotopyContinuationCertification:
     IteratorCertification, IteratorCertificationResult, BSPPartition,
     Certification, certify, bsp, ntracked, nstart_solutions,
@@ -25,7 +25,7 @@ quiet(;
     max_depth::Int = 500,
     certify_oversized_leaves::Bool = false,
 ) = IteratorCertification(
-    Certification(; show_progress = false); leaf_size_bound, coordinate, boundaries,
+    Certification(); leaf_size_bound, coordinate, boundaries,
     max_depth, certify_oversized_leaves,
 )
 
@@ -119,17 +119,15 @@ end
     @var u v p
     F = System([v - u^2 + p, v - u^3 - p]; variables = [u, v], parameters = [p])
 
-    first_iter = result_iterator(F, [[1, 1], [-1, 1]], [0], [-1])
-    second_iter = result_iterator(F, first_iter, [-1], [-2])
+    first_iter = result_iterator(F, Continuation([[1, 1], [-1, 1]], [0] => [-1]))
+    starts = [solution(p) for p in first_iter if is_success(p) && !is_singular(p)]
+    second_iter = result_iterator(F, Continuation(starts, [-1] => [-2]))
 
     res = certify(F, second_iter, [-2], quiet(; max_depth = 0))
     results = collect(second_iter)
     nsuccess = count(is_success, results)
 
-    # v3 materializes the successful endpoints of `first_iter` when the second
-    # iterator is built, so the start count is what got through, not
-    # `length(first_iter)`.
-    @test nstart_solutions(res) == count(is_success, first_iter)
+    @test nstart_solutions(res) == length(starts)
     @test ntracked(res) >= length(results)
     @test ncandidates(res) == nsuccess
     @test nsolutions(res) == ncertified(res)
@@ -146,9 +144,9 @@ end
     F = System([x^2 + y^2 - 4]; variables = [x, y])
     L₀ = rand_subspace(2; codim = 1)
     L₁ = rand_subspace(2; codim = 1)
-    ri = result_iterator(F, solutions(solve(F, L₀)), L₀, L₁)
+    ri = result_iterator(F, Continuation(solutions(solve(slice(F, L₀))), L₀ => L₁))
 
-    res = certify(slice(F, L₁), ri, quiet())
+    res = certify(System(slice(F, L₁)), ri, quiet())
 
     @test ncertified(res) == 2
     @test nsolutions(res) == 2
@@ -244,8 +242,8 @@ end
     # which solution the iterator yields first is what picks the split points.
     ri = result_iterator(F)
 
-    serial = certify(F, ri, alg, Serial())
-    threaded = certify(F, ri, alg, Threaded(min(4, Threads.nthreads())))
+    serial = certify(F, ri, alg; executor = SerialExecutor())
+    threaded = certify(F, ri, alg; executor = ThreadedExecutor(; ntasks = min(4, Threads.nthreads())))
 
     for f in (
             statistics, solutions, ntracked, nleaves, max_leaf_size, nleaf_splits,
@@ -266,10 +264,10 @@ end
     H = ParameterHomotopy(F, [1.0], [4.0])
     G = fix_parameters(F, [4.0])
     alg = quiet(; leaf_size_bound = 1, boundaries = Float64[])
-    ri = result_iterator(H, [[1.0, 0.0], [-1.0, 0.0]])
+    ri = result_iterator(H, Continuation([[1.0, 0.0], [-1.0, 0.0]]))
 
-    serial = certify(G, ri, alg, Serial())
-    threaded = certify(G, ri, alg, Threaded(4))
+    serial = certify(G, ri, alg; executor = SerialExecutor())
+    threaded = certify(G, ri, alg; executor = ThreadedExecutor(; ntasks = 4))
 
     @test ncertified(serial) == 2
     for f in (ncertified, nsolutions, ntracked, nleaves, max_leaf_size)

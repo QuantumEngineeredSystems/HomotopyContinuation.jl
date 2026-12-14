@@ -8,6 +8,13 @@ clone_system(F::AffineChartSystem)::AffineChartSystem =
     AffineChartSystem(clone_system_evaluator(F.system), copy(F.chart))
 nparameters(F::AffineChartSystem)::Int = nparameters(F.system)
 
+"""
+    on_chart!(x::AbstractVector{ComplexF64}, chart::Vector{ComplexF64}) -> nothing
+
+Rescale the projective representative `x` in place onto the affine chart
+`chart ⋅ x = 1`, i.e. divide it by `sum(chart .* x)`. Throws an `ArgumentError`
+when that sum is zero.
+"""
 function on_chart!(x::AbstractVector{ComplexF64}, chart::Vector{ComplexF64})::Nothing
     λ = zero(ComplexF64)
     @inbounds for i in eachindex(chart)

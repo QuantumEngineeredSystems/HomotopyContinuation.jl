@@ -87,6 +87,18 @@ jobs:
           julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/concrete_types.jl
           julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/explicit_imports.jl
           julia --project=lib/HomotopyContinuationCertification/test lib/HomotopyContinuationCertification/test/quality/jet.jl
+      - name: Set up NumericalAlgebraicGeometry test environment
+        run: >-
+          julia --project=lib/NumericalAlgebraicGeometry/test -e
+          'using Pkg; Pkg.develop([PackageSpec(path="lib/StraightLinePrograms"),
+          PackageSpec(path="."),
+          PackageSpec(path="lib/NumericalAlgebraicGeometry")]); Pkg.instantiate()'
+      - name: Run NumericalAlgebraicGeometry package contracts
+        run: |
+          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/aqua.jl
+          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/concrete_types.jl
+          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/explicit_imports.jl
+          julia --project=lib/NumericalAlgebraicGeometry/test lib/NumericalAlgebraicGeometry/test/quality/jet.jl
 
   strict-mode:
     name: StrictMode - Julia 1.13

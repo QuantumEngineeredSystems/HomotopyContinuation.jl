@@ -7,7 +7,7 @@ using HomotopyContinuationCertification: Certification, certify, ncandidates, nc
 @testset "certify takes the nonsingular solutions of a Result" begin
     @polyvar x
     F = System([x - 1])
-    solved = solve(F, TotalDegree(; show_progress = false))
+    solved = solve(F, TotalDegree(); show_progress = false)
     pr = only(path_results(solved))
 
     # A successful regular root that the numerical endpoint classifier marked
@@ -15,16 +15,16 @@ using HomotopyContinuationCertification: Certification, certify, ncandidates, nc
     # `certify` of the `Result`, which certifies exactly `solutions(result)`.
     marked = HCN.with_fields(pr, (singular = true,))
     result = Result([marked], 1, UInt32(0x51a9))
-    quiet = Certification(; show_progress = false)
+    quiet = Certification()
 
     @test isempty(solutions(result))
-    cert = certify(F, result, quiet)
+    cert = certify(F, result, quiet; show_progress = false)
     @test ncandidates(cert) == 0
     @test ncertified(cert) == 0
 
     # Handing over the path results gives the Krawczyk test the singular ones too,
     # and it decides the root is a simple solution.
-    every = certify(F, results(result), quiet)
+    every = certify(F, results(result), quiet; show_progress = false)
     @test ncandidates(every) == 1
     @test ncertified(every) == 1
 end

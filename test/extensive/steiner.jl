@@ -48,7 +48,7 @@ const REAL_CONICS = [
     p = randn(MersenneTwister(2), ComplexF64, 30)
 
     generic = solve(
-        fix_parameters(F, p), Polyhedral(; seed = STEINER_SEED, show_progress = false),
+        fix_parameters(F, p), Polyhedral(); seed = STEINER_SEED, show_progress = false,
     )
     @test npaths(generic) == 27072
     @test nsolutions(generic) == 3264
@@ -58,11 +58,7 @@ const REAL_CONICS = [
     # `singular_cond`; certification confirms all 3264 are regular, distinct and real.
     @testset "tracked to the real conics" begin
         real_res = solve(
-            F, solutions(generic), p, REAL_CONICS,
-            Continuation(;
-                tracker_options = CONSERVATIVE_TRACKER_OPTIONS,
-                seed = STEINER_SEED, show_progress = false,
-            ),
+            F, Continuation(solutions(generic), p => REAL_CONICS; tracker_options = CONSERVATIVE_TRACKER_OPTIONS); seed = STEINER_SEED, show_progress = false,
         )
         endpoints = [solution(r) for r in results(real_res)]
         @test length(endpoints) == 3264
@@ -78,7 +74,7 @@ const REAL_CONICS = [
     @testset "solved at the real conics directly" begin
         direct = solve(
             fix_parameters(F, REAL_CONICS),
-            Polyhedral(; seed = STEINER_SEED, show_progress = false),
+            Polyhedral(); seed = STEINER_SEED, show_progress = false,
         )
         # The direct solve also returns non-solution endpoints at condition ≥ 1e17;
         # those are the ones reported singular, and certification rejects exactly them.

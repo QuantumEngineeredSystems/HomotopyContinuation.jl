@@ -8,10 +8,16 @@ state is built from it.
 """
 abstract type PathWork{R} end
 
-# A worker state shares nothing mutable with another; a work whose workers do
-# returns `false` from `builds_independent_workers`.
+"""
+    path_worker(work::PathWork)
+
+A new worker state for `work`, the state `work(state, item)` runs on, built once
+per task or process. The one method a work implements beside its call.
+"""
 function path_worker end
 
+# A worker state shares nothing mutable with another; a work whose workers do
+# returns `false`.
 builds_independent_workers(::PathWork)::Bool = true
 
 """
@@ -102,6 +108,11 @@ end
 
 # `report(i, r)` sees each admitted result once, never concurrently; `stop(r)` is pure.
 
+"""
+    NoReport()
+
+The report of a [`map_paths`](@ref) call that reports nothing.
+"""
 struct NoReport end
 
 (::NoReport)(::Int, _)::Nothing = nothing
@@ -120,6 +131,12 @@ function (r::PathReport)(::Int, pr::PathResult)::Nothing
     return nothing
 end
 
+"""
+    StepReport(progress)
+
+The report of a [`map_paths`](@ref) call that advances `progress` by one step per
+result, through [`next_progress!`](@ref).
+"""
 struct StepReport{P}
     progress::P
 end
@@ -177,6 +194,11 @@ function record_failure!(ledger::PathLedger, k::Int)::Nothing
     return nothing
 end
 
+"""
+    NoStop()
+
+The stop criterion of a [`map_paths`](@ref) call that never stops early.
+"""
 struct NoStop end
 
 (::NoStop)(_)::Bool = false
@@ -207,9 +229,9 @@ function map_paths end
 
 # Indices are claimed in increasing order, so the computed prefix `idxs[1:k]` up to
 # the first stop is the same for every executor and task count.
-map_paths(::Serial, pool::WorkerPool, work::W, idxs::UnitRange{Int}, report::P, stop::S) where {W, P, S} =
+map_paths(::SerialExecutor, pool::WorkerPool, work::W, idxs::UnitRange{Int}, report::P, stop::S) where {W, P, S} =
     map_paths(1, pool, work, idxs, report, stop)
-map_paths(exec::Threaded, pool::WorkerPool, work::W, idxs::UnitRange{Int}, report::P, stop::S) where {W, P, S} =
+map_paths(exec::ThreadedExecutor, pool::WorkerPool, work::W, idxs::UnitRange{Int}, report::P, stop::S) where {W, P, S} =
     map_paths(exec.ntasks, pool, work, idxs, report, stop)
 
 function map_paths(::DistributedExecutor, pool, work, idxs, report, stop)
@@ -301,9 +323,9 @@ function map_queue! end
 
 # Positions are claimed in increasing order and a task waits while an admission may
 # still append, so jobs, admissions and the stop are the same for every executor.
-map_queue!(::Serial, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A) where {W, J, A} =
+map_queue!(::SerialExecutor, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A) where {W, J, A} =
     map_queue!(1, pool, work, jobs, admit)
-map_queue!(exec::Threaded, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A) where {W, J, A} =
+map_queue!(exec::ThreadedExecutor, pool::WorkerPool, work::W, jobs::Vector{J}, admit::A) where {W, J, A} =
     map_queue!(exec.ntasks, pool, work, jobs, admit)
 
 # Every field is guarded by `cond`.

@@ -90,8 +90,8 @@ end
     taylor!(u, Val(1), F, x, 0.5 + 0im)
     @test u[1] == 2
 
-    serial = solve(F, [[1.0]], Continuation(; show_progress = false), Serial())
-    threaded = solve(F, [[1.0]], Continuation(; show_progress = false), Threaded())
+    serial = solve(F, Continuation([[1.0]]); executor = SerialExecutor(), show_progress = false)
+    threaded = solve(F, Continuation([[1.0]]); executor = ThreadedExecutor(), show_progress = false)
     @test nsolutions(serial) == nsolutions(threaded) == 1
     @test abs(only(solutions(serial))[1] - 3) < 1.0e-10
     @test abs(only(solutions(threaded))[1] - 3) < 1.0e-10

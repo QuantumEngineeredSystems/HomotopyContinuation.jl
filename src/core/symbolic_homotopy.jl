@@ -5,7 +5,7 @@
     Homotopy(h, t; variables = [], parameters = [], compile = CompileMode.INTERPRETED)
 
 The homotopy `H(x, t)` given by the expressions `h` and the path parameter `t`.
-Track it with `solve(H, starts)`; a homotopy with parameters needs
+Track it with `solve(H, Continuation(starts))`; a homotopy with parameters needs
 [`fix_parameters`](@ref) first.
 
 `h` may hold [`Expression`](@ref)s or MultivariatePolynomials polynomials. The
@@ -124,7 +124,7 @@ equations `H` was built from, not just the one applied here.
 ```julia
 @var x y t a
 H = Homotopy([x^2 - a * t - 1, y - t], t; variables = [x, y], parameters = [a])
-solve(fix_parameters(H, [3]), [[2.0 + 0im, 1]])
+solve(fix_parameters(H, [3]), Continuation([[2.0 + 0im, 1]]))
 ```
 """
 function fix_parameters(H::Homotopy, p::AbstractVector{<:Number})::Homotopy

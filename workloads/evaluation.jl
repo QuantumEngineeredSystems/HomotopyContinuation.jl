@@ -43,5 +43,5 @@ function run(::Val{:symbolic_homotopy_solve})
     @var x y t
     H = Homotopy([x^2 - (1 + 3t), y - x * (1 + t)], t; variables = [x, y])
     starts = [ComplexF64[2.0, 4.0], ComplexF64[-2.0, -4.0]]
-    return solve(H, starts, Continuation(; seed = SEED, show_progress = false), Serial())
+    return solve(H, Continuation(starts); executor = SerialExecutor(), seed = SEED, show_progress = false)
 end

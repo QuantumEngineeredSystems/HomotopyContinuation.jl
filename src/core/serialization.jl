@@ -77,7 +77,7 @@ function Serialization.deserialize(
         Aᵗ = FSMat{ComplexF64}(Serialization.deserialize(s)::Matrix{ComplexF64})
         b = FSVec{ComplexF64}(Serialization.deserialize(s)::Vector{ComplexF64})
         chart = Serialization.deserialize(s)::Vector{ComplexF64}
-        return SystemEvaluator(SlicedSystem(inner, Aᵗ, b, chart))
+        return SystemEvaluator(LinearRowsSystem(inner, Aᵗ, b, chart))
     elseif tag == SystemEvaluatorTag.RANDOMIZED
         inner = Serialization.deserialize(s)::SystemEvaluator
         A = FSMat{ComplexF64}(Serialization.deserialize(s)::Matrix{ComplexF64})

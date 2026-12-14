@@ -35,17 +35,17 @@ const SetAlgorithm = Union{HCN.TotalDegree, HCN.Polyhedral}
 struct HCSolver{A <: SetAlgorithm, E <: HCN.AbstractExecutor} <:
     SemialgebraicSets.AbstractAlgebraicSolver
     algorithm::A
-    executor::E
+    run::HCN.RunSettings{E}
     real_tol::Float64
     compile::HCN.CompileMode.T
 end
 
 HCN.SemialgebraicSetsHCSolver(
-    algorithm::SetAlgorithm = HCN.TotalDegree(),
-    executor::HCN.AbstractExecutor = HCN.Threaded();
+    algorithm::SetAlgorithm = HCN.TotalDegree();
     real_tol::Float64 = HCN.DEFAULT_REAL_TOL,
     compile::HCN.CompileMode.T = HCN.CompileMode.INTERPRETED,
-) = HCSolver(algorithm, executor, real_tol, compile)
+    run...,
+) = HCSolver(algorithm, HCN.RunSettings(; run...), real_tol, compile)
 
 SemialgebraicSets.default_gröbner_basis_algorithm(::Any, ::HCSolver) =
     SemialgebraicSets.NoAlgorithm()
@@ -53,8 +53,9 @@ SemialgebraicSets.promote_for(::Type{<:Number}, ::Type{<:HCSolver}) = Float64
 
 function Base.show(io::IO, solver::HCSolver)
     print(io, "SemialgebraicSetsHCSolver(")
-    print(io, nameof(typeof(solver.algorithm)), ", ", nameof(typeof(solver.executor)))
-    print(io, "; real_tol = ", solver.real_tol)
+    print(io, nameof(typeof(solver.algorithm)))
+    print(io, "; executor = ", nameof(typeof(HCN.executor(solver.run))))
+    print(io, ", real_tol = ", solver.real_tol)
     print(io, ", compile = ", solver.compile, ")")
     return
 end
@@ -70,14 +71,11 @@ function CommonSolve.solve(
     eqs = SemialgebraicSets.equalities(V)
     finitely_many(eqs) || return nothing
     F = HCN.System(eqs; variables = MP.variables(eqs), compile = solver.compile)
-    result = HCN.solve(F, solver.algorithm, solver.executor)
+    result = HCN.solve(F, solver.algorithm, solver.run)
     return HCN.real_solutions(result; real_tol = solver.real_tol)
 end
 
-HCN.solve(
-    V::SemialgebraicSets.AbstractAlgebraicSet,
-    alg::SetAlgorithm = HCN.TotalDegree(),
-    exec::HCN.AbstractExecutor = HCN.Threaded(),
-)::HCN.Result = HCN.solve(HCN.System(V), alg, exec)
+HCN.solve(V::SemialgebraicSets.AbstractAlgebraicSet, args...; run...)::HCN.Result =
+    HCN.solve(HCN.System(V), args...; run...)
 
 end

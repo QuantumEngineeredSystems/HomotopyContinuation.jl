@@ -18,12 +18,12 @@ isdefined(@__MODULE__, :steiner_system) || include("../helpers/test_systems.jl")
     p = randn(MersenneTwister(2), ComplexF64, 30)
 
     ri = result_iterator(
-        fix_parameters(F, p), Polyhedral(; seed = 0x9a8b7c6d, show_progress = false),
+        fix_parameters(F, p), Polyhedral(); seed = 0x9a8b7c6d,
     )
     res = certify(
         F, ri, p,
         IteratorCertification(
-            Certification(; show_progress = false);
+            Certification();
             leaf_size_bound = 200, boundaries = -10:0.5:10,
         ),
     )

@@ -249,7 +249,14 @@ instruction_sequences(
 
 multi_degrees(F::System)::Matrix{Int} =
     isempty(F.variable_groups) ? reshape(F.degrees, 1, :) : F.group_degrees
-# For a grouped system: homogeneous in every group separately.
+"""
+    is_homogeneous(F) -> Bool
+
+Whether every equation of the system `F` is homogeneous in its variables, so that
+its solutions are lines through the origin; for a system with variable groups,
+homogeneous in every group separately. A [`SlicedSystem`](@ref) is not
+homogeneous.
+"""
 is_homogeneous(F::System)::Bool = F.is_homogeneous
 function support_coefficients(F::System)::SupportCoefficients
     nparameters(F) == 0 ||

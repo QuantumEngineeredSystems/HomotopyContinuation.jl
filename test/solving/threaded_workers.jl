@@ -21,9 +21,9 @@ using Random: MersenneTwister
             CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPILED_ALL,
         )
         F = System(katsura; compile = mode)
-        alg = TotalDegree(; seed = UInt32(0x5eed), show_progress = false)
-        serial = path_results(solve(F, alg, Serial()))
-        threaded = path_results(solve(F, alg, Threaded(ntasks)))
+        alg = TotalDegree()
+        serial = path_results(solve(F, alg; executor = SerialExecutor(), seed = UInt32(0x5eed), show_progress = false))
+        threaded = path_results(solve(F, alg; executor = ThreadedExecutor(; ntasks = ntasks), seed = UInt32(0x5eed), show_progress = false))
         @test path_number.(threaded) == path_number.(serial)
         @test isequal(solution.(threaded), solution.(serial))
         @test steps.(threaded) == steps.(serial)
@@ -36,10 +36,10 @@ using Random: MersenneTwister
     end
 
     @testset "polyhedral" begin
-        alg = Polyhedral(; seed = UInt32(0x5eed), show_progress = false)
+        alg = Polyhedral()
         F = System(katsura)
-        serial = path_results(solve(F, alg, Serial()))
-        threaded = path_results(solve(F, alg, Threaded(ntasks)))
+        serial = path_results(solve(F, alg; executor = SerialExecutor(), seed = UInt32(0x5eed), show_progress = false))
+        threaded = path_results(solve(F, alg; executor = ThreadedExecutor(; ntasks = ntasks), seed = UInt32(0x5eed), show_progress = false))
         @test isequal(solution.(threaded), solution.(serial))
     end
 end

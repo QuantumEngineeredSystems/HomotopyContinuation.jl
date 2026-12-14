@@ -1,0 +1,86 @@
+module GeometryWorkloads
+
+# One workload per public feature of NumericalAlgebraicGeometry, written through
+# the exported and `@public` API only. Each workload builds and solves its own
+# problem first.
+
+using HomotopyContinuation
+using NumericalAlgebraicGeometry
+
+const SEED = UInt32(0x1234)
+
+const WORKLOADS = (
+    :witness_set_build,
+    :witness_monodromy,
+    :membership,
+    :trace_test,
+    :regeneration,
+    :regeneration_unsorted,
+    :intersection,
+    :decomposition,
+)
+
+workloads() = WORKLOADS
+
+function sphere_witness_set()
+    @polyvar x y z
+    F = System([x^2 + y^2 + z^2 - 1]; variables = [x, y, z])
+    return solve(F, Witness(; dim = 2); executor = SerialExecutor(), seed = SEED, show_progress = false)
+end
+
+run(::Val{:witness_set_build}) = sphere_witness_set()
+
+function run(::Val{:membership})
+    W = sphere_witness_set()
+    return membership(
+        ComplexF64[0.6, 0.8, 0.0], W, Membership(); executor = SerialExecutor(), seed = SEED, show_progress = false,
+    )
+end
+
+function run(::Val{:trace_test})
+    @polyvar z[1:3]
+    Q = System([z[1]^4 + 2z[2]^4 + 3z[3]^4 + z[1] * z[2] - 1]; variables = z)
+    W = solve(Q, Witness(); executor = SerialExecutor(), seed = UInt32(5), show_progress = false)
+    return trace_residual(trace_test(W, Witness(); seed = UInt32(1)))
+end
+
+function sphere_and_plane()
+    @polyvar x y z
+    return System([(x^2 + y^2 + z^2 - 1) * (x - 0.5), (x^2 + y^2 + z^2 - 1) * (y - 0.5)]; variables = [x, y, z])
+end
+
+run(::Val{:regeneration}) = map(
+    W -> (undecided_points(W), undecided_queries(W), nlost_paths(W), return_code(W)),
+    solve(sphere_and_plane(), Regeneration(); executor = SerialExecutor(), seed = SEED, show_progress = false),
+)
+run(::Val{:regeneration_unsorted}) = solve(
+    sphere_and_plane(),
+    Regeneration(; sorted = EquationSorting.UNSORTED); executor = SerialExecutor(), seed = SEED, show_progress = false,
+)
+
+function run(::Val{:intersection})
+    @polyvar x y z
+    W = solve(
+        System([x^2 + y^2 + z^2 - 1]; variables = [x, y, z]),
+        Witness(); executor = SerialExecutor(), seed = SEED, show_progress = false,
+    )
+    return intersect(W, x + y + z - 1, Intersection(); executor = SerialExecutor(), seed = SEED, show_progress = false)
+end
+
+function run(::Val{:decomposition})
+    N = solve(
+        sphere_and_plane(), Decomposition(); executor = SerialExecutor(), seed = SEED,
+    )
+    return N, return_code(N), nlost_paths(N)
+end
+
+function run(::Val{:witness_monodromy})
+    @polyvar z[1:3]
+    F = System([z[1]^2 + 2z[2]^2 + 3z[3]^2 + z[1] * z[2] - 1]; variables = z)
+    return solve(
+        F, Witness(Monodromy(); dim = 2); executor = SerialExecutor(), seed = UInt32(99),
+        show_progress = false,
+    )
+end
+
+end

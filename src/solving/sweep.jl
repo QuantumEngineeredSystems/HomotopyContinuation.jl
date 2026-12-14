@@ -1,32 +1,3 @@
-# `transform_parameters` runs once per target, the first already applied as `first_q`;
-# `transform_result` receives the untransformed `q`.
-
-# `target_parameters!` copies into a fixed-length buffer, so a short target would
-# silently leave stale values behind.
-function check_target(
-        ws::AmbientWorkerState{ParameterHomotopy}, q::AbstractVector{<:Number},
-    )::Nothing
-    np = length(ws.homotopy.target_p)
-    length(q) == np || throw(
-        ArgumentError(
-            "Every target must have length $np (the number of parameters), got " *
-                "$(length(q)).",
-        ),
-    )
-    return nothing
-end
-
-function check_target(ws::SubspaceWorkerState, q::LinearSubspace)::Nothing
-    V = ws.coords == SubspaceCoords.INTRINSIC ? ws.intrinsic.start : ws.extrinsic.start
-    dim(V) == dim(q) && ambient_dim(V) == ambient_dim(q) || throw(
-        ArgumentError(
-            "The target subspace has dimension $(dim(q)) in ambient dimension " *
-                "$(ambient_dim(q)); expected $(dim(V)) in $(ambient_dim(V)).",
-        ),
-    )
-    return nothing
-end
-
 function retarget!(
         ws::AmbientWorkerState{ParameterHomotopy}, q::AbstractVector{<:Number},
     )::Nothing
@@ -34,7 +5,7 @@ function retarget!(
     return nothing
 end
 
-function retarget!(ws::SubspaceWorkerState, q::LinearSubspace)::Nothing
+function retarget!(ws::SubspaceTracker, q::LinearSubspace)::Nothing
     if ws.coords == SubspaceCoords.INTRINSIC
         target_parameters!(ws.intrinsic, q)
     else
@@ -90,8 +61,8 @@ function (r::SweepReport)(f::Int, ::PathResult)::Nothing
     return nothing
 end
 
-# `Serial` transforms each target before the next, so it holds only transformed entries.
-sweep_block(::Serial, ::Int)::Int = 1
+# `SerialExecutor` transforms each target before the next, so it holds only transformed entries.
+sweep_block(::SerialExecutor, ::Int)::Int = 1
 sweep_block(::AbstractExecutor, n_targets::Int)::Int = n_targets
 
 function entry_vector(first_entry::T, n::Int)::Vector{T} where {T}
@@ -100,20 +71,12 @@ function entry_vector(first_entry::T, n::Int)::Vector{T} where {T}
     return out
 end
 
-# The transformed targets of a block are built before any of its paths runs, so a
-# user closure stays on this task and a randomized one draws in target order.
 function track_targets(
-        cache::SolveCache, pool::WorkerPool{<:SweepState},
-        targets::AbstractVector, idxs::Vector, ks::UnitRange{Int}, first_q,
-        transform_parameters::TP, report::P,
-    )::Vector{Result} where {TP, P}
-    qs = [k == 1 ? first_q : transform_parameters(targets[idxs[k]]) for k in ks]
-    # Checked here, on the calling task, so that every executor throws the same error.
-    for q in qs
-        check_target(first(pool.states).worker, q)
-    end
+        cache::SolveCache, pool::WorkerPool{<:SweepState}, targets::Vector{Q},
+        ks::UnitRange{Int}, report::P,
+    )::Vector{Result} where {Q, P}
     np = length(cache.plan.starts)
-    work = SweepWork(cache.plan, qs, np, first(ks))
+    work = SweepWork(cache.plan, targets[ks], np, first(ks))
     prs = map_paths(
         cache.executor, pool, work, ((first(ks) - 1) * np + 1):(last(ks) * np),
         report, NoStop(),
@@ -126,61 +89,47 @@ end
 
 function transform_entries!(
         out::Vector, results::Vector{Result}, ks::UnitRange{Int}, from::Int,
-        targets::AbstractVector, idxs::Vector, transform_result::TR,
+        targets::Vector, transform_result::TR,
     )::Nothing where {TR}
     for k in from:last(ks)
-        out[k] = transform_result(results[k - first(ks) + 1], targets[idxs[k]])
+        out[k] = transform_result(results[k - first(ks) + 1], targets[k])
     end
     return nothing
 end
 
 function sweep_entries(
-        cache::SolveCache, targets::AbstractVector, idxs::Vector, first_q,
-        transform_result::TR, transform_parameters::TP, report::P,
-    ) where {TR, TP, P}
-    n = length(idxs)
+        cache::SolveCache, targets::Vector, transform_result::TR, report::P,
+    ) where {TR, P}
+    n = length(targets)
     grow!(cache.workers, cache.plan, 1)
     pool = WorkerPool([SweepState(cache.workers.states[1], 0)])
     block = sweep_block(cache.executor, n)
     ks = 1:min(block, n)
-    results = track_targets(
-        cache, pool, targets, idxs, ks, first_q, transform_parameters, report,
-    )
-    out = entry_vector(transform_result(results[1], targets[idxs[1]]), n)
-    transform_entries!(out, results, ks, 2, targets, idxs, transform_result)
+    results = track_targets(cache, pool, targets, ks, report)
+    out = entry_vector(transform_result(results[1], targets[1]), n)
+    transform_entries!(out, results, ks, 2, targets, transform_result)
     for lo in (last(ks) + 1):block:n
         ks = lo:min(lo + block - 1, n)
-        results = track_targets(
-            cache, pool, targets, idxs, ks, first_q, transform_parameters, report,
-        )
-        transform_entries!(out, results, ks, first(ks), targets, idxs, transform_result)
+        results = track_targets(cache, pool, targets, ks, report)
+        transform_entries!(out, results, ks, first(ks), targets, transform_result)
     end
     return out
 end
 
-function run_sweep(
-        cache::SolveCache, targets::AbstractVector, first_q,
-        transform_result::TR, transform_parameters::TP,
-        show_progress::Bool,
-    ) where {TR, TP}
-    isempty(targets) && throw(ArgumentError("No targets given."))
-    idx = collect(eachindex(targets))
+function run_sweep(cache::SolveCache, alg::ParameterSweep, show_progress::Bool)
+    targets = alg.targets
     # The sweep states borrow the cache's first worker state, under its lock.
-    entries = @lock cache.workers.lock if show_progress
+    return @lock cache.workers.lock if show_progress
         sweep_entries(
-            cache, targets, idx, first_q, transform_result, transform_parameters,
+            cache, targets, alg.transform_result,
             SweepReport(
                 make_many_progress(length(targets)), length(targets),
                 length(cache.plan.starts),
             ),
         )
     else
-        sweep_entries(
-            cache, targets, idx, first_q, transform_result, transform_parameters,
-            NoReport(),
-        )
+        sweep_entries(cache, targets, alg.transform_result, NoReport())
     end
-    return entries
 end
 
 # A separate route, because the sweep needs the concrete `ParameterHomotopy` to retarget.
@@ -206,11 +155,14 @@ function path_worker(
 end
 
 function init_parameter_sweep(
-        F::CloneableSystem, starts, first_target::AbstractVector{<:Number}, exec::E,
-        p_start::AbstractVector{<:Number}, alg::Sweep,
+        F::CloneableSystem, alg::ParameterSweep{Vector{ComplexF64}}, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
+    F isa SlicedSystem && throw(
+        ArgumentError(
+            "a parameter sweep does not take a `SlicedSystem`; sweep `system(S)` instead.",
+        ),
+    )
     check_square_or_overdetermined(F)
-    check_no_subspace_coords(alg.coords, "A parameter sweep")
     F isa FixedParameterSystem && throw(
         ArgumentError(
             "a parameter sweep moves the parameters, which a " *
@@ -224,86 +176,48 @@ function init_parameter_sweep(
                 "system has no parameters.",
         ),
     )
-    length(p_start) == np || throw(
+    length(alg.start) == np || throw(
         ArgumentError(
-            "p_start has length $(length(p_start)), but the system has $np parameter(s).",
+            "The ends have $(length(alg.start)) parameter(s), but the system has $np.",
         ),
     )
-    length(first_target) == np || throw(
-        ArgumentError("each target must have length $np, the number of parameters."),
-    )
-    route = ParameterRetargetRoute(
-        as_system(F), Vector{ComplexF64}(p_start), Vector{ComplexF64}(first_target),
-    )
-    return SolveCache(exec, TrackingPlan(route, start_points(starts), alg), alg)
+    route = ParameterRetargetRoute(as_system(F), alg.start, first(alg.targets))
+    return SolveCache(run, TrackingPlan(route, tracked_starts(alg), alg.common, run), alg)
 end
 
 """
-    solve(F::System, starts, p_start, targets::AbstractVector, alg::Sweep, exec = Threaded())
-    solve(F::System, starts, L_start::LinearSubspace,
-          targets::AbstractVector{<:LinearSubspace}, alg::Sweep, exec = Threaded())
+    solve(F, alg::ParameterSweep; run...)
 
-Track `starts` from one start end to every target in `targets`, retargeting a
-single homotopy per target. Unlike a single-target [`solve`](@ref), which returns
-one [`Result`](@ref), this returns a `Vector` with one entry per target.
-
-See [`Sweep`](@ref) for how each entry is built and how `targets` is read.
-
-# Example
-```julia
-@polyvar x y a b c
-F = System([x^2 + y^2 - 1, a * x + b * y + c]; variables = [x, y], parameters = [a, b, c])
-p₀ = randn(ComplexF64, 3)
-S₀ = solutions(solve(fix_parameters(F, p₀)))
-targets = [rand(3) for _ in 1:100]
-solve(F, S₀, p₀, targets, Sweep(; transform_result = (r, p) -> real_solutions(r)))
-```
+Track the start points of `alg` from its start end to every target, retargeting a
+single homotopy per target. Unlike a [`Continuation`](@ref), which returns one
+[`Result`](@ref), this returns a `Vector` with one entry per target, built by the
+sweep's `transform_result`. See [`ParameterSweep`](@ref).
 """
 function solve(
-        F::CloneableSystem, starts::StartsLike, p_start::AbstractVector{<:Number},
-        targets::AbstractVector,
-        alg::Sweep,
-        exec::AbstractExecutor = Threaded(),
+        F::CloneableSystem, alg::ParameterSweep{Vector{ComplexF64}}, run::RunSettings,
     )
-    transform_result = alg.transform_result
-    transform_parameters = alg.transform_parameters
-    show_progress = algorithm_show_progress(alg)
-    isempty(targets) && throw(ArgumentError("No targets given."))
-    q_first = transform_parameters(first(targets))
-    cache = init_parameter_sweep(F, starts, q_first, exec, p_start, alg)
-    return run_sweep(
-        cache, targets, q_first, transform_result, transform_parameters,
-        show_progress,
+    return run_sweep(init_parameter_sweep(F, alg, run), alg, run.show_progress)
+end
+
+function solve(
+        ::SlicedSystem, ::ParameterSweep{LinearSubspace{ComplexF64}}, ::RunSettings,
+    )
+    throw(
+        ArgumentError(
+            "A `SlicedSystem` fixes its subspace, so it cannot be moved between " *
+                "subspaces; sweep `system(S)` between the subspaces instead.",
+        ),
     )
 end
 
 function solve(
-        F::CloneableSystem, starts::StartsLike, L_start::LinearSubspace,
-        targets::AbstractVector,
-        alg::Sweep,
-        exec::AbstractExecutor = Threaded(),
+        F::CloneableSystem, alg::ParameterSweep{LinearSubspace{ComplexF64}},
+        run::RunSettings,
     )
-    transform_result = alg.transform_result
-    transform_parameters = alg.transform_parameters
-    show_progress = algorithm_show_progress(alg)
-    isempty(targets) && throw(ArgumentError("No targets given."))
-    L_first = transform_parameters(first(targets))
-    G, points, chart, gamma = subspace_solve_setup(
-        as_system(F), starts, L_start, L_first, algorithm_seed(alg),
-    )
-    cache = init_subspace(G, points, L_start, L_first, chart, gamma, exec, alg)
-    return run_sweep(
-        cache, targets, L_first, transform_result, transform_parameters,
-        show_progress,
-    )
+    G = as_system(F)
+    L₁, L₀ = alg.start, first(alg.targets)
+    points = tracked_starts(alg)
+    chart, gamma = subspace_solve_setup(G, points, L₁, L₀, run.seed)
+    cache = init_subspace(G, points, L₁, L₀, chart, gamma, run, alg)
+    return run_sweep(cache, alg, run.show_progress)
 end
-
-solve(
-    ::CloneableSystem, starts, ::AbstractVector{<:Number}, ::AbstractVector, ::Sweep,
-    ::AbstractExecutor = Threaded(),
-) = bad_starts(starts)
-
-solve(
-    ::CloneableSystem, starts, ::LinearSubspace, ::AbstractVector, ::Sweep,
-    ::AbstractExecutor = Threaded(),
-) = bad_starts(starts)

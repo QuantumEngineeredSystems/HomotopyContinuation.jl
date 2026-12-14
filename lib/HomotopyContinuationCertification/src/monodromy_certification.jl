@@ -14,7 +14,7 @@ end
 function HomotopyContinuation.monodromy_certified_solutions(
         F::System, p::Vector{ComplexF64}, max_precision::Int, refine_solution::Bool,
     )
-    alg = Certification(; max_precision, refine_solution, show_progress = false)
+    alg = Certification(; max_precision, refine_solution)
     distinct = DistinctCertifiedSolutions(F, p, alg)
     return MonodromyCertifiedSolutions(p, distinct, distinct.cache)
 end

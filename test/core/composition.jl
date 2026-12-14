@@ -2,6 +2,7 @@ using Test
 using Random: MersenneTwister, randn
 using LinearAlgebra: norm
 using HomotopyContinuation
+using HomotopyContinuation: find_start_pair
 
 composition_relerr(a, b) = maximum(abs, a .- b) / max(maximum(abs, b), 1.0)
 
@@ -50,7 +51,7 @@ include("../helpers/solution_sets.jl")
         inner = System([y^2 + 2x + 3, x - 1]; variables = [x, y])
         C = System([x + y]; variables = [x, y]) ∘ inner
         @test size(C) == (1, 2)
-        @test_throws r"positive-dimensional" solve(C, TotalDegree(; show_progress = false))
+        @test_throws r"positive-dimensional" solve(C, TotalDegree(); show_progress = false)
         @test_throws r"positive-dimensional" npaths(C)
     end
 
@@ -102,8 +103,8 @@ include("../helpers/solution_sets.jl")
         C = outer ∘ inner
         S = System(C)
 
-        composed = solve(C, TotalDegree(; show_progress = false), Serial())
-        materialized = solve(S, TotalDegree(; show_progress = false), Serial())
+        composed = solve(C, TotalDegree(); executor = SerialExecutor(), show_progress = false)
+        materialized = solve(S, TotalDegree(); executor = SerialExecutor(), show_progress = false)
         @test nfailed(composed) == 0
         @test nfailed(materialized) == 0
         @test same_solution_set(solutions(composed), solutions(materialized))
@@ -119,8 +120,8 @@ include("../helpers/solution_sets.jl")
         reference = outer ∘ inner
         scaled = scaled_outer ∘ inner
 
-        reference_result = solve(reference, TotalDegree(; show_progress = false), Serial())
-        scaled_result = solve(scaled, TotalDegree(; show_progress = false), Serial())
+        reference_result = solve(reference, TotalDegree(); executor = SerialExecutor(), show_progress = false)
+        scaled_result = solve(scaled, TotalDegree(); executor = SerialExecutor(), show_progress = false)
         @test nfailed(reference_result) == 0
         @test nfailed(scaled_result) == 0
         @test nsolutions(reference_result) == 2
@@ -137,8 +138,8 @@ include("../helpers/solution_sets.jl")
         inner = System([x + y, y + 3, x + 2]; variables = [x, y])
         C = outer ∘ middle ∘ inner
 
-        total_degree = solve(C, TotalDegree(; show_progress = false), Serial())
-        polyhedral = solve(C, Polyhedral(; show_progress = false), Serial())
+        total_degree = solve(C, TotalDegree(); executor = SerialExecutor(), show_progress = false)
+        polyhedral = solve(C, Polyhedral(); executor = SerialExecutor(), show_progress = false)
         @test nfailed(total_degree) == 0
         @test nfailed(polyhedral) == 0
         @test nsolutions(total_degree) == 2
@@ -151,7 +152,7 @@ include("../helpers/solution_sets.jl")
             System([s + t, s - t]; variables = [s, t])
         @test_throws ArgumentError solve(
             System([s * t, s^2]; variables = [s, t]) ∘ nonpolynomial,
-            TotalDegree(; show_progress = false), Serial(),
+            TotalDegree(); executor = SerialExecutor(), show_progress = false,
         )
     end
 
@@ -168,7 +169,7 @@ include("../helpers/solution_sets.jl")
 
         p0 = ComplexF64[3, 1]
         target_system = System([x^2 + y^2 - 3, x + y - 1]; variables = [x, y])
-        target_roots = solutions(solve(target_system, TotalDegree(; show_progress = false), Serial()))
+        target_roots = solutions(solve(target_system, TotalDegree(); executor = SerialExecutor(), show_progress = false))
         starts = [A \ (s - c) for s in target_roots]
 
         corrected = newton(C, starts[1] .+ 1.0e-6, p0)
@@ -176,7 +177,7 @@ include("../helpers/solution_sets.jl")
         @test norm(A * solution(corrected) + c - target_roots[1], Inf) < 1.0e-8
 
         q = ComplexF64[5, 2]
-        result = solve(C, starts, p0, q, Continuation(; show_progress = false), Serial())
+        result = solve(C, Continuation(starts, p0 => q); executor = SerialExecutor(), show_progress = false)
         @test nfailed(result) == 0
         @test nsolutions(result) == 2
         for s in solutions(result)
@@ -198,13 +199,11 @@ include("../helpers/solution_sets.jl")
         C = family ∘ System(A * [x, y] + c; variables = [x, y])
         p0 = ComplexF64[3, 1]
         reference = System([x^2 + y^2 - 3, x + y - 1]; variables = [x, y])
-        truth = solutions(solve(reference, TotalDegree(; show_progress = false), Serial()))
+        truth = solutions(solve(reference, TotalDegree(); executor = SerialExecutor(), show_progress = false))
         start = A \ (truth[1] - c)
 
         result = solve(
-            C, [start], p0,
-            Monodromy(; target_solutions_count = 2, show_progress = false, seed = UInt32(0x5cbe)),
-            Serial(),
+            C, Monodromy([start], p0; target_solutions_count = 2); executor = SerialExecutor(), show_progress = false, seed = UInt32(0x5cbe),
         )
         @test nsolutions(result) == 2
         @test same_solution_set([A * s + c for s in solutions(result)], truth)
@@ -221,23 +220,20 @@ include("../helpers/solution_sets.jl")
         c = randn(rng, ComplexF64, 2)
         C = family ∘ System(A * [x, y] + c; variables = [x, y])
 
-        pair = find_start_pair(C)
-        @test pair.found
+        pair = find_start_pair(C; seed = 0x5cc2)
         @test length(pair.x) == 2
         @test length(pair.p) == 2
         @test maximum(abs.(evaluate(C, pair.x, pair.p))) < 1.0e-9
 
         result = solve(
             C,
-            Monodromy(; target_solutions_count = 2, show_progress = false, seed = UInt32(0x5cc2)),
-            Serial(),
+            Monodromy(; target_solutions_count = 2); executor = SerialExecutor(), show_progress = false, seed = UInt32(0x5cc2),
         )
         @test nsolutions(result) == 2
 
         parameter_free = System([x^2 + y^2 - 3, x + y - 1]; variables = [x, y]) ∘
             System(A * [x, y] + c; variables = [x, y])
-        free_pair = find_start_pair(parameter_free)
-        @test free_pair.found
+        free_pair = find_start_pair(parameter_free; seed = 0x5cc2)
         @test isempty(free_pair.p)
         @test maximum(abs.(evaluate(parameter_free, free_pair.x))) < 1.0e-9
     end
@@ -254,16 +250,13 @@ include("../helpers/solution_sets.jl")
         C = family ∘ System(A * [x, y] + c; variables = [x, y])
         p0 = ComplexF64[3, 1]
         reference = System([x^2 + y^2 - 3, x + y - 1]; variables = [x, y])
-        truth = solutions(solve(reference, TotalDegree(; show_progress = false), Serial()))
+        truth = solutions(solve(reference, TotalDegree(); executor = SerialExecutor(), show_progress = false))
         starts = [A \ (s - c) for s in truth]
         # Both solutions start the run, so a target of three is never reached and
         # no loop finds progress.
-        alg = Monodromy(;
-            target_solutions_count = 3, max_loops_no_progress = 3,
-            show_progress = false, seed = UInt32(0x5cc3),
-        )
+        alg = Monodromy(starts, p0; target_solutions_count = 3, max_loops_no_progress = 3)
         for F in (C, System(C))
-            result = solve(F, starts, p0, alg, Serial())
+            result = solve(F, alg; executor = SerialExecutor(), show_progress = false, seed = UInt32(0x5cc3))
             @test nsolutions(result) == 2
             @test return_code(result) == MonodromyCode.HEURISTIC_STOP
         end
