@@ -38,7 +38,7 @@ export is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_exce
 export return_code, PathCode
 export is_failed
 export TotalDegree, Result, PathResult
-export Continuation, ParameterSweep, Monodromy
+export Continuation, ParameterSweep
 export excess_residual_tol
 export path_results, npaths, failed, at_infinity
 export recluster, clusters
@@ -60,14 +60,10 @@ export intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords
 export rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
 export IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_parameters!
 export AffineChartHomotopy, on_affine_chart
-export MonodromyResult, MonodromyCode, monodromy_permutations, trace
-export trace_residual, base_point, trace_tol, incomplete_tol
-export ReuseLoops, HeuristicDuplicates, MonodromyOptions
-export independent_normal, weighted_normal
+export trace
 export slice
 export ResultIterator, selection, select_paths, restrict, start_solutions
 export total_degree_start_solutions
-export trace_test, TraceTestCode
 export system, subspace, degree, degrees
 export newton, NewtonResult, NewtonCache, NewtonCode
 export SerialExecutor, ThreadedExecutor, DistributedExecutor
@@ -81,13 +77,8 @@ public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 public skeel_row_scaling!, apply_row_scaling!
 public WeightedNorm, satisfies_triangle_inequality
 public NoProgress, next_progress!, make_progress, make_progress_spinner
-public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate, arrived_points
 public instruction_sequences
 public init, solve!, foreach_path, replay_ntasks
-public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode
-public AbstractDuplicateCheck, CertifiedDuplicates
-public monodromy_certified_solutions, monodromy_certify_candidate
-public monodromy_file_certified!, monodromy_certified_endpoint
 public TrackerCode, EndgameCode, start_parameters!, target_parameters!
 public AbstractSolutionResult, AbstractResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
@@ -95,7 +86,6 @@ public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_siz
 public is_nested, with_seed, without_progress, nested_run
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
 public map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop
-public EndpointRtol, find_start_pair, rebase
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
@@ -110,6 +100,16 @@ public check_parameter_free, check_polynomial, check_square_or_overdetermined
 public check_projective_determined, is_overdetermined
 public cached_polyhedral_support
 public local_ntasks, with_projective_groups, add_steps, step!, checked_seed, random_seed, wait_all
+public AffineChartSystem, CertifiedEndpoint, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL
+public DEFAULT_MAX_ORBIT_SIZE, GroupActions, LinearRowsSystem, ProgressSpinner
+public StartPairSystem, SystemLike
+public ambient_coordinates!, as_group_actions, certified_endpoint
+public check_option, check_start_length, check_subspace_pair, compatible_projective_groups
+public conditioned_chart, find_match, finish_regular_endpoint!, group_compatible_with_subspace
+public has_actions, intrinsic_coordinates!, newton_cache, no_group_actions
+public path_report, place_on_chart!, points_match, random_affine_chart
+public resolved_coords, resume_track!, show_field, show_fields, solution_indices
+public system_evaluator, to_ambient, with_solution
 
 const MP = MultivariatePolynomials
 const LA = LinearAlgebra
@@ -126,13 +126,12 @@ using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
 import DenseNumericKernels: init!, update!
 using StraightLinePrograms: @var, Expression, subs, to_number,
     expand, is_polynomial,
-    exponents_coefficients,
     dense_poly, rand_poly, coeffs_as_dense_poly,
     TaylorVector, InstructionSequence, CompileMode,
     FSVec, FSMat,
-    stable_sort!, stable_sortperm, isgreater_than, insertion_sort!,
+    stable_sortperm, isgreater_than, insertion_sort!,
     is_variable, variable_array,
-    unique_variable, map_subscripts, as_variables, as_expressions,
+    as_variables, as_expressions,
     divide_coefficients, expression_scale, has_real_coefficients,
     expression_degrees, weighted_degrees, variable_group_degrees, default_variables,
     rational_variables, effective_variables_excluding,
@@ -205,8 +204,6 @@ include("solvers/slice.jl")
 include("solvers/multi_homogeneous.jl")
 include("solvers/subspace_solve.jl")
 include("solvers/sweep.jl")
-include("solvers/monodromy.jl")
-include("solvers/trace_test.jl")
 
 include("precompile.jl")
 

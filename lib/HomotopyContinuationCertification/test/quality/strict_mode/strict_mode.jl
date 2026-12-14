@@ -1,6 +1,7 @@
 using Test
 using JET: JET
 using HomotopyContinuationCore: HomotopyContinuationCore
+using MonodromyHomotopy: MonodromyHomotopy
 using StraightLinePrograms: StraightLinePrograms
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry
@@ -14,7 +15,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "..", "test", "quality", "exe
 include(joinpath(@__DIR__, "..", "exemptions.jl"))
 
 const TARGETS = (Cert, Base.get_extension(Cert, :NumericalAlgebraicGeometryExt))
-const INHERITED_OWNERS = (HomotopyContinuationCore, StraightLinePrograms)
+const INHERITED_OWNERS = (HomotopyContinuationCore, MonodromyHomotopy, StraightLinePrograms)
 
 # `IteratorCertification(; extended_certificate::Bool = false, ...)` intentionally
 # lifts a runtime `Bool` into the certificate type parameter `C` at the public

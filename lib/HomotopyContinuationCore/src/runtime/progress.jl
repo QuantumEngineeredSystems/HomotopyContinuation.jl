@@ -35,6 +35,13 @@ end
 # `stdout` has abstract type `IO`, so storing the stream behind `IO` keeps the meter
 # one concrete type.
 const ProgressBar = ProgressMeter.Progress{IO}
+
+"""
+    ProgressSpinner
+
+Concrete alias for `ProgressMeter.ProgressUnknown{IO}` returned by
+[`make_progress_spinner`](@ref).
+"""
 const ProgressSpinner = ProgressMeter.ProgressUnknown{IO}
 
 function stdout_progress_core(desc::String, dt::Float64)::ProgressMeter.ProgressCore{IO}

@@ -180,9 +180,19 @@ function Base.show(io::IO, ::MIME"text/plain", alg::AbstractAlgorithm)
     return nothing
 end
 
+"""
+    show_fields(io::IO, x)
+
+Print every field of struct `x` using [`show_field`](@ref) for `MIME"text/plain"` display.
+"""
 show_fields(io::IO, x::T) where {T} =
     foreach(name -> show_field(io, name, getfield(x, name)), fieldnames(T))
 
+"""
+    show_field(io::IO, name::Symbol, x)
+
+Format a single field `name => x` line in `MIME"text/plain"` option and algorithm display.
+"""
 function show_field(io::IO, name::Symbol, x)::Nothing
     print(io, "\n • ", name, " → ")
     show(io, x)

@@ -127,6 +127,11 @@ final update. NaN for an underdetermined system, whose steps factorize no worksp
 LA.cond(cache::NewtonCache)::Float64 =
     isempty(cache.J_wide) ? LA.cond(cache.workspace) : NaN
 
+"""
+    newton_cache(S::SystemEvaluator) -> NewtonCache
+
+Build a [`NewtonCache`](@ref) directly from an already-constructed [`SystemEvaluator`](@ref).
+"""
 function newton_cache(S::SystemEvaluator)::NewtonCache
     m, n = size(S)
     workspace = m >= n ? MatrixWorkspace(m, n) : MatrixWorkspace(1, 1)

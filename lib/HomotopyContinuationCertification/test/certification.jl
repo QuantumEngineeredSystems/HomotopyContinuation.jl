@@ -3,8 +3,9 @@ import HomotopyContinuationCore as HCN
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore:
     @var, System, solve, solutions, is_real, path_results,
-    nsolutions, Expression, differentiate, TotalDegree, Monodromy, SerialExecutor,
+    nsolutions, Expression, differentiate, TotalDegree, SerialExecutor,
     ThreadedExecutor, Projective, Affine
+using MonodromyHomotopy: Monodromy
 using HomotopyContinuationCertification:
     Certification, certify, certificates, clusters, is_complex, is_positive,
     enclosure, krawczyk_enclosure, solution, solution_candidate, certificate_index,

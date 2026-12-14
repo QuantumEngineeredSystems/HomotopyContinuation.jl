@@ -81,9 +81,6 @@ function normalize_solution!(
     return nothing
 end
 
-with_solution(r::PathResult, sol::Vector{ComplexF64})::PathResult =
-    with_fields(r, (solution = sol,))
-
 function finalize_result(ws::MonodromyWorkerState, r::PathResult)::PathResult
     tracker_output!(ws, r.solution)
     normalize_solution!(ws, ws.x_buffer)
@@ -101,17 +98,6 @@ function track_middle_segment!(
     return true
 end
 
-# Monodromy tracks to regular roots at the base parameters (`endgame_start == 0`), so
-# `Tracker` runs the segment directly and `tracking_stopped!` refines, verifies and
-# classifies the endpoint without running the singular jump-to-zero probe on every loop.
-function finish_monodromy_endpoint!(eg::EndgameTracker)::EndgameCode.T
-    reset_state!(eg.state)
-    eg.state.target = complex(0.0)
-    init!(eg.val)
-    tracking_stopped!(eg)
-    return eg.state.code
-end
-
 function track_start!(
         ws::MonodromyWorkerState, x::AbstractVector{ComplexF64},
     )::PathResult
@@ -121,7 +107,7 @@ function track_start!(
     resume_track!(
         ws.tracker.tracker, u, complex(1.0), complex(0.0), NaN, NaN, false,
     )
-    finish_monodromy_endpoint!(ws.tracker)
+    finish_regular_endpoint!(ws.tracker)
     return finalize_result(ws, PathResult(ws.tracker))
 end
 
@@ -500,7 +486,7 @@ function track_loop!(
             tr.state.extended_prec,
         )
         tr_code == TrackerCode.SUCCESS || return failed_job_result(job, trace)
-        finish_monodromy_endpoint!(eg)
+        finish_regular_endpoint!(eg)
     else
         resume_track!(
             eg, u, complex(1.0), complex(0.0), tr.state.ω, tr.state.μ,

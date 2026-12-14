@@ -184,7 +184,7 @@ Solve a polynomial system using homotopy continuation.
 The algorithm decides what is computed and so the type of the result:
 `solve(F, TotalDegree())`, `solve(slice(F, L), TotalDegree())` and every other
 path-tracking route return a [`Result`](@ref), `solve(F, Monodromy())` a
-[`MonodromyResult`](@ref), and a [`ParameterSweep`](@ref) one entry per target.
+`MonodromyResult`, and a [`ParameterSweep`](@ref) one entry per target.
 NumericalAlgebraicGeometry adds the witness set and decomposition algorithms.
 
 Every route takes a [`System`](@ref), a [`CompositionSystem`](@ref), a

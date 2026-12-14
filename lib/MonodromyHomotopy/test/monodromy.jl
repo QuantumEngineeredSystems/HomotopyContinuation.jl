@@ -1,10 +1,12 @@
 using Test
-using HomotopyContinuation
-using HomotopyContinuation: find_start_pair
+using HomotopyContinuationCore
+using MonodromyHomotopy
+using MonodromyHomotopy: find_start_pair
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: LinearAlgebra as LA
+using Random: Random
 
-include("../../helpers/solution_sets.jl")
+include("../../../test/helpers/solution_sets.jl")
 
 @testset "Monodromy" begin
     @testset "find_start_pair" begin
@@ -344,7 +346,7 @@ include("../../helpers/solution_sets.jl")
         @test_throws TypeError Monodromy(; duplicate_check = :certified)
         # Without HomotopyContinuationCertification loaded.
         @test_throws ArgumentError Monodromy(;
-            duplicate_check = HomotopyContinuation.CertifiedDuplicates(),
+            duplicate_check = MonodromyHomotopy.CertifiedDuplicates(),
         )
     end
     # The trace sums one path per solution along the newest loop. A stop inside a
@@ -436,8 +438,8 @@ include("../../helpers/solution_sets.jl")
         L = AffineSubspace(ComplexF64[1.1 1], ComplexF64[1.1])
         P = solutions(solve(System([f, 1.1x + y - 1.1]; variables = [x, y]); seed = UInt32(1), show_progress = false))
         @test length(P) == 4
-        run = HomotopyContinuation.RunSettings(; seed = UInt32(1), show_progress = false)
-        T = HomotopyContinuation.slice_traces(F, L, P, HomotopyContinuation.AffineChart(), Random.MersenneTwister(1), run)
+        run = HomotopyContinuationCore.RunSettings(; seed = UInt32(1), show_progress = false)
+        T = MonodromyHomotopy.slice_traces(F, L, P, HomotopyContinuationCore.AffineChart(), Random.MersenneTwister(1), run)
         residual(S) = trace_residual(sum(T.traces[S]), sum(T.norms[S]))
         circle = [i for i in eachindex(P) if abs(P[i][1]^2 + P[i][2]^2 - 1) < 1.0e-8]
         @test length(circle) == 2
@@ -445,8 +447,8 @@ include("../../helpers/solution_sets.jl")
         @test residual(setdiff(eachindex(P), circle)) < 1.0e-12
         @test all(i -> residual([i]) > 1.0e-6, eachindex(P))
         @test all(isfinite, T.errors)
-        @test_throws ArgumentError HomotopyContinuation.slice_traces(
-            F, L, P, HomotopyContinuation.AffineChart(), Random.MersenneTwister(1), run; step_scale = 0.0,
+        @test_throws ArgumentError MonodromyHomotopy.slice_traces(
+            F, L, P, HomotopyContinuationCore.AffineChart(), Random.MersenneTwister(1), run; step_scale = 0.0,
         )
     end
 
@@ -455,9 +457,9 @@ include("../../helpers/solution_sets.jl")
         F = System([x^2 + y^2 - 5]; variables = [x, y])
         L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
         P = [ComplexF64[2, -1], ComplexF64[-1, 2]]
-        run = HomotopyContinuation.RunSettings(; seed = UInt32(1), show_progress = false)
-        pencil(steps; direction = ComplexF64[1im]) = HomotopyContinuation.pencil_points(
-            F, L, P, HomotopyContinuation.AffineChart(), direction, steps, Random.MersenneTwister(1), run,
+        run = HomotopyContinuationCore.RunSettings(; seed = UInt32(1), show_progress = false)
+        pencil(steps; direction = ComplexF64[1im]) = MonodromyHomotopy.pencil_points(
+            F, L, P, HomotopyContinuationCore.AffineChart(), direction, steps, Random.MersenneTwister(1), run,
         )
         T = pencil([0.0, 1.0, -1.0, 2.0])
         @test [t.step for t in T] == [0.0, 1.0, -1.0, 2.0]

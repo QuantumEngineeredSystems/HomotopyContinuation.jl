@@ -4,6 +4,7 @@ DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
 HomotopyContinuation = "f213a82b-91d6-5c5d-acf7-10f1c761b327"
 HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
+MonodromyHomotopy = "64b1f89b-9cf3-42f8-aaf4-c4a38d604982"
 PolyhedralHomotopy = "599e2476-80b0-414b-87b1-de5fc56d71c8"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 StrictMode = "0e98b4f4-d0e6-42ac-af0a-707c24852f32"
@@ -14,6 +15,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 DenseNumericKernels = {path = "../../../lib/DenseNumericKernels"}
 DoubleDoubles = {path = "../../../lib/DoubleDoubles"}
 HomotopyContinuationCore = {path = "../../../lib/HomotopyContinuationCore"}
+MonodromyHomotopy = {path = "../../../lib/MonodromyHomotopy"}
 PolyhedralHomotopy = {path = "../../../lib/PolyhedralHomotopy"}
 StraightLinePrograms = {path = "../../../lib/StraightLinePrograms"}
 HomotopyContinuation = {path = "../../.."}

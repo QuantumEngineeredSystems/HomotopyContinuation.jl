@@ -39,6 +39,12 @@ rebuild_sliced(
 # `L = {b₀ + K u}` is invariant under scaling coordinates `g` by α ∈ ℂ* iff
 # `A * P_g(x) == 0` for all `x ∈ L`, i.e., `A[:, g] * b₀[g] ≈ 0` and
 # `A[:, g] * K[g, :] ≈ 0`. Checking via extrinsic × intrinsic is basis-independent.
+"""
+    group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int}) -> Bool
+
+Return `true` when the linear slice `L` is invariant under scaling the projective
+coordinate group `g`.
+"""
 function group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int})::Bool
     codim(L) == 0 && return true
     A = extrinsic(L).A
@@ -63,11 +69,21 @@ function group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int})::Bool
     return true
 end
 
+"""
+    compatible_projective_groups(F::CloneableSystem, L::AffineSubspace) -> Vector{Vector{Int}}
+
+Return the projective variable groups of `F` that remain homogeneous on the slice `L`.
+"""
 function compatible_projective_groups(F::CloneableSystem, L::AffineSubspace)::Vector{Vector{Int}}
     ambient_dim(L) == nvariables(F) || return Vector{Int}[]
     return Vector{Int}[g for g in projective_groups(F) if group_compatible_with_subspace(L, g)]
 end
 
+"""
+    random_affine_chart(rng, groups, n) -> AffineChart
+
+Draw a random complex [`AffineChart`](@ref) for the projective variable `groups` in `ℂ^n`.
+"""
 function random_affine_chart(
         rng::Random.AbstractRNG, groups::Vector{Vector{Int}}, n::Int,
     )::AffineChart
@@ -98,6 +114,12 @@ end
 
 # `on_chart!` divides by c'x[g], so a normal near-orthogonal to a start solution costs
 # precision on every projective coordinate of that group.
+"""
+    conditioned_chart(rng, groups, n, S) -> AffineChart
+
+Draw a well-conditioned [`AffineChart`](@ref) for `groups` in `ℂ^n` bounded away from
+orthogonality to the start points `S`.
+"""
 function conditioned_chart(
         rng::Random.AbstractRNG, groups::Vector{Vector{Int}}, n::Int,
         S::AbstractVector{<:AbstractVector},

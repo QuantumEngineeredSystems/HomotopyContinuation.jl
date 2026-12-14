@@ -3,6 +3,7 @@ using JET: JET
 using HomotopyContinuation
 using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
+using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -16,7 +17,7 @@ include(joinpath(@__DIR__, "..", "exemptions.jl"))
 
 const HC = HomotopyContinuationCore
 const PACKAGE = (
-    HomotopyContinuation, HC, PolyhedralHomotopy,
+    HomotopyContinuation, HC, PolyhedralHomotopy, MonodromyHomotopy,
     StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
 )
 

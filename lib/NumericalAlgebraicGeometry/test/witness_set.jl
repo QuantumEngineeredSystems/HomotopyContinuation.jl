@@ -2,6 +2,7 @@ using Test, Random
 using LinearAlgebra: norm
 using HomotopyContinuationCore
 using PolyhedralHomotopy: Polyhedral
+using MonodromyHomotopy
 using NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP

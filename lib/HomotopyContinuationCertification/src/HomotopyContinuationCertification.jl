@@ -25,19 +25,22 @@ using Moshi.Match: @match
 using PrecompileTools: @compile_workload
 
 using HomotopyContinuationCore:
-    HomotopyContinuationCore,
     System, Expression, AffineSubspace, SlicedSystem, AffineChart, chart, system, expressions, variables,
     subs, nvariables,
-    nparameters, parameters, base_point,
+    nparameters, parameters,
     instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,
-    PathResult, MonodromyResult, AbstractSolutionResult, TotalDegree, Monodromy, solve,
-    AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
-    CertifiedDuplicates, ResultIterator, selection, restrict, is_success, is_singular, npaths,
+    PathResult, AbstractSolutionResult, TotalDegree, solve,
+    ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
     make_progress, make_progress_spinner, NoProgress, next_progress!,
     AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks,
     PathWork, WorkerPool, map_paths, StepReport, NoStop
+using MonodromyHomotopy:
+    MonodromyHomotopy,
+    base_point, MonodromyResult, Monodromy,
+    AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
+    CertifiedDuplicates
 
 # The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
 using StraightLinePrograms: InstructionSequence, Instruction, Interpreter, execute!,

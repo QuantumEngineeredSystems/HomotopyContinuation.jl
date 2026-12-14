@@ -1,14 +1,16 @@
 using Test
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore:
-    System, Monodromy, SerialExecutor, ThreadedExecutor,
-    monodromy_certified_solutions, monodromy_certify_candidate, monodromy_file_certified!,
-    monodromy_certified_endpoint, AddSolutionCode,
+    System, SerialExecutor, ThreadedExecutor,
     solve, solutions, nsolutions, results, Singularity,
-    slice, base_point, AffineSubspace,
+    slice, AffineSubspace,
     SubspaceCoords, statistics,
-    return_code, MonodromyCode,
+    return_code,
     residual, path_results
+using MonodromyHomotopy:
+    Monodromy, MonodromyCode, base_point,
+    monodromy_certified_solutions, monodromy_certify_candidate, monodromy_file_certified!,
+    monodromy_certified_endpoint, AddSolutionCode
 using HomotopyContinuationCertification:
     Certification, CertificationCache, CertifiedDuplicates, DistinctCertifiedSolutions,
     certify

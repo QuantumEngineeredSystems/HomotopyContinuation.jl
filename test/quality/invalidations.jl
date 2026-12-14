@@ -22,6 +22,8 @@ const CORE_SRC = joinpath(CORE_ROOT, "src", "")
 const CORE_EXT = joinpath(CORE_ROOT, "ext", "")
 const POLY_ROOT = joinpath(REPO_ROOT, "lib", "PolyhedralHomotopy")
 const POLY_SRC = joinpath(POLY_ROOT, "src", "")
+const MONO_ROOT = joinpath(REPO_ROOT, "lib", "MonodromyHomotopy")
+const MONO_SRC = joinpath(MONO_ROOT, "src", "")
 const MAX_TOTAL_INVALIDATIONS = 3
 
 struct InvalidationGroup
@@ -38,7 +40,7 @@ function is_package_owned(m::Method)::Bool
     return startswith(file, REPO_SRC) || startswith(file, REPO_EXT) ||
         startswith(file, DNK_SRC) ||
         startswith(file, CORE_SRC) || startswith(file, CORE_EXT) ||
-        startswith(file, POLY_SRC)
+        startswith(file, POLY_SRC) || startswith(file, MONO_SRC)
 end
 
 function parse_invalidations(raw::Vector{Any})
@@ -100,14 +102,21 @@ function capture_load_invalidations()::Vector{Any}
     dnk_proj = Base.parsed_toml(joinpath(DNK_ROOT, "Project.toml"))
     core_proj = Base.parsed_toml(joinpath(CORE_ROOT, "Project.toml"))
     poly_proj = Base.parsed_toml(joinpath(POLY_ROOT, "Project.toml"))
+    mono_proj = Base.parsed_toml(joinpath(MONO_ROOT, "Project.toml"))
     hc_id = Base.PkgId(Base.UUID(proj["uuid"]), proj["name"])
     haskey(Base.loaded_modules, hc_id) && error(
         "HomotopyContinuation is already loaded; run test/quality/invalidations.jl in a fresh Julia session",
     )
-    skip = Set(["DenseNumericKernels", "HomotopyContinuationCore", "PolyhedralHomotopy"])
+    skip = Set(
+        [
+            "DenseNumericKernels", "HomotopyContinuationCore",
+            "PolyhedralHomotopy", "MonodromyHomotopy",
+        ]
+    )
     preload_dependencies(dnk_proj; skip)
     preload_dependencies(core_proj; skip)
     preload_dependencies(poly_proj; skip)
+    preload_dependencies(mono_proj; skip)
     preload_dependencies(proj; skip)
     raw = ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)
     try

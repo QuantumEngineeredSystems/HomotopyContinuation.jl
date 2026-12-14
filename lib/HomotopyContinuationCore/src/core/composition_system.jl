@@ -3,7 +3,7 @@
 
 The composition `G(F(x; p); p)` of two systems, built by [`compose`](@ref) or
 the infix operator `∘`. Accepted wherever a system is only evaluated: parameter
-homotopies ([`solve`](@ref) with start solutions), [`Monodromy`](@ref) and
+homotopies ([`solve`](@ref) with start solutions), `Monodromy` and
 [`newton`](@ref). `solve(C)` works too, since the total-degree start system
 needs only the folded degrees. Routes that need the composed monomials or
 equations (polyhedral, witness sets) go through `System(C)`, which substitutes
@@ -28,6 +28,12 @@ struct CompositionSystem
     is_homogeneous::Bool
 end
 
+"""
+    SystemLike
+
+Closed union `Union{System, CompositionSystem}` of polynomial systems accepted directly
+by slicing, parameter binding, and solver routines.
+"""
 const SystemLike = Union{System, CompositionSystem}
 
 composition_stages(F::System)::Vector{System} = System[F]

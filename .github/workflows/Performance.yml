@@ -13,6 +13,7 @@ on:
       - 'lib/StraightLinePrograms/**'
       - 'lib/HomotopyContinuationCore/**'
       - 'lib/PolyhedralHomotopy/**'
+      - 'lib/MonodromyHomotopy/**'
       - 'benchmark/**'
       - 'workloads/**'
       - 'Project.toml'

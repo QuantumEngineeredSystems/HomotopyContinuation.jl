@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
-using HomotopyContinuationCore: monodromy_certified_solutions
+using MonodromyHomotopy: monodromy_certified_solutions
 using Aqua: Aqua
 
 @testset "Aqua" begin

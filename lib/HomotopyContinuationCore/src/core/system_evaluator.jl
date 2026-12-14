@@ -63,6 +63,12 @@ composition_evaluator(
     g::SystemEvaluator, f::SystemEvaluator, f_scale::AbstractVector{Float64},
 )::SystemEvaluator = SystemEvaluator(ComposedSystem(g, f, f_scale))
 
+"""
+    system_evaluator(F) -> SystemEvaluator
+
+Construct a fresh worker-local [`SystemEvaluator`](@ref) for `F` (cloning mutable
+evaluation scratch buffers so each worker is thread-safe).
+"""
 function system_evaluator(S::SystemEvaluator)::SystemEvaluator
     return @match S begin
         SystemBackend.Kernels(sys) => SystemEvaluator(EvaluatorKernels(sys))

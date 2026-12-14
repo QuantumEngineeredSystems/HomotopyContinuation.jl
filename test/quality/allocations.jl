@@ -3,6 +3,7 @@ using AllocCheck: check_allocs
 import HomotopyContinuation
 import HomotopyContinuationCore as HC
 using PolyhedralHomotopy: PolyhedralHomotopy
+using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles, ComplexDF64
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms, FSVec, FSMat
@@ -24,7 +25,7 @@ include(joinpath(@__DIR__, "exemptions.jl"))
 
 const REPOSITORY = dirname(dirname(@__DIR__))
 const PACKAGE = (
-    HomotopyContinuation, HC, PolyhedralHomotopy,
+    HomotopyContinuation, HC, PolyhedralHomotopy, MonodromyHomotopy,
     StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
 )
 const FUNCTION_WRAPPERS_DIR = dirname(pathof(parentmodule(HC.FunctionWrapper)))

@@ -1,4 +1,9 @@
 # `A` is stored transposed so the inner loop runs over the contiguous index.
+"""
+    LinearRowsSystem{S} <: AbstractSystem
+
+Wrapper appending dense linear equations `A * x - b` to a system `S` for affine slicing.
+"""
 struct LinearRowsSystem{S} <: AbstractSystem
     system::S
     Aᵗ::FSMat{ComplexF64}

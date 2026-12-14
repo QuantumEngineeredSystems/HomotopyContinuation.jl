@@ -1,7 +1,7 @@
-# Core certifies one monodromy candidate at a time, so the accumulator's own
+# Monodromy certifies one candidate at a time, so the accumulator's own
 # certification cache serves every candidate.
 
-HomotopyContinuationCore.monodromy_certified_solutions(
+MonodromyHomotopy.monodromy_certified_solutions(
     F::System, p::Vector{ComplexF64}, check::CertifiedDuplicates,
 ) = DistinctCertifiedSolutions(F, p, Certification(; check.max_precision, check.refine))
 
@@ -33,7 +33,7 @@ struct MonodromyCandidate{C <: AbstractSolutionCertificate} <: AbstractCertified
     cache::CertificationCache
 end
 
-function HomotopyContinuationCore.monodromy_certify_candidate(
+function MonodromyHomotopy.monodromy_certify_candidate(
         d::DistinctCertifiedSolutions, sol::Vector{ComplexF64},
     )
     cache = d.cache
@@ -41,7 +41,7 @@ function HomotopyContinuationCore.monodromy_certify_candidate(
     return MonodromyCandidate(status, representative, Ref(cert), cache)
 end
 
-function HomotopyContinuationCore.monodromy_file_certified!(
+function MonodromyHomotopy.monodromy_file_certified!(
         d::DistinctCertifiedSolutions{S, C}, candidate::MonodromyCandidate{C},
         index::Int,
     ) where {S, C}
@@ -56,7 +56,7 @@ end
 
 # Diagnostics are measured on filing, not on certification: only distinct candidates
 # are reported, and the others outnumber them once the run saturates.
-function HomotopyContinuationCore.monodromy_certified_endpoint(
+function MonodromyHomotopy.monodromy_certified_endpoint(
         d::DistinctCertifiedSolutions{S, C}, candidate::MonodromyCandidate{C},
     ) where {S, C}
     midpoint = solution(candidate.certificate[])::Vector{ComplexF64}

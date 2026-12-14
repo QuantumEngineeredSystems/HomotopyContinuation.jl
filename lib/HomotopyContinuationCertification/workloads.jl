@@ -4,8 +4,9 @@ module CertificationWorkloads
 # API only. Each workload builds and solves its own problem first.
 
 using DynamicPolynomials: @polyvar
-using HomotopyContinuationCore: @var, System, TotalDegree, Monodromy,
+using HomotopyContinuationCore: @var, System, TotalDegree,
     SerialExecutor, ThreadedExecutor, solve, solutions, init, return_code
+using MonodromyHomotopy: Monodromy
 using NumericalAlgebraicGeometry: Witness
 using HomotopyContinuationCertification: Certification, CertifiedDuplicates,
     IteratorCertification, certify, certify_membership,

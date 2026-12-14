@@ -74,6 +74,20 @@ add_steps(r::PathResult, accepted::Int, rejected::Int)::PathResult = with_fields
     ),
 )
 
+"""
+    with_solution(r::PathResult, sol::Vector{ComplexF64}) -> PathResult
+
+Return a copy of `r` with its solution vector replaced by `sol`.
+"""
+with_solution(r::PathResult, sol::Vector{ComplexF64})::PathResult =
+    with_fields(r, (solution = sol,))
+
+"""
+    CertifiedEndpoint
+
+Named tuple `(; solution, accuracy, residual, condition)` carrying midpoint diagnostics
+for a certified endpoint passed to [`certified_endpoint`](@ref).
+"""
 const CertifiedEndpoint = @NamedTuple{
     solution::Vector{ComplexF64}, accuracy::Float64, residual::Float64,
     condition::Float64,
@@ -81,6 +95,12 @@ const CertifiedEndpoint = @NamedTuple{
 
 # The certified enclosure holds a single solution, so the endpoint is simple whatever
 # the tracker's condition estimate said.
+"""
+    certified_endpoint(r::PathResult, e::CertifiedEndpoint) -> PathResult
+
+Return a copy of `r` with its solution, accuracy, residual, and condition replaced by
+the certified midpoint diagnostics `e`.
+"""
 certified_endpoint(r::PathResult, e::CertifiedEndpoint)::PathResult = with_fields(
     r,
     (
@@ -276,6 +296,12 @@ with_multiplicity(r::PathResult, m::Int)::PathResult = with_fields(r, (multiplic
 
 # Each point converts at the `t` it was reported at; the diagnostics and `valuation`
 # stay intrinsic.
+"""
+    to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy) -> PathResult
+
+Convert an intrinsic-coordinate [`PathResult`](@ref) produced on `H` back into ambient
+coordinates.
+"""
 function to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy)::PathResult
     n = length(H.x)
     solution = Vector{ComplexF64}(undef, n)

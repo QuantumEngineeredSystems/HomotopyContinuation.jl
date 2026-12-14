@@ -125,6 +125,21 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
     return nothing
 end
 
+"""
+    finish_regular_endpoint!(eg::EndgameTracker) -> EndgameCode.T
+
+Finalize `eg` directly at `t = 0` after its inner [`Tracker`](@ref) completed a regular
+segment, refining, verifying, and classifying the endpoint without running the singular
+jump-to-zero probe.
+"""
+function finish_regular_endpoint!(eg::EndgameTracker)::EndgameCode.T
+    reset_state!(eg.state)
+    eg.state.target = complex(0.0)
+    init!(eg.val)
+    tracking_stopped!(eg)
+    return eg.state.code
+end
+
 # A prediction's accuracy estimates its extrapolation error, which Newton at `t = 0`
 # replaces with the size of its last update. The prediction can start outside the
 # region where Newton converges quadratically, where an update need not shrink, so
