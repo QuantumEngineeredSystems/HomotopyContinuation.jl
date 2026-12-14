@@ -25,6 +25,12 @@
     end
 end
 
+"""
+    SystemEvaluator
+
+Concrete closed sum-type evaluator wrapping any built-in or compiled system backend
+for allocation-free evaluation, Jacobian, and Taylor jet computation.
+"""
 const SystemEvaluator = typeof(SystemBackend.TotalDegreeStart(TotalDegreeStartSystem(Int[])))
 
 SystemEvaluator(F::Evaluator)::SystemEvaluator = SystemBackend.Kernels(F)

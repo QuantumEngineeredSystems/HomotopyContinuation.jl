@@ -16,6 +16,7 @@ JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 MultivariatePolynomials = "102ac46a-7ee4-5c85-9060-abc95bfdeaa3"
 ParallelTestRunner = "d3525ed8-44d0-4b2c-a655-542cee43accc"
+PolyhedralHomotopy = "599e2476-80b0-414b-87b1-de5fc56d71c8"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 RuntimeGeneratedFunctions = "7e49a35a-f44a-4d26-94aa-eba1b4ca6b47"
 SemialgebraicSets = "8e049039-38e8-557d-ae3a-bc521ccf6204"
@@ -27,6 +28,7 @@ Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 DenseNumericKernels = {path = "../lib/DenseNumericKernels"}
 DoubleDoubles = {path = "../lib/DoubleDoubles"}
 HomotopyContinuationCore = {path = "../lib/HomotopyContinuationCore"}
+PolyhedralHomotopy = {path = "../lib/PolyhedralHomotopy"}
 StraightLinePrograms = {path = "../lib/StraightLinePrograms"}
 HomotopyContinuation = {path = ".."}
 

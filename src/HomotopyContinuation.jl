@@ -18,6 +18,7 @@ using StraightLinePrograms: @var, Expression, subs, to_number, expand,
     dense_poly, rand_poly, coeffs_as_dense_poly, TaylorVector, CompileMode,
     evaluate, variables, evaluate!, evaluate_and_jacobian!, taylor!,
     nparameters, instruction_sequences
+using PolyhedralHomotopy: Polyhedral, mixed_volume
 using HomotopyContinuationCore:
     solve, System, CompositionSystem, compose,
     FixedParameterSystem, FixedParameterHomotopy, fix_parameters,
@@ -25,7 +26,7 @@ using HomotopyContinuationCore:
     results, multiplicity, Singularity,
     is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution,
     return_code, PathCode, is_failed,
-    TotalDegree, Polyhedral, Result, PathResult, mixed_volume,
+    TotalDegree, Result, PathResult,
     Continuation, ParameterSweep, Monodromy, excess_residual_tol,
     path_results, npaths, failed, at_infinity, recluster, clusters, statistics,
     solution, accuracy, residual, steps, accepted_steps, rejected_steps,

@@ -37,6 +37,12 @@ end
 randomization_permutation(degrees::Vector{Int})::Vector{Int} =
     stable_sortperm(degrees, isgreater_than)
 
+"""
+    square_up(rng, F_or_eval, [degrees,] residual_tol) -> (A, perm, checker)
+
+Draw a random squaring matrix `A` and descending-degree permutation `perm` for an
+overdetermined system, returning an excess-solution checker with tolerance `residual_tol`.
+"""
 square_up(
     rng::Random.MersenneTwister, F::CloneableSystem, residual_tol::Float64,
 )::Tuple{FSMat{ComplexF64}, Vector{Int}, ExcessSolutionChecker} =
@@ -177,6 +183,11 @@ function check_excess_solution(c::ExcessSolutionChecker, r::PathResult)::PathRes
     return with_return_code(r, PathCode.EXCESS_SOLUTION)
 end
 
+"""
+    ExcessCheckers
+
+Collection of excess-solution checkers applied after tracking an overdetermined system.
+"""
 const ExcessCheckers = Vector{ExcessSolutionChecker}
 
 function check_excess_solutions!(

@@ -1,6 +1,8 @@
 using Test, Random
 using LinearAlgebra: norm
-using HomotopyContinuationCore, NumericalAlgebraicGeometry
+using HomotopyContinuationCore
+using PolyhedralHomotopy: Polyhedral
+using NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 

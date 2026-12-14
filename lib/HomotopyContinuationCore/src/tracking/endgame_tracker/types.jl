@@ -330,6 +330,11 @@ EndgameTracker(
     tracker_options::TrackerOptions = TrackerOptions(),
 )::EndgameTracker = endgame_tracker(as_homotopy(H), tracker_options, options)
 
+"""
+    endgame_tracker(H::AbstractHomotopy, tracker_options::TrackerOptions, endgame_options::EndgameOptions) -> EndgameTracker
+
+Construct an [`EndgameTracker`](@ref) wrapping `H` with the given tracker and endgame options.
+"""
 function endgame_tracker(
         H::AbstractHomotopy, tracker_options::TrackerOptions,
         endgame_options::EndgameOptions,

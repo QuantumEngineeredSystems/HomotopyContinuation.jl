@@ -1,4 +1,5 @@
 [deps]
+PolyhedralHomotopy = "599e2476-80b0-414b-87b1-de5fc56d71c8"
 DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
 HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
@@ -9,6 +10,7 @@ StrictModeTest = "a64655d1-1e86-453c-b761-1219f9f51c2b"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
+PolyhedralHomotopy = {path = "../../../../PolyhedralHomotopy"}
 StraightLinePrograms = {path = "../../../../StraightLinePrograms"}
 HomotopyContinuationCore = {path = "../../../../HomotopyContinuationCore"}
 NumericalAlgebraicGeometry = {path = "../../.."}

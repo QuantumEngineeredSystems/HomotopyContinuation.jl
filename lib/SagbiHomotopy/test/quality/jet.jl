@@ -1,6 +1,7 @@
 using Test
 using JET: JET
 using HomotopyContinuationCore: HomotopyContinuationCore
+using PolyhedralHomotopy: PolyhedralHomotopy
 using StraightLinePrograms: StraightLinePrograms
 using SagbiHomotopy: SagbiHomotopy as SH
 
@@ -23,6 +24,6 @@ const SPECIALIZATIONS = compiled_specializations(TARGETS)
     test_jet_workloads(
         SagbiWorkloads.run, SagbiWorkloads.workloads(), SPECIALIZATIONS;
         targets = TARGETS, exemptions = SAGBI_EXEMPTIONS,
-        inherited_owners = (HomotopyContinuationCore, StraightLinePrograms), inherited = EXEMPTIONS,
+        inherited_owners = (HomotopyContinuationCore, PolyhedralHomotopy, StraightLinePrograms), inherited = EXEMPTIONS,
     )
 end

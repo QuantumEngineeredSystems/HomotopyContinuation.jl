@@ -1,3 +1,8 @@
+"""
+    check_square_or_overdetermined(F::CloneableSystem)
+
+Throw an `ArgumentError` if `F` has fewer equations than variables.
+"""
 function check_square_or_overdetermined(F::CloneableSystem)::Nothing
     m, n = size(F)
     m < n || return nothing
@@ -10,6 +15,12 @@ function check_square_or_overdetermined(F::CloneableSystem)::Nothing
     )
 end
 
+"""
+    check_projective_determined(F::CloneableSystem, ncharts::Int, route::String)
+
+Throw an `ArgumentError` if `F` together with `ncharts` affine charts has fewer
+equations than variables.
+"""
 function check_projective_determined(
         F::CloneableSystem, ncharts::Int, route::String,
     )::Nothing
@@ -49,6 +60,11 @@ function init_projective(
     return solve_cache(slice(F, L; seed = run.seed), alg, run)
 end
 
+"""
+    check_parameter_free(F::CloneableSystem, route::String)
+
+Throw an `ArgumentError` if `F` has free parameters.
+"""
 function check_parameter_free(F::CloneableSystem, route::String)::Nothing
     np = nparameters(F)
     np == 0 || throw(
@@ -63,6 +79,11 @@ function check_parameter_free(F::CloneableSystem, route::String)::Nothing
 end
 
 # `System` records a non-polynomial equation with degree `-1`.
+"""
+    check_polynomial(F, route::String)
+
+Throw an `ArgumentError` if any equation of `F` is not polynomial in its variables.
+"""
 function check_polynomial(F::System, route::String)::Nothing
     any(<(0), F.degrees) || return nothing
     throw(
@@ -92,6 +113,13 @@ function check_polynomial(C::CompositionSystem, route::String)::Nothing
     )
 end
 
+"""
+    solve_cache(problem, alg::AbstractPathsAlgorithm, run::RunSettings) -> SolveCache
+
+Build the [`SolveCache`](@ref) (start solutions, tracking plan, and worker pool) for
+a path-tracking algorithm `alg`. Companion solver packages extend this method for
+their [`AbstractPathsAlgorithm`](@ref) subtypes.
+"""
 function solve_cache(
         F::CloneableSystem, alg::TotalDegree,
         run::RunSettings{E},
@@ -109,6 +137,11 @@ function solve_cache(
     return init_total_degree_overdetermined(F, alg, run, rng, γ)
 end
 
+"""
+    is_overdetermined(F::CloneableSystem) -> Bool
+
+Return `true` when `F` has strictly more equations than variables.
+"""
 function is_overdetermined(F::CloneableSystem)::Bool
     m, n = size(F)
     return m > n
@@ -172,7 +205,7 @@ equations are never rebuilt.
 """
 function solve(
         F::CloneableSystem,
-        alg::TotalDegree,
+        alg::AbstractPathsAlgorithm,
         run::RunSettings{E},
     )::Result where {E <: AbstractExecutor}
     return CommonSolve.solve!(CommonSolve.init(F, alg, run))
@@ -182,16 +215,12 @@ function solve(F::CloneableSystem, run::RunSettings{E})::Result where {E <: Abst
     return solve(F, TotalDegree(), run)
 end
 
-# The algorithms whose run is a set of independent paths, which a `ResultIterator`
-# hands out one at a time.
-const PathsAlgorithm = Union{TotalDegree, Polyhedral, Continuation}
-
 @noinline function unsupported_paths_algorithm(verb::String, alg::AbstractAlgorithm)
     Base.@nospecialize alg
     throw(
         ArgumentError(
-            "`$verb` takes a `TotalDegree`, `Polyhedral` or `Continuation`, got " *
-                "`$(nameof(typeof(alg)))`; use `solve` for every other algorithm.",
+            "`$verb` takes an `AbstractPathsAlgorithm` (`TotalDegree`, `Polyhedral`, or " *
+                "`Continuation`), got `$(nameof(typeof(alg)))`; use `solve` for every other algorithm.",
         ),
     )
 end
@@ -201,9 +230,9 @@ end
 
 Set up the run of `solve(problem, alg; executor, seed, show_progress)` without
 tracking any path, and return a [`ResultIterator`](@ref) over its paths. `alg` is
-a [`TotalDegree`](@ref), [`Polyhedral`](@ref) or [`Continuation`](@ref), and
-`problem` anything `solve` takes with it; any other algorithm is an
-`ArgumentError`.
+an [`AbstractPathsAlgorithm`](@ref) (such as [`TotalDegree`](@ref), `Polyhedral`, or
+[`Continuation`](@ref)), and `problem` anything `solve` takes with it; any other
+algorithm is an `ArgumentError`.
 
 Iterating the result tracks one path at a time, serially and without progress;
 `HC.solve!` tracks every selected path with the run's `executor` and
@@ -228,7 +257,7 @@ CommonSolve.init(F::CloneableSystem, run::RunSettings)::ResultIterator =
     CommonSolve.init(F, TotalDegree(), run)
 
 CommonSolve.init(
-    problem::Union{CloneableSystem, HomotopyLike}, alg::PathsAlgorithm, run::RunSettings,
+    problem::Union{CloneableSystem, HomotopyLike}, alg::AbstractPathsAlgorithm, run::RunSettings,
 )::ResultIterator = ResultIterator(solve_cache(problem, alg, run))
 
 CommonSolve.init(
@@ -239,10 +268,10 @@ CommonSolve.init(
     npaths(F, alg = TotalDegree(); seed) -> Int
 
 Number of paths [`solve`](@ref) would track for `F` under `alg`, without tracking
-any of them. `F` and `alg` are what `HC.init` takes: `alg` is a
-[`TotalDegree`](@ref), [`Polyhedral`](@ref) or [`Continuation`](@ref), and any
-other algorithm is an `ArgumentError`. Throws whatever `solve` would throw for
-input it cannot handle.
+any of them. `F` and `alg` are what `HC.init` takes: `alg` is an
+[`AbstractPathsAlgorithm`](@ref) (such as [`TotalDegree`](@ref), `Polyhedral`, or
+[`Continuation`](@ref)), and any other algorithm is an `ArgumentError`. Throws
+whatever `solve` would throw for input it cannot handle.
 `seed` is the run keyword of `solve`: it draws the combination that squares up an
 overdetermined `F` and the chart of a homogeneous one.
 
@@ -257,7 +286,7 @@ npaths(System([x * y - 2, x^2 - 4]; variable_groups = [[x], [y]]))  # 2
 ```
 """
 function npaths(
-        problem::CloneableSystem, alg::PathsAlgorithm = TotalDegree();
+        problem::CloneableSystem, alg::AbstractPathsAlgorithm = TotalDegree();
         seed::Integer = random_seed(),
     )::Int
     run = RunSettings(; executor = SerialExecutor(), seed, show_progress = false)
@@ -276,36 +305,6 @@ function npaths(
         ::Union{CloneableSystem, HomotopyLike}, alg::AbstractAlgorithm; seed::Integer = 0,
     )
     return unsupported_paths_algorithm("npaths", alg)
-end
-
-# The mixed volume rather than a solve, whose start solutions would be discarded.
-function npaths(
-        F::CloneableSystem, alg::Polyhedral;
-        seed::Integer = random_seed(),
-    )::Int
-    s = checked_seed(seed)
-    return with_polyhedral_system(as_system(F), alg, s) do G, _
-        support_mixed_volume(polyhedral_support(G, alg, s), Threads.nthreads() > 1)
-    end
-end
-
-"""
-    mixed_volume(F::System) -> Int
-
-Mixed volume (BKK bound) of the Newton polytopes of `F`: the number of solutions
-with all coordinates non-zero, counted with multiplicity, for a generic system
-with `F`'s support. This is the number of paths
-`solve(F, Polyhedral(; only_torus = true))` tracks.
-
-An overdetermined `F` is squared up and a homogeneous one is put on an affine
-chart first, as [`Polyhedral`](@ref) does.
-"""
-mixed_volume(F::System)::Int = npaths(F, Polyhedral(; only_torus = true))
-
-function solve(
-        F::CloneableSystem, alg::Polyhedral, run::RunSettings{E},
-    )::Result where {E <: AbstractExecutor}
-    return CommonSolve.solve!(CommonSolve.init(F, alg, run))
 end
 
 """
@@ -332,7 +331,7 @@ solve(ParameterHomotopy(F, [1, 0] => [2, 4]), Continuation([[1, 1]]))
 ```
 """
 function solve(
-        problem::Union{CloneableSystem, HomotopyLike}, alg::Continuation,
+        problem::HomotopyLike, alg::Continuation,
         run::RunSettings{E},
     )::Result where {E <: AbstractExecutor}
     return CommonSolve.solve!(CommonSolve.init(problem, alg, run))

@@ -75,24 +75,30 @@ jobs:
             project: lib/HomotopyContinuationCore/test
             script: lib/HomotopyContinuationCore/test/runtests.jl
             develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore")])'
+          - package: PolyhedralHomotopy
+            is_root: false
+            timeout: 60
+            project: lib/PolyhedralHomotopy/test
+            script: lib/PolyhedralHomotopy/test/runtests.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy")])'
           - package: HomotopyContinuationCertification
             is_root: false
             timeout: 120
             project: lib/HomotopyContinuationCertification/test
             script: lib/HomotopyContinuationCertification/test/runtests.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
           - package: NumericalAlgebraicGeometry
             is_root: false
             timeout: 120
             project: lib/NumericalAlgebraicGeometry/test
             script: lib/NumericalAlgebraicGeometry/test/runtests.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
           - package: SagbiHomotopy
             is_root: false
             timeout: 120
             project: lib/SagbiHomotopy/test
             script: lib/SagbiHomotopy/test/runtests.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/SagbiHomotopy")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/DenseNumericKernels"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/SagbiHomotopy")])'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -115,7 +121,7 @@ jobs:
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.is_root
         with:
-          directories: src,ext,lib/HomotopyContinuationCore/src,lib/HomotopyContinuationCore/ext
+          directories: src,ext,lib/HomotopyContinuationCore/src,lib/HomotopyContinuationCore/ext,lib/PolyhedralHomotopy/src
       - uses: actions/upload-artifact@v7
         if: matrix.is_root
         with:

@@ -38,6 +38,12 @@ SlicedSystem(
 ) where {S <: Union{SystemLike, FixedParameterSystem}} =
     SlicedSystem(F, L, AffineChart(chart))
 
+"""
+    CloneableSystem
+
+Closed union of core system types (`System`, `CompositionSystem`, `FixedParameterSystem`,
+`SlicedSystem`) accepted by core solvers and worker-state cloning.
+"""
 const CloneableSystem = Union{System, CompositionSystem, FixedParameterSystem, SlicedSystem}
 
 system_evaluator(S::SlicedSystem)::SystemEvaluator =

@@ -24,18 +24,18 @@ result = solve(F, TotalDegree(); seed = 42)
 result = solve(F, TotalDegree(; tracker_options = TrackerOptions(; max_steps = 500)))
 ```
 """
-struct TotalDegree <: AbstractAlgorithm
+struct TotalDegree <: AbstractPathsAlgorithm
     common::CommonOptions
     early_stop::EarlyStop
     excess_residual_tol::Float64
 end
 
 TotalDegree(;
-    early_stop_callback = never_stop,
+    early_stop_callback::F = never_stop,
     excess_residual_tol::Real = 0.0,
     tracker_options::TrackerOptions = TrackerOptions(),
     endgame_options::EndgameOptions = EndgameOptions(),
-) = TotalDegree(
+) where {F} = TotalDegree(
     CommonOptions(tracker_options, endgame_options),
     to_early_stop(early_stop_callback),
     checked_excess_residual_tol(excess_residual_tol),

@@ -8,6 +8,14 @@ another package subtypes it and implements `solve(problem, alg, run::RunSettings
 abstract type AbstractAlgorithm end
 
 """
+    AbstractPathsAlgorithm <: AbstractAlgorithm
+
+Abstract supertype for algorithms whose solve is a set of independent paths,
+supporting lazy [`ResultIterator`](@ref) execution via `CommonSolve.init`.
+"""
+abstract type AbstractPathsAlgorithm <: AbstractAlgorithm end
+
+"""
     RunSettings(; executor = ThreadedExecutor(), seed = rand(RandomDevice(), UInt32),
                 show_progress = true)
 
@@ -85,6 +93,12 @@ A stage of `run` on its own seed, without progress or warnings.
 nested_run(run::RunSettings{E}, seed::UInt32) where {E} =
     RunSettings{E}(run.executor, seed, false, true)
 
+"""
+    CommonOptions(tracker_options::TrackerOptions, endgame_options::EndgameOptions)
+
+Bundle of [`TrackerOptions`](@ref) and [`EndgameOptions`](@ref) shared by path-tracking
+algorithms.
+"""
 struct CommonOptions
     tracker_options::TrackerOptions
     endgame_options::EndgameOptions
@@ -92,6 +106,12 @@ end
 
 # Unannotated: `::System` would assert the UnionAll and lose the concrete parameters
 # of the system.
+"""
+    as_system(F) -> System
+
+Materialize a [`CloneableSystem`](@ref) (`System`, `CompositionSystem`,
+`FixedParameterSystem`, or `SlicedSystem`) as a plain [`System`](@ref).
+"""
 as_system(F::System) = F
 as_system(C::CompositionSystem)::System = System(C)
 as_system(F::FixedParameterSystem)::System =
@@ -123,12 +143,28 @@ The seed every random choice of a run descends from.
 seed(run::RunSettings)::UInt32 = run.seed
 
 # Wrapped so the algorithm stays one concrete type whatever the callback is.
+"""
+    EarlyStop
+
+Type-erased predicate `FunctionWrapper{Bool, Tuple{PathResult}}` tested after each
+completed path to stop a run early.
+"""
 const EarlyStop = FunctionWrapper{Bool, Tuple{PathResult}}
 
+"""
+    never_stop(::PathResult) -> Bool
+
+Default early-stop predicate returning `false` for every path result.
+"""
 never_stop(::PathResult)::Bool = false
 
 const NEVER_STOP = EarlyStop(never_stop)
 
+"""
+    to_early_stop(f) -> EarlyStop
+
+Wrap a path-stopping callback `f` in an [`EarlyStop`](@ref) `FunctionWrapper`.
+"""
 to_early_stop(f::EarlyStop)::EarlyStop = f
 to_early_stop(::typeof(never_stop))::EarlyStop = NEVER_STOP
 to_early_stop(f)::EarlyStop = EarlyStop(f)
@@ -163,6 +199,11 @@ end
 
 # Paths already running still finish, so which extra results appear is not
 # reproducible under `ThreadedExecutor` or `DistributedExecutor`.
+"""
+    early_stop_callback(alg::AbstractAlgorithm) -> EarlyStop
+
+Return the [`EarlyStop`](@ref) callback configured on `alg` (defaults to never stopping).
+"""
 early_stop_callback(alg::AbstractAlgorithm)::EarlyStop = NEVER_STOP
 
 """
@@ -170,7 +211,7 @@ early_stop_callback(alg::AbstractAlgorithm)::EarlyStop = NEVER_STOP
 
 The bound on `‖F(x)‖∞` at which an endpoint that solves only the squared-up
 system is still reported as a solution, set by the `excess_residual_tol` keyword
-of [`TotalDegree`](@ref) and [`Polyhedral`](@ref). For an overdetermined system an
+of [`TotalDegree`](@ref) and `Polyhedral`. For an overdetermined system an
 endpoint solving the squared-up system but not the original one is otherwise
 reported as an excess solution; a positive bound keeps it, which is what a system
 consistent only up to a measurement error needs. The bound is read on the
@@ -182,6 +223,11 @@ square a system up.
 """
 excess_residual_tol(::AbstractAlgorithm)::Float64 = 0.0
 
+"""
+    checked_excess_residual_tol(tol::Real) -> Float64
+
+Validate that `tol` is non-negative and convert it to `Float64`.
+"""
 function checked_excess_residual_tol(tol::Real)::Float64
     check_option(tol >= 0, :excess_residual_tol, tol, "non-negative")
     return tol
@@ -256,7 +302,7 @@ starts = solutions(solve(fix_parameters(F, [1.0])))
 solve(F, Continuation(starts, [1.0] => [4.0]))
 ```
 """
-struct Continuation{E <: PathEnds} <: AbstractAlgorithm
+struct Continuation{E <: PathEnds} <: AbstractPathsAlgorithm
     starts::Vector{Vector{ComplexF64}}
     ends::E
     common::CommonOptions

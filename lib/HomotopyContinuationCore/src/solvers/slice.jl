@@ -1,3 +1,8 @@
+"""
+    full_subspace(n::Int) -> AffineSubspace{ComplexF64}
+
+Return the codimension-0 affine subspace representing all of `ℂ^n`.
+"""
 full_subspace(n::Int)::AffineSubspace{ComplexF64} =
     AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[])
 
@@ -19,6 +24,11 @@ function sliced_system(
     return System(eqs; parameters = params, variables = vars, compile = compile)
 end
 
+"""
+    rebuild_sliced(G::System, L::AffineSubspace, chart::AffineChart; compile) -> System
+
+Rebuild `G` with the linear equations of `L` and `chart` explicitly appended as equations.
+"""
 rebuild_sliced(
     G::System, L::AffineSubspace, chart::AffineChart;
     compile::CompileMode.T = compile_mode(G),
@@ -111,6 +121,12 @@ function conditioned_chart(
     return AffineChart([copy(g) for g in groups], normals, n)
 end
 
+"""
+    seeded_chart(F::CloneableSystem, L::AffineSubspace, seed::UInt32) -> AffineChart
+
+Draw a deterministic [`AffineChart`](@ref) from `seed` for the projective variable
+groups of `F` that are compatible with `L`, or an empty chart when none apply.
+"""
 function seeded_chart(
         F::CloneableSystem, L::AffineSubspace, seed::UInt32,
     )::AffineChart

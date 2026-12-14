@@ -40,6 +40,11 @@ end
 
 # Only `ThreadedExecutor` states a local task count; any other executor distributes
 # elsewhere.
+"""
+    local_ntasks(exec::AbstractExecutor) -> Int
+
+Number of local Julia tasks `exec` permits on the current process.
+"""
 local_ntasks(::SerialExecutor)::Int = 1
 local_ntasks(exec::ThreadedExecutor)::Int = exec.ntasks
 local_ntasks(::AbstractExecutor)::Int = Threads.nthreads()

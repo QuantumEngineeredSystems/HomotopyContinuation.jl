@@ -1,5 +1,6 @@
 using Test
-using HomotopyContinuation
+using HomotopyContinuationCore
+using PolyhedralHomotopy
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
 

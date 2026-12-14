@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuationCore: HomotopyContinuationCore
+using PolyhedralHomotopy: PolyhedralHomotopy
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
@@ -16,5 +17,8 @@ test_explicit_imports(
     ),
     qualified_owners = (HomotopyContinuationCore,),
     test_dir = dirname(@__DIR__),
-    public_api_modules = (NAG, HomotopyContinuationCore, DenseNumericKernels, StraightLinePrograms),
+    public_api_modules = (
+        NAG, HomotopyContinuationCore, PolyhedralHomotopy, DenseNumericKernels,
+        StraightLinePrograms,
+    ),
 )

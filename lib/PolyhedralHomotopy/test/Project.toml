@@ -1,0 +1,33 @@
+[deps]
+Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
+DenseNumericKernels = "0a989429-a022-48c2-86b4-ead0af21b5d9"
+DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
+DynamicPolynomials = "7c1d4256-1411-5781-91ec-d7bc3513ac07"
+ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
+HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
+ParallelTestRunner = "d3525ed8-44d0-4b2c-a655-542cee43accc"
+PolyhedralHomotopy = "599e2476-80b0-414b-87b1-de5fc56d71c8"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[sources]
+DenseNumericKernels = {path = "../../DenseNumericKernels"}
+DoubleDoubles = {path = "../../DoubleDoubles"}
+HomotopyContinuationCore = {path = "../../HomotopyContinuationCore"}
+PolyhedralHomotopy = {path = ".."}
+StraightLinePrograms = {path = "../../StraightLinePrograms"}
+
+[compat]
+Aqua = "0.8"
+DenseNumericKernels = "0.1"
+DoubleDoubles = "0.1"
+DynamicPolynomials = "0.6, 0.7"
+ExplicitImports = "1"
+HomotopyContinuationCore = "0.1"
+ParallelTestRunner = "2"
+PolyhedralHomotopy = "0.1"
+Random = "1"
+StraightLinePrograms = "0.1"
+Test = "1"
+julia = "1.13"

@@ -2,6 +2,7 @@ using Test
 using CheckConcreteStructs: all_concrete
 using HomotopyContinuation
 using HomotopyContinuationCore: HomotopyContinuationCore
+using PolyhedralHomotopy: PolyhedralHomotopy
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -11,7 +12,7 @@ include(joinpath(dirname(dirname(@__DIR__)), "workloads", "workloads.jl"))
 include(joinpath(@__DIR__, "..", "helpers", "concrete_types_analysis.jl"))
 
 const PACKAGE = (
-    HomotopyContinuation, HomotopyContinuationCore,
+    HomotopyContinuation, HomotopyContinuationCore, PolyhedralHomotopy,
     StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
 )
 

@@ -20,6 +20,8 @@ const DNK_SRC = joinpath(DNK_ROOT, "src", "")
 const CORE_ROOT = joinpath(REPO_ROOT, "lib", "HomotopyContinuationCore")
 const CORE_SRC = joinpath(CORE_ROOT, "src", "")
 const CORE_EXT = joinpath(CORE_ROOT, "ext", "")
+const POLY_ROOT = joinpath(REPO_ROOT, "lib", "PolyhedralHomotopy")
+const POLY_SRC = joinpath(POLY_ROOT, "src", "")
 const MAX_TOTAL_INVALIDATIONS = 3
 
 struct InvalidationGroup
@@ -35,7 +37,8 @@ function is_package_owned(m::Method)::Bool
     file = normpath(raw)
     return startswith(file, REPO_SRC) || startswith(file, REPO_EXT) ||
         startswith(file, DNK_SRC) ||
-        startswith(file, CORE_SRC) || startswith(file, CORE_EXT)
+        startswith(file, CORE_SRC) || startswith(file, CORE_EXT) ||
+        startswith(file, POLY_SRC)
 end
 
 function parse_invalidations(raw::Vector{Any})
@@ -96,13 +99,15 @@ function capture_load_invalidations()::Vector{Any}
     proj = Base.parsed_toml(joinpath(REPO_ROOT, "Project.toml"))
     dnk_proj = Base.parsed_toml(joinpath(DNK_ROOT, "Project.toml"))
     core_proj = Base.parsed_toml(joinpath(CORE_ROOT, "Project.toml"))
+    poly_proj = Base.parsed_toml(joinpath(POLY_ROOT, "Project.toml"))
     hc_id = Base.PkgId(Base.UUID(proj["uuid"]), proj["name"])
     haskey(Base.loaded_modules, hc_id) && error(
         "HomotopyContinuation is already loaded; run test/quality/invalidations.jl in a fresh Julia session",
     )
-    skip = Set(["DenseNumericKernels", "HomotopyContinuationCore"])
+    skip = Set(["DenseNumericKernels", "HomotopyContinuationCore", "PolyhedralHomotopy"])
     preload_dependencies(dnk_proj; skip)
     preload_dependencies(core_proj; skip)
+    preload_dependencies(poly_proj; skip)
     preload_dependencies(proj; skip)
     raw = ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)
     try
@@ -138,4 +143,29 @@ const PARSED = parse_invalidations(RAW_INVALIDATIONS)
     @test isempty(PARSED.unattributed_roots)
     @test total_invalidations <= MAX_TOTAL_INVALIDATIONS
     @test total_roots <= MAX_TOTAL_INVALIDATIONS
+end
+
+@testset "Load-order: PolyhedralHomotopy after HomotopyContinuationCore" begin
+    probe = """
+    using HomotopyContinuationCore
+    raw = ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)
+    try
+        @eval using PolyhedralHomotopy
+    finally
+        ccall(:jl_debug_method_invalidation, Any, (Cint,), 0)
+    end
+    core_mis = count(raw) do item
+        item isa Core.MethodInstance && item.def isa Method &&
+            item.def.module === HomotopyContinuationCore
+    end
+    println("CORE_INVALIDATED=", core_mis)
+    """
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) -e $probe`
+    out = read(cmd, String)
+    m = match(r"CORE_INVALIDATED=(\d+)", out)
+    @test m !== nothing
+    # StaticArrays's `unsafe_convert(::Type{Ptr{T}}, ::RefValue{<:SArray})` invalidates
+    # the FunctionWrappers -> StraightLinePrograms -> Core `System`/`solve` chain (14 MIs);
+    # keep a tight ceiling so Core never adds its own StaticArrays-sensitive edges.
+    @test parse(Int, m.captures[1]) <= 20
 end

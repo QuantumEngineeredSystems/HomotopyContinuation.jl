@@ -409,6 +409,12 @@ function real_solutions(
 end
 
 # Points are owned copies, never aliases.
+"""
+    start_points(starts) -> Vector{Vector{ComplexF64}}
+
+Normalize start points (from a collection of vectors, a [`Result`](@ref), or a
+[`ResultIterator`](@ref)) into owned `Vector{ComplexF64}` copies.
+"""
 start_points(
     starts::AbstractVector{<:AbstractVector{<:Number}},
 )::Vector{Vector{ComplexF64}} = [Vector{ComplexF64}(ComplexF64.(s)) for s in starts]
