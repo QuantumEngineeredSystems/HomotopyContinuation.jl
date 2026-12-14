@@ -166,6 +166,12 @@ function system_variables(
 end
 
 Base.size(F::System)::Tuple{Int, Int} = size(F.kernels)
+
+"""
+    degrees(F) -> Vector{Int}
+
+The total degree of each equation of `F` in its variables.
+"""
 degrees(F::System)::Vector{Int} = F.degrees
 compile_mode(F::System)::CompileMode.T = compile_mode(F.kernels)
 

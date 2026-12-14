@@ -388,12 +388,6 @@ end
     return nothing
 end
 
-"""
-    evaluate_once!(u, kernels::EvaluatorKernels, x, p) -> nothing
-
-[`evaluate!`](@ref) without an [`Evaluator`](@ref): builds the one tape it needs,
-for a single evaluation.
-"""
 @noinline throw_slp_dim_mismatch() =
     throw(DimensionMismatch("buffer dimensions do not match program dimensions"))
 
@@ -439,6 +433,12 @@ end
     return nothing
 end
 
+"""
+    evaluate_once!(u, kernels::EvaluatorKernels, x, p) -> nothing
+
+[`evaluate!`](@ref) without an [`Evaluator`](@ref): builds the one tape it needs,
+for a single evaluation.
+"""
 function evaluate_once!(
         u::FSVec{ComplexF64}, kernels::EvaluatorKernels,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},

@@ -44,13 +44,17 @@ Hot numerical code should use concrete fields and preallocated storage. Dimensio
 src/primitives/      norms, custom linear algebra
 src/core/            systems, evaluators, homotopies, subspace geometry
 src/tracking/        predictor, Newton, tracker, valuation, endgame
-src/solving/         solver orchestration, execution, results, monodromy, NAG workflows
+src/solving/         solver orchestration, execution, results, monodromy, trace test
 ext/                 optional distributed and SemialgebraicSets integration
+lib/DoubleDoubles/   double-double arithmetic (DoubleF64, ComplexDF64)
 lib/StraightLinePrograms/
                      expressions, CSE, tape compiler, interpreter, lowering to
-                     interpreted or generated kernels, Taylor, DoubleF64
+                     interpreted or generated kernels, Taylor arithmetic
 lib/HomotopyContinuationCertification/
                      interval/Arb evaluation and rigorous certification
+lib/NumericalAlgebraicGeometry/
+                     witness sets, regeneration, irreducible decomposition, deflation
+lib/SagbiHomotopy/   SAGBI / Khovanskii-basis homotopies
 ```
 
 The deeper current architecture and deliberate boundaries are in `implementation_docs/00_architecture.md`; non-obvious implementation constraints are in `implementation_docs/01_decisions.md`. Future architecture belongs in roadmap issues, not in current-state documentation.
@@ -74,9 +78,15 @@ Use the Makefile rather than reproducing CI commands by hand:
 
 ```sh
 make test
-make test-strict
+make test-dd
+make test-slp
 make test-cert
+make test-nag
+make test-sagbi
 make test-extensive
+make jet
+make invalidations
+make budgets
 make benchmark
 make ttfx
 make format

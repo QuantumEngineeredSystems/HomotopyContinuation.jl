@@ -26,10 +26,10 @@ function run(::Val{:lazy_init})
 end
 
 function run(::Val{:subspace_geometry})
-    Random.seed!(15)
+    rng = MersenneTwister(15)
     A = rand_subspace(4; dim = 2, seed = 15)
     B = rand_subspace(4; dim = 2, seed = 16)
-    u = randn(ComplexF64, dim(A))
+    u = randn(rng, ComplexF64, dim(A))
     x = coord_change(A, SubspaceCoords.INTRINSIC, SubspaceCoords.EXTRINSIC, u)
     path = geodesic(A, B)
     return (

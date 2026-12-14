@@ -75,25 +75,31 @@ The linear-algebra layer owns LU/QR workspaces, condition estimation, scaling, a
 
 Public `solve` and `HC.init` normalize a problem, through `solve_cache`, into route-specific setup state. Builders construct fresh worker state containing an evaluator and tracker. A worker owns all mutable numerical scratch storage.
 
-`Serial`, `Threaded`, and `DistributedExecutor` determine where path work runs. Threaded execution creates worker-local state per task. The Distributed extension transports serialization-safe problem data and reconstructs process-local numerical machinery rather than treating raw function-pointer-bearing evaluator wrappers as wire data.
+`SerialExecutor`, `ThreadedExecutor`, and `DistributedExecutor` determine where path work runs. Threaded execution creates worker-local state per task. The Distributed extension transports serialization-safe problem data and reconstructs process-local numerical machinery rather than treating raw function-pointer-bearing evaluator wrappers as wire data.
 
-Higher-level algorithms—parameter sweeps, subspace continuation, monodromy, witness sets, regeneration, and numerical irreducible decomposition—reuse the same path-tracking machinery while owning their algorithm-specific orchestration/state.
+Higher-level core algorithms (parameter sweeps, subspace continuation, monodromy, and trace completeness checks) reuse the same path-tracking machinery while owning their algorithm-specific orchestration/state.
 
 ## Results
 
-Tracking produces immutable `PathResult` records. Solver routes assemble these into `Result` or route-specific result types and apply clustering, multiplicity, filtering, trace/completeness, or witness-set semantics above the tracker. Numerical result/status enums are explicit semantic values rather than Symbols.
+Tracking produces immutable `PathResult` records. Solver routes assemble these into `Result` or route-specific result types and apply clustering, multiplicity, filtering, or trace semantics above the tracker. Numerical result/status enums are explicit semantic values rather than Symbols.
 
-## Certification
+## Companion packages
 
-Rigorous certification is a separate package in `lib/HomotopyContinuationCertification`. It owns interval/Arb evaluation, arbitrary-precision tape execution, Krawczyk-style certification, and certified higher-level workflows.
+Five subpackages live under `lib/`:
 
-The split is architectural: certification types contain Arblib values, while normal solving should not load Arblib or inherit its load-time/compiler footprint.
+- `lib/DoubleDoubles`: leaf double-double arithmetic (`DoubleF64`, `ComplexDF64`).
+- `lib/StraightLinePrograms`: symbolic expressions, CSE, straight-line program tapes, interpreter, Taylor arithmetic, and compiled lowering.
+- `lib/HomotopyContinuationCertification`: interval/Arb evaluation, arbitrary-precision tape execution, Krawczyk-style certification, and certified higher-level workflows, keeping Arblib out of the core package.
+- `lib/NumericalAlgebraicGeometry`: witness sets, regeneration, numerical irreducible decomposition, deflation, membership, and witness-set intersection built on core public interfaces.
+- `lib/SagbiHomotopy`: SAGBI / Khovanskii-basis homotopies with sparse direct continuation and saturation propagation built on core public interfaces.
 
 ## Dependency direction
 
 The intended dependency direction is:
 
 ```text
+DoubleDoubles (lib/)
+   ↑
 StraightLinePrograms (lib/)
    ↑
 primitives
@@ -105,6 +111,6 @@ tracking
 solving
 ```
 
-Optional extensions and the certification package may depend on the public/internal contracts they require, but the numerical tracking core must not depend on orchestration or optional integration layers.
+Optional extensions and the higher-level companion packages (`HomotopyContinuationCertification`, `NumericalAlgebraicGeometry`, `SagbiHomotopy`) depend on the public interface, and the numerical tracking core must not depend on orchestration or optional integration layers.
 
 When changing architecture, preserve this separation and keep policy at the highest layer that actually owns it.

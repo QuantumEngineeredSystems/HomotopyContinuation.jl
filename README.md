@@ -2,7 +2,7 @@
 
 Numerical homotopy continuation for polynomial and analytic systems in Julia.
 
-HomotopyContinuation.jl provides path tracking, total-degree and polyhedral solvers, parameter continuation, subspace methods, monodromy, witness sets, regeneration, numerical irreducible decomposition, and serial/threaded/distributed execution behind one solver interface.
+HomotopyContinuation.jl provides path tracking, total-degree and polyhedral solvers, parameter continuation, subspace methods, monodromy, and serial/threaded/distributed execution behind one solver interface.
 
 ## Quick start
 
@@ -21,21 +21,27 @@ Polynomial input uses the MultivariatePolynomials ecosystem through `@polyvar`. 
 
 ## Solvers and continuation workflows
 
-The package includes:
+The core package includes:
 
 - total-degree and polyhedral start systems;
 - square, overdetermined, affine/projective, and multi-homogeneous workflows;
 - parameter and custom homotopies;
 - intrinsic and extrinsic subspace continuation and sweeps;
-- monodromy, completeness checks, witness sets, regeneration, and numerical irreducible decomposition;
+- monodromy and trace completeness checks;
 - `SerialExecutor()`, `ThreadedExecutor()`, and `DistributedExecutor()` execution;
 - interpreted and RuntimeGeneratedFunctions-backed evaluation modes through `CompileMode`.
 
 Mutable numerical state is owned by per-worker trackers/evaluators, so the same solver semantics are available across execution modes without sharing hot-path scratch storage.
 
-## Certification
+## Companion packages (`lib/`)
 
-Rigorous certification is isolated in the companion package under `lib/HomotopyContinuationCertification`, keeping Arblib out of the core package:
+This repository is organized as a multi-package workspace:
+
+- `lib/DoubleDoubles`: allocation-free double-double arithmetic (`DoubleF64`, `ComplexDF64`).
+- `lib/StraightLinePrograms`: symbolic expressions, CSE, straight-line program tapes, interpreter, Taylor arithmetic, and compiled lowering.
+- `lib/HomotopyContinuationCertification`: rigorous interval/Arb certification (`certify`, `certify_membership`, certified monodromy duplicates), keeping Arblib out of the core package.
+- `lib/NumericalAlgebraicGeometry`: witness sets, regeneration, numerical irreducible decomposition, deflation, membership, and witness-set intersection.
+- `lib/SagbiHomotopy`: SAGBI / Khovanskii-basis homotopies with sparse direct continuation and saturation propagation.
 
 ```julia
 using HomotopyContinuation
@@ -53,9 +59,16 @@ Historical migration/status/debt notes are intentionally not maintained as activ
 Common commands:
 
 ```sh
-make test           # core + certification suites
+make test           # core + all subpackages
+make test-dd        # DoubleDoubles only
+make test-slp       # StraightLinePrograms only
 make test-cert      # certification only
+make test-nag       # numerical algebraic geometry only
+make test-sagbi     # SAGBI homotopy only
 make test-extensive # long reference solves
+make jet            # JET package and workload analysis
+make invalidations  # load-time method invalidation ceiling
+make budgets        # retargeting and iterator allocation budgets
 make benchmark      # steady-state benchmarks
 make ttfx           # fresh-process first-use workloads
 make format         # Runic

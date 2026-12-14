@@ -8,6 +8,8 @@ on:
       - '.github/workflows/Benchmarks.yml'
       - 'src/**'
       - 'ext/**'
+      - 'lib/DoubleDoubles/**'
+      - 'lib/StraightLinePrograms/**'
       - 'benchmark/**'
       - 'Project.toml'
   pull_request:
@@ -17,6 +19,8 @@ on:
       - '.github/workflows/Benchmarks.yml'
       - 'src/**'
       - 'ext/**'
+      - 'lib/DoubleDoubles/**'
+      - 'lib/StraightLinePrograms/**'
       - 'benchmark/**'
       - 'Project.toml'
     types:

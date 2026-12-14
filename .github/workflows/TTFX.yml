@@ -8,6 +8,8 @@ on:
       - '.github/workflows/TTFX.yml'
       - 'src/**'
       - 'ext/**'
+      - 'lib/DoubleDoubles/**'
+      - 'lib/StraightLinePrograms/**'
       - 'benchmark/ttfx/ttfx_check.jl'
       - 'workloads/**'
       - 'Project.toml'
@@ -27,7 +29,7 @@ permissions:
 
 jobs:
   ttfx:
-    name: TTFX check - Julia 1
+    name: TTFX check - Julia 1.13
     runs-on: ubuntu-latest
     if: ${{ !github.event.pull_request.draft }}
     steps:

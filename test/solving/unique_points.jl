@@ -88,7 +88,7 @@ end
     @test_throws ArgumentError clusters([[1.0]]; atol = -1.0)
 end
 
-# The groups of more than one point, which version 2 called multiplicities.
+# Clusters with more than one point.
 repeated(groups) = filter(c -> length(c) > 1, groups)
 
 @testset "Multiplicities" begin

@@ -1,4 +1,4 @@
-# Phase 4: Path tracking benchmarks
+# Path tracking benchmarks
 # Measures single path tracking time and Newton step cost.
 
 using BenchmarkTools

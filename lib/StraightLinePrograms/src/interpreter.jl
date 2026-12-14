@@ -1,5 +1,3 @@
-# Run-length encoded opcode dispatch: one variant per `OpType`, carrying the inclusive
-# end index `stop` of a contiguous run of instructions with that opcode.
 @eval @data ExecRun begin
     $(
         map(instances(OpType.T)) do op
@@ -8,7 +6,22 @@
     )
 end
 
+@doc """
+    ExecRun
+
+Sum type for run-length encoded opcode dispatch: one variant per [`OpType.T`](@ref),
+carrying the inclusive end index `stop::Int32` of a contiguous run of instructions
+sharing that opcode. Built by [`compile_exec_runs`](@ref).
+""" ExecRun
+
 const ExecRunT = typeof(ExecRun.OP_STOP(Int32(0)))
+
+@doc """
+    ExecRunT
+
+Concrete sum-type representation of [`ExecRun`](@ref) variants stored in an
+[`Interpreter`](@ref).
+""" ExecRunT
 
 @eval @inline function make_exec_run(op::OpType.T, stop::Int32)::ExecRunT
     $(
@@ -24,6 +37,12 @@ const ExecRunT = typeof(ExecRun.OP_STOP(Int32(0)))
     )
 end
 
+"""
+    compile_exec_runs(instructions::Vector{Instruction}) -> Vector{ExecRunT}
+
+Group contiguous runs of [`Instruction`](@ref)s sharing the same [`OpType.T`](@ref)
+into a run-length encoded dispatch schedule for [`Interpreter`](@ref).
+"""
 function compile_exec_runs(instructions::Vector{Instruction})::Vector{ExecRunT}
     runs = ExecRunT[]
     n = length(instructions)

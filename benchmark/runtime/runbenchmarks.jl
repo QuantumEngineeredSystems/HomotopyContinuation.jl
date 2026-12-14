@@ -5,7 +5,6 @@ using BenchmarkTools
 
 const SUITE = BenchmarkGroup()
 
-# Add benchmark files here as phases are implemented:
 include("primitives.jl")
 benchmark_primitives!(SUITE)
 

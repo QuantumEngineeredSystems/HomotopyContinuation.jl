@@ -13,8 +13,8 @@ using LinearAlgebra: cond
 
         @test is_success(positive)
         @test is_success(negative)
-        @test positive.residual < 1.0e-12
-        @test negative.residual < 1.0e-12
+        @test residual(positive) < 1.0e-12
+        @test residual(negative) < 1.0e-12
         @test solution(positive) ≈ ComplexF64[root, root] atol = 1.0e-8
         @test solution(negative) ≈ ComplexF64[-root, -root] atol = 1.0e-8
     end
@@ -23,8 +23,8 @@ using LinearAlgebra: cond
         ordinary = newton(F, [root + 0.05, root - 0.05])
         extended = newton(F, [root + 0.05, root - 0.05]; extended_precision = true)
         @test is_success(extended)
-        @test extended.residual < 1.0e-14
-        @test extended.residual <= ordinary.residual
+        @test residual(extended) < 1.0e-14
+        @test residual(extended) <= residual(ordinary)
     end
 
     @testset "iteration and first-step guards report their public outcomes" begin
@@ -56,7 +56,7 @@ using LinearAlgebra: cond
         G = System([x^2 + y^2 - 1, x - y, x * y - 0.5])
         result = newton(G, [root + 0.02, root - 0.02])
         @test is_success(result)
-        @test result.residual < 1.0e-10
+        @test residual(result) < 1.0e-10
         @test solution(result) ≈ ComplexF64[root, root] atol = 1.0e-8
     end
 
@@ -69,7 +69,7 @@ using LinearAlgebra: cond
 
         extended = newton(C, [1.1, 0.2]; extended_precision = true)
         @test is_success(extended)
-        @test extended.residual < 1.0e-14
+        @test residual(extended) < 1.0e-14
     end
 
     @testset "a non-finite update is rejected, not accepted" begin
@@ -79,7 +79,7 @@ using LinearAlgebra: cond
         for min_contraction_iters in (1, typemax(Int))
             result = newton(G, [0.0]; min_contraction_iters)
             @test !is_success(result)
-            @test result.return_code == NewtonCode.REJECTED
+            @test return_code(result) == NewtonCode.REJECTED
             @test solution(result) == ComplexF64[0]
         end
     end

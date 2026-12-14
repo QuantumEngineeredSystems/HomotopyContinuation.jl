@@ -11,7 +11,7 @@ Assume the package starts today with every real requirement known, decide what t
 - **Single source of truth.** Every definition, parameter, piece of state and standard has one authoritative place. State has one owner and is written only through that owner's functions.
 - **One canonical implementation.** One implementation per meaning and responsibility. No parallel implementations, duplicated logic, temporary patches or compatibility layers. Serial, threaded and distributed execution drive the same core.
 - **Deep modules.** Hide complexity behind a small stable interface. No forwarding layers, no wrappers that only rename, no abstraction that leaks what it wraps.
-- **High cohesion, low coupling.** Each layer has one responsibility and dependencies point one way: StraightLinePrograms, primitives, core, tracking, solving. No cycles, no cross-layer access, no shared mutable state. The certification and numerical algebraic geometry packages and the extensions use the public interface.
+- **High cohesion, low coupling.** Each layer has one responsibility and dependencies point one way: DoubleDoubles, StraightLinePrograms, primitives, core, tracking, solving. No cycles, no cross-layer access, no shared mutable state. The companion packages (`HomotopyContinuationCertification`, `NumericalAlgebraicGeometry`, `SagbiHomotopy`) and the extensions use the public interface.
 - **Locality of change.** Changing one concept touches one logical place. A change that forces synchronised edits across unrelated files is a design defect to fix first.
 - **Deletion over accumulation.** When a new standard lands, migrate every caller and delete the old one in the same change. Old and new never coexist, and breaking changes need no deprecation.
 - **Enforced by machine.** A standard worth keeping is checked by the type system or a gate, so that removed disorder cannot return.
@@ -44,7 +44,7 @@ Do not over-abstract, move code without value, trade readability for line count,
 
 - **Breaking changes are free for now.** Version 3 has no release. Any change to the public API that improves it is allowed: rename, remove or reshape without deprecation, alias or compatibility layer, and migrate every caller in the same change.
 - **Export only what a user types.** A name is exported when a user needs it to set up, run or read a computation. Abstract types, helpers, planning and compiler types are not exported.
-- **`public` marks the extension interface.** A non-exported name that users, the certification package or the numerical algebraic geometry package may rely on is declared `public`. Everything else is internal and may change.
+- **`public` marks the extension interface.** A non-exported name that users, companion packages (`HomotopyContinuationCertification`, `NumericalAlgebraicGeometry`, `SagbiHomotopy`), or extensions may rely on is declared `public`. Everything else is internal and may change.
 - No leading underscore as a substitute for API design.
 - **Names come from the mathematics.** Use the vocabulary of the literature (path, start system, endgame, winding number, witness set, monodromy, certificate). One verb has one meaning across all types, and one concept has one spelling.
 - **Uniform construction.** Types of one kind are built the same way and read the same way. Numbers that tune a call are keywords, not positions. A keyword is declared once.
@@ -57,7 +57,7 @@ Do not over-abstract, move code without value, trade readability for line count,
 
 - **No `nothing` or `missing` as data.** Model absence with explicit state: an empty collection, a count, an enum, or a separate type selected by dispatch.
 - **No `Union` in fields, element types or return types.** A `Union` in a method signature is allowed only as shorthand for a small closed set of package types that share the method body.
-- **Enums and types, not symbols.** Use scoped `EnumX` enums for finite semantic state and types for behaviour. Never use `Symbol` or `String` values for options or control flow. Keep `Val` internal and bounded.
+- **Enums and types, not symbols.** Use scoped `EnumX` enums for finite semantic state and types for behaviour. Never use `Symbol` or `String` values for options or control flow. Keep `Val` internal and bounded (except the bounded `Val(K)` predictor order `K ∈ 1:3` in `public taylor!`).
 - **Struct fields are concrete.** Parameterise instead of using abstract, `Any` or `Function` fields; no abstract-element containers.
 - Prefer concrete internal signatures. Use abstract collection types at public and extension boundaries.
 - A return annotation states a contract. Do not use annotations or assertions to hide an upstream inference defect; fix the source.
@@ -74,8 +74,8 @@ Do not over-abstract, move code without value, trade readability for line count,
 - The ordinary suite is the one test suite: every numerical and behavioural test lives there and uses the public API alone, exported names plus names declared `public`, and no field of a package struct. A primitive worth testing directly gets a `public` declaration rather than a private test.
 - Tests run through ParallelTestRunner. Each test file is self-contained, carries no `_test` suffix, and sits in a folder that mirrors `src/`, or in `scenarios/` or `extensions/`. Shared systems live in `test/helpers/`; long reference solves live in `test/extensive/`. A slow file is split along its testsets.
 - Tests do not depend on the Julia version: no hard-coded step counts, and thresholds come from a reference run or a property.
-- A new public feature is added to the shared workloads in `workloads/` (and `lib/HomotopyContinuationCertification/workloads.jl` for certification, `lib/NumericalAlgebraicGeometry/workloads.jl` for witness sets), so that first-use latency, inference, allocation and JET checks cover it without further work.
-- The static contracts live in `test/quality/`, one file per kind of check, outside the ordinary suite: `aqua`, `jet`, `explicit_imports`, `concrete_types`, `inference`, `allocations` and `instruction_count`, plus the StrictMode proof in `test/quality/strict_mode/`. Do not weaken one analyzer because another covers a nearby property.
+- A new public feature is added to the shared workloads in `workloads/` (and `lib/HomotopyContinuationCertification/workloads.jl`, `lib/NumericalAlgebraicGeometry/workloads.jl`, `lib/SagbiHomotopy/workloads.jl` for companion packages), so that first-use latency, inference, allocation and JET checks cover it without further work.
+- The static contracts live in `test/quality/` (and `<pkg>/test/quality/` for `lib/` packages), one file per kind of check, outside the ordinary suite: `aqua`, `jet`, `explicit_imports`, `concrete_types`, `inference`, `allocations`, `budgets`, `invalidations`, and StraightLinePrograms' `instruction_count`, plus the StrictMode proofs in `test/quality/strict_mode/`. Do not weaken one analyzer because another covers a nearby property.
 - **A gate exists only where a maintained package performs the check**, and only when no other gate proves the same property. A rule that no package checks is a review rule, not a hand-written source walk.
 - **Continuous integration is the final gate, not the feedback loop.** Locally, run only the affected test files and a quick benchmark of the code that changed, never the complete suites or the gates. After a push, do not wait for the remote run to report back: carry on with the next piece of work, and diagnose a failure from its log when one appears.
 - **A test or a benchmark exists because an issue or a feature requires it.** Do not add one for its own sake. A fix carries the test that fails before it, a feature the test of its contract, and a benchmark is added only when a performance claim or a budget needs it.
@@ -85,9 +85,14 @@ Do not over-abstract, move code without value, trade readability for line count,
 
 ```sh
 make test           # core + subpackages
+make test-dd        # DoubleDoubles only
+make test-slp       # StraightLinePrograms only
 make test-cert      # certification only
 make test-nag       # numerical algebraic geometry only
+make test-sagbi     # SAGBI homotopy only
 make jet            # JET package and workload analysis
+make invalidations  # load-time method invalidation ceiling
+make budgets        # retargeting and iterator allocation budgets
 make test-extensive # long reference solves
 make benchmark      # runtime benchmarks
 make ttfx           # fresh-process first-use workloads

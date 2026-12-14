@@ -1,4 +1,4 @@
-# Phase 1: Primitives benchmarks
+# Primitives benchmarks
 # Only benchmarks that measure distinct codepaths or meaningful scaling.
 
 using BenchmarkTools

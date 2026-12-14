@@ -1,5 +1,5 @@
 # Allocation and streaming budgets for retargeting, sweep steps, and
-# `ResultIterator` (#24 / #34).
+# `ResultIterator`.
 #
 # Every measurement runs inside a typed function after warmup so testset-scope
 # boxing is not charged to the measured call. Each budget is a property, exact

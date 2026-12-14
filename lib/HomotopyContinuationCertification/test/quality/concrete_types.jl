@@ -1,42 +1,68 @@
 using Test
-using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert,
-    Interval, IComplex, CertificationResult, DistinctSolutionCertificates,
-    SolutionCertificate, DistinctCertifiedSolutions
-using HomotopyContinuation: @polyvar, System
+using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
+using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry
 using CheckConcreteStructs: all_concrete
 
-@testset "CheckConcreteStructs" begin
-    # Non-parametric structs defined in the certification package.
-    for name in names(Cert; all = true)
-        isdefined(Cert, name) || continue
-        T = getfield(Cert, name)
-        T isa Type || continue
-        (isabstracttype(T) || T isa UnionAll) && continue
-        isstructtype(T) || continue
-        parentmodule(T) === Cert || continue
-        @testset "$name" begin
-            @test all_concrete(T; verbose = false)
+include(joinpath(dirname(dirname(@__DIR__)), "workloads.jl"))
+
+const CHECKED_MODULES = (
+    Cert,
+    Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
+)
+
+# Concrete instantiations of package parametric structs reachable from a type:
+# its parameters, union members and, for package types, its field types.
+function parametric_instantiations!(found, T, seen)
+    T in seen && return found
+    push!(seen, T)
+    if T isa Union
+        parametric_instantiations!(found, T.a, seen)
+        parametric_instantiations!(found, T.b, seen)
+    elseif T isa DataType
+        own = T.name.module in CHECKED_MODULES
+        own && !isempty(T.parameters) && isconcretetype(T) && isstructtype(T) &&
+            !(T <: Function) && push!(found, T)
+        foreach(p -> parametric_instantiations!(found, p, seen), T.parameters)
+        own && isconcretetype(T) &&
+            foreach(F -> parametric_instantiations!(found, F, seen), fieldtypes(T))
+    end
+    return found
+end
+
+# Instantiations in the signatures the workloads compiled and in the values they return.
+function workload_instantiations()
+    outputs = map(name -> CertificationWorkloads.run(Val(name)), CertificationWorkloads.workloads())
+    found, seen = Set{DataType}(), Set{Any}()
+    for mod in CHECKED_MODULES
+        for name in names(mod; all = true)
+            isdefined(mod, name) || continue
+            for method in methods(getfield(mod, name))
+                method.module in CHECKED_MODULES || continue
+                for mi in Base.specializations(method)
+                    mi isa Core.MethodInstance && parametric_instantiations!(found, mi.specTypes, seen)
+                end
+            end
         end
     end
-    # Parametric structs: check concrete instantiations.
-    @testset "IComplex{Float64}" begin
-        @test all_concrete(IComplex{Float64}; verbose = false)
+    foreach(output -> parametric_instantiations!(found, typeof(output), seen), outputs)
+    return found
+end
+
+@testset "CheckConcreteStructs" begin
+    for mod in CHECKED_MODULES
+        for name in names(mod; all = true)
+            isdefined(mod, name) || continue
+            T = getfield(mod, name)
+            T isa Type || continue
+            (isabstracttype(T) || T isa UnionAll) && continue
+            isstructtype(T) || continue
+            parentmodule(T) === mod || continue
+            @testset "$(nameof(mod)).$name" begin
+                @test all_concrete(T; verbose = false)
+            end
+        end
     end
-    @testset "Interval{Float64}" begin
-        @test all_concrete(Interval{Float64}; verbose = false)
-    end
-    @testset "CertificationResult{SolutionCertificate}" begin
-        @test all_concrete(CertificationResult{SolutionCertificate}; verbose = false)
-    end
-    @testset "DistinctSolutionCertificates{SolutionCertificate}" begin
-        @test all_concrete(
-            DistinctSolutionCertificates{SolutionCertificate}; verbose = false,
-        )
-    end
-    @testset "DistinctCertifiedSolutions (concrete instantiation)" begin
-        @polyvar x y
-        F = System([x^2 - 2, y^2 - 3])
-        d = DistinctCertifiedSolutions(F)
-        @test all_concrete(typeof(d); verbose = false)
+    @testset "$T" for T in sort!(collect(workload_instantiations()); by = string)
+        @test all_concrete(T; verbose = false)
     end
 end

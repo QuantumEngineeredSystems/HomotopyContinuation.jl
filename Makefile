@@ -51,7 +51,7 @@ test-sagbi: ## Run the SagbiHomotopy subpackage test suite (log: test-sagbi.log)
 test-extensive: ## Run long reference solves outside the default suite (log: test-extensive.log)
 	set -o pipefail; $(JULIA) --project=test/extensive -t auto test/extensive/runtests.jl 2>&1 | tee $(EXTENSIVE_LOG)
 
-test-serial: ## Run core + certification suites serially for debugging
+test-serial: ## Run core + subpackage suites serially for debugging
 	set -o pipefail; $(JULIA) --project=test test/runtests.jl --jobs=1 2>&1 | tee $(TEST_LOG)
 	set -o pipefail; $(JULIA) --project=$(DD)/test $(DD)/test/runtests.jl --jobs=1 2>&1 | tee $(DD_LOG)
 	set -o pipefail; $(JULIA) --project=$(SLP)/test $(SLP)/test/runtests.jl --jobs=1 2>&1 | tee $(SLP_LOG)
