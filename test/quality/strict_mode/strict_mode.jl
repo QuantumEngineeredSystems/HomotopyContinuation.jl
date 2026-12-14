@@ -14,21 +14,10 @@ include(joinpath(@__DIR__, "..", "exemptions.jl"))
 const HC = HomotopyContinuation
 const PACKAGE = (HC, StraightLinePrograms, DoubleDoubles)
 
-for workload in Workloads.workloads()
-    @info "StrictMode workload" workload
-    Workloads.run(Val(workload))
-end
-
-const SPECIALIZATIONS = compiled_specializations(PACKAGE)
-
-@testset "every compiled specialization is typestable" begin
-    @info "typestable checks $(length(SPECIALIZATIONS)) specialization(s)"
-    @test !isempty(SPECIALIZATIONS)
-    failures = mapreduce(mi -> typestable_failures(mi, PACKAGE, EXEMPTIONS), vcat, SPECIALIZATIONS)
-    isempty(failures) ||
-        @info join(("$(f.func)$(f.signature) at $(f.file):$(f.line): $(f.reason)" for f in failures), "\n")
-    @test isempty(failures)
-end
+test_strict_mode_workloads(
+    Workloads.run, Workloads.workloads(), PACKAGE, EXEMPTIONS;
+    label = "StrictMode",
+)
 
 # The allocation-free kernel files proved for `(:noalloc, :noboxing, :trim_compatible)`.
 # Evaluator-calling tracking files live outside this set and are proved zero-alloc
@@ -43,7 +32,13 @@ const STATIC_CORE = Set(
         "interpreter.jl",
         "taylor.jl",
         "double_f64.jl",
-        "primitives/linear_algebra.jl",
+        "primitives/linear_algebra/workspace.jl",
+        "primitives/linear_algebra/factorize.jl",
+        "primitives/linear_algebra/solve.jl",
+        "primitives/linear_algebra/scaling.jl",
+        "primitives/linear_algebra/refinement.jl",
+        "primitives/linear_algebra/condition.jl",
+        "primitives/linear_algebra/jacobian.jl",
         "primitives/norms.jl",
         "tracking/endgame_tracker/numerics.jl",
         "tracking/endgame_tracker/precision_linalg.jl",

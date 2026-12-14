@@ -65,27 +65,30 @@ function update_weights!(
         H::ToricHomotopy,
         support::Vector{Matrix{Int32}},
         lifting::Vector{Vector{Int32}},
-        cell::MixedSubdivisions.MixedCell,
+        normal::Vector{Float64},
+        β::Vector{Float64},
+        indices::Vector{Tuple{Int, Int}},
         min_weight::Float64,
         max_weight::Float64,
     )::Tuple{Float64, Float64}
     l = 1
     s_max = 0.0
     s_min = Inf
-    n = length(cell.normal)
+    n = length(normal)
 
     for (i, Ai) in enumerate(support)
         wi = lifting[i]
-        betai = cell.β[i]
+        betai = β[i]
+        size(Ai, 1) == n || throw_linalg_dim_mismatch()
         mi = size(Ai, 2)
-        ai, bi = cell.indices[i]
+        ai, bi = indices[i]
         for j in 1:mi
             if j == ai || j == bi
                 H.weights[l] = 0.0
             else
                 sij = Float64(wi[j]) - betai
                 @inbounds for k in 1:n
-                    sij += Float64(Ai[k, j]) * cell.normal[k]
+                    sij += Float64(Ai[k, j]) * normal[k]
                 end
                 H.weights[l] = sij
                 s_max = max(s_max, sij)

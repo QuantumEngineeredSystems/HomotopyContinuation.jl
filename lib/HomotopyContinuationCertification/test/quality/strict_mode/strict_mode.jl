@@ -16,13 +16,6 @@ include(joinpath(@__DIR__, "..", "exemptions.jl"))
 const TARGETS = (Cert, Base.get_extension(Cert, :NumericalAlgebraicGeometryExt))
 const INHERITED_OWNERS = (HomotopyContinuation, StraightLinePrograms)
 
-for workload in CertificationWorkloads.workloads()
-    @info "StrictMode certification workload" workload
-    CertificationWorkloads.run(Val(workload))
-end
-
-const SPECIALIZATIONS = compiled_specializations(TARGETS)
-
 # `IteratorCertification(; extended_certificate::Bool = false, ...)` intentionally
 # lifts a runtime `Bool` into the certificate type parameter `C` at the public
 # API boundary so every downstream `certify` call is concrete. Because
@@ -35,24 +28,14 @@ function is_bool_to_type_ctor(finding)
         occursin("IteratorCertification{HomotopyContinuationCertification.SolutionCertificate}", finding.reason)
 end
 
-@testset "every compiled certification specialization is typestable" begin
-    @info "typestable checks $(length(SPECIALIZATIONS)) specialization(s)"
-    @test !isempty(SPECIALIZATIONS)
-    failures = filter(
-        !is_bool_to_type_ctor,
-        mapreduce(
-            mi -> typestable_failures(
-                mi, TARGETS, CERTIFICATION_EXEMPTIONS;
-                inherited_owners = INHERITED_OWNERS, inherited = EXEMPTIONS,
-            ),
-            vcat,
-            SPECIALIZATIONS,
-        ),
-    )
-    isempty(failures) ||
-        @info join(("$(f.func)$(f.signature) at $(f.file):$(f.line): $(f.reason)" for f in failures), "\n")
-    @test isempty(failures)
-end
+test_strict_mode_workloads(
+    CertificationWorkloads.run, CertificationWorkloads.workloads(),
+    TARGETS, CERTIFICATION_EXEMPTIONS;
+    label = "StrictMode certification",
+    inherited_owners = INHERITED_OWNERS,
+    inherited = EXEMPTIONS,
+    ignore = is_bool_to_type_ctor,
+)
 
 const STATIC_CORE_SIGNATURES = [
     (Cert.invert_preconditioner!, (Matrix{ComplexF64}, Matrix{ComplexF64}, Vector{Int})),

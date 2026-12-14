@@ -36,6 +36,14 @@ route_tracker(r::HomotopyRoute, topts::TrackerOptions, eopts::EndgameOptions)::E
 
 worker_pool(::HomotopyRoute)::WorkerPool{EndgameTracker} = WorkerPool{EndgameTracker}()
 
+# `start_solution` is copied: the caller's `starts` vector outlives the result.
+function track_path!(
+        eg::EndgameTracker, x₀::Vector{ComplexF64}, k::Int,
+    )::PathResult
+    track!(eg, x₀)
+    return PathResult(eg; path_number = k, start_solution = copy(x₀))
+end
+
 (plan::TrackingPlan{<:PathRoute, Vector{ComplexF64}})(worker, i::Int)::PathResult =
     with_projective_groups(track_path!(worker, plan.starts[i], i), plan.projective_groups)
 

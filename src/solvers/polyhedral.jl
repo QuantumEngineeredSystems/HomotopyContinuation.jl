@@ -52,6 +52,14 @@ early_stop_callback(alg::Polyhedral)::EarlyStop = alg.early_stop
 
 excess_residual_tol(alg::Polyhedral)::Float64 = alg.excess_residual_tol
 
+# `update_weights!` mutates the `ToricHomotopy` the tracker captured.
+struct PolyhedralWorkerState
+    toric_homotopy::ToricHomotopy
+    toric_tracker::Tracker
+    coeff_tracker::EndgameTracker
+    x_buffer::Vector{ComplexF64}
+end
+
 struct PolyhedralRoute <: PathRoute
     support_system::EvaluatorKernels
     support::Vector{Matrix{Int32}}
@@ -596,7 +604,9 @@ function track_toric_phase!(
     saved_ω = tracker.state.ω
     saved_μ = tracker.state.μ
 
-    new_min_w, _ = update_weights!(H, support, lifting, cell, NaN, 10.0)
+    new_min_w, _ = update_weights!(
+        H, support, lifting, cell.normal, cell.β, cell.indices, NaN, 10.0,
+    )
     t_restart = t₀^(1.0 / new_min_w)
 
     # The trailing `true` keeps the step counters of the first stage.
@@ -620,7 +630,9 @@ function track_polyhedral_path!(
         lifting::Vector{Vector{Int32}}, x_buffer::Vector{ComplexF64},
         cell::MixedSubdivisions.MixedCell, x₀::Vector{ComplexF64}, k::Int,
     )::PathResult
-    min_w, max_w = update_weights!(toric_H, support, lifting, cell, 1.0, NaN)
+    min_w, max_w = update_weights!(
+        toric_H, support, lifting, cell.normal, cell.β, cell.indices, 1.0, NaN,
+    )
 
     code = track_toric_phase!(
         toric_tracker, toric_H, x₀, min_w, max_w, support, lifting, cell,
