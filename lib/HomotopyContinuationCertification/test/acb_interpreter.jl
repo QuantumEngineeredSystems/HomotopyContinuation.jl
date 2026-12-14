@@ -1,5 +1,6 @@
 using Test
-using HomotopyContinuation: @polyvar, @var, System, Expression, instruction_sequences
+using DynamicPolynomials: @polyvar
+using HomotopyContinuationCore: @var, System, Expression, instruction_sequences
 using HomotopyContinuationCertification: AcbInterpreter, acb_execute!, acb_execute_jacobian!, setprecision!,
     Interval, IComplex, IComplexF64, mid, rad
 using StraightLinePrograms: Interpreter, execute!

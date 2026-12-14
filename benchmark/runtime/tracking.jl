@@ -5,11 +5,16 @@ using BenchmarkTools
 using DynamicPolynomials: @polyvar
 using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
-    System, StraightLineHomotopy, HomotopyEvaluator,
-    Tracker, EndgameTracker, TrackerOptions, TrackerCode, EndgameCode, track!, step!,
-    Predictor, predict!, update!,
-    NewtonCorrector, newton!, init_newton!,
-    Jacobian, MatrixWorkspace, WeightedNorm
+    HomotopyContinuation,
+    System, StraightLineHomotopy,
+    Tracker, EndgameTracker, TrackerOptions, TrackerCode, EndgameCode, track!,
+    MatrixWorkspace, WeightedNorm
+
+const _HC_CORE_TRACK = get(
+    Base.loaded_modules,
+    Base.PkgId(Base.UUID("1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"), "HomotopyContinuationCore"),
+    HomotopyContinuation,
+)
 
 const FSVec{T} = FixedSizeArray{T, 1, Memory{T}}
 
@@ -29,7 +34,7 @@ function benchmark_tracking!(SUITE::BenchmarkGroup)
     sys_F = System(F_k3)
 
     H = StraightLineHomotopy(sys_G => sys_F; gamma = cis(1.0))
-    heval = HomotopyEvaluator(H)
+    heval = _HC_CORE_TRACK.HomotopyEvaluator(H)
     tracker = Tracker(heval)
 
     x₀ = ComplexF64[1.0, 1.0, 1.0, 1.0]
@@ -42,35 +47,35 @@ function benchmark_tracking!(SUITE::BenchmarkGroup)
 
     # ── Newton corrector micro-benchmark ─────────────────────────────────
     m, n = size(heval)
-    NC = NewtonCorrector(0.125, n, m)
-    J = Jacobian(MatrixWorkspace(m, n))
+    NC = _HC_CORE_TRACK.NewtonCorrector(0.125, n, m)
+    J = _HC_CORE_TRACK.Jacobian(MatrixWorkspace(m, n))
     norm = WeightedNorm(n)
     x_nc = FSVec{ComplexF64}(ComplexF64[1.01, 0.99, 1.01, 0.99])
     x̄_nc = FSVec{ComplexF64}(zeros(ComplexF64, n))
-    HomotopyContinuation.init!(norm, x_nc)
-    newton!(x̄_nc, NC, heval, x_nc, ComplexF64(0.5), J, norm, 1.0, 0.1, true)
+    _HC_CORE_TRACK.init!(norm, x_nc)
+    _HC_CORE_TRACK.newton!(x̄_nc, NC, heval, x_nc, ComplexF64(0.5), J, norm, 1.0, 0.1, true)
 
     SUITE["tracking"]["newton_katsura3"] =
-        @benchmarkable newton!($x̄_nc, $NC, $heval, $x_nc, $(ComplexF64(0.5)), $J, $norm, 1.0, 0.1, true)
+        @benchmarkable _HC_CORE_TRACK.newton!($x̄_nc, $NC, $heval, $x_nc, $(ComplexF64(0.5)), $J, $norm, 1.0, 0.1, true)
 
     # ── Predictor micro-benchmark ────────────────────────────────────────
-    pred = Predictor(m, n)
+    pred = _HC_CORE_TRACK.Predictor(m, n)
     x_pred = FSVec{ComplexF64}(ComplexF64[1.0, 1.0, 1.0, 1.0])
-    HomotopyContinuation.init!(norm, x_pred)
-    update!(pred, heval, x_pred, ComplexF64(1.0), J, norm)
+    _HC_CORE_TRACK.init!(norm, x_pred)
+    _HC_CORE_TRACK.update!(pred, heval, x_pred, ComplexF64(1.0), J, norm)
     x̂_pred = FSVec{ComplexF64}(zeros(ComplexF64, n))
-    predict!(x̂_pred, pred, ComplexF64(-0.01))
+    _HC_CORE_TRACK.predict!(x̂_pred, pred, ComplexF64(-0.01))
 
     SUITE["tracking"]["predict_katsura3"] =
-        @benchmarkable predict!($x̂_pred, $pred, $(ComplexF64(-0.01)))
+        @benchmarkable _HC_CORE_TRACK.predict!($x̂_pred, $pred, $(ComplexF64(-0.01)))
 
     # ── Single step! micro-benchmark ─────────────────────────────────────
     tracker_step = Tracker(heval)
-    HomotopyContinuation.init!(tracker_step, x₀)
-    step!(tracker_step)  # warmup
+    _HC_CORE_TRACK.init!(tracker_step, x₀)
+    _HC_CORE_TRACK.step!(tracker_step)  # warmup
 
     SUITE["tracking"]["step_katsura3"] =
-        @benchmarkable step!($tracker_step) setup = (HomotopyContinuation.init!($tracker_step, $x₀))
+        @benchmarkable _HC_CORE_TRACK.step!($tracker_step) setup = (_HC_CORE_TRACK.init!($tracker_step, $x₀))
 
     # ── EndgameTracker: regular path (Katsura-3) ─────────────────────────
     eg_regular = EndgameTracker(H)

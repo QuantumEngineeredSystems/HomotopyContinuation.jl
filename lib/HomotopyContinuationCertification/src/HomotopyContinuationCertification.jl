@@ -1,7 +1,7 @@
 """
     HomotopyContinuationCertification
 
-A posteriori certification of the solutions HomotopyContinuation computes:
+A posteriori certification of the solutions HomotopyContinuationCore computes:
 [`certify`](@ref) proves with interval arithmetic that a candidate approximates a
 unique true solution, and decides whether that solution is real and whether two
 candidates approximate the same one.
@@ -24,8 +24,8 @@ using IntervalTrees: IntervalTrees
 using Moshi.Match: @match
 using PrecompileTools: @compile_workload
 
-using HomotopyContinuation:
-    HomotopyContinuation,
+using HomotopyContinuationCore:
+    HomotopyContinuationCore,
     System, Expression, AffineSubspace, SlicedSystem, AffineChart, chart, system, expressions, variables,
     subs, nvariables,
     nparameters, parameters, base_point,
@@ -45,7 +45,7 @@ using StraightLinePrograms: InstructionSequence, Instruction, Interpreter, execu
     compile_exec_runs, has_real_coefficients, variable
 import StraightLinePrograms: tape_constant
 
-import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions, clusters,
+import HomotopyContinuationCore: is_real, solution, solutions, real_solutions, nsolutions, clusters,
     statistics, return_code, path_worker
 
 include("interval_arithmetic.jl")

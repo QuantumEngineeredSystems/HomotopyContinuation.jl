@@ -1,7 +1,7 @@
 using Test
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: norm
-using HomotopyContinuation
+using HomotopyContinuationCore
 using NumericalAlgebraicGeometry
 using NumericalAlgebraicGeometry: read_witness_data
 

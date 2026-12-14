@@ -7,25 +7,72 @@ compute its isolated solutions with [`solve`](@ref).
 """
 module HomotopyContinuation
 
-using LinearAlgebra: LinearAlgebra
-using Random: Random
-using Serialization: Serialization
-using Printf: Printf
-using ProgressMeter: ProgressMeter
-
-using EnumX: @enumx
-using Moshi.Data: @data
-using Moshi.Match: @match
-
-using MultivariatePolynomials: MultivariatePolynomials
-import MultivariatePolynomials: coefficients, degree, differentiate, monomials
+using CommonSolve: init, solve!
 using DynamicPolynomials: @polyvar
-using MixedSubdivisions: MixedSubdivisions
-
-import FunctionWrappers: FunctionWrapper
-using CommonSolve: CommonSolve, init, solve!
-
+using MultivariatePolynomials: coefficients, degree, differentiate, monomials
 using PrecompileTools: @compile_workload
+using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
+    satisfies_triangle_inequality, MatrixWorkspace, updated!, factorize!,
+    iterative_refinement!, skeel_row_scaling!, apply_row_scaling!
+using StraightLinePrograms: @var, Expression, subs, to_number, expand,
+    dense_poly, rand_poly, coeffs_as_dense_poly, TaylorVector, CompileMode,
+    evaluate, variables, evaluate!, evaluate_and_jacobian!, taylor!,
+    nparameters, instruction_sequences
+using HomotopyContinuationCore:
+    solve, System, CompositionSystem, compose,
+    FixedParameterSystem, FixedParameterHomotopy, fix_parameters,
+    jacobian, solutions, real_solutions, nsolutions,
+    results, multiplicity, Singularity,
+    is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution,
+    return_code, PathCode, is_failed,
+    TotalDegree, Polyhedral, Result, PathResult, mixed_volume,
+    Continuation, ParameterSweep, Monodromy, excess_residual_tol,
+    path_results, npaths, failed, at_infinity, recluster, clusters, statistics,
+    solution, accuracy, residual, steps, accepted_steps, rejected_steps,
+    winding_number, condition_jacobian, last_path_point,
+    path_number, start_solution, valuation,
+    TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
+    path_iterator, path_info, PathInfo, PathStep, path_table,
+    ParameterHomotopy, Homotopy, expressions, equation_scales,
+    nvariables, parameters, variable_groups,
+    VariableGroup, Projective, Affine, projective_groups,
+    set_solution!, get_solution!, orbit,
+    UniquePoints, search_in_radius, add_point!,
+    AffineSubspace, ExtrinsicDescription, IntrinsicDescription,
+    intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords,
+    rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change,
+    IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_parameters!,
+    AffineChartHomotopy, on_affine_chart,
+    MonodromyResult, MonodromyCode, monodromy_permutations, trace,
+    trace_residual, base_point, trace_tol, incomplete_tol,
+    ReuseLoops, HeuristicDuplicates, MonodromyOptions,
+    independent_normal, weighted_normal, slice,
+    ResultIterator, selection, select_paths, restrict, start_solutions,
+    total_degree_start_solutions, trace_test, TraceTestCode,
+    system, subspace, degrees,
+    newton, NewtonResult, NewtonCache, NewtonCode,
+    SerialExecutor, ThreadedExecutor, DistributedExecutor,
+    write_solutions, read_solutions, write_parameters, read_parameters,
+    StraightLineHomotopy, SubspaceTracker, SlicedSystem, chart, AffineChart,
+    NoProgress, next_progress!, make_progress, make_progress_spinner,
+    TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces,
+    pencil_points, PencilTranslate, arrived_points,
+    foreach_path, replay_ntasks,
+    AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
+    AbstractDuplicateCheck, CertifiedDuplicates,
+    monodromy_certified_solutions, monodromy_certify_candidate,
+    monodromy_file_certified!, monodromy_certified_endpoint,
+    TrackerCode, EndgameCode, start_parameters!, target_parameters!,
+    AbstractSolutionResult, AbstractResult, AbstractHomotopy,
+    AbstractExecutor, DEFAULT_REAL_TOL,
+    RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size,
+    is_nested, with_seed, without_progress, nested_run,
+    PathWork, WorkerPool, with_worker_state, map_paths, stops_after,
+    map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop,
+    EndpointRtol, find_start_pair, rebase,
+    random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm,
+    algorithm_tracker_options, algorithm_endgame_options,
+    FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
 
 """
     @polyvar x y z[1:3]
@@ -35,6 +82,40 @@ from DynamicPolynomials. [`System`](@ref) accepts polynomials in these variables
 as well as [`Expression`](@ref)s in [`@var`](@ref) variables.
 """
 :(@polyvar)
+
+"""
+    SemialgebraicSetsHCSolver(alg = TotalDegree(); real_tol, compile, run...)
+
+A `SemialgebraicSets.AbstractAlgebraicSolver` backed by homotopy continuation,
+for use with `SemialgebraicSets.@set` and `algebraicset`. Load SemialgebraicSets
+to make it available.
+
+`alg` (a [`TotalDegree`](@ref) or [`Polyhedral`](@ref)) and the run keywords
+`executor`, `seed` and `show_progress` are forwarded to [`solve`](@ref), with the
+same defaults; the seed is drawn once, so every solve of one solver repeats it.
+`compile` goes to [`System`](@ref), and `real_tol` to [`real_solutions`](@ref),
+which is what selects the returned points.
+
+With SemialgebraicSets loaded, [`solve`](@ref) also takes an algebraic set
+directly and returns the full [`Result`](@ref).
+
+```julia
+using HomotopyContinuation, SemialgebraicSets
+@polyvar x y
+collect(SemialgebraicSets.@set x^2 == 1 && y^2 == 2 SemialgebraicSetsHCSolver())
+```
+"""
+function SemialgebraicSetsHCSolver(args...; kwargs...)
+    Base.@nospecialize args kwargs
+    # The extension's zero-argument method is more specific than this `Vararg` one,
+    # so it takes over once SemialgebraicSets is loaded.
+    throw(
+        ArgumentError(
+            "`SemialgebraicSetsHCSolver` needs the SemialgebraicSets extension. " *
+                "Run `using SemialgebraicSets`.",
+        ),
+    )
+end
 
 export @polyvar, solve, System
 export CompositionSystem, compose
@@ -112,106 +193,6 @@ public EndpointRtol, find_start_pair, rebase
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
-
-const MP = MultivariatePolynomials
-const LA = LinearAlgebra
-
-using DoubleDoubles: DoubleF64, ComplexDF64
-using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
-    satisfies_triangle_inequality,
-    MatrixWorkspace, Jacobian, updated!, factorize!, iterative_refinement!,
-    skeel_row_scaling!, apply_row_scaling!,
-    fast_abs, nanmin,
-    copy_df64!, residual!, refinement_step!, refinement_step_with_norm!,
-    reflector!, reflectorApply!, ldiv_adj_upper!,
-    frobenius_ldiv_diff_norm2!, inf_norm_matrix, scaled_inverse_inf_norm_est!
-import DenseNumericKernels: init!, update!
-using StraightLinePrograms: @var, Expression, subs, to_number,
-    expand, is_polynomial,
-    exponents_coefficients,
-    dense_poly, rand_poly, coeffs_as_dense_poly,
-    TaylorVector, InstructionSequence, CompileMode,
-    FSVec, FSMat,
-    stable_sort!, stable_sortperm, isgreater_than, insertion_sort!,
-    is_variable, variable_array,
-    unique_variable, map_subscripts, as_variables, as_expressions,
-    divide_coefficients, expression_scale, has_real_coefficients,
-    expression_degrees, weighted_degrees, variable_group_degrees, default_variables,
-    rational_variables, effective_variables_excluding,
-    vectors, taylor_op_pow_int, op_inv,
-    SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
-# The systems and homotopies of the core add their own methods.
-import StraightLinePrograms: evaluate, variables, evaluate!, evaluate_and_jacobian!,
-    taylor!, taylor_pair!,
-    nparameters, compile_mode, instruction_sequences, constant_param_derivative,
-    evaluate_once!, evaluate_and_jacobian_once!, support_coefficients
-
-include("utils.jl")
-
-include("core/abstract_types.jl")
-include("core/affine_subspace.jl")
-include("core/total_degree_start_system.jl")
-include("core/affine_chart_system.jl")
-include("core/linear_rows_system.jl")
-include("core/randomized_system.jl")
-include("core/composed_system.jl")
-include("core/bound_parameter_system.jl")
-include("core/start_pair_system.jl")
-include("core/system_evaluator.jl")
-include("core/system.jl")
-include("core/serialization.jl")
-include("core/composition_system.jl")
-include("core/fixed_parameter_system.jl")
-include("core/sliced_system.jl")
-include("core/straight_line_homotopy.jl")
-include("core/linear_parameter_homotopy.jl")
-include("core/subspace_homotopies.jl")
-include("core/toric_homotopy.jl")
-include("core/affine_chart.jl")
-include("core/fixed_parameter_homotopy.jl")
-include("core/homotopy_evaluator.jl")
-include("core/system_evaluate.jl")
-include("core/symbolic_homotopy.jl")
-
-include("tracking/newton_corrector.jl")
-include("tracking/newton.jl")
-include("tracking/predictor.jl")
-include("tracking/tracker.jl")
-include("tracking/tracker_stepsize.jl")
-include("tracking/path_info.jl")
-include("tracking/path_info_api.jl")
-include("tracking/valuation.jl")
-include("tracking/endgame_tracker.jl")
-include("runtime/group_actions.jl")
-include("runtime/voronoi_tree.jl")
-include("runtime/unique_points.jl")
-include("runtime/executor.jl")
-include("runtime/worker_state.jl")
-include("runtime/path_result.jl")
-include("runtime/progress.jl")
-include("runtime/excess_solution.jl")
-include("runtime/algorithm.jl")
-include("runtime/map_paths.jl")
-include("runtime/tracking_plan.jl")
-include("runtime/result.jl")
-include("runtime/solution_files.jl")
-include("runtime/starts.jl")
-include("runtime/track_paths.jl")
-include("runtime/result_iterator.jl")
-include("runtime/run_keywords.jl")
-
-include("solvers/support.jl")
-include("solvers/binomial_system.jl")
-include("solvers/total_degree.jl")
-include("solvers/polyhedral.jl")
-include("solvers/solve.jl")
-include("solvers/homotopy_solve.jl")
-include("solvers/slice.jl")
-include("solvers/multi_homogeneous.jl")
-include("solvers/subspace_solve.jl")
-include("solvers/sweep.jl")
-include("solvers/monodromy.jl")
-include("solvers/trace_test.jl")
 
 include("precompile.jl")
 

@@ -16,7 +16,7 @@ using LinearAlgebra: LinearAlgebra as LA
 using PrecompileTools: @compile_workload
 using Random: Random
 
-using HomotopyContinuation: HomotopyContinuation,
+using HomotopyContinuationCore: HomotopyContinuationCore,
     Polyhedral, Continuation, Result, Singularity, Homotopy,
     TrackerOptions, EndgameOptions, RunSettings, DEFAULT_REAL_TOL,
     AbstractAlgorithm, AbstractResult, AbstractExecutor, SerialExecutor,
@@ -31,7 +31,7 @@ using StraightLinePrograms: StraightLinePrograms,
     SystemSpec, EvaluatorKernels, Evaluator, lower
 import MultivariatePolynomials: coefficients
 import StraightLinePrograms: variables, evaluate!, evaluate_and_jacobian!, taylor!
-import HomotopyContinuation: System, solve, solutions, nsolutions, return_code,
+import HomotopyContinuationCore: System, solve, solutions, nsolutions, return_code,
     nvariables, algorithm_tracker_options, algorithm_endgame_options
 
 include("integer_linalg.jl")

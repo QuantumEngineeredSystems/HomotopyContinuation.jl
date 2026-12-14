@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation, NumericalAlgebraicGeometry
+using HomotopyContinuationCore, NumericalAlgebraicGeometry
 
 @testset "show" begin
     objects = Any[Witness(; dim = 1), Regeneration(), IrreducibleDecomposition()]

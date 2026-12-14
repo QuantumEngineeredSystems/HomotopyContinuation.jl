@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation: HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
@@ -8,16 +8,16 @@ using ExplicitImports: ExplicitImports
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "public_api_tests.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "explicit_imports_analysis.jl"))
 
-# Only HomotopyContinuation's interface is checked: Arblib's in-place kernels
+# Only HomotopyContinuationCore's interface is checked: Arblib's in-place kernels
 # are reached qualified, and Arblib declares few of them public.
 test_explicit_imports(
     Cert;
     allow_unanalyzable = (
         Cert.IteratorCertificationPhase, Cert.SolutionRelation, Cert.CertifiedMembershipCode,
     ),
-    qualified_owners = (HomotopyContinuation,),
+    qualified_owners = (HomotopyContinuationCore,),
     extensions = (Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),),
-    extension_qualified_owners = (HomotopyContinuation, NAG),
+    extension_qualified_owners = (HomotopyContinuationCore, NAG),
     test_dir = dirname(@__DIR__),
-    public_api_modules = (Cert, HomotopyContinuation, StraightLinePrograms, NAG),
+    public_api_modules = (Cert, HomotopyContinuationCore, StraightLinePrograms, NAG),
 )

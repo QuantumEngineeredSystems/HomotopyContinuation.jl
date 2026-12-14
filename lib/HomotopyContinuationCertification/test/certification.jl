@@ -1,7 +1,8 @@
 using Test
-import HomotopyContinuation as HCN
-using HomotopyContinuation:
-    @polyvar, @var, System, solve, solutions, is_real, path_results,
+import HomotopyContinuationCore as HCN
+using DynamicPolynomials: @polyvar
+using HomotopyContinuationCore:
+    @var, System, solve, solutions, is_real, path_results,
     nsolutions, Expression, differentiate, TotalDegree, Monodromy, SerialExecutor,
     ThreadedExecutor, Projective, Affine
 using HomotopyContinuationCertification:

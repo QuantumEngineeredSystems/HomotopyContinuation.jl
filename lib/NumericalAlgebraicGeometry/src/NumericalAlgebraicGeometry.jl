@@ -2,7 +2,7 @@
     NumericalAlgebraicGeometry
 
 Witness sets of the solution sets of polynomial systems, computed with
-HomotopyContinuation: [`Witness`](@ref) computes one for a given dimension,
+HomotopyContinuationCore: [`Witness`](@ref) computes one for a given dimension,
 [`Regeneration`](@ref) one for every dimension, and [`IrreducibleDecomposition`](@ref) the
 numerical irreducible decomposition. [`membership`](@ref), `trace_test` and
 `intersect` work on a [`WitnessSet`](@ref).
@@ -14,7 +14,8 @@ using Random: Random
 using EnumX: @enumx
 using PrecompileTools: @compile_workload
 
-using HomotopyContinuation: HomotopyContinuation,
+using DenseNumericKernels: InfNorm, EuclideanNorm
+using HomotopyContinuationCore: HomotopyContinuationCore,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,
     expressions, nvariables, jacobian, newton,
     AffineSubspace, SubspaceCoords, ExtrinsicDescription, IntrinsicDescription, extrinsic, is_linear,
@@ -32,10 +33,10 @@ using HomotopyContinuation: HomotopyContinuation,
     AbstractAlgorithm, AbstractResult,
     PathWork, WorkerPool, map_paths, NoReport, StepReport, NoStop,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
-    find_start_pair, rebase, chart, InfNorm, EuclideanNorm
+    find_start_pair, rebase, chart
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
     is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable, subs
-import HomotopyContinuation: solve, trace_test, system, subspace, solutions, solution,
+import HomotopyContinuationCore: solve, trace_test, system, subspace, solutions, solution,
     dim, codim, return_code, statistics, is_success, path_worker, algorithm_tracker_options,
     algorithm_endgame_options, trace_tol, incomplete_tol
 using MultivariatePolynomials: differentiate
@@ -52,7 +53,7 @@ include("deflation.jl")
 include("decomposition.jl")
 
 # The run keywords enter here for the problems this package owns, as in
-# HomotopyContinuation for systems and homotopies.
+# HomotopyContinuationCore for systems and homotopies.
 function solve(problem::Union{WitnessSet, AbstractVector{<:WitnessSet}}, args...; run...)
     any(a -> a isa RunSettings, args) && throw(MethodError(solve, (problem, args...)))
     return solve(problem, args..., RunSettings(; run...))

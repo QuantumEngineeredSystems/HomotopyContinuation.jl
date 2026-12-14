@@ -46,9 +46,11 @@ function check_pids(pids::Vector{Int})::Nothing
         pid == me && continue
         (transport_query(Base.root_module_exists, pid, id)::Bool) || throw(
             ArgumentError(
-                "process $pid does not have HomotopyContinuation loaded. Run " *
-                    "`@everywhere using HomotopyContinuation` before solving " *
-                    "with `DistributedExecutor`.",
+                "process $pid does not have HomotopyContinuation loaded " *
+                    "(or HomotopyContinuationCore when used standalone). Run " *
+                    "`@everywhere using HomotopyContinuation` (or `@everywhere " *
+                    "using HomotopyContinuationCore`) before solving with " *
+                    "`DistributedExecutor`.",
             ),
         )
     end

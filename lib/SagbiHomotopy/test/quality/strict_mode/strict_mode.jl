@@ -1,6 +1,6 @@
 using Test
 using JET: JET
-using HomotopyContinuation: HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using StraightLinePrograms: StraightLinePrograms
 using SagbiHomotopy: SagbiHomotopy as SH
 using StrictMode: StrictMode
@@ -16,6 +16,6 @@ test_strict_mode_workloads(
     SagbiWorkloads.run, SagbiWorkloads.workloads(),
     (SH,), SAGBI_EXEMPTIONS;
     label = "StrictMode sagbi",
-    inherited_owners = (HomotopyContinuation, StraightLinePrograms),
+    inherited_owners = (HomotopyContinuationCore, StraightLinePrograms),
     inherited = EXEMPTIONS,
 )

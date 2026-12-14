@@ -5,7 +5,7 @@
 #   index [Z^n : im_Z(M)] via BigInt column HNF (Theorem: kernel of a torus
 #   homomorphism u -> u^M has cardinality |Z^n / im_Z(M)|).
 # - `map_degree` is computed numerically by solving a generic fiber
-#   phi^{-1}(phi(x_0)) using HomotopyContinuation (zero symbolic algebra deps).
+#   phi^{-1}(phi(x_0)) using HomotopyContinuationCore (zero symbolic algebra deps).
 
 """
     monomial_map_degree(basis, weight; variables = Expression[]) -> Int
@@ -75,7 +75,7 @@ end
 
 Compute the degree `deg(phi)` of the rational parameterization map
 `phi : C^n --> P^{k_1} x ... x P^{k_m}` by solving a generic fiber
-`phi^{-1}(phi(x_0))` via `HomotopyContinuation.solve`. Returns `0` if `phi` is
+`phi^{-1}(phi(x_0))` via `HomotopyContinuationCore.solve`. Returns `0` if `phi` is
 not generically finite (positive-dimensional fibers).
 """
 function map_degree(
@@ -129,7 +129,7 @@ function map_degree(
     num_rank < n && return 0
 
     solve_seed = rand(rng, UInt32)
-    res = HomotopyContinuation.solve(
+    res = HomotopyContinuationCore.solve(
         F_fiber,
         Polyhedral(; only_torus = false, excess_residual_tol = 1.0e-6);
         executor = executor,

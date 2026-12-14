@@ -302,40 +302,6 @@ chart first, as [`Polyhedral`](@ref) does.
 """
 mixed_volume(F::System)::Int = npaths(F, Polyhedral(; only_torus = true))
 
-"""
-    SemialgebraicSetsHCSolver(alg = TotalDegree(); real_tol, compile, run...)
-
-A `SemialgebraicSets.AbstractAlgebraicSolver` backed by homotopy continuation,
-for use with `SemialgebraicSets.@set` and `algebraicset`. Load SemialgebraicSets
-to make it available.
-
-`alg` (a [`TotalDegree`](@ref) or [`Polyhedral`](@ref)) and the run keywords
-`executor`, `seed` and `show_progress` are forwarded to [`solve`](@ref), with the
-same defaults; the seed is drawn once, so every solve of one solver repeats it.
-`compile` goes to [`System`](@ref), and `real_tol` to [`real_solutions`](@ref),
-which is what selects the returned points.
-
-With SemialgebraicSets loaded, [`solve`](@ref) also takes an algebraic set
-directly and returns the full [`Result`](@ref).
-
-```julia
-using HomotopyContinuation, SemialgebraicSets
-@polyvar x y
-collect(SemialgebraicSets.@set x^2 == 1 && y^2 == 2 SemialgebraicSetsHCSolver())
-```
-"""
-function SemialgebraicSetsHCSolver(args...; kwargs...)
-    Base.@nospecialize args kwargs
-    # The extension's zero-argument method is more specific than this `Vararg` one,
-    # so it takes over once SemialgebraicSets is loaded.
-    throw(
-        ArgumentError(
-            "`SemialgebraicSetsHCSolver` needs the SemialgebraicSets extension. " *
-                "Run `using SemialgebraicSets`.",
-        ),
-    )
-end
-
 function solve(
         F::CloneableSystem, alg::Polyhedral, run::RunSettings{E},
     )::Result where {E <: AbstractExecutor}

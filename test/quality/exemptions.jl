@@ -16,16 +16,16 @@ const VARIABLE_NAME = "names a user variable through its own `string`/`Symbol`"
 const DISTRIBUTED_RPC = "Distributed stdlib RPC and RemoteChannel transport erases message payloads"
 
 const EXEMPTIONS = Dict(
-    (:custom_evaluate!, "src/core/homotopy_evaluator.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
-    (:custom_evaluate_and_jacobian!, "src/core/homotopy_evaluator.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
-    (:custom_taylor!, "src/core/homotopy_evaluator.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
+    (:custom_evaluate!, "lib/HomotopyContinuationCore/src/core/homotopy_evaluator.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
+    (:custom_evaluate_and_jacobian!, "lib/HomotopyContinuationCore/src/core/homotopy_evaluator.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
+    (:custom_taylor!, "lib/HomotopyContinuationCore/src/core/homotopy_evaluator.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
     (:eval_compiled!, "lib/StraightLinePrograms/src/lowering.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
     (:eval_jac_compiled!, "lib/StraightLinePrograms/src/lowering.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
     (:taylor_compiled!, "lib/StraightLinePrograms/src/lowering.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
     (:evaluate_once!, "lib/StraightLinePrograms/src/lowering.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
     (:evaluate_and_jacobian_once!, "lib/StraightLinePrograms/src/lowering.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
-    (:route_tracker, "src/runtime/tracking_plan.jl", ":self") => BOX,
-    (:stops_after, "src/runtime/map_paths.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
+    (:route_tracker, "lib/HomotopyContinuationCore/src/runtime/tracking_plan.jl", ":self") => BOX,
+    (:stops_after, "lib/HomotopyContinuationCore/src/runtime/map_paths.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
     (:compiled_evaluation_kernels, "lib/StraightLinePrograms/src/lowering.jl", ":self") => CODEGEN,
     (
         :compiled_evaluation_kernels, "lib/StraightLinePrograms/src/lowering.jl",
@@ -36,28 +36,28 @@ const EXEMPTIONS = Dict(
         :compiled_taylor_kernels, "lib/StraightLinePrograms/src/lowering.jl",
         "RuntimeGeneratedFunctions.RuntimeGeneratedFunction",
     ) => CODEGEN,
-    (:next_progress!, "src/runtime/progress.jl", "ProgressMeter.next!") => PROGRESS,
-    (:update_progress!, "src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
-    (:update_many_progress!, "src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
-    (:update_progress!, "src/solvers/monodromy/solve.jl", "ProgressMeter.update!") => PROGRESS,
-    (:update_progress!, "src/solvers/monodromy/solve.jl", "ProgressMeter.finish!") => PROGRESS,
-    (:support_mixed_volume, "src/solvers/polyhedral.jl", ":self") => "MixedSubdivisions reports progress through ProgressMeter",
+    (:next_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.next!") => PROGRESS,
+    (:update_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
+    (:update_many_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
+    (:update_progress!, "lib/HomotopyContinuationCore/src/solvers/monodromy/solve.jl", "ProgressMeter.update!") => PROGRESS,
+    (:update_progress!, "lib/HomotopyContinuationCore/src/solvers/monodromy/solve.jl", "ProgressMeter.finish!") => PROGRESS,
+    (:support_mixed_volume, "lib/HomotopyContinuationCore/src/solvers/polyhedral.jl", ":self") => "MixedSubdivisions reports progress through ProgressMeter",
     (
-        :support_mixed_volume, "src/solvers/polyhedral.jl",
+        :support_mixed_volume, "lib/HomotopyContinuationCore/src/solvers/polyhedral.jl",
         "MixedSubdivisions.mixed_volume",
     ) => "MixedSubdivisions reports progress through ProgressMeter",
     (:polynomial_variable, "lib/StraightLinePrograms/src/expression.jl", "Base") => VARIABLE_NAME,
-    (:variable_group_indices, "src/core/system.jl", "Base") => VARIABLE_NAME,
-    (:compute_angular_part!, "src/solvers/binomial_system.jl", "Base") => "`setprecision` stores the precision in a ScopedValue",
-    (:transport_workers, "ext/DistributedExt/distributed_map.jl", "Distributed.workers") => DISTRIBUTED_RPC,
-    (:transport_channel, "ext/DistributedExt/distributed_map.jl", "Distributed.RemoteChannel") => DISTRIBUTED_RPC,
-    (:transport_take!, "ext/DistributedExt/distributed_map.jl", "Distributed.take!") => DISTRIBUTED_RPC,
-    (:transport_put!, "ext/DistributedExt/distributed_map.jl", "Distributed.put!") => DISTRIBUTED_RPC,
-    (:transport_isready, "ext/DistributedExt/distributed_map.jl", "Distributed.isready") => DISTRIBUTED_RPC,
-    (:transport_close, "ext/DistributedExt/distributed_map.jl", "Distributed.close") => DISTRIBUTED_RPC,
-    (:transport_run, "ext/DistributedExt/distributed_map.jl", "Distributed.remotecall_wait") => DISTRIBUTED_RPC,
-    (:transport_query, "ext/DistributedExt/distributed_map.jl", "Distributed.remotecall_fetch") => DISTRIBUTED_RPC,
-    (:spawn_tracking, "ext/DistributedExt/distributed_map.jl", "Base") => "`@sync`/`@async` task coordination over worker RPC calls",
+    (:variable_group_indices, "lib/HomotopyContinuationCore/src/core/system.jl", "Base") => VARIABLE_NAME,
+    (:compute_angular_part!, "lib/HomotopyContinuationCore/src/solvers/binomial_system.jl", "Base") => "`setprecision` stores the precision in a ScopedValue",
+    (:transport_workers, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.workers") => DISTRIBUTED_RPC,
+    (:transport_channel, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.RemoteChannel") => DISTRIBUTED_RPC,
+    (:transport_take!, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.take!") => DISTRIBUTED_RPC,
+    (:transport_put!, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.put!") => DISTRIBUTED_RPC,
+    (:transport_isready, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.isready") => DISTRIBUTED_RPC,
+    (:transport_close, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.close") => DISTRIBUTED_RPC,
+    (:transport_run, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.remotecall_wait") => DISTRIBUTED_RPC,
+    (:transport_query, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.remotecall_fetch") => DISTRIBUTED_RPC,
+    (:spawn_tracking, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Base") => "`@sync`/`@async` task coordination over worker RPC calls",
 )
 
 # Package boundaries that invoke a `FunctionWrapper` directly, derived from `EXEMPTIONS`
@@ -70,13 +70,14 @@ const FUNCTION_WRAPPER_BOUNDARIES = Set(
 # Functions in the allocation-free kernel files of
 # `test/quality/strict_mode/strict_mode.jl` that are not kernels (allocating
 # conveniences, constructors, setup, code generation, or cold diagnostics),
-# grouped by the module whose sweep owns them.
+# grouped by `nameof(mod)` so downstream packages can include this file without
+# importing every upstream package.
 const CODE_GENERATION = "builds kernel expressions at module load or code generation"
 const ALLOCATING = "allocating convenience that returns a new array"
 const CONSTRUCTION = "constructor or setup helper that allocates workspace buffers"
 
 const NOT_KERNELS = Dict(
-    :HomotopyContinuation => Dict(
+    :HomotopyContinuationCore => Dict(
         :evaluate => ALLOCATING,
         :jacobian => ALLOCATING,
         :as_homotopy => "argument conversion for the allocating `evaluate` and `jacobian`",

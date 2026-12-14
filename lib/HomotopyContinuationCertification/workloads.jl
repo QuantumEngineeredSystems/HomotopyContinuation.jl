@@ -3,7 +3,8 @@ module CertificationWorkloads
 # One workload per public certification feature, written through the exported
 # API only. Each workload builds and solves its own problem first.
 
-using HomotopyContinuation: @polyvar, @var, System, TotalDegree, Monodromy,
+using DynamicPolynomials: @polyvar
+using HomotopyContinuationCore: @var, System, TotalDegree, Monodromy,
     SerialExecutor, ThreadedExecutor, solve, solutions, init, return_code
 using NumericalAlgebraicGeometry: Witness
 using HomotopyContinuationCertification: Certification, CertifiedDuplicates,

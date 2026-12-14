@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation
+using HomotopyContinuationCore
 using SagbiHomotopy
 
 @testset "Weights and SAGBI detection" begin

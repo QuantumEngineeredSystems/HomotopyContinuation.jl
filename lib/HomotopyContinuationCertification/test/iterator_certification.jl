@@ -1,7 +1,7 @@
 using Test
 using Random: Random
 using Arblib: Arblib
-using HomotopyContinuation:
+using HomotopyContinuationCore:
     @var, System, Polyhedral, SerialExecutor, ThreadedExecutor, fix_parameters, init,
     restrict, selection, is_success, solve, solutions, slice, rand_subspace,
     ParameterHomotopy, select_paths, Continuation, solution, is_singular

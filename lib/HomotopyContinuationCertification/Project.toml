@@ -6,7 +6,7 @@ authors = ["Orjan Ameye"]
 [deps]
 Arblib = "fb37089c-8514-4489-9461-98f9c8763369"
 EnumX = "4e289a0a-7415-4d19-859d-a7e5c4648b56"
-HomotopyContinuation = "f213a82b-91d6-5c5d-acf7-10f1c761b327"
+HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
 IntervalTrees = "524e6230-43b7-53ae-be76-1e9e4d08d11b"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Moshi = "2e0e35c7-a2e4-4343-998d-7ef72827ed2d"
@@ -25,9 +25,10 @@ NumericalAlgebraicGeometryExt = "NumericalAlgebraicGeometry"
 
 [sources]
 StraightLinePrograms = {path = "../StraightLinePrograms"}
-HomotopyContinuation = {path = "../.."}
+HomotopyContinuationCore = {path = "../HomotopyContinuationCore"}
 
 [compat]
+HomotopyContinuationCore = "0.1"
 Arblib = "1"
 EnumX = "1"
 IntervalTrees = "1"

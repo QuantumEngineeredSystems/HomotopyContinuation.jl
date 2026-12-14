@@ -1,6 +1,7 @@
 using Test
 using CheckConcreteStructs: all_concrete
 using HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -9,7 +10,10 @@ using DynamicPolynomials: @polyvar
 include(joinpath(dirname(dirname(@__DIR__)), "workloads", "workloads.jl"))
 include(joinpath(@__DIR__, "..", "helpers", "concrete_types_analysis.jl"))
 
-const PACKAGE = (HomotopyContinuation, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
+const PACKAGE = (
+    HomotopyContinuation, HomotopyContinuationCore,
+    StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+)
 
 test_concrete_types(PACKAGE, Workloads.run, Workloads.workloads())
 

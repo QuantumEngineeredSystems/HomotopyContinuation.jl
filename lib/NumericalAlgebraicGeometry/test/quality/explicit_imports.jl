@@ -1,5 +1,6 @@
 using Test
-using HomotopyContinuation: HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
+using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 using ExplicitImports: ExplicitImports
@@ -13,7 +14,7 @@ test_explicit_imports(
         NAG.Irreducibility, NAG.Geometry, NAG.WitnessSetCode, NAG.DimensionSpec,
         NAG.EquationSorting, NAG.MembershipCode, NAG.DecompositionCode, NAG.UOutcome,
     ),
-    qualified_owners = (HomotopyContinuation,),
+    qualified_owners = (HomotopyContinuationCore,),
     test_dir = dirname(@__DIR__),
-    public_api_modules = (NAG, HomotopyContinuation, StraightLinePrograms),
+    public_api_modules = (NAG, HomotopyContinuationCore, DenseNumericKernels, StraightLinePrograms),
 )

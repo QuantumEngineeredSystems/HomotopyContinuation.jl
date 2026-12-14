@@ -1,5 +1,6 @@
 using Test
-using HomotopyContinuation: @polyvar, System, TotalDegree, solve, solutions, results,
+using DynamicPolynomials: @polyvar
+using HomotopyContinuationCore: System, TotalDegree, solve, solutions, results,
     fix_parameters, Singularity
 using HomotopyContinuationCertification: Certification, certify, statistics
 

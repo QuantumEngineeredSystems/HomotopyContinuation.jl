@@ -1,6 +1,6 @@
 using Test
 using JET: JET
-using HomotopyContinuation: HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using StraightLinePrograms: StraightLinePrograms
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry
@@ -25,6 +25,6 @@ const SPECIALIZATIONS = compiled_specializations(TARGETS)
     test_jet_workloads(
         CertificationWorkloads.run, CertificationWorkloads.workloads(), SPECIALIZATIONS;
         targets = TARGETS, exemptions = CERTIFICATION_EXEMPTIONS,
-        inherited_owners = (HomotopyContinuation, StraightLinePrograms), inherited = EXEMPTIONS,
+        inherited_owners = (HomotopyContinuationCore, StraightLinePrograms), inherited = EXEMPTIONS,
     )
 end

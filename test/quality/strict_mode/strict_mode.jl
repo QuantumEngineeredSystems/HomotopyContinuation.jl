@@ -1,6 +1,7 @@
 using Test
 using JET: JET
 using HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using DoubleDoubles: DoubleDoubles
 using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
@@ -12,8 +13,10 @@ include(joinpath(@__DIR__, "..", "..", "helpers", "jet_analysis.jl"))
 include(joinpath(@__DIR__, "..", "..", "helpers", "strict_mode_analysis.jl"))
 include(joinpath(@__DIR__, "..", "exemptions.jl"))
 
-const HC = HomotopyContinuation
-const PACKAGE = (HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)
+const HC = HomotopyContinuationCore
+const PACKAGE = (
+    HomotopyContinuation, HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+)
 
 test_strict_mode_workloads(
     Workloads.run, Workloads.workloads(), PACKAGE, EXEMPTIONS;
@@ -80,7 +83,7 @@ const MIXED_STATIC_SIGNATURES = [
 # Outside the log call: an exception raised while a log record is built is caught
 # by the logger and would not fail the gate.
 const STATIC_CORE_PROOFS = vcat(
-    mapreduce(vcat, PACKAGE) do mod
+    mapreduce(vcat, (HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)) do mod
         StrictModeTest.test_compiled(
             mod;
             guarantees = (:noalloc, :noboxing, :trim_compatible),

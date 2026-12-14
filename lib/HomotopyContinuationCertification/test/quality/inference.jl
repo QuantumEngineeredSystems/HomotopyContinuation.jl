@@ -1,6 +1,6 @@
 using Test
 using DynamicPolynomials: @polyvar
-using HomotopyContinuation: System, TotalDegree, SerialExecutor, solve, solutions
+using HomotopyContinuationCore: System, TotalDegree, SerialExecutor, solve, solutions
 using HomotopyContinuationCertification: Certification, IteratorCertification,
     CertifiedDuplicates, DistinctCertifiedSolutions,
     CertificationResult, IteratorCertificationResult,

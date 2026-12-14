@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation, NumericalAlgebraicGeometry
+using HomotopyContinuationCore, NumericalAlgebraicGeometry
 using DynamicPolynomials: @polyvar
 
 @testset "system inputs" begin

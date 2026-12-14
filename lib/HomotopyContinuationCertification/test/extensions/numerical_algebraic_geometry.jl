@@ -1,7 +1,7 @@
 using Test
 using LinearAlgebra: normalize
 using Random: MersenneTwister
-using HomotopyContinuation: @var, System, expand, solve, return_code
+using HomotopyContinuationCore: @var, System, expand, solve, return_code
 using NumericalAlgebraicGeometry: Witness
 using HomotopyContinuationCertification: certify_membership, CertifiedMembershipCode
 

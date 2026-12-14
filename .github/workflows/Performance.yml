@@ -11,6 +11,7 @@ on:
       - 'lib/DoubleDoubles/**'
       - 'lib/DenseNumericKernels/**'
       - 'lib/StraightLinePrograms/**'
+      - 'lib/HomotopyContinuationCore/**'
       - 'benchmark/**'
       - 'workloads/**'
       - 'Project.toml'

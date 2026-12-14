@@ -1,6 +1,6 @@
 using Test
 using JET: JET
-using HomotopyContinuation: HomotopyContinuation
+using HomotopyContinuationCore: HomotopyContinuationCore
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 
@@ -24,6 +24,6 @@ const SPECIALIZATIONS = compiled_specializations(TARGETS)
     test_jet_workloads(
         GeometryWorkloads.run, GeometryWorkloads.workloads(), SPECIALIZATIONS;
         targets = TARGETS, exemptions = GEOMETRY_EXEMPTIONS,
-        inherited_owners = (HomotopyContinuation, StraightLinePrograms), inherited = EXEMPTIONS,
+        inherited_owners = (HomotopyContinuationCore, StraightLinePrograms), inherited = EXEMPTIONS,
     )
 end

@@ -3,7 +3,7 @@ module SagbiWorkloads
 # One workload per public feature of SagbiHomotopy, written through the
 # exported and `@public` API only.
 
-using HomotopyContinuation
+using HomotopyContinuationCore
 using Random: MersenneTwister
 using SagbiHomotopy
 

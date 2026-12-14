@@ -1,6 +1,7 @@
 using Test
-using HomotopyContinuation:
-    @polyvar, System, Monodromy, SerialExecutor, ThreadedExecutor,
+using DynamicPolynomials: @polyvar
+using HomotopyContinuationCore:
+    System, Monodromy, SerialExecutor, ThreadedExecutor,
     monodromy_certified_solutions, monodromy_certify_candidate, monodromy_file_certified!,
     monodromy_certified_endpoint, AddSolutionCode,
     solve, solutions, nsolutions, results, Singularity,
