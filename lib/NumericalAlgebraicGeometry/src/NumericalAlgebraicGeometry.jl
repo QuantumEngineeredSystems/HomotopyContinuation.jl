@@ -33,7 +33,7 @@ using HomotopyContinuation: HomotopyContinuation,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
     find_start_pair, rebase, chart, InfNorm, EuclideanNorm
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
-    is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable
+    is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable, subs
 import HomotopyContinuation: solve, trace_test, system, subspace, solutions, solution,
     dim, codim, return_code, statistics, is_success, path_worker, algorithm_tracker_options,
     algorithm_endgame_options, trace_tol, incomplete_tol
