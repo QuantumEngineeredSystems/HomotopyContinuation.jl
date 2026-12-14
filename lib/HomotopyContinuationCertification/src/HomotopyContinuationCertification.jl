@@ -69,7 +69,7 @@ export certify, Certification, IteratorCertification,
 
 public CertifiedMembershipResult
 public SolutionCertificate, ExtendedSolutionCertificate, CertificationCache,
-    BSPPartition, bsp, show_straight_line_program, write_certificates, certificate_index
+    BSPPartition, bsp, write_certificates, certificate_index
 public Interval, IComplex, IComplexF64, mid, diam, rad, mag, mig, hull, isinterior, sqr,
     inf_norm_bound
 public AcbInterpreter, acb_execute!, acb_execute_jacobian!, setprecision!

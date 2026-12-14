@@ -2,16 +2,16 @@ using Test
 using AllocCheck: check_allocs
 import HomotopyContinuation
 import HomotopyContinuation as HC
-using DoubleDoubles: DoubleDoubles
-using StraightLinePrograms: StraightLinePrograms
+using DoubleDoubles: DoubleDoubles, ComplexDF64
+using StraightLinePrograms: StraightLinePrograms, FSVec, FSMat
 using HomotopyContinuation: System, StraightLineHomotopy, HomotopyEvaluator,
     Tracker, TrackerCode, TrackerOptions,
     NewtonCorrector, CorrectorCode, NewtonCorrectorResult,
     Predictor, PredictionMethod,
     Jacobian, MatrixWorkspace, WeightedNorm,
     TaylorVector, EndgameTracker, EndgameCode, EndgameOptions,
-    EndgameState, Valuation, FSVec, FSMat
-using HomotopyContinuation: ParameterHomotopy, ComplexDF64, evaluate!,
+    EndgameState, Valuation
+using HomotopyContinuation: ParameterHomotopy, evaluate!,
     evaluate_and_jacobian!, taylor!, updated!
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: cond, ldiv!

@@ -287,19 +287,6 @@ function nsolutions(R::CertificationResult; only_real::Bool = false)::Int
     return length(R.clusters)
 end
 
-"""
-    show_straight_line_program([io::IO], R::CertificationResult)
-
-Print the straight-line program (instruction sequence) of the certified system,
-i.e. the interpreter tape that `certify` evaluated.
-"""
-show_straight_line_program(R::CertificationResult) = show_straight_line_program(stdout, R)
-function show_straight_line_program(io::IO, R::CertificationResult)
-    show(io, MIME"text/plain"(), R.slp)
-    println(io)
-    return
-end
-
 Base.show(io::IO, R::CertificationResult) = print(
     io, "CertificationResult with ", nsolutions(R), " distinct certified solutions",
 )

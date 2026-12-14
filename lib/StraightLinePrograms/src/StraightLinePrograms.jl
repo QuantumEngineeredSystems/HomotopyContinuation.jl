@@ -70,7 +70,7 @@ export exponents_coefficients, poly_from_exponents_coefficients
 export dense_poly, rand_poly, coeffs_as_dense_poly
 export TaylorVector, InstructionSequence, Interpreter, execute!, CompileMode
 
-public FSVec, FSMat, stable_sort!, stable_sort_by!, stable_sortperm, isgreater_than
+public FSVec, FSMat, stable_sort!, stable_sortperm, isgreater_than
 public insertion_sort!
 public is_variable, variable, variable_array, unique_variable, map_subscripts
 public as_variables, as_expressions, default_variables
