@@ -1232,17 +1232,14 @@ end
 certified_system(R::MonodromyResult) = certified_system(system(R), base_point(R), chart(R))
 
 # The run's own chart, not the one `slice` would draw: the solutions lie on it.
-function certified_system(F::System, ::AbstractVector, c::Vector{ComplexF64})::System
+function certified_system(F::System, ::AbstractVector, c::AffineChart)::System
     isempty(c) && return F
-    x = variables(F)
-    return System(
-        [expressions(F); sum(c[i] * x[i] for i in eachindex(c, x)) - 1];
-        variables = x, parameters = parameters(F),
-    )
+    L = AffineSubspace(zeros(ComplexF64, 0, nvariables(F)), ComplexF64[])
+    return System(SlicedSystem(F, L, c))
 end
-certified_system(F::System, L::AffineSubspace, c::Vector{ComplexF64})::System =
+certified_system(F::System, L::AffineSubspace, c::AffineChart)::System =
     System(SlicedSystem(F, L, c))
-certified_system(F, ::Any, ::Vector{ComplexF64}) = throw(
+certified_system(F, ::Any, ::AffineChart) = throw(
     ArgumentError(
         "`certify(R)` certifies the equations of a `System`, and this monodromy run " *
             "solved a $(nameof(typeof(F))); run it on `System(F)` instead.",

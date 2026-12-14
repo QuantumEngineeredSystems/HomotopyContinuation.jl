@@ -7,15 +7,16 @@ function check_start_target(G::CloneableSystem, F::CloneableSystem)::Nothing
                 "$(size(F)); a homotopy needs both to agree.",
         ),
     )
-    is_homogeneous(G) == is_homogeneous(F) || throw(
+    projective_groups(G) == projective_groups(F) || throw(
         ArgumentError(
-            "the target system is $(is_homogeneous(F) ? "" : "not ")homogeneous and " *
-                "the start system is $(is_homogeneous(G) ? "" : "not ")homogeneous; a " *
-                "homotopy between them would be tracked in the wrong coordinates.",
+            "the target system and start system have different projective variable " *
+                "groups ($(length(projective_groups(F))) vs $(length(projective_groups(G)))); " *
+                "a homotopy between them would be tracked in the wrong coordinates.",
         ),
     )
-    if is_homogeneous(F)
-        check_projective_determined(F, "`Continuation(starts, G)`")
+    proj = projective_groups(F)
+    if !isempty(proj)
+        check_projective_determined(F, length(proj), "`Continuation(starts, G)`")
     else
         check_square_or_overdetermined(F)
     end
@@ -42,10 +43,11 @@ function solve_cache(
 
     rng = Random.MersenneTwister(run.seed)
     γ = random_gamma(rng)
-    chart = is_homogeneous(F) ? random_affine_chart(rng, F) : ComplexF64[]
-
     points = tracked_starts(alg)
     check_start_length(points, nvariables(F))
+    proj = projective_groups(F)
+    chart = isempty(proj) ? AffineChart() :
+        conditioned_chart(rng, proj, nvariables(F), points)
     isempty(chart) || place_on_chart!(points, chart)
 
     plan = TrackingPlan(
@@ -65,7 +67,7 @@ place_on_chart!(
 )::Nothing = place_on_chart!(points, H.homotopy)
 
 function place_on_chart!(
-        points::Vector{Vector{ComplexF64}}, chart::Vector{ComplexF64},
+        points::Vector{Vector{ComplexF64}}, chart::AffineChart,
     )::Nothing
     for x in points
         on_chart!(x, chart)

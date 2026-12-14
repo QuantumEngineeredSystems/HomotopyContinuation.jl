@@ -119,9 +119,9 @@ end
     struct ExtrinsicSubspace
         H::ExtrinsicSubspaceHomotopy
     end
-    struct AffineChart
+    struct Charted
         inner::HomotopyBackend
-        chart::Vector{ComplexF64}
+        chart::AffineChart
     end
     struct Custom
         fw::CustomHomotopyFWs
@@ -152,7 +152,7 @@ HomotopyEvaluator(H::IntrinsicSubspaceHomotopy)::HomotopyEvaluator =
 HomotopyEvaluator(H::ExtrinsicSubspaceHomotopy)::HomotopyEvaluator =
     HomotopyBackend.ExtrinsicSubspace(H)
 HomotopyEvaluator(H::AffineChartHomotopy)::HomotopyEvaluator =
-    HomotopyBackend.AffineChart(HomotopyEvaluator(H.homotopy), H.chart)
+    HomotopyBackend.Charted(HomotopyEvaluator(H.homotopy), H.chart)
 HomotopyEvaluator(H::AbstractHomotopy)::HomotopyEvaluator =
     HomotopyBackend.Custom(CustomHomotopyFWs(H))
 
@@ -164,9 +164,9 @@ function Base.size(H::HomotopyEvaluator)::Tuple{Int, Int}
         HomotopyBackend.Toric(h) => size(h)
         HomotopyBackend.IntrinsicSubspace(h) => size(h)
         HomotopyBackend.ExtrinsicSubspace(h) => size(h)
-        HomotopyBackend.AffineChart(inner, _) => begin
+        HomotopyBackend.Charted(inner, chart) => begin
             m, n = size(inner)
-            (m + 1, n)
+            (m + length(chart), n)
         end
         HomotopyBackend.Custom(fw) => fw._size
     end
@@ -191,7 +191,7 @@ Base.deepcopy_internal(::HomotopyEvaluator, ::IdDict) = throw(
         HomotopyBackend.Toric(h) => evaluate!(u, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.AffineChart(inner, chart) =>
+        HomotopyBackend.Charted(inner, chart) =>
             evaluate_on_chart!(u, inner, chart, x, t)
         HomotopyBackend.Custom(fw) => custom_evaluate!(u, fw, x, t)
     end
@@ -223,7 +223,7 @@ end
         HomotopyBackend.Toric(h) => evaluate!(u, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.AffineChart(inner, chart) =>
+        HomotopyBackend.Charted(inner, chart) =>
             evaluate_on_chart!(u, inner, chart, x, t)
         HomotopyBackend.Custom(fw) => custom_evaluate!(u, fw, x, t)
     end
@@ -255,7 +255,7 @@ end
         HomotopyBackend.Toric(h) => evaluate!(u, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.AffineChart(inner, chart) =>
+        HomotopyBackend.Charted(inner, chart) =>
             evaluate_on_chart!(u, inner, chart, x, t)
     end
     return nothing
@@ -278,7 +278,7 @@ end
 @noinline function residual_in_double_double_wrapped(H::HomotopyEvaluator)::Bool
     return @match H begin
         HomotopyBackend.Custom(_) => false
-        HomotopyBackend.AffineChart(inner, _) => residual_in_double_double(inner)
+        HomotopyBackend.Charted(inner, _) => residual_in_double_double(inner)
         _ => true
     end
 end
@@ -307,7 +307,7 @@ end
         HomotopyBackend.Toric(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate_and_jacobian!(u, U, h, x, t)
-        HomotopyBackend.AffineChart(inner, chart) =>
+        HomotopyBackend.Charted(inner, chart) =>
             evaluate_and_jacobian_on_chart!(u, U, inner, chart, x, t)
         HomotopyBackend.Custom(fw) => custom_evaluate_and_jacobian!(u, U, fw, x, t)
     end
@@ -339,7 +339,7 @@ end
         HomotopyBackend.Toric(h) => taylor!(u, Val(1), h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => taylor!(u, Val(1), h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.AffineChart(inner, _) => taylor_on_chart!(u, Val(1), inner, x, t)
+        HomotopyBackend.Charted(inner, chart) => taylor_on_chart!(u, Val(1), inner, chart, x, t)
         HomotopyBackend.Custom(fw) => custom_taylor!(u, Val(1), fw, x, t)
     end
     return nothing
@@ -372,7 +372,7 @@ for (K, N) in ((2, 3), (3, 4))
                 HomotopyBackend.Toric(h) => taylor!(u, v, h, tx, t)
                 HomotopyBackend.IntrinsicSubspace(h) => taylor!(u, v, h, tx, t)
                 HomotopyBackend.ExtrinsicSubspace(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.AffineChart(inner, _) => taylor_on_chart!(u, v, inner, tx, t)
+                HomotopyBackend.Charted(inner, chart) => taylor_on_chart!(u, v, inner, chart, tx, t)
                 HomotopyBackend.Custom(fw) => custom_taylor!(u, v, fw, tx, t)
             end
             return nothing

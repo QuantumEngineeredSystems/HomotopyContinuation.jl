@@ -1,5 +1,5 @@
-group_dims(groups::Vector{Vector{Int}}, homogeneous::Bool)::Vector{Int} =
-    [length(group) - homogeneous for group in groups]
+group_dims(groups::Vector{Vector{Int}}, is_proj::Vector{Bool})::Vector{Int} =
+    [length(groups[j]) - is_proj[j] for j in eachindex(groups)]
 
 function bezout_assignments(D::Matrix{Int}, k::Vector{Int})::Vector{Vector{Int}}
     out = Vector{Vector{Int}}()
@@ -54,35 +54,37 @@ function multi_linear_form(
     return b
 end
 
-# Homogeneous input gets one row `wⱼ - 1` per group, matching the target's chart rows.
+# Each projective group gets one row `wⱼ - 1`, matching the target's chart rows.
 function multi_start_system(
         D::Matrix{Int}, k::Vector{Int}, groups::Vector{Vector{Int}},
-        C::Vector{Matrix{ComplexF64}}, homogeneous::Bool, n::Int,
+        C::Vector{Matrix{ComplexF64}}, is_proj::Vector{Bool}, n::Int,
     )::System
     z = variable_array(:z, 1:n)
     N = size(D, 2)
-    eqs = Vector{Expression}(undef, homogeneous ? N + length(groups) : N)
+    ncharts = count(is_proj)
+    eqs = Vector{Expression}(undef, N + ncharts)
     for i in 1:N
         gᵢ = one(Expression)
         for j in eachindex(groups)
             d = D[j, i]
             d == 0 && continue
             b = multi_linear_form(C[j], i, groups[j], k[j], z)
-            gᵢ *= homogeneous ? b^d - z[last(groups[j])]^d : b^d - 1
+            gᵢ *= is_proj[j] ? b^d - z[last(groups[j])]^d : b^d - 1
         end
         eqs[i] = gᵢ
     end
-    if homogeneous
-        for j in eachindex(groups)
-            eqs[N + j] = z[last(groups[j])] - 1
-        end
+    row = N
+    for j in eachindex(groups)
+        is_proj[j] || continue
+        row += 1
+        eqs[row] = z[last(groups[j])] - 1
     end
     return System(eqs; variables = z)
 end
 
 function multi_start_solutions(
         D::Matrix{Int}, k::Vector{Int}, groups::Vector{Vector{Int}},
-        C::Vector{Matrix{ComplexF64}}, homogeneous::Bool, n::Int,
+        C::Vector{Matrix{ComplexF64}}, is_proj::Vector{Bool}, n::Int,
         assignments::Vector{Vector{Int}},
     )::Vector{Vector{ComplexF64}}
     N = size(D, 2)
@@ -118,22 +120,12 @@ function multi_start_solutions(
                 for l in 1:k[j]
                     x[groups[j][l]] = y[l]
                 end
-                homogeneous && (x[last(groups[j])] = 1)
+                is_proj[j] && (x[last(groups[j])] = 1)
             end
             push!(out, x)
         end
     end
     return out
-end
-
-function multi_chart_subspace(
-        rng::Random.MersenneTwister, groups::Vector{Vector{Int}}, n::Int,
-    )::AffineSubspace{ComplexF64}
-    A = zeros(ComplexF64, length(groups), n)
-    for (j, group) in enumerate(groups), i in group
-        A[j, i] = randn(rng, ComplexF64)
-    end
-    return AffineSubspace(A, ones(ComplexF64, length(groups)))
 end
 
 # The chart rows stay identity rows (their block of `A` is zero), so they still cut
@@ -164,14 +156,14 @@ function folded_group_degrees(D::Matrix{Int}, perm::Vector{Int}, N::Int)::Matrix
     return out
 end
 
-function check_multi_determined(F::System, N::Int, M::Int)::Nothing
+function check_multi_determined(F::System, N::Int, ncharts::Int)::Nothing
     m, n = size(F)
     m >= N || throw(
         ArgumentError(
-            "`TotalDegree` puts the homogeneous system on one affine chart per " *
-                "variable group, so $m equation(s) in $n variables and $M group(s) " *
-                "leave $(N - m) too few. The projective solution set is " *
-                "positive-dimensional; only finitely many solutions are supported.",
+            "`TotalDegree` puts the system on one affine chart per projective " *
+                "variable group, so $m equation(s) in $n variables and $ncharts " *
+                "projective group(s) leave $(N - m) too few. The projective solution " *
+                "set is positive-dimensional; only finitely many solutions are supported.",
         ),
     )
     return nothing
@@ -187,13 +179,14 @@ function init_multi_homogeneous(
         F::System, alg::TotalDegree, run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
     groups = variable_groups(F)
-    homogeneous = is_homogeneous(F)
-    k = group_dims(groups, homogeneous)
-    M = length(groups)
+    proj_groups = projective_groups(F)
+    is_proj = Bool[g in proj_groups for g in groups]
+    ncharts = length(proj_groups)
+    k = group_dims(groups, is_proj)
     m, n = size(F)
     N = sum(k)
-    if homogeneous
-        check_multi_determined(F, N, M)
+    if ncharts > 0
+        check_multi_determined(F, N, ncharts)
     else
         check_square_or_overdetermined(F)
     end
@@ -202,30 +195,29 @@ function init_multi_homogeneous(
     γ = random_gamma(rng)
 
     D = multi_degrees(F)
-    L = homogeneous ? multi_chart_subspace(rng, groups, n) : full_subspace(n)
+    chart = random_affine_chart(rng, proj_groups, n)
 
     A = FSMat{ComplexF64}(zeros(ComplexF64, 0, 0))
     perm = Int[]
     checkers = ExcessCheckers()
     if m > N
         A, perm, perm_equations = multi_square_up(
-            rng, degrees(F), m, N, homogeneous ? M : 0,
+            rng, degrees(F), m, N, ncharts,
         )
         # The excess check runs Newton on the charted but unfolded system, which
         # the folded homotopy does not expose.
         ev = system_evaluator(F)
-        charted = homogeneous ? sliced_evaluator(ev, L, ComplexF64[]) : ev
+        charted = isempty(chart) ? ev : SystemEvaluator(AffineChartSystem(ev, chart))
         push!(checkers, ExcessSolutionChecker(charted, A, perm, alg.excess_residual_tol))
         D = folded_group_degrees(D, perm_equations, N)
     end
 
     C = multi_start_coefficients(rng, k, N)
-    start = multi_start_system(D, k, groups, C, homogeneous, n)
+    start = multi_start_system(D, k, groups, C, is_proj, n)
     starts = multi_start_solutions(
-        D, k, groups, C, homogeneous, n, bezout_assignments(D, k),
+        D, k, groups, C, is_proj, n, bezout_assignments(D, k),
     )
-    route = TotalDegreeRoute(system_evaluator(start), F, γ; A, perm, subspace = L)
-    groups = homogeneous ? variable_groups(F) : Vector{Int}[]
-    plan = TrackingPlan(route, starts, groups, alg.common, run, checkers)
+    route = TotalDegreeRoute(system_evaluator(start), F, γ; A, perm, chart)
+    plan = TrackingPlan(route, starts, proj_groups, alg.common, run, checkers)
     return SolveCache(run, plan, alg)
 end

@@ -3,13 +3,13 @@ struct LinearRowsSystem{S} <: AbstractSystem
     system::S
     Aᵗ::FSMat{ComplexF64}
     b::FSVec{ComplexF64}
-    # empty unless the problem is projective
-    chart::Vector{ComplexF64}
+    # empty unless the problem has projective groups
+    chart::AffineChart
 end
 
 function LinearRowsSystem(
         system::S, L::AffineSubspace,
-        chart::Vector{ComplexF64} = ComplexF64[],
+        chart::AffineChart = AffineChart(),
     )::LinearRowsSystem{S} where {S}
     E = extrinsic(convert(AffineSubspace{ComplexF64}, L))
     n = size(system)[2]
@@ -19,8 +19,8 @@ function LinearRowsSystem(
                 "$n variables.",
         ),
     )
-    isempty(chart) || length(chart) == n || throw(
-        ArgumentError("The chart must have length $n, got $(length(chart))."),
+    isempty(chart) || chart.nvars == n || throw(
+        ArgumentError("The chart lives in $(chart.nvars) variables, expected $n."),
     )
     return LinearRowsSystem(
         system,
@@ -30,6 +30,10 @@ function LinearRowsSystem(
     )
 end
 
+LinearRowsSystem(
+    system::S, L::AffineSubspace, chart::AbstractVector{<:Number},
+) where {S} = LinearRowsSystem(system, L, AffineChart(chart))
+
 clone_system(S::LinearRowsSystem)::LinearRowsSystem = LinearRowsSystem(
     system_evaluator(S.system), copy(S.Aᵗ), copy(S.b), copy(S.chart),
 )
@@ -38,7 +42,7 @@ nlinear(S::LinearRowsSystem)::Int = size(S.Aᵗ, 2)
 
 function Base.size(S::LinearRowsSystem)::Tuple{Int, Int}
     m, n = size(S.system)
-    return (m + nlinear(S) + (isempty(S.chart) ? 0 : 1), n)
+    return (m + nlinear(S) + length(S.chart), n)
 end
 
 nparameters(S::LinearRowsSystem)::Int = nparameters(S.system)
@@ -56,7 +60,7 @@ nparameters(S::LinearRowsSystem)::Int = nparameters(S.system)
         end
         u[m + i] = U(acc)
     end
-    isempty(S.chart) || (u[m + k + 1] = U(evaluate_chart(S.chart, x)))
+    isempty(S.chart) || evaluate_chart_rows!(u, S.chart, x, m + k)
     return nothing
 end
 
@@ -81,11 +85,7 @@ function evaluate_and_jacobian!(
     @inbounds for j in 1:n, i in 1:k
         U[m + i, j] = S.Aᵗ[j, i]
     end
-    if !isempty(S.chart)
-        @inbounds for j in 1:n
-            U[m + k + 1, j] = S.chart[j]
-        end
-    end
+    isempty(S.chart) || chart_jacobian_rows!(U, S.chart, m + k, n)
     return nothing
 end
 
@@ -106,7 +106,7 @@ end
         end
         u[m + i] = acc
     end
-    isempty(S.chart) || (u[m + k + 1] = chart_taylor_row(S.chart, tx, Val(K)))
+    isempty(S.chart) || chart_taylor_rows!(u, S.chart, tx, Val(K), m + k)
     return nothing
 end
 
@@ -120,7 +120,7 @@ function taylor!(
     @inbounds for i in 1:k
         u[m + i] = zero(ComplexF64)
     end
-    isempty(S.chart) || (u[m + k + 1] = zero(ComplexF64))
+    isempty(S.chart) || zero_chart_rows!(u, S.chart, m + k)
     return nothing
 end
 

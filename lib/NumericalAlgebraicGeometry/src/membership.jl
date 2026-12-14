@@ -137,7 +137,7 @@ end
 # `A` and `b` are fresh per query: `AffineSubspace` keeps them by reference and the
 # homotopy reads them during tracking.
 function membership_query!(
-        st::MembershipState, W::WitnessSet, chart::Vector{ComplexF64},
+        st::MembershipState, W::WitnessSet, chart::AffineChart,
         x0::Vector{ComplexF64}, x::Vector{ComplexF64},
         R::Matrix{ComplexF64}, atol::Float64, rtol::Float64, complete::Bool,
     )::MembershipCode.T
@@ -150,11 +150,7 @@ function membership_query!(
     # The chart representative makes every rescaling of x run the same query up
     # to rounding.
     if W.geometry == Geometry.PROJECTIVE
-        λ = zero(ComplexF64)
-        for i in eachindex(chart)
-            λ += chart[i] * st.xc[i]
-        end
-        iszero(λ) && return MembershipCode.INCONCLUSIVE
+        iszero(only(evaluate(chart, st.xc)) + 1.0) && return MembershipCode.INCONCLUSIVE
         on_chart!(st.xc, chart)
         all(isfinite, st.xc) || return MembershipCode.INCONCLUSIVE
     end
@@ -208,7 +204,7 @@ function membership_codes(
     rng = Random.MersenneTwister(seed(run))
     n = size(W.F)[2]
     # One chart for all queries, so the compared representatives are consistent.
-    chart = W.geometry == Geometry.PROJECTIVE ? randn(rng, ComplexF64, n) : ComplexF64[]
+    chart = W.geometry == Geometry.PROJECTIVE ? AffineChart(randn(rng, ComplexF64, n)) : AffineChart()
     x0 = LA.normalize!(randn(rng, ComplexF64, n))
     # Drawn here off `rng`, so serial and threaded runs consume the same stream.
     gamma = random_gamma(rng)
@@ -225,7 +221,7 @@ end
 struct MembershipWork <: PathWork{MembershipCode.T}
     W::WitnessSet
     points::Vector{Vector{ComplexF64}}
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     gamma::ComplexF64
     x0::Vector{ComplexF64}
     Rs::Vector{Matrix{ComplexF64}}
@@ -344,7 +340,7 @@ function contained_codes(
         A = membership_matrix(LX, subspace(Y), rng)
         fill(A, length(P))
     end
-    chart = projective ? randn(rng, ComplexF64, n) : ComplexF64[]
+    chart = projective ? AffineChart(randn(rng, ComplexF64, n)) : AffineChart()
     x0 = LA.normalize!(randn(rng, ComplexF64, n))
     gamma = random_gamma(rng)
     work = MembershipWork(

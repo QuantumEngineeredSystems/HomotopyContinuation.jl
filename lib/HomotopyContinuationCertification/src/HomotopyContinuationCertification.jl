@@ -26,8 +26,8 @@ using PrecompileTools: @compile_workload
 
 using HomotopyContinuation:
     HomotopyContinuation,
-    System, Expression, AffineSubspace, SlicedSystem, chart, system, expressions, variables,
-    subs,
+    System, Expression, AffineSubspace, SlicedSystem, AffineChart, chart, system, expressions, variables,
+    subs, nvariables,
     nparameters, parameters, base_point,
     instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,

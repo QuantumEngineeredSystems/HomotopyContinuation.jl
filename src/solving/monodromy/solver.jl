@@ -5,7 +5,7 @@ struct MonodromyWorkerState{P}
     base::P
     x_buffer::Vector{ComplexF64}
     u_buffer::Vector{ComplexF64}
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     parameter::Vector{ParameterHomotopy}
     intrinsic::Vector{IntrinsicSubspaceHomotopy}
     extrinsic::Vector{ExtrinsicSubspaceHomotopy}
@@ -161,17 +161,17 @@ const CertifiedMonodromySolver = MonodromySolver{
 
 # `has_actions` is a constant of the options type, so only one branch compiles.
 function with_chart_actions(
-        f::Fn, options::MonodromySettings, chart::Vector{ComplexF64}, use_chart::Bool,
+        f::Fn, options::MonodromySettings, chart::AffineChart, use_chart::Bool,
     ) where {Fn}
     actions = options.group_actions
     (has_actions(actions) && options.equivalence_classes) ||
-        return f(no_group_actions(), ComplexF64[])
-    return f(actions, use_chart ? chart : ComplexF64[])
+        return f(no_group_actions(), AffineChart())
+    return f(actions, use_chart ? chart : AffineChart())
 end
 
 function with_monodromy_solver_from_builder(
         f::Fn, worker::MonodromyWorkerState{P}, builder::B, n::Int,
-        options::MO, chart::Vector{ComplexF64}, use_chart::Bool,
+        options::MO, chart::AffineChart, use_chart::Bool,
         # Required, so a new route cannot silently downgrade to the heuristic check.
         certified_solutions::CS,
     ) where {
@@ -189,7 +189,7 @@ end
 
 function monodromy_solver_from_builder(
         worker::MonodromyWorkerState{P}, builder::B, n::Int, options::MO,
-        group_actions::GA, orbit_chart::Vector{ComplexF64}, certified_solutions::CS,
+        group_actions::GA, orbit_chart::AffineChart, certified_solutions::CS,
     ) where {
         P, B, GA <: GroupActions, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
@@ -216,7 +216,7 @@ end
 struct MonodromyBuilder{S <: SystemLike, P}
     system::S
     base::P
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     nvariables::Int
     tracker_options::TrackerOptions
     gamma::ComplexF64
@@ -277,42 +277,6 @@ function monodromy_worker_state(
     )
 end
 
-function chart_alignment(
-        v::Vector{ComplexF64}, S::AbstractVector{<:AbstractVector},
-    )::Float64
-    q = Inf
-    nv = LA.norm(v)
-    for x in S
-        length(x) == length(v) || continue
-        nx = LA.norm(x)
-        iszero(nx) && continue
-        λ = zero(ComplexF64)
-        for i in eachindex(v)
-            λ += v[i] * x[i]
-        end
-        q = min(q, abs(λ) / (nv * nx))
-    end
-    return q
-end
-
-# `on_chart!` divides by v'x, so a chart normal near-orthogonal to a start
-# solution costs the tracker the digits the trace test needs.
-function conditioned_chart(
-        rng::Random.AbstractRNG, n::Int, S::AbstractVector{<:AbstractVector},
-    )::Vector{ComplexF64}
-    chart = randn(rng, ComplexF64, n)
-    q = chart_alignment(chart, S)
-    for _ in 2:16
-        q >= 0.2 && break
-        v = randn(rng, ComplexF64, n)
-        qv = chart_alignment(v, S)
-        if qv > q
-            chart, q = v, qv
-        end
-    end
-    return chart
-end
-
 @noinline certification_needs_equations(F) = throw(
     ArgumentError(
         "`duplicate_check = CertifiedDuplicates()` certifies the equations of a " *
@@ -320,25 +284,25 @@ end
     ),
 )
 
-with_certified_system(fn::F, G::System, chart::Vector{ComplexF64}) where {F} =
+with_certified_system(fn::F, G::System, chart::AffineChart) where {F} =
     isempty(chart) ? fn(G) :
     fn(rebuild_sliced(G, full_subspace(nvariables(G)), chart))
 with_certified_system(
-    fn::F, G::System, L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
+    fn::F, G::System, L::AffineSubspace{ComplexF64}, chart::AffineChart,
 ) where {F} = fn(rebuild_sliced(G, L, chart))
-with_certified_system(::F, G::SystemLike, ::Vector{ComplexF64}) where {F} =
+with_certified_system(::F, G::SystemLike, ::AffineChart) where {F} =
     certification_needs_equations(G)
 with_certified_system(
-    ::F, G::SystemLike, ::AffineSubspace{ComplexF64}, ::Vector{ComplexF64},
+    ::F, G::SystemLike, ::AffineSubspace{ComplexF64}, ::AffineChart,
 ) where {F} = certification_needs_equations(G)
 
 with_certified_accumulator(
-    f::Fn, ::SystemLike, ::HeuristicDuplicates, base, ::Vector{ComplexF64},
+    f::Fn, ::SystemLike, ::HeuristicDuplicates, base, ::AffineChart,
 ) where {Fn} = f(NoCertifiedSolutions())
 
 function with_certified_accumulator(
         f::Fn, F::SystemLike, check::CertifiedDuplicates, p::Vector{ComplexF64},
-        chart::Vector{ComplexF64},
+        chart::AffineChart,
     ) where {Fn}
     return with_certified_system(F, chart) do G
         f(monodromy_certified_solutions(G, p, check))
@@ -347,7 +311,7 @@ end
 
 function with_certified_accumulator(
         f::Fn, F::SystemLike, check::CertifiedDuplicates,
-        L::AffineSubspace{ComplexF64}, chart::Vector{ComplexF64},
+        L::AffineSubspace{ComplexF64}, chart::AffineChart,
     ) where {Fn}
     # The sliced system is parameter-free.
     return with_certified_system(F, L, chart) do G
@@ -363,8 +327,9 @@ function with_monodromy_solver(
         ev::SystemEvaluator = system_evaluator(F),
     ) where {Fn}
     n = nvariables(F)
-    projective = is_homogeneous(F)
-    chart = projective ? conditioned_chart(rng, n, start_solutions) : ComplexF64[]
+    proj = projective_groups(F)
+    projective = !isempty(proj)
+    chart = projective ? conditioned_chart(rng, proj, n, start_solutions) : AffineChart()
     builder = MonodromyBuilder(
         F, copy(p), chart, n, tracker_options, complex(1.0),
         SubspaceCoords.EXTRINSIC,
@@ -384,11 +349,12 @@ function with_monodromy_solver(
         start_solutions::AbstractVector{<:AbstractVector},
     ) where {Fn}
     n = nvariables(F)
-    projective = is_linear(L) && is_homogeneous(F)
+    proj = compatible_projective_groups(F, L)
+    projective = !isempty(proj)
     # Drawn even affinely, to keep the random stream in step.
-    drawn = projective ? conditioned_chart(rng, n, start_solutions) :
-        randn(rng, ComplexF64, n)
-    chart = projective ? drawn : ComplexF64[]
+    drawn = projective ? conditioned_chart(rng, proj, n, start_solutions) :
+        AffineChart(randn(rng, ComplexF64, n))
+    chart = projective ? drawn : AffineChart()
     gamma = random_gamma(rng)
     builder = MonodromyBuilder(
         F, copy(L), chart, n, tracker_options, gamma,

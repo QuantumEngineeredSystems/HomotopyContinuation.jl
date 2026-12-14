@@ -12,7 +12,7 @@ check_option(ok::Bool, name::Symbol, value, requirement::String)::Nothing =
     ok ? nothing : throw(ArgumentError("`$name` must be $requirement, got $value."))
 
 function check_no_variable_groups(F::System, route::String)::Nothing
-    isempty(variable_groups(F)) || throw(
+    length(variable_groups(F)) <= 1 || throw(
         ArgumentError("$route does not support systems with variable groups."),
     )
     return nothing

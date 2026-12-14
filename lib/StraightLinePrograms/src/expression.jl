@@ -1110,22 +1110,23 @@ expression_degrees(
 )::Tuple{Vector{Int}, Bool} = weighted_degrees(exprs, unit_weights(vars))
 
 """
-    variable_group_degrees(polys, variables, groups) -> (D, homogeneous)
+    variable_group_degrees(polys, variables, groups) -> (D, group_homogeneous)
 
-The degree `D[j, i]` of `polys[i]` in the variables `variables[groups[j]]`, and whether every polynomial is homogeneous in every group.
+The degree `D[j, i]` of `polys[i]` in the variables `variables[groups[j]]`, and a
+`Vector{Bool}` whose `j`-th entry is whether every polynomial is homogeneous in group `j`.
 """
 @noinline function variable_group_degrees(
         polys::Vector{Expression}, variables::Vector{Expression},
         groups::Vector{Vector{Int}},
-    )::Tuple{Matrix{Int}, Bool}
+    )::Tuple{Matrix{Int}, Vector{Bool}}
     D = Matrix{Int}(undef, length(groups), length(polys))
-    homogeneous = true
+    group_homogeneous = Vector{Bool}(undef, length(groups))
     for (j, group) in enumerate(groups)
         degs, hom = expression_degrees(polys, variables[group])
         D[j, :] .= degs
-        homogeneous &= hom
+        group_homogeneous[j] = hom
     end
-    return D, homogeneous
+    return D, group_homogeneous
 end
 
 """

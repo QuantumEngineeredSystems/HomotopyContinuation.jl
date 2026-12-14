@@ -154,7 +154,7 @@ function intersect_with_hypersurface!(
     roots = ComplexF64[cis(2π * k / d) for k in 0:(d - 1)]
     # One chart for both endpoint systems and every task, so representatives compare.
     chart = state.geometry == Geometry.PROJECTIVE ?
-        randn(state.rng, ComplexF64, size(F₀)[2]) : ComplexF64[]
+        AffineChart(randn(state.rng, ComplexF64, size(F₀)[2])) : AffineChart()
     starts = Vector{ComplexF64}[
         u_start_point(p, ζ, chart, state.ℓ_coeffs) for p in P_next for ζ in roots
     ]
@@ -191,7 +191,7 @@ end
 struct UWork <: PathWork{UEndpoint}
     start::System
     target::System
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     gamma::ComplexF64
     starts::Vector{Vector{ComplexF64}}
     tracker_options::TrackerOptions
@@ -242,7 +242,7 @@ end
 # Charting rescales x and u together, which keeps `u^d = ℓ(x)^d` and the linear
 # equations (all with `b = 0`) satisfied.
 function u_start_point(
-        p::Vector{ComplexF64}, ζ::ComplexF64, chart::Vector{ComplexF64},
+        p::Vector{ComplexF64}, ζ::ComplexF64, chart::AffineChart,
         ℓ_coeffs::Vector{Float64},
     )::Vector{ComplexF64}
     q0 = copy(p)

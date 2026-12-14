@@ -391,7 +391,7 @@ function deflate(
             seed = rand(rng, UInt32),
             show_progress = false,
         )
-        tt = trace_test_on_slice(F_def, L_def, pts, ComplexF64[], rng, tt_opts, tt_run; trace_vars = n)
+        tt = trace_test_on_slice(F_def, L_def, pts, AffineChart(), rng, tt_opts, tt_run; trace_vars = n)
         stopped = return_code(tt) != TraceTestCode.COMPLETE
         !is_nested(rs) && stopped && @warn(
             "Deflated witness-set monodromy finished without passing its ambient trace test " *

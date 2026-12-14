@@ -96,8 +96,8 @@ function total_degree_scales(S::SlicedSystem)::Vector{Float64}
     E = extrinsic(S.subspace)
     A, b = E.A, E.b
     k = size(A, 1)
-    has_chart = !isempty(S.chart)
-    scales = Vector{Float64}(undef, length(base) + k + Int(has_chart))
+    ncharts = length(S.chart)
+    scales = Vector{Float64}(undef, length(base) + k + ncharts)
     copyto!(scales, 1, base, 1, length(base))
     m = length(base)
     @inbounds for i in 1:k
@@ -107,12 +107,12 @@ function total_degree_scales(S::SlicedSystem)::Vector{Float64}
         end
         scales[m + i] = combine_top_max_scale(s_top, max(s_top, abs(b[i])))
     end
-    if has_chart
+    @inbounds for r in 1:ncharts
         s_top = 0.0
-        @inbounds for c in S.chart
+        for c in S.chart.normals[r]
             s_top = max(s_top, fast_abs(c))
         end
-        scales[m + k + 1] = combine_top_max_scale(s_top, max(s_top, 1.0))
+        scales[m + k + r] = combine_top_max_scale(s_top, max(s_top, 1.0))
     end
     return scales
 end

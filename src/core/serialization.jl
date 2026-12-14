@@ -73,13 +73,13 @@ function Serialization.deserialize(
         return SystemEvaluator(TotalDegreeStartSystem(degrees, scales))
     elseif tag == SystemEvaluatorTag.AFFINE_CHART
         inner = Serialization.deserialize(s)::SystemEvaluator
-        chart = Serialization.deserialize(s)::Vector{ComplexF64}
+        chart = Serialization.deserialize(s)::AffineChart
         return SystemEvaluator(AffineChartSystem(inner, chart))
     elseif tag == SystemEvaluatorTag.SLICED
         inner = Serialization.deserialize(s)::SystemEvaluator
         Aᵗ = FSMat{ComplexF64}(Serialization.deserialize(s)::Matrix{ComplexF64})
         b = FSVec{ComplexF64}(Serialization.deserialize(s)::Vector{ComplexF64})
-        chart = Serialization.deserialize(s)::Vector{ComplexF64}
+        chart = Serialization.deserialize(s)::AffineChart
         return SystemEvaluator(LinearRowsSystem(inner, Aᵗ, b, chart))
     elseif tag == SystemEvaluatorTag.RANDOMIZED
         inner = Serialization.deserialize(s)::SystemEvaluator
@@ -110,8 +110,8 @@ function Serialization.serialize(s::Serialization.AbstractSerializer, sys::Syste
     Serialization.serialize(s, sys.degrees)
     Serialization.serialize(s, sys.equation_scales)
     Serialization.serialize(s, sys.variable_groups)
+    Serialization.serialize(s, sys.projective_groups)
     Serialization.serialize(s, sys.group_degrees)
-    Serialization.serialize(s, sys.is_homogeneous)
     return nothing
 end
 
@@ -125,10 +125,10 @@ function Serialization.deserialize(
     degrees = Serialization.deserialize(s)::Vector{Int}
     scales = Serialization.deserialize(s)::Vector{Float64}
     variable_groups = Serialization.deserialize(s)::Vector{Vector{Int}}
+    projective_groups = Serialization.deserialize(s)::Vector{Vector{Int}}
     group_degrees = Serialization.deserialize(s)::Matrix{Int}
-    is_homogeneous = Serialization.deserialize(s)::Bool
     return build_system(
         kernels, polys, parameters, variables, degrees, scales,
-        variable_groups, group_degrees, is_homogeneous,
+        variable_groups, projective_groups, group_degrees,
     )
 end

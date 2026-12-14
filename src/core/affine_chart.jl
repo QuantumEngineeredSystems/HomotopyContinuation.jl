@@ -1,18 +1,22 @@
 """
-    AffineChartHomotopy(H::AbstractHomotopy, chart::Vector{ComplexF64})
+    AffineChartHomotopy(H::AbstractHomotopy, chart)
 
-The homotopy `[H(x, t); chart'x - 1]` for a homotopy `H(x, t)` homogeneous in
-`x`: it tracks the representatives of projective points on the affine chart
-`{x | chart'x = 1}`, appending that equation as a last row. `chart` has one
-entry per variable of `H`; [`on_affine_chart`](@ref) draws a random one.
-[`solve`](@ref) rescales start points onto the chart.
+The homotopy `[H(x, t); chart(x) - 1]` for a homotopy `H(x, t)` homogeneous in one
+or more projective variable groups: it tracks representatives on the affine chart(s)
+appended as trailing rows. `chart` may be a `Vector{ComplexF64}` (one entry per
+variable of `H`) or an [`AffineChart`](@ref); [`on_affine_chart`](@ref) draws a
+random one. [`solve`](@ref) rescales start points onto the chart.
 """
 struct AffineChartHomotopy{H <: AbstractHomotopy} <: AbstractHomotopy
     homotopy::H
-    chart::Vector{ComplexF64}
+    chart::AffineChart
 end
 
-Base.size(H::AffineChartHomotopy) = (size(H.homotopy)[1] + 1, size(H.homotopy)[2])
+AffineChartHomotopy(H::HType, chart::AbstractVector{<:Number}) where {HType <: AbstractHomotopy} =
+    AffineChartHomotopy{HType}(H, AffineChart(chart))
+
+Base.size(H::AffineChartHomotopy) =
+    (size(H.homotopy)[1] + length(H.chart), size(H.homotopy)[2])
 
 clone_homotopy(H::AffineChartHomotopy)::AffineChartHomotopy =
     AffineChartHomotopy(clone_homotopy(H.homotopy), copy(H.chart))
@@ -23,58 +27,60 @@ clone_homotopy(H::AffineChartHomotopy)::AffineChartHomotopy =
     on_affine_chart(H::AbstractHomotopy, chart)
 
 Construct an `AffineChartSystem` (resp. `AffineChartHomotopy`) on a randomly
-generated chart `v`, or on the given `chart`. Each entry of `v` is drawn
-independently from a normal distribution, from `seed`, an integer in
-`0:typemax(UInt32)` drawn from the system's entropy when not given.
+generated chart, or on the given `chart`. Each entry is drawn independently from a
+normal distribution, from `seed`, an integer in `0:typemax(UInt32)` drawn from the
+system's entropy when not given.
 """
-on_affine_chart(F::System; seed::Integer = random_seed()) = AffineChartSystem(
-    system_evaluator(F), random_chart(checked_seed(seed), nvariables(F)),
-)
+function on_affine_chart(F::System; seed::Integer = random_seed())
+    groups = projective_groups(F)
+    rng = Random.MersenneTwister(checked_seed(seed))
+    chart = isempty(groups) ? AffineChart(randn(rng, ComplexF64, nvariables(F))) :
+        random_affine_chart(rng, groups, nvariables(F))
+    return AffineChartSystem(system_evaluator(F), chart)
+end
 on_affine_chart(H::AbstractHomotopy; seed::Integer = random_seed()) =
-    AffineChartHomotopy(H, random_chart(checked_seed(seed), size(H)[2]))
-on_affine_chart(H::AbstractHomotopy, chart::Vector{ComplexF64}) =
-    AffineChartHomotopy(H, chart)
-
-random_chart(seed::UInt32, n::Int)::Vector{ComplexF64} =
-    randn(Random.MersenneTwister(seed), ComplexF64, n)
+    AffineChartHomotopy(
+    H, AffineChart(randn(Random.MersenneTwister(checked_seed(seed)), ComplexF64, size(H)[2])),
+)
+on_affine_chart(H::AbstractHomotopy, chart::AffineChart) = AffineChartHomotopy(H, chart)
+on_affine_chart(H::AbstractHomotopy, chart::AbstractVector{<:Number}) =
+    AffineChartHomotopy(H, AffineChart(chart))
 
 function on_chart!(x::AbstractVector{ComplexF64}, H::AffineChartHomotopy)::Nothing
     on_chart!(x, H.chart)
     return nothing
 end
 
-# The chart row of `[H(x, t); chart'x - 1]` for an inner homotopy that writes only its
+# The chart rows of `[H(x, t); chart(x) - 1]` for an inner homotopy that writes only its
 # own rows. `HomotopyEvaluator` reuses these for its affine-chart variant.
 @inline function evaluate_on_chart!(
-        u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, inner, chart::Vector{ComplexF64},
+        u::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, inner, chart::AffineChart,
         x::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}}, t::ComplexF64,
     )::Nothing
     evaluate!(u, inner, x, t)
-    u[size(inner)[1] + 1] = eltype(u)(evaluate_chart(chart, x))
+    evaluate_chart_rows!(u, chart, x, size(inner)[1])
     return nothing
 end
 
 @inline function evaluate_and_jacobian_on_chart!(
-        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, inner, chart::Vector{ComplexF64},
+        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, inner, chart::AffineChart,
         x::FSVec{ComplexF64}, t::ComplexF64,
     )::Nothing
     evaluate_and_jacobian!(u, U, inner, x, t)
     m, n = size(inner)
-    u[m + 1] = evaluate_chart(chart, x)
-    @inbounds for j in 1:n
-        U[m + 1, j] = chart[j]
-    end
+    evaluate_chart_rows!(u, chart, x, m)
+    chart_jacobian_rows!(U, chart, m, n)
     return nothing
 end
 
 # Zero here: a homotopy is the outermost wrapper and the predictor zeroes the
 # highest-order row of `tx` before each call.
 @inline function taylor_on_chart!(
-        u::FSVec{ComplexF64}, v::Val, inner,
+        u::FSVec{ComplexF64}, v::Val, inner, chart::AffineChart,
         tx::Union{FSVec{ComplexF64}, TaylorVector}, t::ComplexF64,
     )::Nothing
     taylor!(u, v, inner, tx, t)
-    u[size(inner)[1] + 1] = zero(ComplexF64)
+    zero_chart_rows!(u, chart, size(inner)[1])
     return nothing
 end
 
@@ -91,13 +97,13 @@ evaluate_and_jacobian!(
 taylor!(
     u::FSVec{ComplexF64}, ::Val{1}, H::AffineChartHomotopy,
     x::FSVec{ComplexF64}, t::ComplexF64,
-)::Nothing = taylor_on_chart!(u, Val(1), H.homotopy, x, t)
+)::Nothing = taylor_on_chart!(u, Val(1), H.homotopy, H.chart, x, t)
 
 function taylor!(
         u::FSVec{ComplexF64}, v::Val{K}, H::AffineChartHomotopy,
         tx::TaylorVector{N, ComplexF64}, t::ComplexF64,
     )::Nothing where {K, N}
-    return taylor_on_chart!(u, v, H.homotopy, tx, t)
+    return taylor_on_chart!(u, v, H.homotopy, H.chart, tx, t)
 end
 
 # Without these passthroughs retargeting falls through to the `AbstractHomotopy` no-op

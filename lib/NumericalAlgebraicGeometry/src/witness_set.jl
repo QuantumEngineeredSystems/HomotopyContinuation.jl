@@ -616,6 +616,6 @@ function trace_test(W::WitnessSet; kwargs...)::TraceTestResult
     rng = Random.Xoshiro(seed(run))
     # One chart for the witness points and both translates, so the sums compare.
     chart = W.geometry == Geometry.PROJECTIVE ?
-        randn(rng, ComplexF64, nvariables(W.F)) : ComplexF64[]
+        AffineChart(randn(rng, ComplexF64, nvariables(W.F))) : AffineChart()
     return trace_test_on_slice(W.F, W.L, W.R, chart, rng, opts, run; trace_vars = W.ambient_vars)
 end

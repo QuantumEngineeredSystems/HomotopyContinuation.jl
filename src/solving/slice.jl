@@ -10,39 +10,114 @@ function linear_equations(L::AffineSubspace, vars)
     ]
 end
 
-function chart_equation(chart::AbstractVector, vars::AbstractVector)
-    n = length(vars)
-    return sum(chart[j] * vars[j] for j in 1:n) - 1
-end
-
 function sliced_system(
         polys::AbstractVector, vars::AbstractVector, L::AffineSubspace,
-        chart::AbstractVector, params::AbstractVector, compile::CompileMode.T,
+        chart::AffineChart, params::AbstractVector, compile::CompileMode.T,
     )::System
     lin = linear_equations(L, vars)
-    eqs = vcat(collect(polys), lin)
-    isempty(chart) || push!(eqs, chart_equation(chart, vars))
+    eqs = vcat(collect(polys), lin, chart_equations(chart, vars))
     return System(eqs; parameters = params, variables = vars, compile = compile)
 end
 
 rebuild_sliced(
-    G::System, L::AffineSubspace, chart::Vector{ComplexF64};
+    G::System, L::AffineSubspace, chart::AffineChart;
     compile::CompileMode.T = compile_mode(G),
 )::System = sliced_system(
     expressions(G), collect(variables(G)), L, chart, collect(parameters(G)), compile,
 )
 
-# Every route that charts a projective system draws it here, so one guard covers all.
-function random_affine_chart(
-        rng::Random.AbstractRNG, F::CloneableSystem,
-    )::Vector{ComplexF64}
-    check_single_group(F)
-    return randn(rng, ComplexF64, nvariables(F))
+# `L = {b₀ + K u}` is invariant under scaling coordinates `g` by α ∈ ℂ* iff
+# `A * P_g(x) == 0` for all `x ∈ L`, i.e., `A[:, g] * b₀[g] ≈ 0` and
+# `A[:, g] * K[g, :] ≈ 0`. Checking via extrinsic × intrinsic is basis-independent.
+function group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int})::Bool
+    codim(L) == 0 && return true
+    A = extrinsic(L).A
+    I = intrinsic(L)
+    b₀, K = I.b, I.A
+    b_scale = max(1.0, LA.norm(view(b₀, g)))
+    for i in axes(A, 1)
+        row_tol = 1.0e-12 * max(1.0, LA.norm(view(A, i, :)))
+        s = zero(ComplexF64)
+        for j in g
+            s += A[i, j] * b₀[j]
+        end
+        abs(s) <= row_tol * b_scale || return false
+        for col in axes(K, 2)
+            t = zero(ComplexF64)
+            for j in g
+                t += A[i, j] * K[j, col]
+            end
+            abs(t) <= row_tol * max(1.0, LA.norm(view(K, g, col))) || return false
+        end
+    end
+    return true
 end
 
-seeded_chart(F::CloneableSystem, L::AffineSubspace, seed::UInt32)::Vector{ComplexF64} =
-    is_linear(L) && is_homogeneous(F) ?
-    random_affine_chart(Random.MersenneTwister(seed), F) : ComplexF64[]
+function compatible_projective_groups(F::CloneableSystem, L::AffineSubspace)::Vector{Vector{Int}}
+    ambient_dim(L) == nvariables(F) || return Vector{Int}[]
+    return Vector{Int}[g for g in projective_groups(F) if group_compatible_with_subspace(L, g)]
+end
+
+function random_affine_chart(
+        rng::Random.AbstractRNG, groups::Vector{Vector{Int}}, n::Int,
+    )::AffineChart
+    isempty(groups) && return AffineChart()
+    return AffineChart(
+        [copy(g) for g in groups],
+        [randn(rng, ComplexF64, length(g)) for g in groups],
+        n,
+    )
+end
+
+function group_chart_alignment(
+        v::Vector{ComplexF64}, g::Vector{Int}, S::AbstractVector{<:AbstractVector},
+    )::Float64
+    q = Inf
+    nv = LA.norm(v)
+    for x in S
+        nx = LA.norm(view(x, g))
+        iszero(nx) && continue
+        λ = zero(ComplexF64)
+        @inbounds for l in eachindex(g, v)
+            λ += v[l] * x[g[l]]
+        end
+        q = min(q, abs(λ) / (nv * nx))
+    end
+    return q
+end
+
+# `on_chart!` divides by c'x[g], so a normal near-orthogonal to a start solution costs
+# precision on every projective coordinate of that group.
+function conditioned_chart(
+        rng::Random.AbstractRNG, groups::Vector{Vector{Int}}, n::Int,
+        S::AbstractVector{<:AbstractVector},
+    )::AffineChart
+    isempty(groups) && return AffineChart()
+    normals = Vector{Vector{ComplexF64}}(undef, length(groups))
+    for (k, g) in enumerate(groups)
+        m = length(g)
+        best = randn(rng, ComplexF64, m)
+        q = group_chart_alignment(best, g, S)
+        for _ in 2:16
+            q >= 0.2 && break
+            v = randn(rng, ComplexF64, m)
+            qv = group_chart_alignment(v, g, S)
+            if qv > q
+                best, q = v, qv
+            end
+        end
+        normals[k] = best
+    end
+    return AffineChart([copy(g) for g in groups], normals, n)
+end
+
+function seeded_chart(
+        F::CloneableSystem, L::AffineSubspace, seed::UInt32,
+    )::AffineChart
+    groups = compatible_projective_groups(F, L)
+    return isempty(groups) ? AffineChart() :
+        random_affine_chart(Random.MersenneTwister(seed), groups, nvariables(F))
+end
 
 """
     slice(F, L::AffineSubspace; seed = 0) -> SlicedSystem
@@ -95,12 +170,11 @@ The subspace `L` of `slice(F, L)`.
 subspace(S::SlicedSystem)::AffineSubspace{ComplexF64} = S.subspace
 
 """
-    chart(S::SlicedSystem) -> Vector{ComplexF64}
+    chart(S::SlicedSystem) -> AffineChart
 
-The normal `c` of the affine chart `c ⋅ x = 1` of a slice, empty when the slice
-has no chart.
+The affine chart(s) of a slice, empty when the slice has no chart.
 """
-chart(S::SlicedSystem)::Vector{ComplexF64} = S.chart
+chart(S::SlicedSystem)::AffineChart = S.chart
 
 """
     System(S::SlicedSystem; compile = CompileMode.INTERPRETED) -> System

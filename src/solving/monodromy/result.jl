@@ -9,7 +9,7 @@ struct MonodromyResult{S, B} <: AbstractSolutionResult
     results::Vector{PathResult}
     system::S
     parameters::B
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     loops::Vector{MonodromyLoop{B}}
     statistics::@NamedTuple{
         tracked_loops::Int, generated_loops::Int, tracking_failures::Int,
@@ -93,13 +93,13 @@ which its in-run trace test passed.
 trace_tol(r::MonodromyResult)::Float64 = r.trace_tol
 
 """
-    chart(result::MonodromyResult) -> Vector{ComplexF64}
+    chart(result::MonodromyResult) -> AffineChart
 
-The affine chart `c` (`c·x = 1`) the solutions of `result` lie on, which a run on a
-homogeneous system draws; empty for an affine run. Points of two runs on one
-homogeneous system are compared after mapping them onto one chart.
+The affine chart(s) the solutions of `result` lie on, which a run on a system with
+projective groups draws; empty for an affine run. Points of two runs on one
+projective system are compared after mapping them onto one chart.
 """
-chart(r::MonodromyResult)::Vector{ComplexF64} = r.chart
+chart(r::MonodromyResult)::AffineChart = r.chart
 
 """
     path_results(result::MonodromyResult)

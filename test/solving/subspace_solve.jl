@@ -184,6 +184,8 @@ subspace_residual(L, x) =
             @test subspace_residual(L₃, solution(pr)) < 1.0e-10
         end
         @test_throws ArgumentError SubspaceTracker(F, L₁ => rand_subspace(3; codim = 1))
-        @test_throws ArgumentError SubspaceTracker(F, L₁ => L₂; chart = [1.0])
+        @test_throws ArgumentError SubspaceTracker(
+            F, L₁ => L₂; chart = HomotopyContinuation.AffineChart([1.0]),
+        )
     end
 end

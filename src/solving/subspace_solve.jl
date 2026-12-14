@@ -2,7 +2,7 @@ struct SubspaceRoute <: PathRoute
     system::System
     start::AffineSubspace{ComplexF64}
     target::AffineSubspace{ComplexF64}
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     gamma::ComplexF64
     coords::SubspaceCoords.T
 end
@@ -22,7 +22,8 @@ subspace_worker(
 
 function SubspaceTracker(
         F::System, ends::Pair{<:AffineSubspace, <:AffineSubspace};
-        chart::AbstractVector{<:Number} = ComplexF64[], gamma::Number = DEFAULT_GAMMA,
+        chart::AffineChart = AffineChart(),
+        gamma::Number = DEFAULT_GAMMA,
         coords::SubspaceCoords.T = SubspaceCoords.INTRINSIC,
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(),
@@ -30,9 +31,8 @@ function SubspaceTracker(
     check_parameter_free(F, "`SubspaceTracker`")
     start, target = first(ends), last(ends)
     check_subspace_pair(F, start, target)
-    chart = Vector{ComplexF64}(chart)
-    isempty(chart) || length(chart) == nvariables(F) || throw(
-        ArgumentError("The chart has length $(length(chart)), expected $(nvariables(F))."),
+    isempty(chart) || chart.nvars == nvariables(F) || throw(
+        ArgumentError("The chart lives in $(chart.nvars) variables, expected $(nvariables(F))."),
     )
     resolved = resolved_coords(coords, start)
     ev = system_evaluator(F)
@@ -126,7 +126,7 @@ end
 function init_subspace(
         G::System, starts::Vector{Vector{ComplexF64}},
         L_start::AffineSubspace{ComplexF64}, L_target::AffineSubspace{ComplexF64},
-        chart::Vector{ComplexF64}, gamma::ComplexF64, groups::Vector{Vector{Int}},
+        chart::AffineChart, gamma::ComplexF64, groups::Vector{Vector{Int}},
         run::RunSettings{E}, alg::Union{Continuation{SubspaceEnds}, ParameterSweep},
     )::SolveCache{E} where {E <: AbstractExecutor}
     coords = resolved_coords(alg.coords, L_start)
@@ -137,20 +137,25 @@ function init_subspace(
     return SolveCache(run, plan, alg, WorkerPool([worker]))
 end
 
-# The chart row is part of the tracked system, so a projective representative
+# The chart rows are part of the tracked system, so a projective representative
 # off the chart is not a solution of it.
 function subspace_solve_setup(
         F::System, points::Vector{Vector{ComplexF64}},
         L_start::AffineSubspace, L_target::AffineSubspace, seed::UInt32,
-    )::Tuple{Vector{ComplexF64}, ComplexF64}
+    )::Tuple{AffineChart, ComplexF64}
     check_parameter_free(F, "A `Continuation` between subspaces")
     check_subspace_pair(F, L_start, L_target)
     check_start_length(points, nvariables(F))
     rng = Random.MersenneTwister(seed)
     gamma = random_gamma(rng)
-    projective = is_linear(L_start) && is_linear(L_target) && is_homogeneous(F)
-    chart = projective ? random_affine_chart(rng, F) : ComplexF64[]
-    projective && place_on_chart!(points, chart)
+    groups = Vector{Int}[
+        g for g in projective_groups(F)
+            if group_compatible_with_subspace(L_start, g) &&
+            group_compatible_with_subspace(L_target, g)
+    ]
+    chart = isempty(groups) ? AffineChart() :
+        conditioned_chart(rng, groups, nvariables(F), points)
+    isempty(chart) || place_on_chart!(points, chart)
     return chart, gamma
 end
 

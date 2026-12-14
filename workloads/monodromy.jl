@@ -71,7 +71,7 @@ function run(::Val{:pencil_points})
     L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
     P = [ComplexF64[2, -1], ComplexF64[-1, 2]]
     return HomotopyContinuation.pencil_points(
-        F, L, P, ComplexF64[], ComplexF64[1], [0.0, 1.0, -1.0], Random.MersenneTwister(5),
+        F, L, P, HomotopyContinuation.AffineChart(), ComplexF64[1], [0.0, 1.0, -1.0], Random.MersenneTwister(5),
         HomotopyContinuation.RunSettings(; executor = SerialExecutor(), seed = UInt32(5), show_progress = false),
     )
 end

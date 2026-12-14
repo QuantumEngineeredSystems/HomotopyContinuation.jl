@@ -119,14 +119,14 @@ solve(
 # the stage runs, on one chart, never a symmetry quotient.
 struct DecompositionPointIdentity{UP <: UniquePoints}
     unique_points::UP
-    chart::Vector{ComplexF64}
+    chart::AffineChart
     master::Vector{Vector{ComplexF64}}
     parent::Vector{Int}
     done::BitVector
     looped::BitVector
 end
 
-DecompositionPointIdentity(n::Int, chart::Vector{ComplexF64}) =
+DecompositionPointIdentity(n::Int, chart::AffineChart) =
     DecompositionPointIdentity(
     UniquePoints(n), chart, Vector{Vector{ComplexF64}}(), Int[], BitVector(), BitVector(),
 )
@@ -263,7 +263,7 @@ end
 
 function trace_step_scale(
         points::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64},
+        chart::AffineChart,
         trace_vars::Int,
     )::Float64
     norms = Float64[]
@@ -286,7 +286,7 @@ end
 function PointTraces(
         L::AffineSubspace{ComplexF64},
         points::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64},
+        chart::AffineChart,
         rng::Random.MersenneTwister,
         trace_vars::Int,
     )::PointTraces
@@ -302,7 +302,7 @@ function update_point_traces!(
         G::System,
         L::AffineSubspace{ComplexF64},
         master::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64},
+        chart::AffineChart,
         rng::Random.MersenneTwister,
         run::RunSettings,
         tracker_options::TrackerOptions,
@@ -429,7 +429,7 @@ function certify_orbit_pieces!(
         G::System,
         L::AffineSubspace{ComplexF64},
         master::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64},
+        chart::AffineChart,
         T,
         alg::IrreducibleDecomposition,
         rng::Random.MersenneTwister,
@@ -483,7 +483,7 @@ function certify_degree1_orbits!(
         G::System,
         L::AffineSubspace{ComplexF64},
         master::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64},
+        chart::AffineChart,
         alg::IrreducibleDecomposition,
         rng::Random.MersenneTwister,
         filing_run::RunSettings,
@@ -571,7 +571,7 @@ function certify_orbit_unions!(
         G::System,
         L::AffineSubspace{ComplexF64},
         master::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64},
+        chart::AffineChart,
         pt::PointTraces,
         alg::IrreducibleDecomposition,
         rng::Random.MersenneTwister,
@@ -781,7 +781,7 @@ end
 # another direction starts over. Without translates when three directions fail.
 function trace_pencil(
         G::System, L::AffineSubspace{ComplexF64}, points::Vector{Vector{ComplexF64}},
-        chart::Vector{ComplexF64}, rng::Random.MersenneTwister, run::RunSettings,
+        chart::AffineChart, rng::Random.MersenneTwister, run::RunSettings,
         tracker_options::TrackerOptions, trace_vars::Int = nvariables(G),
     )::TracePencil
     n = length(points)

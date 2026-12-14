@@ -46,7 +46,7 @@ SystemEvaluator(F::StartPairSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.StartPair(F)
 
 sliced_evaluator(
-    inner::SystemEvaluator, L::AffineSubspace, chart::Vector{ComplexF64},
+    inner::SystemEvaluator, L::AffineSubspace, chart::AffineChart = AffineChart(),
 )::SystemEvaluator = SystemEvaluator(LinearRowsSystem(inner, L, chart))
 
 randomized_evaluator(
@@ -359,8 +359,8 @@ for (K, N) in ((2, 3), (3, 4))
                 SystemBackend.AffineChart(sys) => begin
                     taylor_pair!(u_prev, u_curr, v, sys.system, tx, tp)
                     m = size(sys.system)[1]
-                    u_prev[m + 1] = chart_taylor_row(sys.chart, tx, Val($(K - 1)))
-                    u_curr[m + 1] = chart_taylor_row(sys.chart, tx, v)
+                    chart_taylor_rows!(u_prev, sys.chart, tx, Val($(K - 1)), m)
+                    chart_taylor_rows!(u_curr, sys.chart, tx, v, m)
                 end
                 SystemBackend.Sliced(sys) => begin
                     taylor_pair!(u_prev, u_curr, v, sys.system, tx, tp)

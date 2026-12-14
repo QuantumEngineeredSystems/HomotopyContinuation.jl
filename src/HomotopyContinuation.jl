@@ -62,6 +62,7 @@ export TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!
 export path_iterator, path_info, PathInfo, PathStep, path_table
 export ParameterHomotopy, Homotopy, expressions, equation_scales
 export nvariables, nparameters, variables, parameters, variable_groups
+export VariableGroup, Projective, Affine, projective_groups
 export set_solution!, get_solution!
 export orbit
 export UniquePoints, search_in_radius, add_point!
@@ -88,7 +89,7 @@ export write_solutions, read_solutions, write_parameters, read_parameters
 public TaylorVector
 public evaluate!, evaluate_and_jacobian!, taylor!
 public StraightLineHomotopy, SubspaceTracker
-public SlicedSystem, chart
+public SlicedSystem, chart, AffineChart
 public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 public skeel_row_scaling!, apply_row_scaling!
 public WeightedNorm, satisfies_triangle_inequality
