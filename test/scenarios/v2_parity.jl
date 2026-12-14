@@ -210,6 +210,8 @@ using CommonSolve: CommonSolve
         )
         @test nsolutions(result; singularity = Singularity.ANY) >= 1
         # v2: "Result with 1 solution" — has 1 singular solution at origin
+        @test count(is_success, path_results(result)) == 3
+        @test statistics(result).at_infinity == 3
         buf = IOBuffer()
         show(buf, result)
         @test !isempty(String(take!(buf)))

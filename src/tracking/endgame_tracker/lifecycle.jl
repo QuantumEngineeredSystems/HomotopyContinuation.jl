@@ -1,5 +1,6 @@
 function reset_state!(state::EndgameState)::Nothing
     state.code = EndgameCode.TRACKING
+    state.target = zero(ComplexF64)
     state.in_endgame = false
     state.in_singular_endgame = false
     state.winding_number = 0
@@ -7,12 +8,14 @@ function reset_state!(state::EndgameState)::Nothing
     state.accuracy = NaN
     state.cond = 1.0
     state.singular = false
+    state.cluster = false
     state.steps_eg = 0
     state.ext_steps_eg_start = typemax(Int)
     state.jump_to_zero_attempted = (false, false)
     fill!(state.at_inf_starts, NaN)
     fill!(state.at_inf_abs_coords, NaN)
     fill!(state.at_inf_conds, NaN)
+    fill!(state.at_inf_finite_scale, 0.0)
     fill!(state.at_inf_active, false)
     for s in state.samples
         fill!(s.data, zero(ComplexF64))
@@ -21,7 +24,6 @@ function reset_state!(state::EndgameState)::Nothing
     fill!(state.sample_conds, 0.0)
     state.singular_steps = 0
     fill!(state.prediction, zero(ComplexF64))
-    fill!(state.prev_prediction, zero(ComplexF64))
     fill!(state.best_singular, zero(ComplexF64))
     state.best_singular_accuracy = Inf
     state.best_singular_winding = 0
@@ -59,6 +61,7 @@ function init!(
         keep_steps::Bool = false,
     )::EndgameCode.T
     reset_state!(eg.state)
+    eg.state.target = t₀
     init!(eg.val)
 
     tracker_code = init!(
@@ -119,8 +122,7 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
     # winding-number-one prediction is better only once Newton has refined it, and
     # never better than an endpoint the tracker refined to `singular_accuracy`, since
     # Newton from the prediction may have converged to a neighbouring root.
-    code = EndgameCode.TERMINATED_ACCURACY_LIMIT
-    if state.best_singular_accuracy < regular_accuracy &&
+    if !state.cluster && state.best_singular_accuracy < regular_accuracy &&
             (state.best_singular_winding > 1 || !(regular_accuracy <= opts.singular_accuracy))
         copyto!(state.solution, state.best_singular)
         state.accuracy = state.best_singular_accuracy
@@ -128,27 +130,28 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
         state.singular = state.best_singular_winding > 1
         state.singular || refine_prediction!(eg)
         if state.singular || state.accuracy < regular_accuracy
-            code = verify_endpoint!(eg)
+            if verify_endpoint!(eg) == EndgameCode.SUCCESS
+                state.singular || classify_endpoint!(eg, ts.jacobian.workspace)
+                conclude_endpoint!(eg) && return nothing
+            end
         end
-        if code != EndgameCode.SUCCESS
-            copyto!(state.solution, ts.x)
-            state.accuracy = regular_accuracy
-            state.winding_number = 0
-            state.singular = false
-        end
+        copyto!(state.solution, ts.x)
+        state.accuracy = regular_accuracy
+        state.winding_number = 0
+        state.singular = false
     end
-    if code != EndgameCode.SUCCESS
-        code = verify_endpoint!(eg)
-    end
+    code = verify_endpoint!(eg)
     if code != EndgameCode.SUCCESS
         state.winding_number = 0
         state.code = code
         return nothing
     end
 
-    state.singular || classify_endpoint!(eg, ts.jacobian.workspace)
-
-    state.code = EndgameCode.SUCCESS
+    classify_endpoint!(eg, ts.jacobian.workspace)
+    if !conclude_endpoint!(eg)
+        state.winding_number = 0
+        state.code = EndgameCode.TERMINATED_ACCURACY_LIMIT
+    end
     return nothing
 end
 
@@ -163,8 +166,9 @@ const PREDICTION_REFINE_STEPS = 12
 
 function refine_prediction!(eg::EndgameTracker)::Nothing
     μ = Inf
+    t_target = eg.state.target
     for _ in 1:PREDICTION_REFINE_STEPS
-        μ = refine!(eg.tracker, eg.state.solution, complex(0.0), Inf, 1.0e-14, 0)
+        μ = refine!(eg.tracker, eg.state.solution, t_target, Inf, 1.0e-14, 0)
         isfinite(μ) && μ > 1.0e-14 || break
     end
     eg.state.accuracy = μ
@@ -177,7 +181,8 @@ function classify_endpoint!(eg::EndgameTracker, ws::MatrixWorkspace)::Nothing
     state = eg.state
     opts = eg.options
     H = eg.tracker.homotopy
-    if state.cond > HIGH_PRECISION_COND && residual_in_double_double(H)
+    use_dd = residual_in_double_double(H) && eg.tracker.options.extended_precision
+    if state.cond > HIGH_PRECISION_COND && use_dd
         factorize!(ws)
         classify_in_double_double!(
             state, eg.precision, H, ws, eg.tracker.state.norm,
@@ -185,5 +190,11 @@ function classify_endpoint!(eg::EndgameTracker, ws::MatrixWorkspace)::Nothing
     end
     state.singular = !(state.cond <= opts.singular_cond) ||
         !(state.accuracy <= opts.singular_accuracy)
+    if !use_dd && state.cond > HIGH_PRECISION_COND && isfinite(state.cond)
+        # Without double-double residual evaluation, rounding noise limits the attainable
+        # relative accuracy to at least κ·eps(); applied after classification so that
+        # `singular_cond` still governs singularity.
+        state.accuracy = max(state.accuracy, state.cond * eps())
+    end
     return nothing
 end

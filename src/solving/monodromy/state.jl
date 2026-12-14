@@ -1,3 +1,8 @@
+# Loops of unit scale miss the branch points that lie far from the base, which
+# leaves solutions of dense families unreachable; up to 100 still missed some of a
+# quintic family, which 1000 reached.
+const MAX_LOOP_SCALE = 1000.0
+
 struct MonodromyLoop{P <: Union{AffineSubspace{ComplexF64}, Vector{ComplexF64}}}
     p::P
     p₀₁::P
@@ -10,8 +15,10 @@ function MonodromyLoop(
         ::Float64 = 0.0,
     ) where {PS}
     p = convert(Vector{ComplexF64}, base)
-    p₁ = convert(Vector{ComplexF64}, parameter_sampler(rng, p))
-    p₂ = convert(Vector{ComplexF64}, parameter_sampler(rng, p))
+    # Scaling the displacement keeps a parameter that the sampler pins at its value.
+    scale = exp(rand(rng) * log(MAX_LOOP_SCALE))
+    p₁ = p .+ scale .* (convert(Vector{ComplexF64}, parameter_sampler(rng, p)) .- p)
+    p₂ = p .+ scale .* (convert(Vector{ComplexF64}, parameter_sampler(rng, p)) .- p)
 
     # Unused by the 3-segment vector loop.
     return MonodromyLoop(p, 0.5 .* (p₁ .- p), p₁, p₂)
@@ -80,6 +87,25 @@ struct MonodromyJobResult
     trace::Matrix{ComplexF64}
 end
 
+# How often the successful tracks of each point or along each loop returned to
+# their start point.
+struct ReturnTally
+    tracks::Vector{Int}
+    returns::Vector{Int}
+end
+
+ReturnTally() = ReturnTally(Int[], Int[])
+
+function count_track!(tally::ReturnTally, i::Int, returned::Bool)::Nothing
+    while length(tally.tracks) < i
+        push!(tally.tracks, 0)
+        push!(tally.returns, 0)
+    end
+    tally.tracks[i] += 1
+    tally.returns[i] += returned
+    return nothing
+end
+
 Base.@kwdef mutable struct MonodromyStatistics
     tracked_loops::Threads.Atomic{Int} = Threads.Atomic{Int}(0)
     tracking_failures::Threads.Atomic{Int} = Threads.Atomic{Int}(0)
@@ -89,7 +115,58 @@ Base.@kwdef mutable struct MonodromyStatistics
     uncertified_discards::Threads.Atomic{Int} = Threads.Atomic{Int}(0)
     solutions::Vector{Int} = Int[]
     permutations::Vector{Vector{Int}} = Vector{Int}[]
+    point_returns::ReturnTally = ReturnTally()
+    loop_returns::ReturnTally = ReturnTally()
+    # The trace test over every known point at the end of a generation.
+    traced_solutions::Int = 0
+    traced_residual::Float64 = NaN
 end
+
+function count_track!(
+        stats::MonodromyStatistics, loop_id::Int, start::Int, finish::Int,
+    )::Nothing
+    count_track!(stats.point_returns, start, finish == start)
+    count_track!(stats.loop_returns, loop_id, finish == start)
+    return nothing
+end
+
+# ε, the target probability that the heuristic stop leaves out a solution, under the
+# model that a missing solution is no harder to move to than the known ones.
+const MISS_PROBABILITY = 1.0e-6
+# The fruitless probability `f` before any track is counted: 53 generations at ε.
+const PRIOR_FRUITLESS = 0.77
+
+# Additive smoothing towards `PRIOR_FRUITLESS`, which keeps the estimate inside (0, 1)
+# and fades as tracks are counted.
+smoothed_frequency(hits::Int, trials::Int)::Float64 =
+    (hits + 2 * PRIOR_FRUITLESS) / (trials + 2)
+
+# The estimated probability that a generation misses a solution: the larger of the
+# highest frequency with which a loop returns a point and the frequency of loops that
+# move no point. With one known point every successful track is fruitless, so these
+# frequencies are the fruitless frequency itself.
+function fruitless_probability(stats::MonodromyStatistics)::Float64
+    loops = stats.loop_returns
+    observed = 0
+    fixed = 0
+    for i in eachindex(loops.tracks)
+        loops.tracks[i] > 0 || continue
+        observed += 1
+        fixed += loops.returns[i] == loops.tracks[i]
+    end
+    f = smoothed_frequency(fixed, observed)
+    points = stats.point_returns
+    for i in eachindex(points.tracks)
+        points.tracks[i] > 0 || continue
+        f = max(f, smoothed_frequency(points.returns[i], points.tracks[i]))
+    end
+    return f
+end
+
+# The generations without a new solution after which, under the model of
+# `MISS_PROBABILITY`, a missing solution is less likely than it.
+fruitless_bound(stats::MonodromyStatistics)::Int =
+    ceil(Int, log(MISS_PROBABILITY) / log(fruitless_probability(stats)))
 
 function Base.show(io::IO, S::MonodromyStatistics)
     println(io, "MonodromyStatistics")

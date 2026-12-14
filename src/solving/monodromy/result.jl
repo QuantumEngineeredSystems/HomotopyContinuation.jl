@@ -16,6 +16,7 @@ struct MonodromyResult{S, B} <: AbstractSolutionResult
         certified_duplicates::Int, certification_attempts::Int,
         discarded_uncertified::Int, valid_starts::Int, trace_collected::Bool,
         trace_paths::Int, trace_dropped::Int, seed::UInt32, certified_check::Bool,
+        fruitless_bound::Int,
     }
     permutations::Vector{Vector{Int}}
     equivalence_classes::Bool
@@ -44,7 +45,7 @@ end
     return_code(result::MonodromyResult)::MonodromyCode.T
 
 Return why the monodromy computation stopped: `MonodromyCode.SUCCESS`,
-`HEURISTIC_STOP`, `TIMEOUT`, `TERMINATED_CALLBACK`, `INVALID_STARTVALUE` or
+`HEURISTIC_STOP`, `MAX_LOOPS_NO_PROGRESS`, `INCOMPLETE`, `TIMEOUT`, `TERMINATED_CALLBACK`, `INVALID_STARTVALUE` or
 `INTERRUPTED`.
 """
 return_code(result::MonodromyResult)::MonodromyCode.T = result.returncode
@@ -64,11 +65,14 @@ The counts of the run, its seed and two flags, taken when the run ended:
 * `certified_check`: whether duplicates were certified
   (`duplicate_check = CertifiedDuplicates()`), so a zero count is not mistaken
   for none found;
-* `trace_collected`: whether a subspace run's trace test summed every point
-  around its last loop, so that [`trace_residual`](@ref) exists;
+* `trace_collected`: whether a subspace run's trace test summed every returned
+  point around one loop, so that [`trace_residual`](@ref) exists;
 * `trace_paths`, `trace_dropped`: the points that trace summed and the paths that
   failed around the trace loop;
-* `seed`: the seed of the run.
+* `seed`: the seed of the run;
+* `fruitless_bound`: the generations in a row without a new solution after which
+  the run's own estimate stops it, from all its loops, see [`Monodromy`](@ref). A run
+  that stopped with fewer, by `MAX_LOOPS_NO_PROGRESS`, stopped on the cap.
 """
 statistics(r::MonodromyResult) = r.statistics
 
@@ -119,8 +123,8 @@ base_point(r::MonodromyResult) = r.parameters
 """
     trace_residual(result::MonodromyResult) -> Float64
 
-The residual of the last trace test of a subspace monodromy, as for a
-[`TraceTestResult`](@ref): the second difference of the three traces relative to
+The residual of the trace test over the returned points of a subspace monodromy,
+as for a [`TraceTestResult`](@ref): the second difference of the three traces relative to
 the norms of the points, which vanishes for a complete witness set. Throws an `ArgumentError`
 unless `statistics(result).trace_collected`.
 """

@@ -9,6 +9,7 @@ builds_independent_workers(::PathRoute)::Bool = true
 struct TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
     route::R
     starts::Vector{X}
+    projective_groups::Vector{Vector{Int}}
     tracker_options::TrackerOptions
     endgame_options::EndgameOptions
     excess_checkers::ExcessCheckers
@@ -16,11 +17,12 @@ struct TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
 end
 
 TrackingPlan(
-    route::PathRoute, starts::Vector, options::CommonOptions, run::RunSettings,
+    route::PathRoute, starts::Vector, projective_groups::Vector{Vector{Int}},
+    options::CommonOptions, run::RunSettings,
     excess_checkers::ExcessCheckers = ExcessCheckers(),
 ) = TrackingPlan(
-    route, starts, options.tracker_options, options.endgame_options,
-    excess_checkers, run.seed,
+    route, starts, projective_groups, options.tracker_options,
+    options.endgame_options, excess_checkers, run.seed,
 )
 
 builds_independent_workers(plan::TrackingPlan)::Bool =
@@ -35,7 +37,7 @@ route_tracker(r::HomotopyRoute, topts::TrackerOptions, eopts::EndgameOptions)::E
 worker_pool(::HomotopyRoute)::WorkerPool{EndgameTracker} = WorkerPool{EndgameTracker}()
 
 (plan::TrackingPlan{<:PathRoute, Vector{ComplexF64}})(worker, i::Int)::PathResult =
-    track_path!(worker, plan.starts[i], i)
+    with_projective_groups(track_path!(worker, plan.starts[i], i), plan.projective_groups)
 
 struct SolveCache{E <: AbstractExecutor, P <: TrackingPlan, S}
     executor::E

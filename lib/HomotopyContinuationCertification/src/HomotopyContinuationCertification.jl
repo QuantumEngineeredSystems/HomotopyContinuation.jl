@@ -45,7 +45,7 @@ using StraightLinePrograms: InstructionSequence, Interpreter, execute!,
 import StraightLinePrograms: tape_constant
 
 import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions, clusters,
-    statistics
+    statistics, return_code
 
 include("interval_arithmetic.jl")
 include("interval_arblib.jl")
@@ -55,14 +55,17 @@ include("certification_arb.jl")
 include("iterator_certification.jl")
 include("statistics.jl")
 include("monodromy_certification.jl")
+include("membership.jl")
 
 export certify, Certification, IteratorCertification,
     CertificationResult, IteratorCertificationResult, DistinctCertifiedSolutions,
     certificates, clusters, solution_candidate, enclosure, krawczyk_enclosure,
     is_real, is_complex, is_positive, solution,
     solutions, real_solutions, nsolutions, statistics,
-    add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates
+    add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates,
+    certify_membership, CertifiedMembershipCode, return_code
 
+public CertifiedMembershipResult
 public SolutionCertificate, ExtendedSolutionCertificate, CertificationCache,
     BSPPartition, bsp, show_straight_line_program, write_certificates, certificate_index
 public Interval, IComplex, IComplexF64, mid, diam, rad, mag, mig, hull, isinterior, sqr,

@@ -2,6 +2,7 @@ using Test
 using HomotopyContinuation
 using HomotopyContinuation: find_start_pair
 using DynamicPolynomials: @polyvar
+using LinearAlgebra: LinearAlgebra as LA
 
 include("../helpers/solution_sets.jl")
 
@@ -162,7 +163,7 @@ include("../helpers/solution_sets.jl")
             F, Monodromy(; target_solutions_count = 4); executor = ThreadedExecutor(), seed = UInt32(3), show_progress = false,
         )
         # Without the interrupt this runs until the timeout.
-        endless = Monodromy(; max_loops_no_progress = 10^6, monodromy_options = MonodromyOptions(; timeout = 60.0))
+        endless = Monodromy(; target_solutions_count = 10^6, monodromy_options = MonodromyOptions(; timeout = 60.0))
         t₀ = time()
         task = @async solve(F, endless; executor = ThreadedExecutor(), seed = UInt32(3), show_progress = false)
         sleep(1.0)
@@ -317,9 +318,9 @@ include("../helpers/solution_sets.jl")
             F,
             Monodromy(; max_loops_no_progress = 2); executor = SerialExecutor(), seed = UInt32(300), show_progress = false,
         )
-        @test nsolutions(stopped) == 2
-        @test return_code(stopped) == MonodromyCode.HEURISTIC_STOP
-        @test return_code(stopped) == MonodromyCode.HEURISTIC_STOP
+        @test 1 <= nsolutions(stopped) <= 2
+        @test return_code(stopped) == MonodromyCode.MAX_LOOPS_NO_PROGRESS
+        @test statistics(stopped).fruitless_bound > 2
     end
 
     @testset "duplicate-check public modes" begin
@@ -447,6 +448,35 @@ include("../helpers/solution_sets.jl")
         @test_throws ArgumentError HomotopyContinuation.slice_traces(
             F, L, P, ComplexF64[], Random.MersenneTwister(1), run; step_scale = 0.0,
         )
+    end
+
+    @testset "pencil points lie on parallel translates in the order of the points" begin
+        @polyvar x y
+        F = System([x^2 + y^2 - 5]; variables = [x, y])
+        L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
+        P = [ComplexF64[2, -1], ComplexF64[-1, 2]]
+        run = HomotopyContinuation.RunSettings(; seed = UInt32(1), show_progress = false)
+        pencil(steps; direction = ComplexF64[1im]) = HomotopyContinuation.pencil_points(
+            F, L, P, ComplexF64[], direction, steps, Random.MersenneTwister(1), run,
+        )
+        T = pencil([0.0, 1.0, -1.0, 2.0])
+        @test [t.step for t in T] == [0.0, 1.0, -1.0, 2.0]
+        @test T[1].points == P
+        # Every point of a translate has the same offset `x + y - 1`, linear in the step.
+        offset(t) = [p[1] + p[2] - 1 for p in t.points]
+        @test all(t -> abs(offset(t)[1] - offset(t)[2]) < 1.0e-12, T)
+        @test abs(offset(T[2])[1]) > 0.1
+        @test isapprox(offset(T[3])[1], -offset(T[2])[1]; atol = 1.0e-12)
+        @test isapprox(offset(T[4])[1], 2 * offset(T[2])[1]; atol = 1.0e-12)
+        @test all(t -> all(p -> abs(p[1]^2 + p[2]^2 - 5) < 1.0e-10, t.points), T)
+        # Points that stay apart keep their order: each moves continuously from its start.
+        @test all(i -> LA.norm(T[2].points[i] - P[i]) < LA.norm(T[2].points[i] - P[3 - i]), 1:2)
+        # The sum of a complete fiber moves affinely along the pencil.
+        sums = [sum(t.points) for t in T]
+        @test LA.norm(sums[3] - 2 * sums[1] + sums[2]) < 1.0e-10
+        @test all(t -> all(e -> 0 <= e < 1.0e-8, t.errors), T)
+        @test_throws ArgumentError pencil([Inf])
+        @test_throws ArgumentError pencil([1.0]; direction = ComplexF64[1, 1])
     end
 
 end

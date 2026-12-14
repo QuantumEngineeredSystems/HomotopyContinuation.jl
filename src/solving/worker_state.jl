@@ -26,6 +26,7 @@ struct SubspaceTracker
     extrinsic::ExtrinsicSubspaceHomotopy
     tracker::EndgameTracker
     u::FSVec{ComplexF64}
+    projective_groups::Vector{Vector{Int}}
 end
 
 # `update_weights!` mutates the `ToricHomotopy` the tracker captured.

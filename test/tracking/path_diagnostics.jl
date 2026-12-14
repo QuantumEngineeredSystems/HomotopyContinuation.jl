@@ -57,7 +57,7 @@ using HomotopyContinuation
 
     @testset "statistics count the paths by outcome" begin
         stats = statistics(result)
-        @test keys(stats) == (:success, :at_infinity, :excess_solution, :failed, :seed)
+        @test keys(stats) == (:success, :at_infinity, :excess_solution, :failed, :coincident_paths, :seed)
         @test stats.success == count(is_success, paths)
         @test stats.at_infinity == count(is_at_infinity, paths)
         @test stats.excess_solution == count(is_excess_solution, paths)

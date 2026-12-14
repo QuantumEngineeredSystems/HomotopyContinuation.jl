@@ -24,8 +24,8 @@ WitnessPoints(L::AffineSubspace{ComplexF64}, Lᵤ::AffineSubspace{ComplexF64}, R
 subspace(W::WitnessPoints) = W.L
 subspace_u(W::WitnessPoints) = W.Lᵤ
 solutions(W::WitnessPoints) = W.R
-codim(W::WitnessPoints)::Int = dim(W.L)
-dim(W::WitnessPoints)::Int = codim(W.L)
+# The row `u = c` of `L` cuts no dimension off the set, which lies in x-space.
+dim(W::WitnessPoints)::Int = codim(W.Lᵤ)
 degree(W::WitnessPoints)::Int = length(W.R)
 Base.push!(W::WitnessPoints, p::Vector{ComplexF64}) = push!(W.R, p)
 
@@ -35,12 +35,16 @@ has_points(W::WitnessPoints)::Bool =
 has_points(W::WitnessSet)::Bool =
     degree(W) > 0 || !isempty(W.inconclusive) || return_code(W) != WitnessSetCode.SUCCESS
 
-function u_transform(W::WitnessPoints, F::System, geometry::Geometry.T)::WitnessSet
+function x_subspace(W::WitnessPoints)::AffineSubspace{ComplexF64}
     E = extrinsic(W.Lᵤ)
-    E2 = ExtrinsicDescription(E.A[:, 1:(end - 1)], E.b; orthonormal = false)
-    strip(P) = Vector{ComplexF64}[p[1:(end - 1)] for p in P]
+    return AffineSubspace(ExtrinsicDescription(E.A[:, 1:(end - 1)], E.b; orthonormal = false))
+end
+
+strip_u(P::Vector{Vector{ComplexF64}}) = Vector{ComplexF64}[p[1:(end - 1)] for p in P]
+
+function u_transform(W::WitnessPoints, F::System, geometry::Geometry.T)::WitnessSet
     return WitnessSet(
-        F, AffineSubspace(E2), strip(W.R); geometry, inconclusive_queries = W.inconclusive_queries,
+        F, x_subspace(W), strip_u(W.R); geometry, inconclusive_queries = W.inconclusive_queries,
         lost_paths = W.lost_paths, monodromy_stopped = W.monodromy_stopped,
     )
 end
@@ -73,6 +77,9 @@ function get_flag(
         return (L, Lᵤ)
     end
 end
+
+# The first row of a flag's slice is `u = c`.
+u_value(L::AffineSubspace)::ComplexF64 = extrinsic(L).b[1]
 
 function initialize_witness_sets(
         codim::Int, n::Int, rng::Random.MersenneTwister, geometry::Geometry.T,
@@ -135,7 +142,7 @@ stage_monodromy(
 ) = Monodromy(
     starts, L; tracker_options, monodromy_options, parameter_sampler = weighted_normal,
     atol, rtol,
-    duplicate_check = HeuristicDuplicates(), max_loops_no_progress = 5, options...,
+    duplicate_check = HeuristicDuplicates(), options...,
 )
 
 """
@@ -184,9 +191,10 @@ the equation are dropped.
 * `monodromy_options = MonodromyOptions()`: the [`MonodromyOptions`](@ref) of
   every fill-up. A fill-up is a [`Monodromy`](@ref) run on the witness slice that
   tracks with `tracker_options`, samples with [`weighted_normal`](@ref), has no
-  target count, so it succeeds only when its trace test passes, stops after `5`
-  loops without progress, and identifies points by `atol` and `rtol`. It runs without a
-  progress bar or warnings, on a seed drawn from the run's `seed`.
+  target count, so it succeeds only when its trace test passes, uses the default
+  `max_loops_no_progress` cap and fruitless-loop bound, and identifies points by
+  `atol` and `rtol`. It runs without a progress bar or warnings, on a seed drawn
+  from the run's `seed`.
 * `atol = 1e-14`, `rtol = sqrt(eps())`: two points closer than
   `max(atol, rtol * ‖x‖∞)` in the infinity norm are the same point. Non-negative.
 * `options...`: the keywords `tracker_options` and `endgame_options` of the regeneration
@@ -339,16 +347,9 @@ function solve(
             for k in 1:min(i, length(out))
                 out[k].lost_paths += statistics(H[i]).lost_paths
             end
-            Fᵢ = System(eqs[1:i]; parameters = empty(vars), variables = vars)
-            fill_state = RegenerationState(
-                eqs, vars, u, i, codim, Fᵢ, geometry, ℓ, ℓ_coeffs,
-                tracker_options, endgame_options, rng,
-            )
-            fill_up!(out, alg, fill_state, run)
-            place_singular_endpoints!(
-                out, System(eqs[1:i]; parameters = empty(xvars), variables = xvars),
-                geometry, rng, run, atol, rtol,
-            )
+            Fᵢ = System(eqs[1:i]; parameters = empty(xvars), variables = xvars)
+            fill_up!(out, alg, Fᵢ, rng, run)
+            place_singular_endpoints!(out, Fᵢ, geometry, rng, run, atol, rtol)
         end
         next_progress!(progress)
     end
@@ -405,19 +406,27 @@ solve(
 # A trace-tested monodromy run fills up each witness superset. It has no target count,
 # so `SUCCESS` means that its trace test passed.
 # `opts` is a `Regeneration` or the options of `intersect`, read by their shared names.
-function fill_up!(out, opts, state::RegenerationState, run::RunSettings)
-    Fᵢ = state.Fᵢ
+# The run is in the variables of `F` alone. `x_subspace(W)` derives from `Lᵤ`, not from
+# `subspace(W)`, and cuts the same set only because `get_flag` builds `subspace(W)`
+# from the rows of `Lᵤ` and the row `u = c`, which has no other entry. So the
+# u-coordinate is pinned and `V(F) ∩ x_subspace(W)` carries the points of `W` one to
+# one.
+function fill_up!(
+        out, opts, F::System, rng::Random.MersenneTwister, run::RunSettings,
+    )
     for W in out
         if dim(W) > 0 && degree(W) > 0
+            c = u_value(subspace(W))
             monodromy = stage_monodromy(
-                W.R, subspace(W), opts.tracker_options,
+                strip_u(W.R), x_subspace(W), opts.tracker_options,
                 opts.monodromy_options, opts.atol, opts.rtol;
                 trace_tol = opts.trace_tol,
             )
-            res = solve(Fᵢ, monodromy, nested_run(run, rand(state.rng, UInt32)))
+            res = solve(F, monodromy, nested_run(run, rand(rng, UInt32)))
             W.monodromy_stopped |= return_code(res) != MonodromyCode.SUCCESS
             S = solutions(res)
-            W.R = S[first.(clusters(S; atol = opts.atol, rtol = opts.rtol))]
+            distinct = S[first.(clusters(S; atol = opts.atol, rtol = opts.rtol))]
+            W.R = Vector{ComplexF64}[[p; c] for p in distinct]
         end
     end
     return nothing

@@ -595,6 +595,13 @@ function higham_inverse_inf_norm_est(
         col_unscale::FC,
     )::Float64 where {FA, FF, FC}
     n = size(lu.factors, 1)
+    has_zero = false
+    @inbounds for i in 1:n
+        d = lu.factors[i, i]
+        isnan(d) && return NaN
+        iszero(d) && (has_zero = true)
+    end
+    has_zero && return Inf
     y = work
     z = work
     ξ = work
@@ -728,7 +735,10 @@ function LA.cond(WS::MatrixWorkspace)
         isnan(a) && return NaN
         return iszero(a) ? Inf : 1.0
     end
-    return inf_norm_matrix(WS.A, unit_weight) * inverse_inf_norm_est(WS)
+    norm_A = inf_norm_matrix(WS.A, unit_weight)
+    isnan(norm_A) && return NaN
+    iszero(norm_A) && return Inf
+    return norm_A * inverse_inf_norm_est(WS)
 end
 
 struct Jacobian

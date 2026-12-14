@@ -308,7 +308,7 @@ include("../helpers/solution_sets.jl")
                 @test nsolutions(r) == 1
                 @test all(is_success, path_results(r))
                 @test return_code(r) == return_code(serial_failing) ==
-                    MonodromyCode.HEURISTIC_STOP
+                    MonodromyCode.MAX_LOOPS_NO_PROGRESS
                 @test monodromy_permutations(r; reduced = false) ==
                     monodromy_permutations(serial_failing; reduced = false)
                 @test occursin("• 0 tracked loops", sprint(show, r))
@@ -418,7 +418,7 @@ include("../helpers/solution_sets.jl")
                     parameters = reduce(vcat, [last(part) for part in parts]),
                 )
                 # Without the lost process this runs until the timeout.
-                endless = Monodromy(; max_loops_no_progress = 10^6, monodromy_options = MonodromyOptions(; timeout = 120.0))
+                endless = Monodromy(; target_solutions_count = 10^6, monodromy_options = MonodromyOptions(; timeout = 120.0))
                 task = @async solve(G, endless; executor = DistributedExecutor(lost), seed = UInt32(3), show_progress = false)
                 sleep(10.0)
                 @test !istaskdone(task)

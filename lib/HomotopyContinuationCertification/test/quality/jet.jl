@@ -3,12 +3,13 @@ using JET: JET
 using HomotopyContinuation: HomotopyContinuation
 using StraightLinePrograms: StraightLinePrograms
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
+using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry
 
 include(joinpath(dirname(dirname(@__DIR__)), "workloads.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "jet_analysis.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "quality", "exemptions.jl"))
 
-const TARGETS = (Cert,)
+const TARGETS = (Cert, Base.get_extension(Cert, :NumericalAlgebraicGeometryExt))
 
 # Certification call sites allowed to dispatch at runtime, as in
 # `test/quality/exemptions.jl`, whose package entries cover the calls into
