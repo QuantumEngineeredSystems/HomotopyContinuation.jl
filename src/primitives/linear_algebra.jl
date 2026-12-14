@@ -984,7 +984,7 @@ end
     return nothing
 end
 
-@inline function split_lu_solve_core!(
+function split_lu_solve_core!(
         xr::Memory{Float64},
         xi::Memory{Float64},
         R::Memory{Float64},
@@ -1161,7 +1161,7 @@ end
     end
 end
 
-@inline function split_lu_ldiv_mem!(
+function split_lu_ldiv_mem!(
         x::Memory{ComplexF64},
         R::Memory{Float64},
         I::Memory{Float64},
@@ -1298,7 +1298,7 @@ end
     return nothing
 end
 
-@inline function split_qr_solve_core!(
+function split_qr_solve_core!(
         br::Memory{Float64},
         bi::Memory{Float64},
         R::Memory{Float64},
@@ -1426,7 +1426,7 @@ end
 @noinline throw_linalg_dim_mismatch() =
     throw(DimensionMismatch("workspace and vector dimensions do not match"))
 
-@inline function LA.ldiv!(
+function LA.ldiv!(
         x::FSVec{ComplexF64}, WS::MatrixWorkspace, b::FSVec{ComplexF64},
     )
     m, n = size(WS)
@@ -1506,7 +1506,7 @@ function lu_ldiv_adj!(
     return x
 end
 
-@inline function split_lu_ldiv_adj_core!(
+function split_lu_ldiv_adj_core!(
         xr::Memory{Float64},
         xi::Memory{Float64},
         R::Memory{Float64},
