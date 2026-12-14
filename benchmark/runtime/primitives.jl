@@ -3,7 +3,8 @@
 
 using BenchmarkTools
 using HomotopyContinuation
-using HomotopyContinuation: DoubleF64, MatrixWorkspace, updated!, InfNorm
+using StraightLinePrograms: DoubleF64
+using HomotopyContinuation: MatrixWorkspace, updated!, InfNorm
 using FixedSizeArrays: FixedSizeArray
 using LinearAlgebra: LinearAlgebra
 

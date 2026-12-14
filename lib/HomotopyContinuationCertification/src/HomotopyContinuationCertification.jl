@@ -18,18 +18,18 @@ using LinearAlgebra: LinearAlgebra
 
 import MultivariatePolynomials as MP
 
-using Arblib: Arblib, AcbMatrix, AcbRefVector, AcbRefMatrix, Mag
+using Arblib: Arblib, AcbMatrix, AcbRef, AcbRefVector, AcbRefMatrix, ArbRef, Mag
 using EnumX: @enumx
 using IntervalTrees: IntervalTrees
 using OhMyThreads: @tasks, @set, @local
 using Moshi.Match: @match
-using SciMLPublic: @public
 
 using HomotopyContinuation:
     HomotopyContinuation,
-    System, AffineSubspace, SlicedSystem, chart, system, expressions, variables,
+    System, Expression, AffineSubspace, SlicedSystem, chart, system, expressions, variables,
+    subs, has_real_coefficients,
     nparameters, parameters, base_point,
-    InstructionSequence, Interpreter, execute!, instruction_sequences,
+    instruction_sequences,
     newton, NewtonCache, solution, accuracy, residual,
     PathResult, MonodromyResult, AbstractSolutionResult,
     AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
@@ -39,9 +39,10 @@ using HomotopyContinuation:
     AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks
 
 # The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
-using StraightLinePrograms:
+using StraightLinePrograms: InstructionSequence, Interpreter, execute!,
     ExecInstruction, ExecInstructionT, OpType, op_call, generate_execute_arms,
     compile_exec_instructions
+import StraightLinePrograms: tape_constant
 
 import HomotopyContinuation: is_real, solution, solutions, real_solutions, nsolutions, clusters,
     statistics
@@ -62,7 +63,10 @@ export certify, Certification, IteratorCertification,
     solutions, real_solutions, nsolutions, statistics,
     add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates
 
-@public SolutionCertificate, ExtendedSolutionCertificate, CertificationCache,
+public SolutionCertificate, ExtendedSolutionCertificate, CertificationCache,
     BSPPartition, bsp, show_straight_line_program, write_certificates, certificate_index
+public Interval, IComplex, IComplexF64, mid, diam, rad, mag, mig, hull, isinterior, sqr,
+    inf_norm_bound
+public AcbInterpreter, acb_execute!, acb_execute_jacobian!, setprecision!
 
 end

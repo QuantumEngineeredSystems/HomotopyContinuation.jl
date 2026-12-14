@@ -84,11 +84,12 @@ function extended_prec_certify_solution(
         is_real_system::Bool,
         ::Type{CertT},
         max_precision::Int,
+        start_precision::Int,
     ) where {CertT <: AbstractSolutionCertificate}
     arb = arb_cert_cache(cert_cache)
     n = size(C, 1)
 
-    prec = 128
+    prec = start_precision
     set_arb_precision!(arb, prec)
 
     @inbounds for j in 1:n, i in 1:n

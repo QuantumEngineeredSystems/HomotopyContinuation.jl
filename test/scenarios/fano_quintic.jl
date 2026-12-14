@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation: System, degrees, nparameters, evaluate, to_number, @var, dense_poly
+using StraightLinePrograms: horner, to_dict
 using Random: MersenneTwister
 
 include("../helpers/test_systems.jl")

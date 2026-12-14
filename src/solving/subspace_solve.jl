@@ -34,8 +34,7 @@ function SubspaceTracker(
     isempty(chart) || length(chart) == nvariables(F) || throw(
         ArgumentError("The chart has length $(length(chart)), expected $(nvariables(F))."),
     )
-    resolved = use_intrinsic(coords, start) ? SubspaceCoords.INTRINSIC :
-        SubspaceCoords.EXTRINSIC
+    resolved = resolved_coords(coords, start)
     ev = system_evaluator(F)
     charted = isempty(chart) ? ev : SystemEvaluator(AffineChartSystem(ev, chart))
     intrinsic_ev = resolved == SubspaceCoords.INTRINSIC ? charted : ev

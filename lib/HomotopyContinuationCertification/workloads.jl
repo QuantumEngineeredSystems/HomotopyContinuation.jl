@@ -75,7 +75,8 @@ function run(::Val{:iterator_certification})
     @var x y
     F = System([x^2 - 1, y - 1]; variables = [x, y])
     alg = IteratorCertification(; boundaries = -3:3)
-    return certify(F, init(F; show_progress = false), alg)
+    res = certify(F, init(F; show_progress = false), alg)
+    return res, certificates(res), clusters(res)
 end
 
 function run(::Val{:monodromy_certified_duplicates})

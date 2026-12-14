@@ -134,7 +134,7 @@ stage_monodromy(
     monodromy_options::MonodromyOptions, atol::Float64, rtol::Float64; options...,
 ) = Monodromy(
     starts, L; tracker_options, monodromy_options, parameter_sampler = weighted_normal,
-    warning = false, unique_points_atol = atol, unique_points_rtol = rtol,
+    atol, rtol,
     duplicate_check = HeuristicDuplicates(), max_loops_no_progress = 5, options...,
 )
 
@@ -416,8 +416,8 @@ function fill_up!(out, opts, state::RegenerationState, run::RunSettings)
             )
             res = solve(Fᵢ, monodromy, nested_run(run, rand(state.rng, UInt32)))
             W.monodromy_stopped |= return_code(res) != MonodromyCode.SUCCESS
-            W.R = nsolutions(res) == 0 ? Vector{Vector{ComplexF64}}() :
-                unique_points(solutions(res); atol = opts.atol, rtol = opts.rtol)
+            S = solutions(res)
+            W.R = S[first.(clusters(S; atol = opts.atol, rtol = opts.rtol))]
         end
     end
     return nothing

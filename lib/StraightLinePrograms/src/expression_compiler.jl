@@ -19,17 +19,17 @@ function monomial_coefficient!(
         SymExpr.ENum(val) => ExprNumber(true, val)
         SymExpr.EVar(name) => add_exponent!(exps, index, name, 1)
         SymExpr.EPow(SymExpr.EVar(name), k) =>
-            k > 0 ? add_exponent!(exps, index, name, k) : ExprNumber(false, zero(ComplexF64))
+            k > 0 ? add_exponent!(exps, index, name, k) : ExprNumber(false, zero(ExactConstant))
         SymExpr.EMul(args) => begin
-            coeff = one(ComplexF64)
+            coeff = one(ExactConstant)
             for a in args
                 c = monomial_coefficient!(exps, a, index)
                 c.found || return c
-                coeff *= c.val
+                coeff = exact_mul(coeff, c.val)
             end
             ExprNumber(true, coeff)
         end
-        _ => ExprNumber(false, zero(ComplexF64))
+        _ => ExprNumber(false, zero(ExactConstant))
     end
 end
 
@@ -37,9 +37,9 @@ function add_exponent!(
         exps::SparseMonomial, index::Dict{Symbol, Int}, name::Symbol, k::Int,
     )::ExprNumber
     i = get(index, name, 0)
-    i == 0 && return ExprNumber(false, zero(ComplexF64))
+    i == 0 && return ExprNumber(false, zero(ExactConstant))
     push!(exps, (i, Int32(k)))
-    return ExprNumber(true, one(ComplexF64))
+    return ExprNumber(true, one(ExactConstant))
 end
 
 function canonical_monomial(exps::SparseMonomial)::SparseMonomial
@@ -58,20 +58,20 @@ end
 struct MonomialSum
     found::Bool
     monomials::Vector{SparseMonomial}
-    coefficients::Vector{ComplexF64}
+    coefficients::Vector{ExactConstant}
 end
 
-not_a_monomial_sum()::MonomialSum = MonomialSum(false, SparseMonomial[], ComplexF64[])
+not_a_monomial_sum()::MonomialSum = MonomialSum(false, SparseMonomial[], ExactConstant[])
 
 function monomial_sum(e::Expression, index::Dict{Symbol, Int})::MonomialSum
     root = e.node
-    scale = one(ComplexF64)
+    scale = one(ExactConstant)
     body = root
     nsums = 0
     for a in expression_factors(root)
         v = expr_number(a)
         if v.found
-            scale *= v.val
+            scale = exact_mul(scale, v.val)
         elseif isa_variant(a, SymExpr.EAdd)
             nsums += 1
             body = a
@@ -81,18 +81,18 @@ function monomial_sum(e::Expression, index::Dict{Symbol, Int})::MonomialSum
     end
     if nsums != 1
         body = root
-        scale = one(ComplexF64)
+        scale = one(ExactConstant)
     end
     terms = expression_summands(body)
     monomials = Vector{SparseMonomial}(undef, length(terms))
-    c = Vector{ComplexF64}(undef, length(terms))
+    c = Vector{ExactConstant}(undef, length(terms))
     exps = SparseMonomial()
     for (k, t) in enumerate(terms)
         empty!(exps)
         v = monomial_coefficient!(exps, t, index)
         v.found || return not_a_monomial_sum()
         monomials[k] = canonical_monomial(exps)
-        c[k] = scale * v.val
+        c[k] = exact_mul(scale, v.val)
     end
     return MonomialSum(true, monomials, c)
 end
@@ -112,7 +112,7 @@ function monomial_sum_sexpr(g::SGraph, s::MonomialSum, nvars::Int)::Int32
         end
         if isempty(factors)
             push!(terms, sconst!(g, coeff))
-        elseif coeff == one(ComplexF64)
+        elseif isone(coeff)
             push!(terms, length(factors) == 1 ? factors[1] : smul!(g, factors))
         else
             pushfirst!(factors, sconst!(g, coeff))
@@ -126,7 +126,7 @@ function monomial_sum_sexpr(g::SGraph, s::MonomialSum, nvars::Int)::Int32
             terms[i] = keyed[i][2]
         end
     end
-    return wrap_args(g, terms, sconst!(g, zero(ComplexF64)), sadd!)
+    return wrap_args(g, terms, sconst!(g, 0), sadd!)
 end
 
 function monomial_of(g::SGraph, t::Int32)::Int32
@@ -139,7 +139,7 @@ function monomial_of(g::SGraph, t::Int32)::Int32
 end
 
 function differentiate_monomials(s::MonomialSum, nvars::Int)::Vector{MonomialSum}
-    derivatives = MonomialSum[MonomialSum(true, SparseMonomial[], ComplexF64[]) for _ in 1:nvars]
+    derivatives = MonomialSum[MonomialSum(true, SparseMonomial[], ExactConstant[]) for _ in 1:nvars]
     for (mono, coeff) in zip(s.monomials, s.coefficients)
         for (pos, (j, e)) in enumerate(mono)
             j <= nvars || continue

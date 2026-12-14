@@ -1,3 +1,22 @@
+# The exact value of a numeric constant of an expression or a tape.
+const ExactConstant = Complex{Rational{BigInt}}
+
+# Most constants are real or one, and a complex rational product costs four rational
+# products and two sums.
+function exact_mul(a::ExactConstant, b::ExactConstant)::ExactConstant
+    isone(a) && return b
+    isone(b) && return a
+    isreal(a) && isreal(b) && return ExactConstant(real(a) * real(b))
+    return a * b
+end
+
+function exact_add(a::ExactConstant, b::ExactConstant)::ExactConstant
+    iszero(a) && return b
+    iszero(b) && return a
+    isreal(a) && isreal(b) && return ExactConstant(real(a) + real(b))
+    return a + b
+end
+
 struct Instruction
     input::NTuple{4, Int32}
     op::OpType.T
@@ -30,7 +49,10 @@ value and Jacobian, from its variables and parameters. Get one from
 """
 struct InstructionSequence
     instructions::Vector{Instruction}
+    # The exact values beside their `ComplexF64` roundings: an interpreter whose
+    # number type encloses values loads the exact ones.
     constants::Vector{ComplexF64}
+    exact_constants::Vector{ExactConstant}
     constants_range::UnitRange{Int}
     parameters_range::UnitRange{Int}
     variables_range::UnitRange{Int}
@@ -77,11 +99,8 @@ end
         v::Int32,
         in_degree::Dict{Int32, Int32},
         out_degree::Dict{Int32, Int32},
-        roots::Vector{Int32},
     )::Bool
-    return get(in_degree, v, Int32(0)) == 0 &&
-        get(out_degree, v, Int32(0)) > 0 &&
-        v ∉ roots
+    return get(in_degree, v, Int32(0)) == 0 && get(out_degree, v, Int32(0)) > 0
 end
 
 function take_register!(
@@ -151,6 +170,9 @@ function optimize_instruction_order(
     end
 
     listing = Int32[]
+    # A vertex can become unlisted-without-parent only when its in-degree reaches zero,
+    # so only those are rescanned, which keeps the pass O(V log V).
+    released = Int32[]
     stable_sort!(vertex_list, isless)
     roots = Int32[]
     for v in vertex_list
@@ -170,6 +192,7 @@ function optimize_instruction_order(
             out_degree[u] = Int32(0)
             for v in u_children
                 in_degree[v] = get(in_degree, v, Int32(0)) - Int32(1)
+                in_degree[v] == 0 && push!(released, v)
                 if get(in_degree, v, Int32(0)) == 0 && get(out_degree, v, Int32(0)) > 0
                     push!(listing, v)
                     if v in vertices
@@ -179,16 +202,19 @@ function optimize_instruction_order(
                     out_degree[v] = Int32(0)
                     for w in v_children
                         in_degree[w] = get(in_degree, w, Int32(0)) - Int32(1)
+                        in_degree[w] == 0 && push!(released, w)
                     end
                 end
             end
 
             if isempty(unlisted_nodes_without_parent)
-                for v in vertex_list
+                stable_sort!(released, isless)
+                for v in released
                     v in vertices || continue
-                    is_unlisted_vertex(v, in_degree, out_degree, roots) || continue
+                    is_unlisted_vertex(v, in_degree, out_degree) || continue
                     push!(unlisted_nodes_without_parent, v)
                 end
+                empty!(released)
             end
         end
     end

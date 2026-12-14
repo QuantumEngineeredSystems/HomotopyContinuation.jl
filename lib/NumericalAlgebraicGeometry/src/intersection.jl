@@ -141,7 +141,7 @@ function Base.intersect(
     )
     # The d-th-root tracking can reach one solution twice, so the seeds are deduplicated.
     for Wi in Ws
-        isempty(Wi.R) || (Wi.R = unique_points(Wi.R; atol = atol, rtol = rtol))
+        isempty(Wi.R) || (Wi.R = Wi.R[first.(clusters(Wi.R; atol, rtol))])
     end
     fill_up!(Ws, opts, fill_state, run)
     G = System([eqs; h]; parameters = empty(vars), variables = vars)

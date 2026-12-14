@@ -9,7 +9,8 @@ using HomotopyContinuationCertification:
     enclosure, krawczyk_enclosure, solution, solution_candidate, certificate_index,
     real_solutions, statistics,
     ExtendedSolutionCertificate, SolutionCertificate, CertificationResult,
-    write_certificates, DistinctCertifiedSolutions, add_solution!, add_solutions!, AddSolutionCode
+    write_certificates, DistinctCertifiedSolutions, add_solution!, add_solutions!, AddSolutionCode,
+    CertificationCache
 import DynamicPolynomials as DP
 import Arblib
 using LinearAlgebra: det
@@ -128,6 +129,60 @@ end
             @test abs(v[1]^2 + v[2]^2 - 1) < 1.0e-12
             @test abs(v[1] - v[2]) < 1.0e-12
         end
+    end
+
+    @testset "certificates are about the exact coefficients" begin
+        # `(x - 1/3)^2`: its Float64 rounding has two simple roots near 1/3.
+        @var x
+        F = System([x^2 - (2 // 3) * x + 1 // 9])
+        c = certify(F, [[1 / 3 + 1.0e-8im], [1 / 3 - 1.0e-8im]]; show_progress = false)
+        @test isempty(certificates(c))
+        @test nsolutions(certify(System([x^2 - 1 // 9]), [[1 / 3], [-1 / 3]]; show_progress = false)) == 2
+    end
+
+    @testset "normalisation keeps the system a multiple of the input" begin
+        # `1e7 (x - 5)^2` with exact coefficients: a division by the ℓ1 norm 3.6e8
+        # rounded the coefficients into a system with two simple roots near 5.
+        @var x
+        F = System([1.0e7 * x^2 - 1.0e8 * x + 2.5e8])
+        c = certify(F, [[5.0 + 1.0e-6], [5.0 - 1.0e-6]]; show_progress = false)
+        @test isempty(certificates(c))
+    end
+
+    @testset "an unevaluated function is real only on its real domain" begin
+        @var x p
+        small = 1 // big(10)^20
+        F = System([x - sqrt(Expression(-1)) * small])
+        @test !is_real(only(certificates(certify(F, [[0.0im]]; show_progress = false))))
+        G = System([x - sqrt(Expression(2)) * small])
+        @test is_real(only(certificates(certify(G, [[0.0im]]; show_progress = false))))
+        # At `p = -2` the root is near `1e-20 * sqrt(2) * im`, although `p` is real.
+        for f in (sqrt(p), log(p), p^(1 // 2), acos(p))
+            H = System([x - f * small]; variables = [x], parameters = [p])
+            cert = only(certificates(certify(H, [[0.0im]], [-2.0]; show_progress = false)))
+            @test !is_real(cert)
+        end
+    end
+
+    @testset "complex parameters make no root real" begin
+        # `x = ±(1 + p)` is not real at `p = 1e-30im`, although the coefficients are.
+        @var x p
+        F = System([x^2 - (1 + p)^2]; variables = [x], parameters = [p])
+        complex_p = certificates(certify(F, [[1.0 + 0im]], [1.0e-30im]; show_progress = false))
+        @test !is_real(only(complex_p))
+        @test !is_positive(only(complex_p))
+        real_p = certificates(certify(F, [[1.0 + 0im]], [0.5]; show_progress = false))
+        @test is_real(only(real_p))
+    end
+
+    @testset "max_precision below 128 runs no Arb fallback" begin
+        # Two roots 2e-10 apart certify only through Arb, which starts at 128 bits.
+        @polyvar x a
+        G = System([(x - 1)^2 - a]; variables = [x], parameters = [a])
+        starts = [[1 + 1.0e-10], [1 - 1.0e-10]]
+        low = certify(G, starts, [1.0e-20], Certification(; max_precision = 64); show_progress = false)
+        @test isempty(certificates(low))
+        @test length(certificates(certify(G, starts, [1.0e-20]; show_progress = false))) == 2
     end
 
     @testset "Reality Check" begin
@@ -408,6 +463,27 @@ end
         @test nsolutions(cert) == 2
         @test clusters(cert) == [[1], [2]]
         @test_throws ArgumentError certify(G, r; show_progress = false)
+        @test_throws "certify them with `certify(R)`" certify(
+            G, r, ComplexF64[]; show_progress = false,
+        )
+    end
+
+    @testset "a cache certifies only the system it was built for" begin
+        @polyvar x y
+        F = System([x^2 + y^2 - 1, x - y])
+        G = System([x^2 + y^2 - 2, x - y])
+        S = solutions(solve(F, TotalDegree(); show_progress = false))
+        @test_throws "built for another system" certify(
+            F, S; cache = CertificationCache(G), show_progress = false,
+        )
+        d = DistinctCertifiedSolutions(F)
+        @test_throws "built for another system" add_solution!(
+            d, first(S); cache = CertificationCache(G),
+        )
+        @test_throws "built for another system" add_solutions!(
+            d, S; cache = CertificationCache(G), show_progress = false,
+        )
+        @test nsolutions(certify(F, S; cache = CertificationCache(F), show_progress = false)) == 2
     end
 
     @testset "certification runs in this process" begin
@@ -439,78 +515,39 @@ end
     end
 
     @testset "extended-precision Arb fallback" begin
-        # The arbitrary-precision Krawczyk driver is the fallback the Float64
-        # path defers to. Drive it directly through its internal entry point on
-        # well-conditioned roots so the test is deterministic (the public path
-        # only reaches it on ill-conditioned inputs).
-        import HomotopyContinuation as HCN
-        import HomotopyContinuationCertification as HCNC
-        @polyvar x y
+        # Two roots 2e-10 apart: the Float64 Krawczyk test cannot separate them, so
+        # certification falls back to Arb. The offset is a parameter, since as a
+        # constant `1 - 1e-20` would round to a double root.
+        @polyvar x a
+        G = System([(x - 1)^2 - a]; variables = [x], parameters = [a])
 
-        # Seed the Arb path exactly as the Float64 driver does: refine the
-        # candidate, form the approximate inverse `C ≈ J(x̃)⁻¹`, then hand off.
-        # `newton`/`execute!`/`solution` are core; the certification internals
-        # (`CertificationCache`, `extended_prec_certify_solution`, …) are in the
-        # certification package.
-        function run_arb(F, candidate, params; extended = false)
-            cache = HCNC.CertificationCache(F)
-            cand = ComplexF64.(candidate)
-            r = HCN.newton(
-                cache.newton_cache, cand, params; atol = 0.0, rtol = 8 * eps(),
-                extended_precision = true, max_iters = 8,
-            )
-            x̃ = HCN.solution(r)
-            if isempty(params)
-                HCN.execute!(cache.u_C64, cache.J_C64, cache.jac_interpreter_C64, x̃)
-            else
-                HCN.execute!(cache.u_C64, cache.J_C64, cache.jac_interpreter_C64, x̃, params)
-            end
-            C = inv(cache.J_C64)
-            cert_params = HCNC.certification_parameters(F, params)
-            is_real_system = HCN.is_real(F)
-            CertT = extended ? HCNC.ExtendedSolutionCertificate : HCNC.SolutionCertificate
-            return HCNC.extended_prec_certify_solution(
-                F, cand, x̃, C, cert_params, cache, 1, is_real_system, CertT, 256,
-            )
-        end
+        real_roots = certificates(
+            certify(G, [[1 + 1.0e-10], [1 - 1.0e-10]], [1.0e-20]; show_progress = false),
+        )
+        @test length(real_roots) == 2
+        @test all(c -> precision(c) == 128 && is_real(c) && !is_complex(c), real_roots)
+        @test sort(only.(solution.(real_roots)); by = real) ≈ [1 - 1.0e-10, 1 + 1.0e-10] rtol = 1.0e-15
 
-        # real solution of a real system → certified real, 128-bit Arb enclosure
-        F = System([x^2 + y^2 - 1, x - y])
-        c = run_arb(F, ComplexF64[-sqrt(0.5), -sqrt(0.5)], ComplexF64[])
-        @test is_real(c)
-        @test !is_complex(c)
-        @test precision(c) == 128
-        @test size(enclosure(c)) == (2, 1)
-        v = solution(c)
-        @test abs(v[1]^2 + v[2]^2 - 1) < 1.0e-14
-        @test abs(v[1] - v[2]) < 1.0e-14
+        complex_roots = certificates(
+            certify(G, [[1 + 1.0e-10im], [1 - 1.0e-10im]], [-1.0e-20]; show_progress = false),
+        )
+        @test length(complex_roots) == 2
+        @test all(c -> precision(c) == 128 && is_complex(c) && !is_real(c), complex_roots)
 
-        # non-real complex solution → is_complex, not is_real
-        G = System([x^2 + 1, x - y])
-        cc = run_arb(G, ComplexF64[im, im], ComplexF64[])
-        @test is_complex(cc)
-        @test !is_real(cc)
-        w = solution(cc)
-        @test abs(w[1] - im) < 1.0e-14
-
-        # parametric system through the Arb path
-        @polyvar a b
-        P = System([x^2 - a, y^2 - b]; variables = [x, y], parameters = [a, b])
-        cp = run_arb(P, ComplexF64[sqrt(2), sqrt(3)], ComplexF64[2.0, 3.0])
-        vp = solution(cp)
-        @test abs(vp[1]^2 - 2) < 1.0e-14
-        @test abs(vp[2]^2 - 3) < 1.0e-14
-
-        # extended certificate through the Arb path populates all operator data
-        ce = run_arb(F, ComplexF64[sqrt(0.5), sqrt(0.5)], ComplexF64[]; extended = true)
-        @test ce isa ExtendedSolutionCertificate
-        @test size(enclosure(ce)) == (2, 1)
-        @test size(krawczyk_enclosure(ce)) == (2, 1)
-        @test size(ce.Y) == (2, 2)
+        extended = only(
+            certificates(
+                certify(
+                    G, [[1 + 1.0e-10]], [1.0e-20], Certification(; extended_certificate = true);
+                    show_progress = false,
+                ),
+            ),
+        )
+        @test extended isa ExtendedSolutionCertificate
+        @test precision(extended) == 128
+        @test size(enclosure(extended)) == size(krawczyk_enclosure(extended)) == (1, 1)
     end
 
     @testset "non-polynomial input" begin
-        import HomotopyContinuationCertification as HCNC
         @var x y a b
 
         Fr = System([x / y - 2, x^2 + y^2 - 5])

@@ -88,18 +88,25 @@ Base.isequal(a::SKey, b::SKey) =
     a.kind == b.kind && a.sub == b.sub && a.int == b.int && isequal(a.val, b.val) &&
     a.args == b.args
 
-# A node id is only meaningful in its graph.
+# A node id is only meaningful in its graph. A constant node, and the exponent of a
+# rational power, carry their `ComplexF64` rounding in `val` and the position of their
+# exact value in `constants` in `int`.
 struct SGraph
     nodes::Vector{SNode}
     args::Vector{Int32}
     intern::Dict{SKey, Int32}
+    constants::Vector{ExactConstant}
+    constant_index::Dict{ExactConstant, Int}
 end
 
-SGraph() = SGraph(SNode[], Int32[], Dict{SKey, Int32}())
+SGraph() = SGraph(
+    SNode[], Int32[], Dict{SKey, Int32}(), ExactConstant[], Dict{ExactConstant, Int}(),
+)
 
 @inline node_kind(g::SGraph, e::Int32)::SKind.T = g.nodes[e].kind
 @inline node_int(g::SGraph, e::Int32)::Int = g.nodes[e].int
 @inline node_val(g::SGraph, e::Int32)::ComplexF64 = g.nodes[e].val
+@inline node_exact(g::SGraph, e::Int32)::ExactConstant = g.constants[g.nodes[e].int]
 @inline node_unary_kind(g::SGraph, e::Int32)::SUnaryKind.T = SUnaryKind.T(g.nodes[e].sub)
 @inline node_func_kind(g::SGraph, e::Int32)::SFuncKind.T = SFuncKind.T(g.nodes[e].sub)
 @inline node_nargs(g::SGraph, e::Int32)::Int = Int(g.nodes[e].nargs)
@@ -178,8 +185,17 @@ end
 
 const NO_ARGS = Int32[]
 
-sconst!(g::SGraph, val::ComplexF64)::Int32 =
-    intern!(g, SKind.S_CONST, Int8(0), 0, val, NO_ARGS)
+function constant_position!(g::SGraph, val::ExactConstant)::Int
+    return get!(g.constant_index, val) do
+        push!(g.constants, val)
+        length(g.constants)
+    end
+end
+
+sconst!(g::SGraph, val::ExactConstant)::Int32 = intern!(
+    g, SKind.S_CONST, Int8(0), constant_position!(g, val), ComplexF64(val), NO_ARGS,
+)
+sconst!(g::SGraph, val::Integer)::Int32 = sconst!(g, ExactConstant(val))
 svar!(g::SGraph, idx::Int)::Int32 =
     intern!(g, SKind.S_VAR, Int8(0), idx, zero(ComplexF64), NO_ARGS)
 sparam!(g::SGraph, idx::Int)::Int32 =
@@ -192,8 +208,9 @@ smul!(g::SGraph, args::Vector{Int32})::Int32 =
     intern!(g, SKind.S_MUL, Int8(0), 0, zero(ComplexF64), args)
 spow!(g::SGraph, base::Int32, exp::Int)::Int32 =
     intern!(g, SKind.S_POW, Int8(0), exp, zero(ComplexF64), Int32[base])
-srpow!(g::SGraph, base::Int32, exp::ComplexF64)::Int32 =
-    intern!(g, SKind.S_RPOW, Int8(0), 0, exp, Int32[base])
+srpow!(g::SGraph, base::Int32, exp::ExactConstant)::Int32 = intern!(
+    g, SKind.S_RPOW, Int8(0), constant_position!(g, exp), ComplexF64(exp), Int32[base],
+)
 sneg!(g::SGraph, arg::Int32)::Int32 =
     intern!(g, SKind.S_NEG, Int8(0), 0, zero(ComplexF64), Int32[arg])
 sunary!(g::SGraph, kind::SUnaryKind.T, arg::Int32)::Int32 =
@@ -220,7 +237,7 @@ function rebuild_expr(g::SGraph, expr::Int32, args::Vector{Int32})::Int32
     k == SKind.S_ADD && return canonical_add(g, args)
     k == SKind.S_MUL && return canonical_mul(g, args)
     k == SKind.S_POW && return spow!(g, args[1], node_int(g, expr))
-    k == SKind.S_RPOW && return srpow!(g, args[1], node_val(g, expr))
+    k == SKind.S_RPOW && return srpow!(g, args[1], node_exact(g, expr))
     k == SKind.S_NEG && return sneg!(g, args[1])
     k == SKind.S_UNARY && return sunary!(g, node_unary_kind(g, expr), args[1])
     k == SKind.S_FUNCSYM && return rebuild_funcsym(g, node_func_kind(g, expr), args)
@@ -236,7 +253,7 @@ function wrap_args(
 end
 
 function flatten_add_arg!(
-        g::SGraph, flat_args::Vector{Int32}, const_sum::Base.RefValue{ComplexF64},
+        g::SGraph, flat_args::Vector{Int32}, const_sum::Base.RefValue{ExactConstant},
         arg::Int32,
     )::Nothing
     k = node_kind(g, arg)
@@ -245,7 +262,7 @@ function flatten_add_arg!(
             flatten_add_arg!(g, flat_args, const_sum, child)
         end
     elseif k == SKind.S_CONST
-        const_sum[] += node_val(g, arg)
+        const_sum[] = exact_add(const_sum[], node_exact(g, arg))
     else
         push!(flat_args, arg)
     end
@@ -254,17 +271,17 @@ end
 
 function canonical_add(g::SGraph, args::Vector{Int32})::Int32
     flat_args = Int32[]
-    const_sum = Ref(zero(ComplexF64))
+    const_sum = Ref(zero(ExactConstant))
     for arg in args
         flatten_add_arg!(g, flat_args, const_sum, arg)
     end
     sort_by_hash!(g, flat_args)
     !iszero(const_sum[]) && pushfirst!(flat_args, sconst!(g, const_sum[]))
-    return wrap_args(g, flat_args, sconst!(g, zero(ComplexF64)), sadd!)
+    return wrap_args(g, flat_args, sconst!(g, 0), sadd!)
 end
 
 function flatten_mul_arg!(
-        g::SGraph, flat_args::Vector{Int32}, coeff::Base.RefValue{ComplexF64},
+        g::SGraph, flat_args::Vector{Int32}, coeff::Base.RefValue{ExactConstant},
         arg::Int32,
     )::Nothing
     k = node_kind(g, arg)
@@ -273,7 +290,7 @@ function flatten_mul_arg!(
             flatten_mul_arg!(g, flat_args, coeff, child)
         end
     elseif k == SKind.S_CONST
-        coeff[] *= node_val(g, arg)
+        coeff[] = exact_mul(coeff[], node_exact(g, arg))
     elseif k == SKind.S_NEG
         coeff[] = -coeff[]
         flatten_mul_arg!(g, flat_args, coeff, node_arg(g, arg, 1))
@@ -285,24 +302,14 @@ end
 
 function canonical_mul(g::SGraph, args::Vector{Int32})::Int32
     flat_args = Int32[]
-    coeff = Ref(one(ComplexF64))
+    coeff = Ref(one(ExactConstant))
     for arg in args
         flatten_mul_arg!(g, flat_args, coeff, arg)
     end
-    iszero(coeff[]) && return sconst!(g, zero(ComplexF64))
+    iszero(coeff[]) && return sconst!(g, 0)
     sort_by_hash!(g, flat_args)
-    coeff[] != one(ComplexF64) && pushfirst!(flat_args, sconst!(g, coeff[]))
-    return wrap_args(g, flat_args, sconst!(g, one(ComplexF64)), smul!)
-end
-
-function canonical_unary(g::SGraph, kind::SUnaryKind.T, arg::Int32)::Int32
-    is_kind(g, arg, SKind.S_CONST) && return sconst!(g, apply_unary(kind, node_val(g, arg)))
-    return sunary!(g, kind, arg)
-end
-
-function canonical_rpow(g::SGraph, base::Int32, exp::ComplexF64)::Int32
-    is_kind(g, base, SKind.S_CONST) && return sconst!(g, node_val(g, base)^exp)
-    return srpow!(g, base, exp)
+    isone(coeff[]) || pushfirst!(flat_args, sconst!(g, coeff[]))
+    return wrap_args(g, flat_args, sconst!(g, 1), smul!)
 end
 
 @noinline unknown_symbol_error(sym::Symbol)::ArgumentError = ArgumentError(
