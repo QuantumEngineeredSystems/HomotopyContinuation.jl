@@ -74,23 +74,6 @@ function drop_poles(
     return out
 end
 
-function fresh_variable_name(vars::AbstractVector)::String
-    names = Set(string(v) for v in vars)
-    base = "u"
-    name = base
-    k = 0
-    while name in names
-        k += 1
-        name = string("##", base, "_", k)
-    end
-    return name
-end
-
-fresh_variable(vars::Vector{V}) where {V} = V(fresh_variable_name(vars))
-# An `Expression` is a tagged union, so its constructor does not take a name.
-fresh_variable(vars::Vector{Expression})::Expression =
-    variable(fresh_variable_name(vars))
-
 function intersect_all!(
         out, H, state::RegenerationState, run::RunSettings,
         atol::Float64, rtol::Float64,
@@ -263,11 +246,11 @@ function u_homotopy_systems(
 
     # Without a chart row, because the homotopy carries the chart.
     F₀ = System(
-        [eqs; h0; slice_equations(L, vars)];
+        [eqs; h0; linear_equations(L, vars)];
         variables = collect(vars), compile = CompileMode.INTERPRETED,
     )
     G₀ = System(
-        [eqs; h; slice_equations(K, vars)];
+        [eqs; h; linear_equations(K, vars)];
         variables = collect(vars), compile = CompileMode.INTERPRETED,
     )
     return F₀, G₀, d

@@ -1,7 +1,6 @@
 using Test
 using JET: JET
 using HomotopyContinuationCore: HomotopyContinuationCore
-using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
@@ -19,7 +18,7 @@ test_strict_mode_workloads(
     (NAG,), GEOMETRY_EXEMPTIONS;
     label = "StrictMode geometry",
     inherited_owners = (
-        HomotopyContinuationCore, PolyhedralHomotopy, MonodromyHomotopy, StraightLinePrograms,
+        HomotopyContinuationCore, MonodromyHomotopy, StraightLinePrograms,
     ),
     inherited = EXEMPTIONS,
 )

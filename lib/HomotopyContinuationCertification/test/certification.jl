@@ -438,6 +438,19 @@ end
         @test solutions(certify(monres; show_progress = false)) == solutions(cert)
     end
 
+    @testset "certify a SlicedSystem" begin
+        @polyvar z[1:2]
+        G = System([z[1]^2 + z[2]^2 - 1]; variables = z)
+        L = HCN.AffineSubspace([1.0 + 0im 0.0 + 0im], [0.0 + 0im])
+        S = HCN.slice(G, L)
+        res = solve(S, TotalDegree(); executor = SerialExecutor(), show_progress = false)
+        cert = certify(S, res; executor = SerialExecutor(), show_progress = false)
+        @test nsolutions(cert) == 2
+        @test nsolutions(cert; only_real = true) == 2
+        @test solutions(cert) ==
+            solutions(certify(System(S), res; executor = SerialExecutor(), show_progress = false))
+    end
+
     @testset "certify a MonodromyResult on a linear subspace" begin
         # The parameters of the run are a subspace, so what is certified is the
         # sliced system the solutions solve.

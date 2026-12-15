@@ -277,10 +277,7 @@ function build_bertini_subspace(
             ),
         ),
     )
-    if b_rows == 0
-        return projective ? AffineSubspace(zeros(ComplexF64, 0, n)) :
-            AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[])
-    end
+    b_rows == 0 && return full_subspace(n)
     b_cols == num_vars || throw(
         ArgumentError(
             string(
@@ -502,7 +499,7 @@ function read_witness_data(
         singularity::Singularity.T = Singularity.NONSINGULAR,
     )::WitnessSet
     F = as_system(F_in)
-    check_parameter_free(F, "`read_witness_data`")
+    check_witness_system(F, "`read_witness_data`")
     has_dim, has_codim, target = parse_witness_dim_spec(dim, codim)
     has_component, target_component = parse_witness_component(component)
     return read_witness_data_core(

@@ -18,7 +18,7 @@ using StraightLinePrograms: @var, Evaluator, EvaluatorKernels, FSMat, FSVec,
     stable_sort!, support_coefficients
 import StraightLinePrograms: evaluate!, evaluate_and_jacobian!, taylor!
 using HomotopyContinuationCore:
-    AbstractExecutor, AbstractHomotopy, AbstractPathsAlgorithm, CloneableSystem,
+    AbstractExecutor, AbstractHomotopy, AbstractStartSystemAlgorithm, CloneableSystem,
     CoefficientHomotopy, CommonOptions, EarlyStop, EndgameOptions,
     EndgameTracker, ExcessCheckers, PathResult, PathRoute,
     RunSettings, SerialExecutor, SolveCache,

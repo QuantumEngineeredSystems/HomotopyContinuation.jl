@@ -482,7 +482,7 @@ function monodromy_subspace(
         FS, E <: AbstractExecutor,
     }
     check_parameter_free(F, "`Monodromy` over a subspace")
-    cp = as_complex_subspace(L)
+    cp = convert(AffineSubspace{ComplexF64}, L)
     n = nvariables(G)
     ambient_dim(cp) == n || throw(
         ArgumentError(

@@ -16,6 +16,7 @@ const WORKLOADS = (
     :solve_base_locus,
     :solve_grassmannian,
     :solve_vary_linear,
+    :solve_shared_threaded,
     :horizontal_structure,
 )
 
@@ -84,6 +85,17 @@ function run(::Val{:solve_vary_linear})
     return solve(
         S, Sagbi(; weight = w, vary_linear_part = true);
         executor = SerialExecutor(), seed = SEED, show_progress = false,
+    )
+end
+
+function run(::Val{:solve_shared_threaded})
+    vars, B, w = grassmannian_sagbi(2, 6)
+    rng = MersenneTwister(SEED)
+    A = randn(rng, ComplexF64, 8, 15)
+    S = SagbiSystem(A, B; variables = vars)
+    return solve(
+        S, Sagbi(; weight = w, vary_linear_part = true);
+        executor = ThreadedExecutor(), seed = SEED, show_progress = false,
     )
 end
 

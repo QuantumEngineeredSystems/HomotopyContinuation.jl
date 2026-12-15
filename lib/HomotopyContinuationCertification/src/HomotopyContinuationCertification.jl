@@ -22,7 +22,7 @@ using IntervalTrees: IntervalTrees
 using PrecompileTools: @compile_workload
 
 using HomotopyContinuationCore:
-    System, Expression, expressions, variables,
+    System, SlicedSystem, Expression, expressions, variables,
     subs,
     nparameters, parameters,
     instruction_sequences,

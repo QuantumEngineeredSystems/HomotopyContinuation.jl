@@ -24,7 +24,7 @@ result = solve(F, TotalDegree(); seed = 42)
 result = solve(F, TotalDegree(; tracker_options = TrackerOptions(; max_steps = 500)))
 ```
 """
-struct TotalDegree <: AbstractPathsAlgorithm
+struct TotalDegree <: AbstractStartSystemAlgorithm
     common::CommonOptions
     early_stop::EarlyStop
     excess_residual_tol::Float64
