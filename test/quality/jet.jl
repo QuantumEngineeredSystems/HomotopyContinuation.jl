@@ -5,7 +5,6 @@ using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles
-using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using Distributed: Distributed
 using SemialgebraicSets: SemialgebraicSets
@@ -24,7 +23,7 @@ const EXTENSION_MODULES = (
 )
 const PACKAGE = (
     HC, CORE, PolyhedralHomotopy, MonodromyHomotopy,
-    StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+    StraightLinePrograms, DoubleDoubles,
 )
 const TARGETS = (PACKAGE..., EXTENSION_MODULES...)
 

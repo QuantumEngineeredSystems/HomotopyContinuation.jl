@@ -1,12 +1,5 @@
 # `A * x` is summed from its first column before `b` is subtracted so cancelling
 # columns of `A * x` do not absorb the low bits of `b` during iterative refinement.
-"""
-    residual!(r, A, x, b) -> r
-
-Compute `r = A * x - b` in place without allocating. When `r` and `x` have extended
-precision (such as `ComplexDF64`), `A` and `b` are converted entrywise so the residual
-is accumulated in the precision of `r`.
-"""
 function residual!(
         r::FSVec{ComplexF64},
         A::FSMat{ComplexF64},
@@ -146,11 +139,6 @@ function residual!(
     return r
 end
 
-"""
-    copy_df64!(dst, src)
-
-Copy complex `Float64` entries from `src` into `ComplexDF64` storage `dst` in place.
-"""
 @inline function copy_df64!(
         dst::AbstractVector{ComplexDF64},
         src::AbstractVector{ComplexF64},
@@ -161,12 +149,6 @@ Copy complex `Float64` entries from `src` into `ComplexDF64` storage `dst` in pl
     return nothing
 end
 
-"""
-    refinement_step!(x, M::MatrixWorkspace, b, norm, extended::Bool) -> Float64
-
-Perform one iterative-refinement step on `x` for `M * x = b` (using double-double
-residuals when `extended` is `true`) and return the relative correction under `norm`.
-"""
 function refinement_step!(
         x::AbstractVector{ComplexF64},
         M::MatrixWorkspace,
@@ -198,12 +180,6 @@ end
     return iszero(norm_x) ? norm(δx) : norm(δx) / norm_x
 end
 
-"""
-    refinement_step_with_norm!(x, M::MatrixWorkspace, b, norm::WeightedNorm) -> (Float64, Float64)
-
-Perform one `Float64` iterative-refinement step on `x` for `M * x = b` and return
-`(norm(δx), norm(x))` under `norm`.
-"""
 @inline function refinement_step_with_norm!(
         x::FSVec{ComplexF64},
         M::MatrixWorkspace,

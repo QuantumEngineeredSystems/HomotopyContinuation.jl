@@ -100,6 +100,13 @@ Reciprocal of `x`, using the windowed `ComplexF64` inverse when `abs2(x)` lies i
 # bits of `abs2(z)`, which also rejects NaN and Inf.
 const FAST_WINDOW_LOW = reinterpret(UInt64, 0x1p-996)
 const FAST_WINDOW_SPAN = reinterpret(UInt64, 0x1p996) - FAST_WINDOW_LOW
+
+"""
+    in_fast_window(d::Float64) -> Bool
+
+Return `true` when `d` lies in `[2^-996, 2^996)`, where `conj(z) / abs2(z)` neither
+overflows nor flushes to subnormals and `d` is finite and non-`NaN`.
+"""
 @inline in_fast_window(d::Float64)::Bool =
     reinterpret(UInt64, d) - FAST_WINDOW_LOW < FAST_WINDOW_SPAN
 @inline inverse_in_window(z::ComplexF64, d::Float64)::ComplexF64 =

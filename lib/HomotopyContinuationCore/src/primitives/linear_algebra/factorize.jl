@@ -50,7 +50,7 @@ const SPLIT_LU_RANK2_MIN = 16
             end
         end
         pivot = complex(R[col_k + k], I[col_k + k])
-        ir, ii = reim(fast_inv(pivot))
+        ir, ii = reim(op_inv(pivot))
         if valid_split_inv(ir, ii)
             inv_re[k] = ir
             inv_im[k] = ii
@@ -682,12 +682,6 @@ end
 
 # `@fastmath` division by ξ1 forms |ξ1|², valid for 1e-150 < ‖x‖ < 1e150 since
 # |ξ1| ∈ [‖x‖, 2‖x‖]; other columns scale by one reciprocal of ξ1 / ‖x‖, as zlarfg.
-"""
-    reflector!(x::AbstractVector{ComplexF64}) -> ComplexF64
-
-Compute an elementary Householder reflector in place on `x`, storing the essential
-vector components in `x[2:end]`, `-ν` in `x[1]`, and returning the reflector scalar `τ`.
-"""
 @inline function reflector!(x::AbstractVector{ComplexF64})
     n = length(x)
     @inbounds begin
@@ -714,12 +708,6 @@ vector components in `x[2:end]`, `-ν` in `x[1]`, and returning the reflector sc
     return ξ1 / ν
 end
 
-"""
-    reflectorApply!(x, τ, A) -> A
-
-Apply the adjoint Householder reflector `(I - conj(τ) * v * v')` represented by
-`x` and `τ` from [`reflector!`](@ref) to the matrix `A` from the left in place.
-"""
 @inline function reflectorApply!(
         x::AbstractVector{ComplexF64}, τ::ComplexF64, A::StridedMatrix{ComplexF64},
     )

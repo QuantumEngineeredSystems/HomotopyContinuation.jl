@@ -4,7 +4,6 @@ version = "0.1.0-DEV"
 authors = ["Orjan Ameye"]
 
 [deps]
-DenseNumericKernels = "0a989429-a022-48c2-86b4-ead0af21b5d9"
 EnumX = "4e289a0a-7415-4d19-859d-a7e5c4648b56"
 HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -15,12 +14,10 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 
 [sources]
-DenseNumericKernels = {path = "../DenseNumericKernels"}
 HomotopyContinuationCore = {path = "../HomotopyContinuationCore"}
 StraightLinePrograms = {path = "../StraightLinePrograms"}
 
 [compat]
-DenseNumericKernels = "0.1"
 EnumX = "1"
 HomotopyContinuationCore = "0.1"
 LinearAlgebra = "1"

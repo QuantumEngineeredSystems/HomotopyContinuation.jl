@@ -142,12 +142,6 @@ function inverse_inf_norm_est(WS::MatrixWorkspace)::Float64
     end
 end
 
-"""
-    scaled_inverse_inf_norm_est!(WS::MatrixWorkspace, col_scaling) -> Float64
-
-Estimate `‖diagm(col_scaling)⁻¹ * WS⁻¹‖_∞` using Higham's (1988) 1-norm estimator on
-the factorized square workspace `WS`. Returns `Inf` for non-square workspaces.
-"""
 function scaled_inverse_inf_norm_est!(
         WS::MatrixWorkspace,
         col_scaling::FSVec{Float64},
@@ -294,12 +288,6 @@ end
 
 # A NaN entry gives a NaN norm, since the IEEE `max` propagates it where
 # `@fastmath max` may drop it.
-"""
-    inf_norm_matrix(A, col_weight = j -> 1.0) -> Float64
-
-Compute the induced infinity norm `max_i ∑_j |A[i, j]| * col_weight(j)`, propagating
-`NaN` entries faithfully.
-"""
 function inf_norm_matrix(
         A::AbstractMatrix{ComplexF64}, col_weight::F = unit_weight,
     )::Float64 where {F}
@@ -332,4 +320,58 @@ function LA.cond(WS::MatrixWorkspace)
     isnan(norm_A) && return NaN
     iszero(norm_A) && return Inf
     return norm_A * inverse_inf_norm_est(WS)
+end
+
+@inline function scaled_inf_norm_square!(
+        A::FSMat{ComplexF64},
+        col_scaling::FSVec{Float64},
+        row_sums::Memory{Float64},
+    )::Float64
+    n = size(A, 1)
+    (size(A, 2) == n && length(col_scaling) == n && length(row_sums) == n) ||
+        throw_linalg_dim_mismatch()
+    n == 0 && return -Inf
+    Amem = A.mem
+    cmem = col_scaling.mem
+    @inbounds begin
+        c1 = cmem[1]
+        @simd ivdep for i in 1:n
+            row_sums[i] = fast_abs(Amem[i]) * c1
+        end
+        for j in 2:n
+            cj = cmem[j]
+            col = (j - 1) * n
+            @simd ivdep for i in 1:n
+                row_sums[i] += fast_abs(Amem[col + i]) * cj
+            end
+        end
+        norm_val = -Inf
+        for i in 1:n
+            norm_val = max(norm_val, row_sums[i])
+        end
+        return norm_val
+    end
+end
+
+function scaled_cond(ws::MatrixWorkspace, col_scaling::FSVec{Float64})::Float64
+    m, n = size(ws)
+    if m == n == 1
+        return inv(fast_abs(ws.A[1, 1]) * col_scaling[1])
+    elseif m > n
+        ws.factorized || factorize!(ws)
+        rmax = -Inf
+        rmin = Inf
+        @inbounds for i in 1:n
+            ri = fast_abs(ws.qr.factors[i, i]) * col_scaling[i]
+            rmax = max(rmax, ri)
+            rmin = min(rmin, ri)
+        end
+        (isnan(rmax) || isnan(rmin)) && return NaN
+        return iszero(rmin) ? Inf : rmax / rmin
+    else
+        norm_A = scaled_inf_norm_square!(ws.A, col_scaling, ws.inf_norm_est_rwork.mem)
+        isnan(norm_A) && return NaN
+        iszero(norm_A) && return Inf
+        return norm_A * scaled_inverse_inf_norm_est!(ws, col_scaling)
+    end
 end

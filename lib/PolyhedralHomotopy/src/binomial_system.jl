@@ -124,7 +124,7 @@ function validate_result(
             end
         end
         r -= b[j]
-        if !(fast_abs(r) <= max(fast_abs(b[j]) * 1.0e-8, 1.0e-8))
+        if !(abs(r) <= max(abs(b[j]) * 1.0e-8, 1.0e-8))
             return false
         end
     end
@@ -428,7 +428,7 @@ function compute_magnitude!(
     n = size(A, 1)
 
     @inbounds for i in 1:n
-        μ[i] = log(fast_abs(b[i]))
+        μ[i] = log(abs(b[i]))
     end
 
     @inbounds for j in 1:n, i in 1:n

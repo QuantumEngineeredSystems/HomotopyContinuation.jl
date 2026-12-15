@@ -9,7 +9,6 @@ on:
       - 'src/**'
       - 'ext/**'
       - 'lib/DoubleDoubles/**'
-      - 'lib/DenseNumericKernels/**'
       - 'lib/StraightLinePrograms/**'
       - 'lib/HomotopyContinuationCore/**'
       - 'lib/PolyhedralHomotopy/**'

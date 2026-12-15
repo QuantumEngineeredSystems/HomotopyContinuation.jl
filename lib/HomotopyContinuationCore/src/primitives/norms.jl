@@ -1,3 +1,12 @@
+@inline function fast_abs(z::Complex{T}) where {T <: AbstractFloat}
+    d = abs2(z)
+    return d < zero(T) ? T(NaN) : sqrt(d)
+end
+fast_abs(z::Complex) = sqrt(abs2(z))
+fast_abs(x::Real) = abs(x)
+
+nanmin(a, b) = isnan(a) ? b : (isnan(b) ? a : min(a, b))
+
 """
     InfNorm()
 
@@ -322,3 +331,15 @@ function update!(w::WeightedNorm, x::AbstractVector)
     end
     return w
 end
+
+"""
+    satisfies_triangle_inequality(distance) -> Bool
+
+Return `true` when `distance` is a metric satisfying the triangle inequality so
+spatial-tree searches can prune subtrees safely. Defaults to `false`; `InfNorm`,
+`EuclideanNorm`, and `WeightedNorm` return `true`.
+"""
+satisfies_triangle_inequality(_)::Bool = false
+satisfies_triangle_inequality(::InfNorm)::Bool = true
+satisfies_triangle_inequality(::EuclideanNorm)::Bool = true
+satisfies_triangle_inequality(::WeightedNorm)::Bool = true

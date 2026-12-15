@@ -3,7 +3,6 @@ using ExplicitImports: ExplicitImports
 using MonodromyHomotopy: MonodromyHomotopy
 using HomotopyContinuationCore: HomotopyContinuationCore
 using StraightLinePrograms: StraightLinePrograms
-using DenseNumericKernels: DenseNumericKernels
 using DoubleDoubles: DoubleDoubles
 
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "public_api_tests.jl"))
@@ -22,6 +21,6 @@ test_explicit_imports(
     test_dir = dirname(@__DIR__),
     public_api_modules = (
         MonodromyHomotopy, HomotopyContinuationCore, StraightLinePrograms,
-        DenseNumericKernels, DoubleDoubles,
+        DoubleDoubles,
     ),
 )

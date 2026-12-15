@@ -2,7 +2,6 @@ using Test
 using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
-using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 using ExplicitImports: ExplicitImports
@@ -20,6 +19,6 @@ test_explicit_imports(
     test_dir = dirname(@__DIR__),
     public_api_modules = (
         NAG, HomotopyContinuationCore, PolyhedralHomotopy, MonodromyHomotopy,
-        DenseNumericKernels, StraightLinePrograms,
+        StraightLinePrograms,
     ),
 )

@@ -1,5 +1,3 @@
-const LA = LinearAlgebra
-
 const QRFact = LA.QR{ComplexF64, Matrix{ComplexF64}, Vector{ComplexF64}}
 
 """

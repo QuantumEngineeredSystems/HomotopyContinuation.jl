@@ -13,7 +13,6 @@ using MixedSubdivisions: MixedSubdivisions
 using PrecompileTools: @compile_workload
 
 using DoubleDoubles: DoubleF64
-using DenseNumericKernels: fast_abs, init!
 using StraightLinePrograms: @var, EvaluatorKernels, FSMat, SystemSpec, compile_mode,
     lower, stable_sort!, support_coefficients
 using HomotopyContinuationCore:
@@ -26,7 +25,7 @@ using HomotopyContinuationCore:
     add_steps, as_system, cached_polyhedral_support, check_parameter_free, check_polynomial,
     check_projective_determined, check_square_or_overdetermined,
     checked_excess_residual_tol, checked_seed, endgame_tracker, executor, full_subspace,
-    is_overdetermined, local_ntasks, never_stop,
+    init!, is_overdetermined, local_ntasks, never_stop,
     nvariables, projective_groups, random_seed,
     rebuild_sliced, seed, seeded_chart, solve, square_up, step!, to_early_stop,
     update_weights!, wait_all, with_projective_groups

@@ -1,7 +1,7 @@
 using Test
 using LinearAlgebra: LinearAlgebra, Diagonal, cond, ldiv!, norm, opnorm
 using Random: Random
-using DenseNumericKernels: MatrixWorkspace, WeightedNorm,
+using HomotopyContinuationCore: MatrixWorkspace, WeightedNorm,
     updated!, factorize!, iterative_refinement!, skeel_row_scaling!, apply_row_scaling!
 
 using FixedSizeArrays: FixedSizeVectorDefault

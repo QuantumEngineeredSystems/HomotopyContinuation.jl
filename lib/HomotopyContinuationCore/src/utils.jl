@@ -37,6 +37,15 @@ end
 @noinline throw_linalg_dim_mismatch() =
     throw(DimensionMismatch("workspace and vector dimensions do not match"))
 
+"""
+    init!(obj, args...)
+
+Reset mutable numerical state `obj` for a new computation.
+"""
+function init! end
+
+function update! end
+
 @noinline invalid_option(name::Symbol, value, requirement::String) =
     throw(ArgumentError("`$name` must be $requirement, got $value."))
 

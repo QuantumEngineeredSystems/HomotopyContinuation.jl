@@ -14,7 +14,6 @@ using Random: Random
 using EnumX: @enumx
 using PrecompileTools: @compile_workload
 
-using DenseNumericKernels: InfNorm, EuclideanNorm
 using PolyhedralHomotopy: Polyhedral
 using MonodromyHomotopy: Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates, CertifiedDuplicates,
@@ -37,7 +36,7 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     AbstractAlgorithm, AbstractResult,
     PathWork, WorkerPool, map_paths, NoReport, StepReport, NoStop,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
-    chart
+    chart, InfNorm, EuclideanNorm
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
     is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable, subs
 import HomotopyContinuationCore: solve, system, subspace, solutions, solution,

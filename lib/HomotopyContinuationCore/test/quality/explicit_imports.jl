@@ -2,7 +2,6 @@ using Test
 using ExplicitImports: ExplicitImports
 using HomotopyContinuationCore: HomotopyContinuationCore
 using DoubleDoubles: DoubleDoubles
-using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using Distributed: Distributed
 
@@ -49,6 +48,6 @@ test_explicit_imports(
     extensions = (Base.get_extension(HomotopyContinuationCore, :DistributedExt),),
     test_dir = dirname(@__DIR__),
     public_api_modules = (
-        HomotopyContinuationCore, StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+        HomotopyContinuationCore, StraightLinePrograms, DoubleDoubles,
     ),
 )
