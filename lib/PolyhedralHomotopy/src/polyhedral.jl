@@ -37,13 +37,13 @@ end
 
 Polyhedral(;
     only_torus::Bool = false,
-    early_stop_callback::F = never_stop,
+    early_stop_callback::F = EarlyStop(),
     excess_residual_tol::Real = 0.0,
     tracker_options::TrackerOptions = TrackerOptions(),
     endgame_options::EndgameOptions = EndgameOptions(),
 ) where {F} = Polyhedral(
     CommonOptions(tracker_options, endgame_options),
-    to_early_stop(early_stop_callback),
+    EarlyStop(early_stop_callback),
     only_torus,
     checked_excess_residual_tol(excess_residual_tol),
 )
@@ -74,17 +74,16 @@ worker_pool(::PolyhedralRoute)::WorkerPool{PolyhedralWorkerState} =
 # The constructors copy the shared coefficient vectors.
 function path_worker(plan::TrackingPlan{PolyhedralRoute})::PolyhedralWorkerState
     r = plan.route
-    toric_eval = SystemEvaluator(r.support_system)
-    toric_H = ToricHomotopy(toric_eval, r.start_coeffs)
-    toric_tracker = Tracker(
-        HomotopyEvaluator(toric_H); options = plan.tracker_options,
-    )
+    toric_H = ToricHomotopy(Evaluator(r.support_system), r.start_coeffs)
+    toric_tracker = Tracker(toric_H; options = plan.tracker_options)
     coeff_H = CoefficientHomotopy(
         SystemEvaluator(r.support_system),
         reduce(vcat, r.start_coeffs) => reduce(vcat, r.target_coeffs),
     )
-    coeff_tracker = endgame_tracker(coeff_H, plan.tracker_options, plan.endgame_options)
-    n = size(toric_eval)[2]
+    coeff_tracker = EndgameTracker(
+        coeff_H; options = plan.endgame_options, tracker_options = plan.tracker_options,
+    )
+    n = size(toric_H)[2]
     return PolyhedralWorkerState(
         toric_H, toric_tracker, coeff_tracker, Vector{ComplexF64}(undef, n),
     )
@@ -95,16 +94,9 @@ struct PolyhedralStart
     x::Vector{ComplexF64}
 end
 
-function (plan::TrackingPlan{PolyhedralRoute, PolyhedralStart})(
-        ws::PolyhedralWorkerState, i::Int,
-    )::PathResult
-    s = plan.starts[i]
-    r = plan.route
-    return with_projective_groups(
-        track_polyhedral_path!(ws, r.support, r.lifting, s.cell, s.x, i),
-        plan.projective_groups,
-    )
-end
+track_route!(
+    r::PolyhedralRoute, ws::PolyhedralWorkerState, s::PolyhedralStart, i::Int,
+)::PathResult = track_polyhedral_path!(ws, r.support, r.lifting, s.cell, s.x, i)
 
 start_points(starts::Vector{PolyhedralStart})::Vector{Vector{ComplexF64}} =
     [copy(s.x) for s in starts]
@@ -150,7 +142,7 @@ function polyhedral_source_data(
         rng::Random.MersenneTwister, F::System, excess_residual_tol::Float64,
     )::PolyhedralSourceData
     source_support, source_coeffs = support_coefficients(F)
-    is_overdetermined(F) || return source_support, source_coeffs, ExcessCheckers()
+    size(F)[1] > size(F)[2] || return source_support, source_coeffs, ExcessCheckers()
     A, perm, checker = square_up(rng, F, excess_residual_tol)
     randomized_support, randomized_coeffs =
         randomize_support(source_support, source_coeffs, A, perm)
@@ -433,43 +425,27 @@ end
 @noinline fine_mixed_cells_failure() =
     error("MixedSubdivisions could not compute fine mixed cells")
 
-# Every preparation happens here, so `npaths` reads the support of the system a
-# solve tracks. `f` receives the system and the chart it was put on, empty if none.
-function with_polyhedral_system(
-        f::F, S::System, alg::Polyhedral, seed::UInt32,
-        chart::AffineChart = AffineChart(),
-    ) where {F}
-    check_parameter_free(S, "`Polyhedral`")
-    check_polynomial(S, "`Polyhedral`")
-    proj = projective_groups(S)
-    if !isempty(proj)
-        check_projective_determined(S, length(proj), "`Polyhedral`")
-        L = full_subspace(nvariables(S))
-        drawn = seeded_chart(S, L, seed)
-        return with_polyhedral_system(f, rebuild_sliced(S, L, drawn), alg, seed, drawn)
+function has_zero_column(A::Matrix{Int32})::Bool
+    @inbounds for j in 1:size(A, 2)
+        all_zero = true
+        for i in 1:size(A, 1)
+            if !iszero(A[i, j])
+                all_zero = false
+                break
+            end
+        end
+        all_zero && return true
     end
-    check_square_or_overdetermined(S)
-    return f(S, chart)
-end
-
-function polyhedral_support_kernels(
-        F::System, only_torus::Bool, source_support::Vector{Matrix{Int32}},
-    )::Tuple{Vector{Matrix{Int32}}, EvaluatorKernels}
-    return cached_polyhedral_support(F, only_torus) do
-        support = Matrix{Int32}[padded_support(A, only_torus) for A in source_support]
-        (support, lower(SystemSpec(support), compile_mode(F)))
-    end
+    return false
 end
 
 function polyhedral_support(F::System, alg::Polyhedral, seed::UInt32)::Vector{Matrix{Int32}}
-    if !is_overdetermined(F)
-        cached = cached_polyhedral_support(F, alg.only_torus)
-        isempty(cached) || return cached
-        source_support, _ = support_coefficients(F)
-        return Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
+    source_support = if size(F)[1] > size(F)[2]
+        rng = Random.MersenneTwister(seed)
+        first(polyhedral_source_data(rng, F, alg.excess_residual_tol))
+    else
+        first(support_coefficients(F))
     end
-    rng = Random.MersenneTwister(seed)
-    source_support, _, _ = polyhedral_source_data(rng, F, alg.excess_residual_tol)
     return Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
 end
 
@@ -481,9 +457,8 @@ function solve_cache(
         F::CloneableSystem, alg::Polyhedral,
         run::RunSettings{E},
     )::SolveCache{E} where {E <: AbstractExecutor}
-    return with_polyhedral_system(as_system(F), alg, seed(run)) do G, chart
-        init_polyhedral(G, alg, run, projective_groups(F, chart))
-    end
+    G, groups = chart_polynomial_system(F, seed(run), "`Polyhedral`")
+    return init_polyhedral(G, alg, run, groups)
 end
 
 function init_polyhedral(
@@ -510,13 +485,8 @@ function init_polyhedral(
         ]
     end
 
-    overdet = is_overdetermined(F)
-    support, support_kernels = if overdet
-        s = Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
-        (s, lower(SystemSpec(s), compile_mode(F)))
-    else
-        polyhedral_support_kernels(F, alg.only_torus, source_support)
-    end
+    support = Matrix{Int32}[padded_support(A, alg.only_torus) for A in source_support]
+    support_kernels = lower(SystemSpec(support), compile_mode(F))
 
     target_coeffs = Vector{Vector{ComplexF64}}(undef, length(source_coeffs))
     start_coeffs = Vector{Vector{ComplexF64}}(undef, length(source_coeffs))
@@ -530,7 +500,7 @@ function init_polyhedral(
 
     default_lifting_sampler(nterms::Int, attempt::Int = 1) =
         rand(rng, Int32(-2^(10 + attempt)):Int32(2^(10 + attempt)), nterms)
-    nt = min(local_ntasks(executor(run)), Threads.nthreads())
+    nt = min(ntasks(executor(run)), Threads.nthreads())
     mixed_cells, lifting = fine_mixed_cells_canonical(support, default_lifting_sampler, 10, nt)
 
     max_d_hat = isempty(mixed_cells) ? 1 : maximum(c.volume for c in mixed_cells)
@@ -553,18 +523,10 @@ function init_polyhedral(
     return SolveCache(run, TrackingPlan(route, all_starts, groups, alg.common, run, excess_checkers), alg)
 end
 
-function init_toric!(
-        tracker::Tracker,
-        x₀::AbstractVector{<:Number},
-        t_start::ComplexF64,
-        t_end::ComplexF64,
-    )::TrackerCode.T
-    # The start solutions are exact, so empirically tuned ω and μ replace `init_newton`.
-    return init!(
-        tracker, x₀, t_start, t_end, 20.0, 1.0e-12, false,
-        min(tracker.options.max_initial_step_size, 0.2),
-    )
-end
+# The start solutions are exact, so empirically tuned ω and μ replace `init_newton`.
+const TORIC_INITIAL_SEED = TrackSeed(;
+    ω = 20.0, μ = 1.0e-12, max_initial_step_size = 0.2,
+)
 
 # `t^w` is numerically poor for large `w` and `t` near 1, so `max_weight >= 10`
 # splits the path in two stages.
@@ -572,57 +534,27 @@ function track_toric_phase!(
         tracker::Tracker,
         H::ToricHomotopy,
         x₀::AbstractVector{ComplexF64},
-        min_weight::Float64,
         max_weight::Float64,
         support::Vector{Matrix{Int32}},
         lifting::Vector{Vector{Int32}},
         cell::MixedSubdivisions.MixedCell,
     )::TrackerCode.T
-
     if max_weight < 10.0
-        code = init_toric!(tracker, x₀, complex(0.0), complex(1.0))
-        if code != TrackerCode.TRACKING
-            return code
-        end
-        while tracker.state.code == TrackerCode.TRACKING
-            step!(tracker, true)
-        end
-        return tracker.state.code
+        return track!(tracker, x₀, 0.0 => 1.0, TORIC_INITIAL_SEED)
     end
 
     t₀ = clamp(0.1^(10.0 / max_weight), 0.9, 1.0 - 1.0e-6)
-    code = init_toric!(tracker, x₀, complex(0.0), complex(t₀))
-    if code != TrackerCode.TRACKING
-        return code
-    end
-    while tracker.state.code == TrackerCode.TRACKING
-        step!(tracker, true)
-    end
-    if tracker.state.code != TrackerCode.SUCCESS
-        return tracker.state.code
-    end
+    code = track!(tracker, x₀, 0.0 => t₀, TORIC_INITIAL_SEED)
+    code == TrackerCode.SUCCESS || return code
 
-    saved_ω = tracker.state.ω
-    saved_μ = tracker.state.μ
+    stage_seed = track_seed(tracker; extended_precision = false, keep_steps = true)
 
     new_min_w, _ = update_weights!(
         H, support, lifting, cell.normal, cell.β, cell.indices, NaN, 10.0,
     )
     t_restart = t₀^(1.0 / new_min_w)
 
-    # The trailing `true` keeps the step counters of the first stage.
-    code = init!(
-        tracker, tracker.state.x, complex(t_restart), complex(1.0), saved_ω, saved_μ,
-        false, Inf, true,
-    )
-
-    if code != TrackerCode.TRACKING
-        return code
-    end
-    while tracker.state.code == TrackerCode.TRACKING
-        step!(tracker, true)
-    end
-    return tracker.state.code
+    return track!(tracker, current_point(tracker), t_restart => 1.0, stage_seed)
 end
 
 function track_polyhedral_path!(
@@ -631,12 +563,12 @@ function track_polyhedral_path!(
         lifting::Vector{Vector{Int32}}, x_buffer::Vector{ComplexF64},
         cell::MixedSubdivisions.MixedCell, x₀::Vector{ComplexF64}, k::Int,
     )::PathResult
-    min_w, max_w = update_weights!(
+    _, max_w = update_weights!(
         toric_H, support, lifting, cell.normal, cell.β, cell.indices, 1.0, NaN,
     )
 
     code = track_toric_phase!(
-        toric_tracker, toric_H, x₀, min_w, max_w, support, lifting, cell,
+        toric_tracker, toric_H, x₀, max_w, support, lifting, cell,
     )
 
     if code != TrackerCode.SUCCESS
@@ -645,21 +577,21 @@ function track_polyhedral_path!(
         )
     end
 
-    toric_accepted = toric_tracker.state.accepted_steps
-    toric_rejected = toric_tracker.state.rejected_steps
+    toric_accepted = accepted_steps(toric_tracker)
+    toric_rejected = rejected_steps(toric_tracker)
 
-    copyto!(x_buffer, toric_tracker.state.x)
+    copyto!(x_buffer, current_point(toric_tracker))
 
-    init!(coeff_tracker, x_buffer, complex(1.0), complex(0.0), NaN, toric_tracker.state.μ)
-    while coeff_tracker.state.code == EndgameCode.TRACKING
-        step!(coeff_tracker)
-    end
+    handoff = track_seed(toric_tracker; ω = NaN, extended_precision = false)
+    track!(coeff_tracker, x_buffer, 1.0 => 0.0, handoff)
 
-    return add_steps(
-        PathResult(
-            coeff_tracker; path_number = k, start_solution = Vector{ComplexF64}(x₀),
-        ),
-        toric_accepted, toric_rejected,
+    pr = PathResult(
+        coeff_tracker; path_number = k, start_solution = Vector{ComplexF64}(x₀),
+    )
+    return update_path_result(
+        pr;
+        accepted_steps = accepted_steps(pr) + toric_accepted,
+        rejected_steps = rejected_steps(pr) + toric_rejected,
     )
 end
 
@@ -673,14 +605,9 @@ track_polyhedral_path!(
 )
 
 # The mixed volume rather than a solve, whose start solutions would be discarded.
-function npaths(
-        F::CloneableSystem, alg::Polyhedral;
-        seed::Integer = random_seed(),
-    )::Int
-    s = checked_seed(seed)
-    return with_polyhedral_system(as_system(F), alg, s) do G, _
-        support_mixed_volume(polyhedral_support(G, alg, s), Threads.nthreads() > 1)
-    end
+function npaths(F::CloneableSystem, alg::Polyhedral, seed::UInt32)::Int
+    G, _ = chart_polynomial_system(F, seed, "`Polyhedral`")
+    return support_mixed_volume(polyhedral_support(G, alg, seed), Threads.nthreads() > 1)
 end
 
 """

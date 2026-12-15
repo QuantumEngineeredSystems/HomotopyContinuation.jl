@@ -6,7 +6,7 @@ using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles, ComplexDF64
 using StraightLinePrograms: StraightLinePrograms, FSVec, FSMat
-using HomotopyContinuationCore: System, StraightLineHomotopy, HomotopyEvaluator,
+using HomotopyContinuationCore: System, StraightLineHomotopy,
     Tracker, TrackerCode, TrackerOptions,
     NewtonCorrector, CorrectorCode, NewtonCorrectorResult,
     Predictor, PredictionMethod,
@@ -286,19 +286,19 @@ end
     @testset "Predictor update!" begin
         @test isempty(
             _unexempted_allocs(
-                HC.update!, (Predictor, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm),
+                HC.update!, (Predictor, HC.HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm),
             )
         )
         @test isempty(
             _unexempted_allocs(
                 HC.update!,
-                (Predictor, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm, Bool, Bool),
+                (Predictor, HC.HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm, Bool, Bool),
             )
         )
         @test isempty(
             _unexempted_allocs(
                 HC.extended_predictor!,
-                (Predictor, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Int),
+                (Predictor, HC.HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Int),
             )
         )
     end
@@ -307,20 +307,20 @@ end
         @test isempty(
             _unexempted_allocs(
                 HC.evaluate_residual!,
-                (NewtonCorrector, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Bool),
+                (NewtonCorrector, HC.HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Bool),
             )
         )
         @test isempty(
             _unexempted_allocs(
                 HC.linearize!,
-                (NewtonCorrector, HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, Bool),
+                (NewtonCorrector, HC.HomotopyEvaluator, FSVec{ComplexF64}, ComplexF64, Jacobian, Bool),
             )
         )
         @test isempty(
             _unexempted_allocs(
                 HC.extended_prec_refinement_step!,
                 (
-                    FSVec{ComplexF64}, NewtonCorrector, HomotopyEvaluator,
+                    FSVec{ComplexF64}, NewtonCorrector, HC.HomotopyEvaluator,
                     FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm, Bool,
                 ),
             )
@@ -329,7 +329,7 @@ end
             _unexempted_allocs(
                 HC.newton!,
                 (
-                    FSVec{ComplexF64}, NewtonCorrector, HomotopyEvaluator, FSVec{ComplexF64},
+                    FSVec{ComplexF64}, NewtonCorrector, HC.HomotopyEvaluator, FSVec{ComplexF64},
                     ComplexF64, Jacobian, WeightedNorm, Float64, Float64, Bool, Bool,
                 ),
             )
@@ -338,7 +338,7 @@ end
             _unexempted_allocs(
                 HC.init_newton!,
                 (
-                    FSVec{ComplexF64}, NewtonCorrector, HomotopyEvaluator,
+                    FSVec{ComplexF64}, NewtonCorrector, HC.HomotopyEvaluator,
                     FSVec{ComplexF64}, ComplexF64, Jacobian, WeightedNorm, Bool,
                 ),
             )
@@ -530,7 +530,7 @@ end
             _unexempted_allocs(
                 HC.classify_in_double_double!,
                 (
-                    EndgameState, HC.PrecisionBuffers, HomotopyEvaluator,
+                    EndgameState, HC.PrecisionBuffers, HC.HomotopyEvaluator,
                     MatrixWorkspace, WeightedNorm,
                 ),
             )

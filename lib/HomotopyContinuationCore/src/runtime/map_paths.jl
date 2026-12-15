@@ -224,6 +224,7 @@ the results at the positions before and at `r` are returned and none after.
 """
 stops_after(::NoStop, _)::Bool = false
 stops_after(::NoStop, ::PathResult)::Bool = false
+stops_after(stop::EarlyStop, r::PathResult)::Bool = is_success(r) && stop.f(r)
 stops_after(stop::S, r::PathResult) where {S} = is_success(r) && stop(r)::Bool
 
 """
@@ -360,13 +361,13 @@ function claim_paths!(
 end
 
 """
-    map_queue!(trackers, pool::WorkerPool, work::PathWork{R}, jobs::Vector{J}, admit,
+    map_queue!(workers, pool::WorkerPool, work::PathWork{R}, jobs::Vector{J}, admit,
                max_jobs::Int = typemax(Int))
 
 Run `work` on each job of the queue `jobs` and hand every result in job order to
 `admit(state, k, r)`, which may append to `jobs` and returns `true` to stop the
-queue. `trackers` is an executor or a task count, or what
-[`with_loop_trackers`](@ref) passes to its function, and `max_jobs` bounds the
+queue. `workers` is an executor or a task count, or what
+[`with_queue_workers`](@ref) passes to its function, and `max_jobs` bounds the
 total number of jobs the queue can reach. The admissions, and so the jobs and
 the stop, are the same for every executor and task count.
 """
@@ -600,17 +601,17 @@ function deliver!(
 end
 
 """
-    with_loop_trackers(f, exec, work::PathWork, ::Type{J})
+    with_queue_workers(f, exec, work::PathWork, ::Type{J})
 
-`f(trackers)` with the trackers that [`map_queue!`](@ref) runs queues of jobs of
+`f(workers)` with the worker handle that [`map_queue!`](@ref) runs queues of jobs of
 type `J` on for the executor `exec`: the executor itself for `SerialExecutor` and
-`ThreadedExecutor`. An executor that tracks elsewhere extends this function to set up its
+`ThreadedExecutor`. An executor that runs elsewhere extends this function to set up its
 processes for the duration of `f`.
 """
-with_loop_trackers(f::F, exec::Union{SerialExecutor, ThreadedExecutor}, ::PathWork, ::Type) where {F} =
+with_queue_workers(f::F, exec::Union{SerialExecutor, ThreadedExecutor}, ::PathWork, ::Type) where {F} =
     f(exec)
 
-function with_loop_trackers(f, exec::DistributedExecutor, work, J)
+function with_queue_workers(f, exec::DistributedExecutor, work, J)
     Base.@nospecialize f exec work J
     return distributed_ext_missing()
 end

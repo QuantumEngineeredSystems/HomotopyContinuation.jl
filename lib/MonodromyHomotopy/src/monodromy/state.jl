@@ -67,9 +67,7 @@ struct MonodromyJob{P}
     loop_id::Int
     loop::MonodromyLoop{P}
     x::Vector{ComplexF64}
-    ω::Float64
-    μ::Float64
-    extended_precision::Bool
+    seed::TrackSeed
     collect_trace::Bool
 end
 
@@ -78,8 +76,7 @@ function MonodromyJob(
         collect_trace::Bool,
     ) where {P}
     return MonodromyJob{P}(
-        id, loop_id, loop, solution(res), res.ω, res.μ,
-        res.extended_precision_used, collect_trace,
+        id, loop_id, loop, solution(res), track_seed(res), collect_trace,
     )
 end
 
@@ -112,26 +109,15 @@ solution(r::MonodromyJobResult)::Vector{ComplexF64} = r.solution
 function to_path_result(r::MonodromyJobResult)::PathResult
     return PathResult(
         r.succeeded ? PathCode.SUCCESS : PathCode.TERMINATED_MAX_STEPS,
-        r.solution,
-        0.0,
-        r.accuracy,
-        r.ω,
-        r.μ,
-        NaN,
-        NaN,
-        0,
-        r.singular,
-        r.accepted_steps,
-        r.rejected_steps,
-        r.steps_eg,
-        r.extended_precision_used,
-        copy(r.solution),
-        0.0,
-        0,
-        ComplexF64[],
-        Float64[],
-        0,
-        Vector{Int}[],
+        r.solution;
+        accuracy = r.accuracy,
+        ω = r.ω,
+        μ = r.μ,
+        singular = r.singular,
+        accepted_steps = r.accepted_steps,
+        rejected_steps = r.rejected_steps,
+        endgame_steps = r.steps_eg,
+        extended_precision_used = r.extended_precision_used,
     )
 end
 

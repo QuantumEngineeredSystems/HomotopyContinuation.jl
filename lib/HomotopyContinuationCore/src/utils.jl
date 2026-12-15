@@ -37,11 +37,6 @@ end
 @noinline throw_linalg_dim_mismatch() =
     throw(DimensionMismatch("workspace and vector dimensions do not match"))
 
-"""
-    init!(obj, args...)
-
-Reset mutable numerical state `obj` for a new computation.
-"""
 function init! end
 
 function update! end

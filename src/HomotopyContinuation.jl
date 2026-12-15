@@ -69,7 +69,8 @@ using HomotopyContinuationCore:
     RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size,
     is_nested, with_seed, without_progress, nested_run,
     PathWork, WorkerPool, with_worker_state, map_paths, stops_after,
-    map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop,
+    map_queue!, with_queue_workers, path_worker, NoReport, StepReport, NoStop,
+    residual_in_double_double, TrackSeed, track_seed,
     random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm,
     algorithm_tracker_options, algorithm_endgame_options,
     FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS,
@@ -191,7 +192,8 @@ public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
 public is_nested, with_seed, without_progress, nested_run
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
-public map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop
+public map_queue!, with_queue_workers, path_worker, NoReport, StepReport, NoStop
+public residual_in_double_double, TrackSeed, track_seed
 public EndpointRtol, find_start_pair, rebase
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options

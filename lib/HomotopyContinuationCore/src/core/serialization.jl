@@ -9,7 +9,6 @@
     RANDOMIZED
     COMPOSED
     BOUND_PARAMETER
-    START_PAIR
 end
 
 function Serialization.serialize(s::Serialization.AbstractSerializer, ev::SystemEvaluator)
@@ -53,10 +52,6 @@ function Serialization.serialize(s::Serialization.AbstractSerializer, ev::System
             Serialization.serialize(s, sys.system)
             Serialization.serialize(s, Vector{ComplexF64}(sys.p))
         end
-        SystemBackend.StartPair(sys) => begin
-            Serialization.serialize(s, SystemEvaluatorTag.START_PAIR)
-            Serialization.serialize(s, sys.F)
-        end
     end
     return nothing
 end
@@ -91,13 +86,10 @@ function Serialization.deserialize(
         f = Serialization.deserialize(s)::SystemEvaluator
         scale = Serialization.deserialize(s)::Vector{Float64}
         return SystemEvaluator(ComposedSystem(g, f, scale))
-    elseif tag == SystemEvaluatorTag.BOUND_PARAMETER
+    else
         inner = Serialization.deserialize(s)::SystemEvaluator
         p = Serialization.deserialize(s)::Vector{ComplexF64}
         return SystemEvaluator(BoundParameterSystem(inner, p))
-    else
-        inner = Serialization.deserialize(s)::SystemEvaluator
-        return SystemEvaluator(StartPairSystem(inner))
     end
 end
 

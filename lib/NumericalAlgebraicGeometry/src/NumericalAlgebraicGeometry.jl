@@ -55,13 +55,6 @@ include("intersection.jl")
 include("deflation.jl")
 include("decomposition.jl")
 
-# The run keywords enter here for the problems this package owns, as in
-# HomotopyContinuationCore for systems and homotopies.
-function solve(problem::Union{WitnessSet, AbstractVector{<:WitnessSet}}, args...; run...)
-    any(a -> a isa RunSettings, args) && throw(MethodError(solve, (problem, args...)))
-    return solve(problem, args..., RunSettings(; run...))
-end
-
 solve(::SlicedSystem, ::Union{Witness, Regeneration, IrreducibleDecomposition}, ::RunSettings) =
     throw(
     ArgumentError(

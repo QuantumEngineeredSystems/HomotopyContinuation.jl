@@ -78,38 +78,36 @@ public skeel_row_scaling!, apply_row_scaling!
 public WeightedNorm, satisfies_triangle_inequality
 public NoProgress, next_progress!, make_progress, make_progress_spinner
 public instruction_sequences
-public init, init!, solve!, foreach_path, replay_ntasks
+public init, solve!, foreach_path, replay_ntasks
 public TrackerCode, EndgameCode, start_parameters!, target_parameters!
+public TrackSeed, track_seed, current_point, endgame_steps, used_extended_precision
+public update_path_result, residual_in_double_double
 public AbstractSolutionResult, AbstractResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
 public is_nested, with_seed, without_progress, nested_run
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
-public map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop
+public map_queue!, with_queue_workers, path_worker, NoReport, StepReport, NoStop
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
-public AbstractPathsAlgorithm, PathRoute, TrackingPlan, SolveCache
+public AbstractPathsAlgorithm, PathRoute, TrackingPlan, SolveCache, track_route!
 public worker_pool, solve_cache, start_points, early_stop_callback
-public CommonOptions, EarlyStop, never_stop, to_early_stop, checked_excess_residual_tol
-public ExcessCheckers, square_up
-public ToricHomotopy, update_weights!, CoefficientHomotopy
-public SystemEvaluator, HomotopyEvaluator, endgame_tracker
-public CloneableSystem, as_system, full_subspace, seeded_chart, rebuild_sliced
-public check_parameter_free, check_polynomial, check_square_or_overdetermined
-public check_projective_determined, is_overdetermined
-public cached_polyhedral_support
-public local_ntasks, with_projective_groups, add_steps, step!, checked_seed, random_seed, wait_all
+public CommonOptions, EarlyStop, checked_excess_residual_tol
+public ExcessCheckers, square_up, chart_polynomial_system
+public CoefficientHomotopy, SystemEvaluator
+public CloneableSystem, as_system, full_subspace, rebuild_sliced
+public check_parameter_free
+public checked_seed, random_seed, wait_all
 public AffineChartSystem, CertifiedEndpoint, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL
-public DEFAULT_MAX_ORBIT_SIZE, GroupActions, LinearRowsSystem, ProgressSpinner
-public StartPairSystem, SystemLike
-public ambient_coordinates!, as_group_actions, certified_endpoint
+public GroupActions, LinearRowsSystem, ProgressSpinner, SystemLike
+public ambient_coordinates!, certified_endpoint
 public check_option, check_start_length, check_subspace_pair, compatible_projective_groups
-public conditioned_chart, find_match, finish_regular_endpoint!, group_compatible_with_subspace
-public has_actions, intrinsic_coordinates!, newton_cache, no_group_actions
+public conditioned_chart, find_match, group_compatible_with_subspace
+public intrinsic_coordinates!, newton_cache
 public path_report, place_on_chart!, points_match, random_affine_chart
-public resolved_coords, resume_track!, show_field, show_fields, solution_indices
-public system_evaluator, to_ambient, with_solution
+public resolved_coords, show_field, show_fields, solution_indices
+public system_evaluator, to_ambient
 
 const MP = MultivariatePolynomials
 const LA = LinearAlgebra
@@ -153,7 +151,6 @@ include("core/linear_rows_system.jl")
 include("core/randomized_system.jl")
 include("core/composed_system.jl")
 include("core/bound_parameter_system.jl")
-include("core/start_pair_system.jl")
 include("core/system_evaluator.jl")
 include("core/system.jl")
 include("core/serialization.jl")
@@ -163,7 +160,6 @@ include("core/sliced_system.jl")
 include("core/straight_line_homotopy.jl")
 include("core/linear_parameter_homotopy.jl")
 include("core/subspace_homotopies.jl")
-include("core/toric_homotopy.jl")
 include("core/affine_chart.jl")
 include("core/fixed_parameter_homotopy.jl")
 include("core/homotopy_evaluator.jl")

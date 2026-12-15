@@ -187,7 +187,7 @@ that reaches it: the points a move of witness points delivers. A caller compares
 number with the number of paths to count the lost ones.
 """
 function arrived_points(res::Result)::Vector{Vector{ComplexF64}}
-    paths = any(pr -> pr.singular, path_results(res)) ?
+    paths = any(is_singular, path_results(res)) ?
         path_results(recluster(res; atol = 0.0, rtol = 0.0)) : path_results(res)
     R = Vector{ComplexF64}[solution(pr) for pr in paths if is_nonsingular(pr)]
     length(R) <= 1 && return R
@@ -338,8 +338,8 @@ struct PencilExtrinsicWork <: PathWork{PathResult}
     endgame_options::EndgameOptions
 end
 
-function check_pencil_dimensions(eg::EndgameTracker, regime::String)::Nothing
-    m, n = size(eg.tracker.homotopy)
+function check_pencil_dimensions(H::AbstractHomotopy, regime::String)::Nothing
+    m, n = size(H)
     m >= n || throw(
         ArgumentError(
             "The $regime subspace homotopy has $m equation(s) in $n unknown(s). " *
@@ -355,8 +355,10 @@ function path_worker(w::PencilIntrinsicWork)::PencilIntrinsicState
     ev = system_evaluator(w.system)
     charted = isempty(w.chart) ? ev : SystemEvaluator(AffineChartSystem(ev, w.chart))
     H = IntrinsicSubspaceHomotopy(charted, w.start => w.targets[1]; gamma = w.gamma)
-    eg = endgame_tracker(H, w.tracker_options, w.endgame_options)
-    check_pencil_dimensions(eg, "intrinsic")
+    check_pencil_dimensions(H, "intrinsic")
+    eg = EndgameTracker(
+        H; options = w.endgame_options, tracker_options = w.tracker_options,
+    )
     u = FSVec{ComplexF64}(zeros(ComplexF64, size(H)[2]))
     return PencilIntrinsicState(H, eg, u, w.projective_groups, 1)
 end
@@ -364,9 +366,16 @@ end
 function path_worker(w::PencilExtrinsicWork)::PencilExtrinsicState
     ev = system_evaluator(w.system)
     H = ExtrinsicSubspaceHomotopy(ev, w.start => w.targets[1]; gamma = w.gamma)
-    eg = isempty(w.chart) ? endgame_tracker(H, w.tracker_options, w.endgame_options) :
-        endgame_tracker(AffineChartHomotopy(H, w.chart), w.tracker_options, w.endgame_options)
-    check_pencil_dimensions(eg, "extrinsic")
+    eg = if isempty(w.chart)
+        check_pencil_dimensions(H, "extrinsic")
+        EndgameTracker(H; options = w.endgame_options, tracker_options = w.tracker_options)
+    else
+        H_charted = AffineChartHomotopy(H, w.chart)
+        check_pencil_dimensions(H_charted, "extrinsic")
+        EndgameTracker(
+            H_charted; options = w.endgame_options, tracker_options = w.tracker_options,
+        )
+    end
     return PencilExtrinsicState(H, eg, w.projective_groups, 1)
 end
 
@@ -382,7 +391,7 @@ function (w::PencilIntrinsicWork)(ws::PencilIntrinsicState, item::Int)::PathResu
     intrinsic_coordinates!(ws.u, ws.homotopy, x₀, complex(1.0))
     track!(ws.tracker, ws.u)
     pr = PathResult(ws.tracker; path_number = p_idx, start_solution = copy(x₀))
-    return with_projective_groups(to_ambient(pr, ws.homotopy), ws.projective_groups)
+    return update_path_result(to_ambient(pr, ws.homotopy); projective_groups = ws.projective_groups)
 end
 
 function (w::PencilExtrinsicWork)(ws::PencilExtrinsicState, item::Int)::PathResult
@@ -396,10 +405,10 @@ function (w::PencilExtrinsicWork)(ws::PencilExtrinsicState, item::Int)::PathResu
     x₀ = w.starts[p_idx]
     track!(ws.tracker, x₀)
     pr = PathResult(ws.tracker; path_number = p_idx, start_solution = copy(x₀))
-    return with_projective_groups(pr, ws.projective_groups)
+    return update_path_result(pr; projective_groups = ws.projective_groups)
 end
 
-pencil_path_failed(pr::PathResult)::Bool = !is_success(pr) || pr.singular
+pencil_path_failed(pr::PathResult)::Bool = !is_success(pr) || is_singular(pr)
 
 function track_pencil_paths(
         exec::E, work::W, n::Int, show_progress::Bool,
@@ -731,7 +740,7 @@ function trace_test(
     m = nparameters(F)
 
     verify_system = build_verification_system(
-        F.polys, collect(F.variables), collect(F.parameters), n, m,
+        expressions(F), collect(variables(F)), collect(parameters(F)), n, m,
     )
 
     # t = 0 and λ ≠ 0 keep the monodromy run on a different irreducible component.

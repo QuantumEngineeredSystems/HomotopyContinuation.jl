@@ -1,16 +1,16 @@
-# Only loop tracking is handed out; the driver keeps the queue and admits results in job
-# order. A handoff costs about one loop, so rounds travel as batches, not single jobs.
+# Only queue-item work is handed out; the driver keeps the queue and admits results in job
+# order. A handoff costs about one work item, so rounds travel as batches, not single jobs.
 
-struct LoopRounds{J, R}
+struct QueueSession{J, R}
     exec::HCN.DistributedExecutor
     jobs::Distributed.RemoteChannel{Channel{Tuple{Int, Vector{J}}}}
     out::Distributed.RemoteChannel{Channel{Tuple{Int, Vector{R}}}}
     ntasks::Vector{Int}
 end
 
-const LOOPS_PER_TASK = 4
+const QUEUE_ITEMS_PER_TASK = 4
 
-function serve_loop_rounds(
+function serve_queue_rounds(
         work::W,
         jobs::Distributed.RemoteChannel{Channel{Tuple{Int, Vector{J}}}},
         out::Distributed.RemoteChannel{Channel{Tuple{Int, Vector{R}}}},
@@ -41,7 +41,7 @@ end
 # A failed process closes the channels; the results it sent below its failure are
 # still drained.
 function track_round!(
-        tracked::Vector{R}, rounds::LoopRounds{J, R}, jobs::Vector{J},
+        tracked::Vector{R}, rounds::QueueSession{J, R}, jobs::Vector{J},
     )::Int where {J, R}
     n = length(jobs)
     resize!(tracked, n)
@@ -68,12 +68,12 @@ function track_round!(
     return prefix
 end
 
-# The rounds admit with the driver's own worker state, which tracks nothing else.
+# The rounds admit with the driver's own worker state, which runs nothing else.
 function HCN.map_queue!(
-        rounds::LoopRounds{J, R}, pool::HCN.WorkerPool, work::HCN.PathWork{R},
+        rounds::QueueSession{J, R}, pool::HCN.WorkerPool, work::HCN.PathWork{R},
         jobs::Vector{J}, admit::A,
     )::Nothing where {J, R, A}
-    round = LOOPS_PER_TASK * sum(rounds.ntasks)
+    round = QUEUE_ITEMS_PER_TASK * sum(rounds.ntasks)
     tracked = R[]
     HCN.with_worker_state(pool, work) do state
         k = 0
@@ -84,13 +84,13 @@ function HCN.map_queue!(
                 k += 1
                 admit(state, k, tracked[i])::Bool && return nothing
             end
-            prefix < m && throw(InvalidStateException("a loop-tracking process failed", :closed))
+            prefix < m && throw(InvalidStateException("a queue-worker process failed", :closed))
         end
     end
     return nothing
 end
 
-function HCN.with_loop_trackers(
+function HCN.with_queue_workers(
         f::F, exec::HCN.DistributedExecutor, work::HCN.PathWork{R}, ::Type{J},
     ) where {F, R, J}
     pids = HCN.worker_ids(exec)
@@ -108,7 +108,7 @@ function HCN.with_loop_trackers(
                 @sync for (k, pid) in enumerate(pids)
                     @async try
                         transport_run(
-                            serve_loop_rounds, pid, work, jobs, out, ntasks[k],
+                            serve_queue_rounds, pid, work, jobs, out, ntasks[k],
                         )
                     catch e
                         push!(failures, e)
@@ -126,7 +126,7 @@ function HCN.with_loop_trackers(
         end
 
         retcode = try
-            f(LoopRounds{J, R}(exec, jobs, out, ntasks))
+            f(QueueSession{J, R}(exec, jobs, out, ntasks))
         catch e
             # A closed channel: a process failed and `tracking` has its error.
             e isa InvalidStateException || rethrow()

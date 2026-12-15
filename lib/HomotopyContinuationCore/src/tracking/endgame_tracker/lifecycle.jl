@@ -125,16 +125,11 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
     return nothing
 end
 
-"""
-    finish_regular_endpoint!(eg::EndgameTracker) -> EndgameCode.T
-
-Finalize `eg` directly at `t = 0` after its inner [`Tracker`](@ref) completed a regular
-segment, refining, verifying, and classifying the endpoint without running the singular
-jump-to-zero probe.
-"""
-function finish_regular_endpoint!(eg::EndgameTracker)::EndgameCode.T
+function finish_regular_endpoint!(
+        eg::EndgameTracker, target::ComplexF64 = complex(0.0),
+    )::EndgameCode.T
     reset_state!(eg.state)
-    eg.state.target = complex(0.0)
+    eg.state.target = target
     init!(eg.val)
     tracking_stopped!(eg)
     return eg.state.code

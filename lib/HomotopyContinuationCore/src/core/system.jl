@@ -1,5 +1,4 @@
 const SupportCoefficients = Tuple{Vector{Matrix{Int32}}, Vector{Vector{ComplexF64}}}
-const PolyhedralSupportCache = Tuple{Vector{Matrix{Int32}}, EvaluatorKernels}
 
 """
     VariableGroup
@@ -93,8 +92,6 @@ struct System
     projective_groups::Vector{Vector{Int}}
     group_degrees::Matrix{Int}
     _support_coefficients::LazyRef{SupportCoefficients}
-    _polyhedral_affine::LazyRef{PolyhedralSupportCache}
-    _polyhedral_torus::LazyRef{PolyhedralSupportCache}
 end
 
 function System(
@@ -336,36 +333,6 @@ function support_coefficients(F::System)::SupportCoefficients
     return cache[]
 end
 
-"""
-    cached_polyhedral_support(build, F::System, only_torus::Bool) -> (support, kernels)
-
-Return the cached `(support, kernels)` pair for polyhedral homotopy evaluation on `F`
-(affine or torus variant according to `only_torus`), calling `build()` once to populate
-the thread-safe cache slot if empty.
-"""
-function cached_polyhedral_support(
-        build::B, F::System, only_torus::Bool,
-    )::PolyhedralSupportCache where {B}
-    cache = only_torus ? F._polyhedral_torus : F._polyhedral_affine
-    if !is_installed(cache)
-        install!(cache, build())
-    end
-    return cache[]
-end
-
-"""
-    cached_polyhedral_support(F::System, only_torus::Bool) -> Vector{Matrix{Int32}}
-
-Return the cached padded polyhedral support of `F` if already populated, or an empty
-`Vector{Matrix{Int32}}` if not yet cached.
-"""
-function cached_polyhedral_support(
-        F::System, only_torus::Bool,
-    )::Vector{Matrix{Int32}}
-    cache = only_torus ? F._polyhedral_torus : F._polyhedral_affine
-    return is_installed(cache) ? first(cache[]) : Matrix{Int32}[]
-end
-
 # Linear scan: a `Set` costs more to compile than the scan costs to run, as long
 # as callers keep the scan off the innermost loop.
 function contains_variable(variables::AbstractVector, var)::Bool
@@ -504,7 +471,5 @@ function build_system(
         kernels, degrees, scales, length(variables), length(parameters),
         variable_groups, projective_groups, group_degrees,
         LazyRef{SupportCoefficients}(),
-        LazyRef{PolyhedralSupportCache}(),
-        LazyRef{PolyhedralSupportCache}(),
     )
 end

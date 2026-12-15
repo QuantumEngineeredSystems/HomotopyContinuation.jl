@@ -40,11 +40,6 @@ end
 
 # Only `ThreadedExecutor` states a local task count; any other executor distributes
 # elsewhere.
-"""
-    local_ntasks(exec::AbstractExecutor) -> Int
-
-Number of local Julia tasks `exec` permits on the current process.
-"""
 local_ntasks(::SerialExecutor)::Int = 1
 local_ntasks(exec::ThreadedExecutor)::Int = exec.ntasks
 local_ntasks(::AbstractExecutor)::Int = Threads.nthreads()
@@ -82,18 +77,18 @@ Naming the driver in `worker_ids` is allowed.
   its own thread count, which only that process knows. The default runs one task
   per thread. At least `1`.
 * `batch_size = typemax(Int)`: the most work items per message to a process, on
-  every route: paths for a solve, queries for `membership`, loops for
-  `Monodromy`. A batch holds
+  every route: paths for a solve, queries for `membership`, and items of a
+  dynamic queue (such as `Monodromy` loops). A batch holds
   `min(batch_size, max(cld(n, 8p), min(t, cld(n, p))))` items, for `n` items,
   `p` processes and at most `t` tasks on a process: at least eight batches per
   process, but never fewer items than a process has tasks. The default sets no
   further bound. At least `1`.
 
-`Monodromy` is scheduled differently: the calling process keeps the job
-queue, the deduplication and the trace test, and hands out the loops in rounds
-of four per task, each round in batches as above. A round is admitted in job
-order before the next is sent, which also bounds how many loops still run after
-a stopping criterion is met.
+Dynamic queues ([`map_queue!`](@ref), used by e.g. `Monodromy`) are scheduled
+differently: the calling process keeps the job queue and admits results, and
+hands out items in rounds of four per task, each round in batches as above. A
+round is admitted in job order before the next is sent, which also bounds how
+many items still run after a stopping criterion is met.
 """
 struct DistributedExecutor <: AbstractExecutor
     worker_ids::Vector{Int}

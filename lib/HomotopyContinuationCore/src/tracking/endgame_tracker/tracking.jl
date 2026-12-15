@@ -141,23 +141,61 @@ function step!(eg::EndgameTracker)::Nothing
     return nothing
 end
 
+track_seed(
+    eg::EndgameTracker;
+    ω::Real = eg.tracker.state.ω,
+    μ::Real = eg.tracker.state.μ,
+    extended_precision::Bool = eg.tracker.state.extended_prec,
+    max_initial_step_size::Real = Inf,
+    keep_steps::Bool = false,
+)::TrackSeed = TrackSeed(
+    Float64(ω), Float64(μ), extended_precision, Float64(max_initial_step_size), keep_steps,
+)
+
+solution(eg::EndgameTracker)::FSVec{ComplexF64} =
+    eg.state.code == EndgameCode.SUCCESS ? eg.state.solution : eg.tracker.state.x
+accuracy(eg::EndgameTracker)::Float64 =
+    isnan(eg.state.accuracy) ? eg.tracker.state.accuracy : eg.state.accuracy
+is_singular(eg::EndgameTracker)::Bool =
+    eg.state.code == EndgameCode.SUCCESS && eg.state.singular
+accepted_steps(eg::EndgameTracker)::Int = accepted_steps(eg.tracker)
+rejected_steps(eg::EndgameTracker)::Int = rejected_steps(eg.tracker)
+
+"""
+    endgame_steps(eg::EndgameTracker) -> Int
+
+Number of steps `eg` took inside its endgame during the last tracked path.
+"""
+endgame_steps(eg::EndgameTracker)::Int = eg.state.steps_eg
+
+"""
+    used_extended_precision(eg::EndgameTracker) -> Bool
+
+Return `true` when `eg` used double-double precision during the last tracked path.
+"""
+used_extended_precision(eg::EndgameTracker)::Bool = eg.tracker.state.used_extended_prec
+
 track!(
     eg::EndgameTracker, x₀::AbstractVector{<:Number},
     interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
-)::EndgameCode.T = resume_track!(
-    eg, x₀, ComplexF64(first(interval)), ComplexF64(last(interval)), NaN, NaN, false,
-)
+)::EndgameCode.T = track!(eg, x₀, interval, TrackSeed())
 
-function resume_track!(
+function track!(
         eg::EndgameTracker,
         x₀::AbstractVector{<:Number},
-        t₁::ComplexF64,
-        t₀::ComplexF64,
-        ω::Float64,
-        μ::Float64,
-        extended_precision::Bool,
+        interval::Pair{<:Number, <:Number},
+        seed::TrackSeed,
     )::EndgameCode.T
-    code = init!(eg, x₀, t₁, t₀, ω, μ, extended_precision)
+    t₁ = ComplexF64(first(interval))
+    t₀ = ComplexF64(last(interval))
+    if iszero(eg.options.endgame_start)
+        track!(eg.tracker, x₀, t₁ => t₀, seed)
+        return finish_regular_endpoint!(eg, t₀)
+    end
+    code = init!(
+        eg, x₀, t₁, t₀, seed.ω, seed.μ, seed.extended_precision,
+        seed.max_initial_step_size, seed.keep_steps,
+    )
     if code != EndgameCode.TRACKING
         return code
     end

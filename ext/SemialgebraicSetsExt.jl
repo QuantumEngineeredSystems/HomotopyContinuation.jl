@@ -75,7 +75,12 @@ function CommonSolve.solve(
     return HCN.real_solutions(result; real_tol = solver.real_tol)
 end
 
-HCN.solve(V::SemialgebraicSets.AbstractAlgebraicSet, args...; run...)::HCN.Result =
-    HCN.solve(HCN.System(V), args...; run...)
+HCN.solve(V::SemialgebraicSets.AbstractAlgebraicSet, run::HCN.RunSettings)::HCN.Result =
+    HCN.solve(HCN.System(V), run)
+
+HCN.solve(
+    V::SemialgebraicSets.AbstractAlgebraicSet, alg::HCN.AbstractAlgorithm,
+    run::HCN.RunSettings,
+) = HCN.solve(HCN.System(V), alg, run)
 
 end

@@ -12,30 +12,28 @@ using Random: Random
 using MixedSubdivisions: MixedSubdivisions
 using PrecompileTools: @compile_workload
 
-using DoubleDoubles: DoubleF64
-using StraightLinePrograms: @var, EvaluatorKernels, FSMat, SystemSpec, compile_mode,
-    lower, stable_sort!, support_coefficients
+using DoubleDoubles: ComplexDF64, DoubleF64
+using StraightLinePrograms: @var, Evaluator, EvaluatorKernels, FSMat, FSVec,
+    SystemSpec, TaylorVector, compile_mode, lower, nparameters, op_inv,
+    stable_sort!, support_coefficients
+import StraightLinePrograms: evaluate!, evaluate_and_jacobian!, taylor!
 using HomotopyContinuationCore:
-    AbstractExecutor, AbstractPathsAlgorithm, AffineChart, CloneableSystem,
-    CoefficientHomotopy, CommonOptions, EarlyStop, EndgameCode, EndgameOptions,
-    EndgameTracker, ExcessCheckers, HomotopyEvaluator, PathResult, PathRoute,
+    AbstractExecutor, AbstractHomotopy, AbstractPathsAlgorithm, CloneableSystem,
+    CoefficientHomotopy, CommonOptions, EarlyStop, EndgameOptions,
+    EndgameTracker, ExcessCheckers, PathResult, PathRoute,
     RunSettings, SerialExecutor, SolveCache,
-    System, SystemEvaluator, ToricHomotopy, Tracker, TrackerCode, TrackerOptions,
+    System, SystemEvaluator, TrackSeed, Tracker, TrackerCode, TrackerOptions,
     TrackingPlan, WorkerPool,
-    add_steps, as_system, cached_polyhedral_support, check_parameter_free, check_polynomial,
-    check_projective_determined, check_square_or_overdetermined,
-    checked_excess_residual_tol, checked_seed, endgame_tracker, executor, full_subspace,
-    init!, is_overdetermined, local_ntasks, never_stop,
-    nvariables, projective_groups, random_seed,
-    rebuild_sliced, seed, seeded_chart, solve, square_up, step!, to_early_stop,
-    update_weights!, wait_all, with_projective_groups
+    accepted_steps, chart_polynomial_system, checked_excess_residual_tol,
+    current_point, executor, ntasks, nvariables, rejected_steps,
+    seed, solve, square_up, track!, track_seed, update_path_result, wait_all
 import HomotopyContinuationCore:
     early_stop_callback, excess_residual_tol, npaths, path_worker,
-    solve_cache, start_points, worker_pool
+    residual_in_double_double, solve_cache, start_points, track_route!, worker_pool
 
 const LA = LinearAlgebra
 
-include("support.jl")
+include("toric_homotopy.jl")
 include("binomial_system.jl")
 include("polyhedral.jl")
 include("precompile.jl")

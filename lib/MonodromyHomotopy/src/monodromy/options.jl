@@ -514,7 +514,7 @@ end
 function check_monodromy_base(
         ::Type{AffineSubspace{ComplexF64}}, ::SubspaceCoords.T, actions::GroupActions,
     )::Nothing
-    has_actions(actions) && throw(
+    !isempty(actions) && throw(
         ArgumentError(
             "`group_actions` must map the fiber over the base to itself, which a " *
                 "linear subspace base does not have; drop them.",
@@ -557,7 +557,7 @@ function Monodromy(
         single_loop_per_start_solution::Bool = false,
         loop_finished_callback = always_false,
         group_actions = (),
-        max_orbit_size::Integer = DEFAULT_MAX_ORBIT_SIZE,
+        max_orbit_size::Integer = 10_000,
         equivalence_classes::Bool = true,
         target_solutions_count::Int = typemax(Int),
         max_loops_no_progress::Int = target_solutions_count == typemax(Int) ? 100 : typemax(Int),
@@ -584,7 +584,7 @@ function Monodromy(
     check_duplicate_check(duplicate_check)
     check_option(atol >= 0, :atol, atol, "non-negative")
     endpoint_rtol, rtol_value = rtol_rule(rtol)
-    actions = as_group_actions(group_actions, max_orbit_size)
+    actions = GroupActions(group_actions, max_orbit_size)
     B = monodromy_base(base)
     check_monodromy_base(typeof(B), coords, actions)
     options = MonodromySettings(
@@ -592,7 +592,7 @@ function Monodromy(
         actions,
         loop_finished_callback,
         parameter_sampler,
-        equivalence_classes & has_actions(actions),
+        equivalence_classes & !isempty(actions),
         stop_on_trace_test,
         Float64(trace_tol),
         trace_vars,

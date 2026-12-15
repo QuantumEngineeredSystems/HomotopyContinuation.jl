@@ -294,7 +294,7 @@ function run_monodromy_loop!(
         exec::E, MS::MonodromySolver{P}, results::Vector{PathResult}, seed::UInt32,
         progress::PR,
     )::MonodromyCode.T where {E <: AbstractExecutor, P, PR}
-    return with_loop_trackers(exec, MS.work, MonodromyJob{P}) do trackers
+    return with_queue_workers(exec, MS.work, MonodromyJob{P}) do trackers
         run_generations!(trackers, MS, results, seed, progress)
     end
 end
@@ -346,7 +346,7 @@ function monodromy_solve_body!(
     groups = projective_groups(F, chart)
     return MonodromyResult(
         retcode,
-        PathResult[with_projective_groups(r, groups) for r in results],
+        PathResult[update_path_result(r; projective_groups = groups) for r in results],
         F,
         p,
         chart,

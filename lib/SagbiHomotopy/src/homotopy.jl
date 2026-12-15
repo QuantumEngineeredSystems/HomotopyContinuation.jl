@@ -146,10 +146,7 @@ function Base.show(io::IO, r::SagbiResult)
     return nothing
 end
 
-# Run keywords entry point matching HomotopyContinuationCore and NumericalAlgebraicGeometry.
-function solve(S::SagbiSystem, alg::Sagbi = Sagbi(); run...)::SagbiResult
-    return solve(S, alg, RunSettings(; run...))
-end
+solve(S::SagbiSystem, run::RunSettings)::SagbiResult = solve(S, Sagbi(), run)
 
 function build_linear_block(
         A::Matrix{ComplexF64}, B::Vector{Expression},

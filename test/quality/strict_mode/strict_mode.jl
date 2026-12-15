@@ -34,7 +34,6 @@ const STATIC_CORE = Set(
         "core/linear_parameter_homotopy.jl",
         "core/symbolic_homotopy.jl",
         "core/system_evaluate.jl",
-        "core/toric_homotopy.jl",
         "interpreter.jl",
         "taylor.jl",
         "double_f64.jl",

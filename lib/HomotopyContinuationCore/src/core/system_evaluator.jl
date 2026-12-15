@@ -20,9 +20,6 @@
     struct BoundParameter
         sys::BoundParameterSystem{SystemBackend}
     end
-    struct StartPair
-        sys::StartPairSystem{SystemBackend}
-    end
 end
 
 """
@@ -48,8 +45,6 @@ SystemEvaluator(F::ComposedSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.Composed(F)
 SystemEvaluator(F::BoundParameterSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.BoundParameter(F)
-SystemEvaluator(F::StartPairSystem{SystemEvaluator})::SystemEvaluator =
-    SystemBackend.StartPair(F)
 
 sliced_evaluator(
     inner::SystemEvaluator, L::AffineSubspace, chart::AffineChart = AffineChart(),
@@ -78,7 +73,6 @@ function system_evaluator(S::SystemEvaluator)::SystemEvaluator
         SystemBackend.Randomized(sys) => SystemEvaluator(clone_system(sys))
         SystemBackend.Composed(sys) => SystemEvaluator(clone_system(sys))
         SystemBackend.BoundParameter(sys) => SystemEvaluator(clone_system(sys))
-        SystemBackend.StartPair(sys) => SystemEvaluator(clone_system(sys))
     end
 end
 
@@ -95,7 +89,6 @@ function Base.size(S::SystemEvaluator)::Tuple{Int, Int}
         SystemBackend.Randomized(sys) => size(sys)
         SystemBackend.Composed(sys) => size(sys)
         SystemBackend.BoundParameter(sys) => size(sys)
-        SystemBackend.StartPair(sys) => size(sys)
     end
 end
 
@@ -108,7 +101,6 @@ function nparameters(S::SystemEvaluator)::Int
         SystemBackend.Randomized(sys) => nparameters(sys)
         SystemBackend.Composed(sys) => nparameters(sys)
         SystemBackend.BoundParameter(sys) => nparameters(sys)
-        SystemBackend.StartPair(sys) => nparameters(sys)
     end
 end
 
@@ -155,7 +147,6 @@ end
         SystemBackend.Randomized(sys) => evaluate!(u, sys, x, p)
         SystemBackend.Composed(sys) => evaluate!(u, sys, x, p)
         SystemBackend.BoundParameter(sys) => evaluate!(u, sys, x, p)
-        SystemBackend.StartPair(sys) => evaluate!(u, sys, x, p)
     end
     return nothing
 end
@@ -208,7 +199,6 @@ end
         SystemBackend.Randomized(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.Composed(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.BoundParameter(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
-        SystemBackend.StartPair(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
     end
     return nothing
 end
@@ -237,7 +227,6 @@ end
         SystemBackend.Randomized(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.Composed(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, x, tp)
-        SystemBackend.StartPair(sys) => taylor!(u, v, sys, x, tp)
     end
     return nothing
 end
@@ -268,7 +257,6 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
                 SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, p)
                 SystemBackend.Composed(sys) => taylor!(u, v, sys, tx, p)
                 SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, p)
-                SystemBackend.StartPair(sys) => taylor!(u, v, sys, tx, p)
             end
             return nothing
         end
@@ -285,7 +273,6 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
                 SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.Composed(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.StartPair(sys) => taylor!(u, v, sys, tx, tp)
             end
             return nothing
         end
@@ -330,7 +317,6 @@ for (K, N) in ((2, 3), (3, 4))
                 SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.Composed(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.BoundParameter(sys) => taylor!(u, v, sys, tx, tp)
-                SystemBackend.StartPair(sys) => taylor!(u, v, sys, tx, tp)
             end
             return nothing
         end
@@ -361,7 +347,6 @@ end
         SystemBackend.Randomized(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.Composed(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.BoundParameter(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
-        SystemBackend.StartPair(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
     end
     return nothing
 end
@@ -410,7 +395,6 @@ for (K, N) in ((2, 3), (3, 4))
                     taylor_pair!(u_prev, u_curr, v, sys.g, truncate_series(sys.tu, Val($(K + 1))), tp)
                 end
                 SystemBackend.BoundParameter(sys) => taylor_pair!(u_prev, u_curr, v, sys.system, tx, sys.p)
-                SystemBackend.StartPair(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, EMPTY_PARAMS)
             end
             return nothing
         end
