@@ -56,11 +56,6 @@ function chart_equations(c::AffineChart, vars::AbstractVector)::Vector{Expressio
     ]
 end
 
-"""
-    AffineChartSystem{S} <: AbstractSystem
-
-Wrapper appending the linear chart equations of an [`AffineChart`](@ref) to a system `S`.
-"""
 struct AffineChartSystem{S} <: AbstractSystem
     system::S
     chart::AffineChart

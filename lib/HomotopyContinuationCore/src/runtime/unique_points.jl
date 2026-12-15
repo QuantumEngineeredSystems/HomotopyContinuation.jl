@@ -147,11 +147,6 @@ end
 # |xᵢ - yᵢ| ≤ max(atol, rtol max(|xᵢ|, |yᵢ|)) under `InfNorm`, which is symmetric and
 # keeps mixed scales apart; any other distance compares the distance with the larger
 # norm. A comparison with NaN is false, so a non-finite point matches nothing.
-"""
-    points_match(distance, x, y, nx, ny, atol, rtol) -> Bool
-
-Return `true` when `x` and `y` agree under `distance` within `(atol, rtol)`.
-"""
 @inline function points_match(
         ::InfNorm, x::AbstractVector, y::AbstractVector, ::Float64, ::Float64,
         atol::Float64, rtol::Float64,

@@ -526,12 +526,6 @@ function taylor_γ!(H::SubspaceHomotopy, t::ComplexF64)
 end
 
 # At t = 1 and t = 0 the exact frames `γ1` and `Q_cos` are used.
-"""
-    intrinsic_coordinates!(u, H::IntrinsicSubspaceHomotopy, x, t) -> Nothing
-
-Map ambient coordinates `x` on the subspace at parameter `t` into intrinsic coordinates
-`u` in place.
-"""
 function intrinsic_coordinates!(
         u::AbstractVector{ComplexF64}, H::IntrinsicSubspaceHomotopy,
         x::AbstractVector{ComplexF64}, t::ComplexF64,
@@ -550,12 +544,6 @@ function intrinsic_coordinates!(
     return nothing
 end
 
-"""
-    ambient_coordinates!(x, H::IntrinsicSubspaceHomotopy, u, t) -> Nothing
-
-Map intrinsic coordinates `u` on the subspace at parameter `t` into ambient coordinates
-`x` in place.
-"""
 function ambient_coordinates!(
         x::AbstractVector{ComplexF64}, H::IntrinsicSubspaceHomotopy,
         u::AbstractVector{ComplexF64}, t::ComplexF64,

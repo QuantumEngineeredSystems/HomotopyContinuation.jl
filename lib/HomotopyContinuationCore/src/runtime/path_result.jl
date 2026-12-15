@@ -347,12 +347,6 @@ with_multiplicity(r::PathResult, m::Int)::PathResult = with_fields(r, (multiplic
 
 # Each point converts at the `t` it was reported at; the diagnostics and `valuation`
 # stay intrinsic.
-"""
-    to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy) -> PathResult
-
-Convert an intrinsic-coordinate [`PathResult`](@ref) produced on `H` back into ambient
-coordinates.
-"""
 function to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy)::PathResult
     n = length(H.x)
     solution = Vector{ComplexF64}(undef, n)

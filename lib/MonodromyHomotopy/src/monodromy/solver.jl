@@ -1,39 +1,40 @@
-# The homotopy in `parameter`, `intrinsic` or `extrinsic` is the instance the
-# tracker captured, so retargeting it retargets the tracker.
-struct MonodromyWorkerState{P}
+abstract type MonodromyWorker{P} end
+
+# The homotopy in `parameter` is the instance the tracker captured, so retargeting it
+# retargets the tracker.
+struct ParameterMonodromyWorker <: MonodromyWorker{Vector{ComplexF64}}
     tracker::EndgameTracker
     segment_tracker::Tracker
-    base::P
+    base::Vector{ComplexF64}
     x_buffer::Vector{ComplexF64}
     u_buffer::Vector{ComplexF64}
     chart::AffineChart
-    parameter::Vector{ParameterHomotopy}
-    intrinsic::Vector{IntrinsicSubspaceHomotopy}
-    extrinsic::Vector{ExtrinsicSubspaceHomotopy}
-    homotopy_size::Tuple{Int, Int}
+    parameter::ParameterHomotopy
+end
+
+struct SubspaceMonodromyWorker <: MonodromyWorker{AffineSubspace{ComplexF64}}
+    tracker::SubspaceTracker
+    base::AffineSubspace{ComplexF64}
+    x_buffer::Vector{ComplexF64}
 end
 
 function retarget!(
-        ws::MonodromyWorkerState{Vector{ComplexF64}}, p::Vector{ComplexF64},
+        ws::ParameterMonodromyWorker, p::Vector{ComplexF64},
         q::Vector{ComplexF64},
     )::Nothing
-    set_parameters!(ws.parameter[1], p => q)
+    set_parameters!(ws.parameter, p => q)
     return nothing
 end
 function retarget!(
-        ws::MonodromyWorkerState{AffineSubspace{ComplexF64}},
+        ws::SubspaceMonodromyWorker,
         p::AffineSubspace{ComplexF64}, q::AffineSubspace{ComplexF64},
     )::Nothing
-    if isempty(ws.intrinsic)
-        set_parameters!(ws.extrinsic[1], p => q)
-    else
-        set_parameters!(ws.intrinsic[1], p => q)
-    end
+    set_parameters!(ws.tracker, p => q)
     return nothing
 end
 
 function set_loop_segment!(
-        ws::MonodromyWorkerState, loop::MonodromyLoop{Vector{ComplexF64}}, segment::Int,
+        ws::ParameterMonodromyWorker, loop::MonodromyLoop{Vector{ComplexF64}}, segment::Int,
     )::Nothing
     segment == 1 && return retarget!(ws, loop.p, loop.p₁)
     segment == 2 && return retarget!(ws, loop.p₁, loop.p₂)
@@ -41,7 +42,7 @@ function set_loop_segment!(
     throw(ArgumentError("Vector-parameter loops have 3 segments, got $segment."))
 end
 function set_loop_segment!(
-        ws::MonodromyWorkerState, loop::MonodromyLoop{AffineSubspace{ComplexF64}},
+        ws::SubspaceMonodromyWorker, loop::MonodromyLoop{AffineSubspace{ComplexF64}},
         segment::Int,
     )::Nothing
     segment == 1 && return retarget!(ws, loop.p, loop.p₀₁)
@@ -51,62 +52,50 @@ function set_loop_segment!(
     throw(ArgumentError("Subspace loops have 4 segments, got $segment."))
 end
 
-function tracker_input!(ws::MonodromyWorkerState)::Vector{ComplexF64}
-    if isempty(ws.intrinsic)
-        copyto!(ws.u_buffer, ws.x_buffer)
-        isempty(ws.chart) || on_chart!(ws.u_buffer, ws.chart)
-    else
-        isempty(ws.chart) || on_chart!(ws.x_buffer, ws.chart)
-        intrinsic_coordinates!(ws.u_buffer, ws.intrinsic[1], ws.x_buffer, complex(1.0))
-    end
+function tracker_input!(ws::ParameterMonodromyWorker)::Vector{ComplexF64}
+    copyto!(ws.u_buffer, ws.x_buffer)
+    isempty(ws.chart) || on_chart!(ws.u_buffer, ws.chart)
     return ws.u_buffer
 end
 
-function tracker_output!(
-        ws::MonodromyWorkerState, u::AbstractVector{ComplexF64},
-    )::Nothing
-    if isempty(ws.intrinsic)
-        copyto!(ws.x_buffer, u)
-    else
-        ambient_coordinates!(ws.x_buffer, ws.intrinsic[1], u, complex(0.0))
-    end
-    return nothing
-end
-
-# The intrinsic route's ambient points already lie on its chart.
-function normalize_solution!(
-        ws::MonodromyWorkerState, x::AbstractVector{ComplexF64},
-    )::Nothing
-    (isempty(ws.chart) || !isempty(ws.intrinsic)) && return nothing
-    on_chart!(x, ws.chart)
-    return nothing
-end
-
-function finalize_result(ws::MonodromyWorkerState, r::PathResult)::PathResult
-    tracker_output!(ws, solution(r))
-    normalize_solution!(ws, ws.x_buffer)
-    return update_path_result(r; solution = copy(ws.x_buffer))
-end
-
 function track_middle_segment!(
-        ws::MonodromyWorkerState, seed::TrackSeed,
-    )::Bool
+        ws::ParameterMonodromyWorker, seed::TrackSeed,
+    )::Tuple{Bool, TrackSeed}
     tr = ws.segment_tracker
     u = tracker_input!(ws)
     code = track!(tr, u, 1.0 => 0.0, seed)
-    code == TrackerCode.SUCCESS || return false
-    tracker_output!(ws, current_point(tr))
-    return true
+    code == TrackerCode.SUCCESS || return false, seed
+    copyto!(ws.x_buffer, current_point(tr))
+    return true, track_seed(tr)
+end
+
+function track_middle_segment!(
+        ws::SubspaceMonodromyWorker, seed::TrackSeed,
+    )::Tuple{Bool, TrackSeed}
+    code, next_seed = track_segment!(ws.tracker, ws.x_buffer, seed)
+    return code == TrackerCode.SUCCESS, next_seed
 end
 
 function track_start!(
-        ws::MonodromyWorkerState, x::AbstractVector{ComplexF64},
+        ws::ParameterMonodromyWorker, x::AbstractVector{ComplexF64},
     )::PathResult
     retarget!(ws, ws.base, ws.base)
     copyto!(ws.x_buffer, x)
     u = tracker_input!(ws)
     track!(ws.tracker, u, 1.0 => 0.0, TrackSeed())
-    return finalize_result(ws, PathResult(ws.tracker))
+    r = PathResult(ws.tracker)
+    copyto!(ws.x_buffer, solution(r))
+    isempty(ws.chart) || on_chart!(ws.x_buffer, ws.chart)
+    return update_path_result(r; solution = copy(ws.x_buffer))
+end
+
+function track_start!(
+        ws::SubspaceMonodromyWorker, x::AbstractVector{ComplexF64},
+    )::PathResult
+    retarget!(ws, ws.base, ws.base)
+    copyto!(ws.x_buffer, x)
+    track!(ws.tracker, ws.x_buffer, TrackSeed())
+    return PathResult(ws.tracker)
 end
 
 struct LoopWork{B} <: PathWork{MonodromyJobResult}
@@ -115,11 +104,11 @@ end
 
 # Only the admitting task writes it.
 mutable struct MonodromySolver{
-        P, B, UP <: UniquePoints, MO <: MonodromySettings,
+        P, W <: MonodromyWorker{P}, B, UP <: UniquePoints, MO <: MonodromySettings,
         CS <: DuplicateCheckStore,
     }
     const work::LoopWork{B}
-    const pool::WorkerPool{MonodromyWorkerState{P}}
+    const pool::WorkerPool{W}
     loops::Vector{MonodromyLoop{P}}
     const unique_points::UP
     const certified_solutions::CS
@@ -134,12 +123,12 @@ end
 # The two aliases partition the `CS` bound, so the deduplication path has a
 # method for every solver.
 const HeuristicMonodromySolver = MonodromySolver{
-    P, B, UP, MO, NoCertifiedSolutions,
-} where {P, B, UP <: UniquePoints, MO <: MonodromySettings}
+    P, W, B, UP, MO, NoCertifiedSolutions,
+} where {P, W <: MonodromyWorker{P}, B, UP <: UniquePoints, MO <: MonodromySettings}
 const CertifiedMonodromySolver = MonodromySolver{
-    P, B, UP, MO, CS,
+    P, W, B, UP, MO, CS,
 } where {
-    P, B, UP <: UniquePoints, MO <: MonodromySettings,
+    P, W <: MonodromyWorker{P}, B, UP <: UniquePoints, MO <: MonodromySettings,
     CS <: AbstractCertifiedSolutions,
 }
 
@@ -154,12 +143,12 @@ function with_chart_actions(
 end
 
 function with_monodromy_solver_from_builder(
-        f::Fn, worker::MonodromyWorkerState{P}, builder::B, n::Int,
+        f::Fn, worker::W, builder::B, n::Int,
         options::MO, chart::AffineChart, use_chart::Bool,
         # Required, so a new route cannot silently downgrade to the heuristic check.
         certified_solutions::CS,
     ) where {
-        Fn, P, B, MO <: MonodromySettings, CS <: DuplicateCheckStore,
+        Fn, P, W <: MonodromyWorker{P}, B, MO <: MonodromySettings, CS <: DuplicateCheckStore,
     }
     return with_chart_actions(options, chart, use_chart) do group_actions, orbit_chart
         f(
@@ -172,10 +161,11 @@ function with_monodromy_solver_from_builder(
 end
 
 function monodromy_solver_from_builder(
-        worker::MonodromyWorkerState{P}, builder::B, n::Int, options::MO,
+        worker::W, builder::B, n::Int, options::MO,
         group_actions::GA, orbit_chart::AffineChart, certified_solutions::CS,
     ) where {
-        P, B, GA <: GroupActions, MO <: MonodromySettings, CS <: DuplicateCheckStore,
+        P, W <: MonodromyWorker{P}, B, GA <: GroupActions, MO <: MonodromySettings,
+        CS <: DuplicateCheckStore,
     }
     unique_points = UniquePoints(
         n; distance = options.distance, group_actions = group_actions, chart = orbit_chart,
@@ -209,59 +199,33 @@ struct MonodromyBuilder{S <: SystemLike, P}
     coords::SubspaceCoords.T
 end
 
-(builder::MonodromyBuilder)() =
+(builder::MonodromyBuilder{S, Vector{ComplexF64}})() where {S} =
     monodromy_worker(system_evaluator(builder.system), builder)
+(builder::MonodromyBuilder{S, AffineSubspace{ComplexF64}})() where {S} =
+    monodromy_worker(builder)
 
 function monodromy_worker(
         sys_eval::SystemEvaluator, b::MonodromyBuilder{S, Vector{ComplexF64}},
-    )::MonodromyWorkerState{Vector{ComplexF64}} where {S}
+    )::ParameterMonodromyWorker where {S}
     H = ParameterHomotopy(sys_eval, b.base => b.base)
-    parameter = ParameterHomotopy[H]
-    intrinsic = IntrinsicSubspaceHomotopy[]
-    extrinsic = ExtrinsicSubspaceHomotopy[]
-    isempty(b.chart) &&
-        return monodromy_worker_state(H, b, parameter, intrinsic, extrinsic)
-    return monodromy_worker_state(
-        AffineChartHomotopy(H, b.chart), b, parameter, intrinsic, extrinsic,
+    tracked = isempty(b.chart) ? H : AffineChartHomotopy(H, b.chart)
+    tr = Tracker(tracked; options = b.tracker_options)
+    eg = EndgameTracker(tr; options = MONODROMY_ENDGAME)
+    return ParameterMonodromyWorker(
+        eg, tr, copy(b.base), zeros(ComplexF64, b.nvariables),
+        zeros(ComplexF64, b.nvariables), b.chart, H,
     )
 end
 
 function monodromy_worker(
-        sys_eval::SystemEvaluator, b::MonodromyBuilder{S, AffineSubspace{ComplexF64}},
-    )::MonodromyWorkerState{AffineSubspace{ComplexF64}} where {S}
-    L = b.base
-    parameter = ParameterHomotopy[]
-    if b.coords == SubspaceCoords.INTRINSIC
-        base_eval = isempty(b.chart) ? sys_eval :
-            SystemEvaluator(AffineChartSystem(sys_eval, b.chart))
-        Hi = IntrinsicSubspaceHomotopy(base_eval, L => L; gamma = b.gamma)
-        return monodromy_worker_state(
-            Hi, b, parameter, IntrinsicSubspaceHomotopy[Hi], ExtrinsicSubspaceHomotopy[],
-        )
-    end
-    He = ExtrinsicSubspaceHomotopy(sys_eval, L => L; gamma = b.gamma)
-    intrinsic = IntrinsicSubspaceHomotopy[]
-    extrinsic = ExtrinsicSubspaceHomotopy[He]
-    isempty(b.chart) &&
-        return monodromy_worker_state(He, b, parameter, intrinsic, extrinsic)
-    return monodromy_worker_state(
-        AffineChartHomotopy(He, b.chart), b, parameter, intrinsic, extrinsic,
+        b::MonodromyBuilder{S, AffineSubspace{ComplexF64}},
+    )::SubspaceMonodromyWorker where {S}
+    T = SubspaceTracker(
+        b.system, b.base => b.base;
+        chart = b.chart, gamma = b.gamma, coords = b.coords,
+        tracker_options = b.tracker_options, endgame_options = MONODROMY_ENDGAME,
     )
-end
-
-function monodromy_worker_state(
-        H::AbstractHomotopy, b::MonodromyBuilder{S, P},
-        parameter::Vector{ParameterHomotopy},
-        intrinsic::Vector{IntrinsicSubspaceHomotopy},
-        extrinsic::Vector{ExtrinsicSubspaceHomotopy},
-    )::MonodromyWorkerState{P} where {S, P}
-    tr = Tracker(H; options = b.tracker_options)
-    eg = EndgameTracker(tr; options = MONODROMY_ENDGAME)
-    m, n_u = size(H)
-    return MonodromyWorkerState{P}(
-        eg, tr, copy(b.base), zeros(ComplexF64, b.nvariables), zeros(ComplexF64, n_u),
-        b.chart, parameter, intrinsic, extrinsic, (m, n_u),
-    )
+    return SubspaceMonodromyWorker(T, copy(b.base), zeros(ComplexF64, b.nvariables))
 end
 
 @noinline certification_needs_equations(F) = throw(
@@ -344,8 +308,7 @@ function with_monodromy_solver(
     chart = projective ? drawn : AffineChart()
     gamma = random_gamma(rng)
     builder = MonodromyBuilder(
-        F, copy(L), chart, n, tracker_options, gamma,
-        resolved_coords(coords, L),
+        F, copy(L), chart, n, tracker_options, gamma, coords,
     )
     return with_certified_accumulator(F, options.duplicate_check, L, chart) do cs
         with_monodromy_solver_from_builder(
@@ -449,54 +412,79 @@ function accumulate_trace!(MS::MonodromySolver, columns::Matrix{ComplexF64})::No
     return nothing
 end
 
+function monodromy_job_result(
+        tracker::Union{EndgameTracker, SubspaceTracker}, job::MonodromyJob,
+        x::Vector{ComplexF64}, trace::Matrix{ComplexF64},
+    )::MonodromyJobResult
+    acc = accuracy(tracker)
+    sd = track_seed(tracker)
+    is_singular(tracker) && return MonodromyJobResult(
+        job.id, job.loop_id, true, true, ComplexF64[], acc,
+        sd.ω, sd.μ, accepted_steps(tracker), rejected_steps(tracker),
+        endgame_steps(tracker), used_extended_precision(tracker), trace,
+    )
+    return MonodromyJobResult(
+        job.id, job.loop_id, true, false, copy(x), acc, sd.ω, sd.μ,
+        accepted_steps(tracker), rejected_steps(tracker), endgame_steps(tracker),
+        used_extended_precision(tracker), trace,
+    )
+end
+
+function finish_loop_segment!(
+        ws::ParameterMonodromyWorker, job::MonodromyJob{Vector{ComplexF64}},
+        seed::TrackSeed, trace::Matrix{ComplexF64},
+    )::MonodromyJobResult
+    u = tracker_input!(ws)
+    eg = ws.tracker
+    eg_code = track!(eg, u, 1.0 => 0.0, seed)
+    eg_code == EndgameCode.SUCCESS || return failed_job_result(job, trace)
+    if !is_singular(eg)
+        copyto!(ws.x_buffer, solution(eg))
+        isempty(ws.chart) || on_chart!(ws.x_buffer, ws.chart)
+    end
+    return monodromy_job_result(eg, job, ws.x_buffer, trace)
+end
+
+function finish_loop_segment!(
+        ws::SubspaceMonodromyWorker, job::MonodromyJob{AffineSubspace{ComplexF64}},
+        seed::TrackSeed, trace::Matrix{ComplexF64},
+    )::MonodromyJobResult
+    eg_code = track!(ws.tracker, ws.x_buffer, seed)
+    eg_code == EndgameCode.SUCCESS || return failed_job_result(job, trace)
+    return monodromy_job_result(ws.tracker, job, ws.x_buffer, trace)
+end
+
 function track_loop!(
-        ws::MonodromyWorkerState{P}, job::MonodromyJob{P},
+        ws::MonodromyWorker{P}, job::MonodromyJob{P},
     )::MonodromyJobResult where {P}
-    tr = ws.segment_tracker
     x = ws.x_buffer
     loop = job.loop
     copyto!(x, job.x)
     trace = EMPTY_TRACE_COLUMNS
+    seed = job.seed
 
     if P === AffineSubspace{ComplexF64} && job.collect_trace
         cols = Matrix{ComplexF64}(undef, length(x), 3)
         copyto!(view(cols, :, 1), x)
         set_loop_segment!(ws, loop, 1)
-        track_middle_segment!(ws, job.seed) ||
-            return failed_job_result(job, trace)
+        ok, seed = track_middle_segment!(ws, seed)
+        ok || return failed_job_result(job, trace)
         copyto!(view(cols, :, 2), x)
         set_loop_segment!(ws, loop, 2)
-        track_middle_segment!(ws, track_seed(tr)) ||
-            return failed_job_result(job, trace)
+        ok, seed = track_middle_segment!(ws, seed)
+        ok || return failed_job_result(job, trace)
         copyto!(view(cols, :, 3), x)
         trace = cols
     else
         retarget!(ws, loop.p, loop.p₁)
-        track_middle_segment!(ws, job.seed) ||
-            return failed_job_result(job, trace)
+        ok, seed = track_middle_segment!(ws, seed)
+        ok || return failed_job_result(job, trace)
     end
 
     retarget!(ws, loop.p₁, loop.p₂)
-    track_middle_segment!(ws, track_seed(tr)) ||
-        return failed_job_result(job, trace)
+    ok, seed = track_middle_segment!(ws, seed)
+    ok || return failed_job_result(job, trace)
 
     retarget!(ws, loop.p₂, loop.p)
-    u = tracker_input!(ws)
-    eg = ws.tracker
-    eg_code = track!(eg, u, 1.0 => 0.0, track_seed(tr))
-    eg_code == EndgameCode.SUCCESS || return failed_job_result(job, trace)
-    acc = accuracy(eg)
-    sd = track_seed(eg)
-    is_singular(eg) && return MonodromyJobResult(
-        job.id, job.loop_id, true, true, ComplexF64[], acc,
-        sd.ω, sd.μ, accepted_steps(eg), rejected_steps(eg), endgame_steps(eg),
-        used_extended_precision(eg), trace,
-    )
-    tracker_output!(ws, solution(eg))
-    normalize_solution!(ws, x)
-    return MonodromyJobResult(
-        job.id, job.loop_id, true, false, copy(x), acc, sd.ω, sd.μ,
-        accepted_steps(eg), rejected_steps(eg), endgame_steps(eg),
-        used_extended_precision(eg), trace,
-    )
+    return finish_loop_segment!(ws, job, seed, trace)
 end

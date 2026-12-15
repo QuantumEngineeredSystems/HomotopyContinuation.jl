@@ -23,11 +23,6 @@ function check_start_target(G::CloneableSystem, F::CloneableSystem)::Nothing
     return nothing
 end
 
-"""
-    check_start_length(points::Vector{Vector{ComplexF64}}, n::Int)
-
-Validate that every start point in `points` has length `n`, throwing `ArgumentError` otherwise.
-"""
 function check_start_length(points::Vector{Vector{ComplexF64}}, n::Int)::Nothing
     for x in points
         length(x) == n || throw(
@@ -61,11 +56,6 @@ function solve_cache(
     return SolveCache(run, plan, alg)
 end
 
-"""
-    place_on_chart!(points, H_or_chart)
-
-Rescale projective start points in place so they lie on the affine chart of `H_or_chart`.
-"""
 place_on_chart!(::Vector{Vector{ComplexF64}}, ::AbstractHomotopy)::Nothing = nothing
 
 place_on_chart!(

@@ -39,12 +39,6 @@ rebuild_sliced(
 # `L = {b₀ + K u}` is invariant under scaling coordinates `g` by α ∈ ℂ* iff
 # `A * P_g(x) == 0` for all `x ∈ L`, i.e., `A[:, g] * b₀[g] ≈ 0` and
 # `A[:, g] * K[g, :] ≈ 0`. Checking via extrinsic × intrinsic is basis-independent.
-"""
-    group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int}) -> Bool
-
-Return `true` when the linear slice `L` is invariant under scaling the projective
-coordinate group `g`.
-"""
 function group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int})::Bool
     codim(L) == 0 && return true
     A = extrinsic(L).A
@@ -79,11 +73,6 @@ function compatible_projective_groups(F::CloneableSystem, L::AffineSubspace)::Ve
     return Vector{Int}[g for g in projective_groups(F) if group_compatible_with_subspace(L, g)]
 end
 
-"""
-    random_affine_chart(rng, groups, n) -> AffineChart
-
-Draw a random complex [`AffineChart`](@ref) for the projective variable `groups` in `ℂ^n`.
-"""
 function random_affine_chart(
         rng::Random.AbstractRNG, groups::Vector{Vector{Int}}, n::Int,
     )::AffineChart

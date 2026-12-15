@@ -374,12 +374,6 @@ end
 
 # The choice is made against the start subspace, which the algorithm struct does
 # not know, so `AUTO` is resolved here rather than at construction.
-"""
-    resolved_coords(coords::SubspaceCoords.T, L::AffineSubspace) -> SubspaceCoords.T
-
-Resolve `SubspaceCoords.AUTO` to either `INTRINSIC` or `EXTRINSIC` based on the
-dimension and codimension of `L`.
-"""
 function resolved_coords(coords::SubspaceCoords.T, L::AffineSubspace)::SubspaceCoords.T
     coords == SubspaceCoords.AUTO || return coords
     return default_intrinsic(L) ? SubspaceCoords.INTRINSIC : SubspaceCoords.EXTRINSIC
@@ -822,13 +816,6 @@ function translate!(L::AffineSubspace, δb)
     return L
 end
 
-"""
-    check_subspace_pair(L₁::AffineSubspace, L₀::AffineSubspace)
-    check_subspace_pair(F::CloneableSystem, L₁::AffineSubspace, L₀::AffineSubspace)
-
-Validate that `L₁` and `L₀` share ambient dimension and codimension (and match `F`
-when provided), throwing an `ArgumentError` otherwise.
-"""
 function check_subspace_pair(L₁::AffineSubspace, L₀::AffineSubspace)::Nothing
     ambient_dim(L₁) == ambient_dim(L₀) && dim(L₁) == dim(L₀) || throw(
         ArgumentError(

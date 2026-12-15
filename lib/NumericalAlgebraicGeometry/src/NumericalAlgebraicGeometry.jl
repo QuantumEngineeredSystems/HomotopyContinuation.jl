@@ -19,7 +19,7 @@ using MonodromyHomotopy: Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates, CertifiedDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
     TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces,
-    pencil_points, PencilTranslate, arrived_points, find_start_pair, rebase
+    pencil_points, PencilTranslate, find_start_pair, rebase
 import MonodromyHomotopy: trace_test, trace_tol, incomplete_tol
 using HomotopyContinuationCore: HomotopyContinuationCore,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,
@@ -29,7 +29,7 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     TotalDegree, Continuation,
     Result, PathResult, Singularity, results, nsolutions,
     is_failed, is_nonsingular, is_singular, path_results,
-    last_path_point, accuracy, UniquePoints, add_point!, clusters,
+    last_path_point, accuracy, UniquePoints, add_point!, clusters, recluster,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
     AbstractHomotopy, AffineChart, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
     RunSettings, SerialExecutor, executor, seed, show_progress, is_nested, with_seed, without_progress, nested_run,

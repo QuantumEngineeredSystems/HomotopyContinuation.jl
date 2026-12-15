@@ -127,11 +127,6 @@ final update. NaN for an underdetermined system, whose steps factorize no worksp
 LA.cond(cache::NewtonCache)::Float64 =
     isempty(cache.J_wide) ? LA.cond(cache.workspace) : NaN
 
-"""
-    newton_cache(S::SystemEvaluator) -> NewtonCache
-
-Build a [`NewtonCache`](@ref) directly from an already-constructed [`SystemEvaluator`](@ref).
-"""
 function newton_cache(S::SystemEvaluator)::NewtonCache
     m, n = size(S)
     workspace = m >= n ? MatrixWorkspace(m, n) : MatrixWorkspace(1, 1)
@@ -149,6 +144,39 @@ function newton_cache(S::SystemEvaluator)::NewtonCache
         workspace,
         J_wide,
     )
+end
+
+"""
+    set_subspace!(cache::NewtonCache, L::AffineSubspace) -> NewtonCache
+
+Update the linear slice equations of a [`NewtonCache`](@ref) built from a
+[`SlicedSystem`](@ref) in place to those of `L`, without reallocating buffers. Throws an
+`ArgumentError` if `cache` was not built from a `SlicedSystem` or if the ambient
+dimension or codimension of `L` does not match.
+"""
+function set_subspace!(cache::NewtonCache, L::AffineSubspace)::NewtonCache
+    return @match cache.evaluator begin
+        SystemBackend.Sliced(lrs) => begin
+            E = extrinsic(L)
+            k, n = size(E.A)
+            (size(lrs.Aᵗ, 1) == n && size(lrs.Aᵗ, 2) == k) || throw(
+                ArgumentError(
+                    "Subspace has codimension $k in ambient dimension $n, expected " *
+                        "codimension $(size(lrs.Aᵗ, 2)) in ambient dimension $(size(lrs.Aᵗ, 1)).",
+                ),
+            )
+            @inbounds for j in 1:n, i in 1:k
+                lrs.Aᵗ[j, i] = E.A[i, j]
+            end
+            copyto!(lrs.b, E.b)
+            return cache
+        end
+        _ => throw(
+            ArgumentError(
+                "`set_subspace!` requires a `NewtonCache` built from a `SlicedSystem`.",
+            ),
+        )
+    end
 end
 
 # Minimum-norm solution of underdetermined `J * Δx = r` (`m < n`): column-pivoted

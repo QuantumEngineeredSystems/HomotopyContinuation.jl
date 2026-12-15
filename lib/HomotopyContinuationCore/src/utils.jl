@@ -6,20 +6,7 @@ realness filters, the relative size of an imaginary part below which a
 coordinate counts as real.
 """
 const DEFAULT_REAL_TOL = 1.0e-6
-"""
-    DEFAULT_CLUSTER_ATOL
-
-Default absolute tolerance used when clustering nearby solutions in [`UniquePoints`](@ref)
-and [`recluster`](@ref).
-"""
 const DEFAULT_CLUSTER_ATOL = 1.0e-14
-
-"""
-    DEFAULT_CLUSTER_RTOL
-
-Default relative tolerance used when clustering nearby solutions in [`UniquePoints`](@ref)
-and [`recluster`](@ref).
-"""
 const DEFAULT_CLUSTER_RTOL = 1.0e-8
 
 # Stored and loaded as one atomic unit, so a reader sees an empty slot or a complete
