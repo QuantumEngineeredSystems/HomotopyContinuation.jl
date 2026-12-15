@@ -52,9 +52,9 @@ end
 """
     AbstractDuplicateCheck
 
-Supertype of the `duplicate_check` option of [`Monodromy`](@ref), which decides how
-a monodromy run recognizes a solution it has already found:
-[`HeuristicDuplicates`](@ref) or [`CertifiedDuplicates`](@ref).
+Supertype of built-in `duplicate_check` options of [`Monodromy`](@ref), such as
+[`HeuristicDuplicates`](@ref). Extensions may also supply their own duplicate checker
+types by implementing [`check_duplicate_check`](@ref) and [`duplicate_store`](@ref).
 """
 abstract type AbstractDuplicateCheck end
 
@@ -68,129 +68,83 @@ already found when it lies within the deduplication distance of it, as
 struct HeuristicDuplicates <: AbstractDuplicateCheck end
 
 """
-    CertifiedDuplicates(; max_precision = 256, refine = true)
+    DuplicateVerdict
 
-The `duplicate_check` of [`Monodromy`](@ref) that accepts a solution only if it
-certifies as distinct from every solution found so far, and discards an endpoint
-that certifies as neither. Needs `using HomotopyContinuationCertification`;
-[`Monodromy`](@ref) throws an `ArgumentError` without it.
-
-* `max_precision = 256`: largest precision, in bits, used when certifying. At
-  least `53`.
-* `refine = true`: refine an endpoint with Newton's method before certifying it.
+The verdict returned by [`admit_candidate!`](@ref) for a monodromy endpoint:
+`NEW` (accepted as a new distinct solution), `DUPLICATE` (matches a stored solution),
+or `DISCARDED` (rejected without storing).
 """
-struct CertifiedDuplicates <: AbstractDuplicateCheck
-    max_precision::Int
-    refine::Bool
-end
-
-function CertifiedDuplicates(; max_precision::Int = 256, refine::Bool = true)
-    check_option(max_precision >= 53, :max_precision, max_precision, "at least 53")
-    return CertifiedDuplicates(max_precision, refine)
-end
-
-"""
-    AddSolutionCode
-
-The verdict on a solution offered to an accumulator of certified-distinct solutions:
-`NEW` (certified, and distinct from every stored solution), `DUPLICATE`
-(certified, and the same true solution as a stored one) or `INCONCLUSIVE`.
-"""
-@enumx AddSolutionCode::Int8 begin
+@enumx DuplicateVerdict::Int8 begin
     NEW
     DUPLICATE
-    INCONCLUSIVE
+    DISCARDED
 end
 
-@noinline certification_required() = throw(
+"""
+    AbstractDuplicateStore
+
+Supertype of the duplicate-checking store held by a monodromy solver. Extensions
+implement [`duplicate_store`](@ref), [`prepare_candidate`](@ref),
+[`admit_candidate!`](@ref), and `Base.empty!` for their concrete store subtype.
+"""
+abstract type AbstractDuplicateStore end
+
+struct HeuristicStore <: AbstractDuplicateStore end
+
+@noinline unsupported_duplicate_store(store::AbstractDuplicateStore) = throw(
     ArgumentError(
-        "`duplicate_check = CertifiedDuplicates()` needs Krawczyk certification: run " *
-            "`using HomotopyContinuationCertification`.",
+        "duplicate store $(typeof(store)) does not implement the MonodromyHomotopy duplicate-store interface.",
     ),
 )
 
-# `NoCertifiedSolutions` and `AbstractCertifiedSolutions` are disjoint, so the
-# certification hooks have no method for the heuristic check.
-abstract type DuplicateCheckStore end
+Base.empty!(store::HeuristicStore)::HeuristicStore = store
+Base.empty!(store::AbstractDuplicateStore) = unsupported_duplicate_store(store)
 
 """
-    AbstractCertifiedSolutions
+    check_duplicate_check(dc) -> Nothing
 
-Supertype of the accumulator of certified-distinct solutions that
-`duplicate_check = CertifiedDuplicates()` files monodromy endpoints into.
-`HomotopyContinuationCertification` provides the implementation.
+Validate `dc` as a `duplicate_check` option of [`Monodromy`](@ref), throwing an
+`ArgumentError` if unsupported. Subtypes of [`AbstractDuplicateCheck`](@ref) are
+accepted by default; extensions define a method for their own checker types.
 """
-abstract type AbstractCertifiedSolutions <: DuplicateCheckStore end
-
-"""
-    AbstractCertifiedCandidate
-
-Supertype of a monodromy endpoint that has been certified but not yet filed into an
-[`AbstractCertifiedSolutions`](@ref).
-"""
-abstract type AbstractCertifiedCandidate end
-
-struct NoCandidate <: AbstractCertifiedCandidate end
-
-struct NoCertifiedSolutions <: DuplicateCheckStore end
+check_duplicate_check(::AbstractDuplicateCheck)::Nothing = nothing
+check_duplicate_check(dc) = throw(
+    ArgumentError(
+        "`duplicate_check` must be `HeuristicDuplicates()` or a supported duplicate checker, got $(repr(dc)).",
+    ),
+)
 
 """
-    monodromy_certified_solutions(F::System, p::Vector{ComplexF64},
-                                  check::CertifiedDuplicates) -> AbstractCertifiedSolutions
+    duplicate_store(check, F::System, p::Vector{ComplexF64}) -> AbstractDuplicateStore
 
-An empty accumulator of certified-distinct solutions of `F` at the parameters `p`,
-which are empty for a parameter-free `F`, certified with the options of `check`.
-Hook of `duplicate_check = CertifiedDuplicates()`, implemented by
-`HomotopyContinuationCertification`. It has no fallback method, so a method exists
-exactly when that package is loaded.
+Construct an empty duplicate store for `check` on the square system `F` at parameters
+`p` (empty for a parameter-free `F`).
 """
-function monodromy_certified_solutions end
+function duplicate_store end
 
 """
-    monodromy_certify_candidate(store::AbstractCertifiedSolutions,
-                                x::Vector{ComplexF64}) -> AbstractCertifiedCandidate
+    prepare_candidate(store::AbstractDuplicateStore, x::Vector{ComplexF64})
 
-Certify the endpoint `x` against `store` without filing it. Called by one task at a
-time.
+Prepare a monodromy endpoint `x` for admission into `store`, called outside the
+interrupt-shielded filing section.
 """
-function monodromy_certify_candidate(
-        ::AbstractCertifiedSolutions, ::Vector{ComplexF64},
-    )::AbstractCertifiedCandidate
-    return certification_required()
+prepare_candidate(::HeuristicStore, ::Vector{ComplexF64})::Nothing = nothing
+prepare_candidate(store::AbstractDuplicateStore, ::Vector{ComplexF64}) =
+    unsupported_duplicate_store(store)
+
+"""
+    admit_candidate!(store::AbstractDuplicateStore, candidate, res::PathResult, index::Int)
+        -> Tuple{DuplicateVerdict.T, Int, PathResult}
+
+Decide whether `candidate` (produced by [`prepare_candidate`](@ref) for `res`) is a
+`NEW`, `DUPLICATE`, or `DISCARDED` solution under `index`, returning
+`(verdict, representative, accepted)`.
+"""
+function admit_candidate!(
+        store::AbstractDuplicateStore, candidate, res::PathResult, index::Int,
+    )::Tuple{DuplicateVerdict.T, Int, PathResult}
+    return unsupported_duplicate_store(store)
 end
-
-"""
-    monodromy_file_certified!(store::AbstractCertifiedSolutions,
-                              candidate::AbstractCertifiedCandidate, index::Int)
-        -> Tuple{AddSolutionCode.T, Int}
-
-File `candidate` under `index` and return the verdict with the index of the stored
-solution the candidate represents. Called by one task at a time.
-"""
-function monodromy_file_certified!(
-        ::AbstractCertifiedSolutions, ::AbstractCertifiedCandidate, ::Int,
-    )::Tuple{AddSolutionCode.T, Int}
-    return certification_required()
-end
-
-"""
-    monodromy_certified_endpoint(store::AbstractCertifiedSolutions,
-                                 candidate::AbstractCertifiedCandidate)
-        -> @NamedTuple{solution::Vector{ComplexF64}, accuracy::Float64,
-                       residual::Float64, condition::Float64}
-
-The endpoint stored for a candidate that filed as `NEW`: the midpoint
-of its certified enclosure, with the Newton update norm, the residual and the Jacobian
-condition estimate measured at that point.
-"""
-function monodromy_certified_endpoint(
-        ::AbstractCertifiedSolutions, ::AbstractCertifiedCandidate,
-    )::CertifiedEndpoint
-    return certification_required()
-end
-
-# Declared with the certification hooks so the certified route infers in core alone.
-Base.empty!(::AbstractCertifiedSolutions) = certification_required()
 
 always_false(args...) = false
 
@@ -283,7 +237,7 @@ show_field(io::IO, ::Symbol, x::MonodromyOptions)::Nothing = show_fields(io, x)
 
 # Every setting of a monodromy run: the user's `MonodromyOptions` and the values a
 # stage fixes.
-struct MonodromySettings{D, GA <: GroupActions, CB, PS, DC <: AbstractDuplicateCheck}
+struct MonodromySettings{D, GA <: GroupActions, CB, PS, DC}
     monodromy_options::MonodromyOptions
     group_actions::GA
     loop_finished_callback::CB
@@ -438,16 +392,13 @@ Stopping:
 
 Deduplication:
 * `duplicate_check = HeuristicDuplicates()`: how a new solution is recognized as
-  one already found, an [`AbstractDuplicateCheck`](@ref).
-  [`HeuristicDuplicates`](@ref) deduplicates by distance through
-  [`UniquePoints`](@ref). [`CertifiedDuplicates`](@ref) accepts a solution only if
-  it certifies as distinct from every solution found so far, and discards an
-  endpoint that certifies as neither; the accepted solutions are the certified
-  interval midpoints, so [`solutions`](@ref) returns certified approximations, and
-  the `certified_duplicates` and `discarded_uncertified` keys of
-  [`statistics`](@ref) report the counts. It needs
-  `using HomotopyContinuationCertification`, and without it the constructor throws
-  an `ArgumentError`.
+  one already found. [`HeuristicDuplicates`](@ref) deduplicates by distance through
+  [`UniquePoints`](@ref). With `HomotopyContinuationCertification` loaded,
+  `CertifiedDuplicates()` accepts a solution only if it certifies as distinct from
+  every solution found so far, and discards an endpoint that certifies as neither;
+  the accepted solutions are the certified interval midpoints, so [`solutions`](@ref)
+  returns certified approximations, and the `certified_duplicates` and
+  `discarded_uncertified` keys of [`statistics`](@ref) report the counts.
 * `distance = InfNorm()`: the distance `distance(x, y)` of the deduplication.
   A distance that declares `satisfies_triangle_inequality` is searched
   faster.
@@ -457,7 +408,7 @@ Deduplication:
   same: a non-negative number, or [`EndpointRtol`](@ref) to
   derive it from each endpoint.
 """
-struct Monodromy{DC <: AbstractDuplicateCheck, MO <: MonodromySettings, B} <: AbstractAlgorithm
+struct Monodromy{DC, MO <: MonodromySettings, B} <: AbstractAlgorithm
     common::CommonOptions
     options::MO
     coords::SubspaceCoords.T
@@ -565,7 +516,7 @@ function Monodromy(
         stop_on_trace_test::Bool = true,
         trace_tol::Real = 1.0e-6,
         trace_vars::Int = 0,
-        duplicate_check::AbstractDuplicateCheck = HeuristicDuplicates(),
+        duplicate_check = HeuristicDuplicates(),
         distance = InfNorm(),
         atol::Real = 1.0e-14,
         rtol = EndpointRtol(),
@@ -611,15 +562,6 @@ function Monodromy(
         CommonOptions(tracker_options, MONODROMY_ENDGAME),
         options, coords, monodromy_starts(starts), B,
     )
-end
-
-check_duplicate_check(::HeuristicDuplicates)::Nothing = nothing
-function check_duplicate_check(::CertifiedDuplicates)::Nothing
-    hasmethod(
-        monodromy_certified_solutions,
-        Tuple{System, Vector{ComplexF64}, CertifiedDuplicates},
-    ) || certification_required()
-    return nothing
 end
 
 # Unannotated on purpose: an annotation would assert the UnionAll and lose the

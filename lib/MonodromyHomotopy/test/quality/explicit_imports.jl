@@ -11,7 +11,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "explicit_
 const ALLOW_UNANALYZABLE = (
     MonodromyHomotopy.MonodromyCode,
     MonodromyHomotopy.ReuseLoops,
-    MonodromyHomotopy.AddSolutionCode,
+    MonodromyHomotopy.DuplicateVerdict,
     MonodromyHomotopy.TraceTestCode,
 )
 

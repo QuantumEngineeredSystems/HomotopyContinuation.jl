@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
+using MonodromyHomotopy: MonodromyHomotopy
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry
 using CheckConcreteStructs: all_concrete
 
@@ -9,6 +10,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "concrete_
 const CHECKED_MODULES = (
     Cert,
     Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
+    Base.get_extension(Cert, :MonodromyHomotopyExt),
 )
 
 test_concrete_types(CHECKED_MODULES, CertificationWorkloads.run, CertificationWorkloads.workloads())

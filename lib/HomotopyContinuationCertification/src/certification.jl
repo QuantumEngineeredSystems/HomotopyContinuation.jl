@@ -39,6 +39,41 @@ check_max_precision(max_precision::Int)::Nothing = max_precision >= 53 ? nothing
     throw(ArgumentError("`max_precision` must be at least 53, got $max_precision."))
 
 """
+    AddSolutionCode
+
+The verdict on a solution offered to an accumulator of certified-distinct solutions:
+`NEW` (certified, and distinct from every stored solution), `DUPLICATE`
+(certified, and the same true solution as a stored one) or `INCONCLUSIVE`.
+"""
+@enumx AddSolutionCode::Int8 begin
+    NEW
+    DUPLICATE
+    INCONCLUSIVE
+end
+
+"""
+    CertifiedDuplicates(; max_precision = 256, refine = true)
+
+The `duplicate_check` option of `Monodromy` that accepts a solution only if it
+certifies as distinct from every solution found so far, and discards an endpoint
+that certifies as neither. Available for `Monodromy` once `MonodromyHomotopy` is
+loaded.
+
+* `max_precision = 256`: largest precision, in bits, used when certifying. At
+  least `53`.
+* `refine = true`: refine an endpoint with Newton's method before certifying it.
+"""
+struct CertifiedDuplicates
+    max_precision::Int
+    refine::Bool
+end
+
+function CertifiedDuplicates(; max_precision::Int = 256, refine::Bool = true)
+    check_max_precision(max_precision)
+    return CertifiedDuplicates(max_precision, refine)
+end
+
+"""
     SolutionCertificate
 
 Result of [`certify`](@ref) for a single solution. Holds the solution candidate
@@ -1105,6 +1140,7 @@ end
 
 """
     certify(F::System, X, [p], alg = Certification(); executor, show_progress, cache)
+    certify(R::MonodromyResult, alg = Certification(); executor, show_progress, cache)
 
 Attempt to certify that the solution candidates `X` correspond to true solutions
 of the square system `F(x; p)` using interval arithmetic and the Krawczyk method.
@@ -1119,7 +1155,10 @@ The candidates are
   singular endpoints too.
 
 A `MonodromyResult` over a subspace, or on an affine chart, is certified with
-`certify(R)`, and passing it here is an `ArgumentError`.
+`certify(R)`, which certifies its nonsingular solutions as solutions of the square
+system they solve (`system(R)` at `base_point(R)`, sliced by `base_point(R)` and on
+`HomotopyContinuationCore.chart(R)` when the run drew one); passing such a result to
+`certify(F, R)` is an `ArgumentError`.
 
 `p` is enclosed to `max_precision` bits, so what is certified is `F` at an
 enclosure of `p`. This is a stronger statement than
@@ -1131,7 +1170,8 @@ See [`Certification`](@ref) for the options. The `executor` is a
 certificates hold Arb data, which does not cross processes, so a
 `DistributedExecutor` is an `ArgumentError`.
 `show_progress = true` draws a progress bar.
-`cache` is a [`CertificationCache`](@ref) of `F`, used by the first task.
+`cache` is a [`CertificationCache`](@ref) of `F` (or of the certified system of `R`),
+used by the first task.
 
 A `ResultIterator` is certified by its own method, which never holds every
 certificate at once; see [`IteratorCertification`](@ref).
@@ -1165,91 +1205,6 @@ certify(
     show_progress::Bool = true,
     cache::CertificationCache = CertificationCache(F),
 ) = certify(F, X, ComplexF64[], alg; executor, show_progress, cache)
-
-function certify(
-        F::System, R::MonodromyResult, alg::Certification = Certification();
-        executor::AbstractExecutor = ThreadedExecutor(),
-        show_progress::Bool = true,
-        # Checked before the default cache is built, which would reject a sliced
-        # run's `F` as not square instead.
-        cache::CertificationCache = CertificationCache((parameter_base_point(R); F)),
-    )
-    p = parameter_base_point(R)
-    return certify(F, solutions(R), p, alg; executor, show_progress, cache)
-end
-
-function certify(
-        F::System, R::MonodromyResult, p::AbstractVector, alg::Certification = Certification();
-        executor::AbstractExecutor = ThreadedExecutor(),
-        show_progress::Bool = true,
-        cache::CertificationCache = CertificationCache((parameter_base_point(R); F)),
-    )
-    parameter_base_point(R)
-    return certify(F, solutions(R), p, alg; executor, show_progress, cache)
-end
-
-function parameter_base_point(R::MonodromyResult)::Vector{ComplexF64}
-    p = base_point(R)
-    p isa AbstractVector && isempty(chart(R)) && return p
-    throw(
-        ArgumentError(
-            "the solutions of a monodromy run over a subspace or on an affine chart " *
-                "solve the sliced or charted system, not `F`; certify them with " *
-                "`certify(R)`.",
-        ),
-    )
-end
-
-struct DefaultCertificationCache end
-
-"""
-    certify(R::MonodromyResult, alg = Certification(); executor, show_progress, cache)
-
-Certify the nonsingular solutions of the monodromy run `R` as solutions of the
-square system they solve: `system(R)` at the parameters `base_point(R)`, sliced by
-the subspace `base_point(R)` of a subspace run, and on the affine chart
-`HomotopyContinuationCore.chart(R)` when the run drew one. The parameters of a
-parameter run are enclosed as `R` stores them, in `ComplexF64`; `system(R)` must
-be a `System`.
-
-The keywords are those of `certify(F, X)`, and `cache` is a
-[`CertificationCache`](@ref) of the certified system, which it determines.
-"""
-function certify(
-        R::MonodromyResult, alg::Certification = Certification();
-        executor::AbstractExecutor = ThreadedExecutor(),
-        show_progress::Bool = true,
-        cache::Union{CertificationCache, DefaultCertificationCache} = DefaultCertificationCache(),
-    )
-    F = certified_system(R)
-    resolved_cache = cache isa DefaultCertificationCache ? CertificationCache(F) : cache
-    return certify(
-        F, solutions(R), certified_parameters(R), alg;
-        executor, show_progress, cache = resolved_cache,
-    )
-end
-
-certified_system(R::MonodromyResult) = certified_system(system(R), base_point(R), chart(R))
-
-# The run's own chart, not the one `slice` would draw: the solutions lie on it.
-function certified_system(F::System, ::AbstractVector, c::AffineChart)::System
-    isempty(c) && return F
-    L = AffineSubspace(zeros(ComplexF64, 0, nvariables(F)), ComplexF64[])
-    return System(SlicedSystem(F, L, c))
-end
-certified_system(F::System, L::AffineSubspace, c::AffineChart)::System =
-    System(SlicedSystem(F, L, c))
-certified_system(F, ::Any, ::AffineChart) = throw(
-    ArgumentError(
-        "`certify(R)` certifies the equations of a `System`, and this monodromy run " *
-            "solved a $(nameof(typeof(F))); run it on `System(F)` instead.",
-    ),
-)
-
-certified_parameters(R::MonodromyResult)::Vector{ComplexF64} =
-    certified_parameters(base_point(R))
-certified_parameters(p::AbstractVector)::Vector{ComplexF64} = p
-certified_parameters(::AffineSubspace)::Vector{ComplexF64} = ComplexF64[]
 
 # Certificates hold Arb data, which does not cross processes.
 local_executor(exec::Union{SerialExecutor, ThreadedExecutor}) = exec
@@ -1302,8 +1257,7 @@ The distinct solutions are read with [`solutions`](@ref), [`real_solutions`](@re
 and [`certificates`](@ref), and counted with [`nsolutions`](@ref) and [`statistics`](@ref).
 Offering candidates is thread-safe.
 """
-struct DistinctCertifiedSolutions{S <: System, C <: AbstractSolutionCertificate} <:
-    AbstractCertifiedSolutions
+struct DistinctCertifiedSolutions{S <: System, C <: AbstractSolutionCertificate}
     system::S
     parameters::CertificationParameters
     alg::Certification{C}

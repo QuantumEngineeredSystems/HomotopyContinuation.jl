@@ -16,10 +16,14 @@ test_explicit_imports(
     Cert;
     allow_unanalyzable = (
         Cert.IteratorCertificationPhase, Cert.SolutionRelation, Cert.CertifiedMembershipCode,
+        Cert.AddSolutionCode,
     ),
-    qualified_owners = (HomotopyContinuationCore, MonodromyHomotopy),
-    extensions = (Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),),
-    extension_qualified_owners = (HomotopyContinuationCore, NAG),
+    qualified_owners = (HomotopyContinuationCore,),
+    extensions = (
+        Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
+        Base.get_extension(Cert, :MonodromyHomotopyExt),
+    ),
+    extension_qualified_owners = (HomotopyContinuationCore, MonodromyHomotopy, NAG),
     test_dir = dirname(@__DIR__),
     public_api_modules = (
         Cert, HomotopyContinuationCore, PolyhedralHomotopy, MonodromyHomotopy,

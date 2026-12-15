@@ -1,11 +1,7 @@
 using Test
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
-using MonodromyHomotopy: monodromy_certified_solutions
 using Aqua: Aqua
 
 @testset "Aqua" begin
-    Aqua.test_all(
-        Cert;
-        piracies = (; treat_as_own = [monodromy_certified_solutions]),
-    )
+    Aqua.test_all(Cert)
 end

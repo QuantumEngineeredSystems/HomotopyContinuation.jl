@@ -22,22 +22,17 @@ using IntervalTrees: IntervalTrees
 using PrecompileTools: @compile_workload
 
 using HomotopyContinuationCore:
-    System, Expression, AffineSubspace, SlicedSystem, AffineChart, chart, system, expressions, variables,
-    subs, nvariables,
+    System, Expression, expressions, variables,
+    subs,
     nparameters, parameters,
     instruction_sequences,
-    newton, NewtonCache, solution, accuracy, residual,
+    newton, NewtonCache, solution,
     PathResult, AbstractSolutionResult, TotalDegree, solve,
     ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
     make_progress, make_progress_spinner, NoProgress, next_progress!,
     AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks,
     PathWork, WorkerPool, map_paths, StepReport, NoStop
-using MonodromyHomotopy:
-    MonodromyHomotopy,
-    base_point, MonodromyResult, Monodromy,
-    AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
-    CertifiedDuplicates
 
 using StraightLinePrograms: InstructionSequence, Interpreter,
     AbstractTapeBackend, InPlaceInterpreter,
@@ -56,7 +51,6 @@ include("certification.jl")
 include("certification_arb.jl")
 include("iterator_certification.jl")
 include("statistics.jl")
-include("monodromy_certification.jl")
 include("membership.jl")
 include("precompile.jl")
 

@@ -14,7 +14,11 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "..", "test", "helpers", "str
 include(joinpath(@__DIR__, "..", "..", "..", "..", "..", "test", "quality", "exemptions.jl"))
 include(joinpath(@__DIR__, "..", "exemptions.jl"))
 
-const TARGETS = (Cert, Base.get_extension(Cert, :NumericalAlgebraicGeometryExt))
+const TARGETS = (
+    Cert,
+    Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
+    Base.get_extension(Cert, :MonodromyHomotopyExt),
+)
 const INHERITED_OWNERS = (HomotopyContinuationCore, MonodromyHomotopy, StraightLinePrograms)
 
 # `IteratorCertification(; extended_certificate::Bool = false, ...)` intentionally

@@ -324,11 +324,12 @@ function Witness(; solver::Union{SliceSolver, Monodromy} = TotalDegree(), dimens
 end
 
 check_witness_solver(::Union{SliceSolver, Monodromy{HeuristicDuplicates}})::Nothing = nothing
-check_witness_solver(::Monodromy{CertifiedDuplicates}) = throw(
+check_witness_solver(solver::Monodromy) = throw(
     ArgumentError(
         "`Witness` keeps witness points it cannot certify, so its `Monodromy` solver " *
-            "takes no `duplicate_check = CertifiedDuplicates()`; certify the points of " *
-            "the witness set afterwards.",
+            "only accepts `duplicate_check = HeuristicDuplicates()`, got " *
+            "`duplicate_check = $(repr(solver.options.duplicate_check))`; certify the " *
+            "points of the witness set afterwards.",
     ),
 )
 

@@ -16,7 +16,7 @@ using PrecompileTools: @compile_workload
 
 using PolyhedralHomotopy: Polyhedral
 using MonodromyHomotopy: Monodromy, MonodromyCode, MonodromyOptions,
-    HeuristicDuplicates, CertifiedDuplicates,
+    HeuristicDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
     TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces,
     pencil_points, PencilTranslate, find_start_pair, rebase

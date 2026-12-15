@@ -100,8 +100,8 @@ public CoefficientHomotopy, SystemEvaluator
 public CloneableSystem, as_system, full_subspace, rebuild_sliced
 public check_parameter_free
 public checked_seed, random_seed, wait_all
-public CertifiedEndpoint, GroupActions, ProgressSpinner, SystemLike
-public certified_endpoint, check_option, compatible_projective_groups
+public GroupActions, ProgressSpinner, SystemLike
+public check_option, compatible_projective_groups
 public conditioned_chart, find_match, show_field, show_fields, solution_indices
 public system_evaluator
 

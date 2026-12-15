@@ -22,12 +22,6 @@
                 F, [[2.0 + 0im], [-2.0 + 0im]], [4.0 + 0im];
                 executor = SerialExecutor(), show_progress = false,
             )
-            alg = Monodromy(
-                [[1.0 + 0im]], [1.0 + 0im];
-                duplicate_check = CertifiedDuplicates(), target_solutions_count = 2,
-            )
-            R = solve(F, alg; executor = SerialExecutor(), show_progress = false, seed)
-            certify(R; executor = SerialExecutor(), show_progress = false)
         end
         for route in (certify_default, certify_parameterized)
             precompile(route, ()) || @warn "cannot precompile $route"

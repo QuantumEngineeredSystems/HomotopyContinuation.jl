@@ -105,13 +105,13 @@ end
 # Only the admitting task writes it.
 mutable struct MonodromySolver{
         P, W <: MonodromyWorker{P}, B, UP <: UniquePoints, MO <: MonodromySettings,
-        CS <: DuplicateCheckStore,
+        DS <: AbstractDuplicateStore,
     }
     const work::LoopWork{B}
     const pool::WorkerPool{W}
     loops::Vector{MonodromyLoop{P}}
     const unique_points::UP
-    const certified_solutions::CS
+    const duplicate_store::DS
     const options::MO
     statistics::MonodromyStatistics
     const trace::Matrix{ComplexF64}
@@ -120,17 +120,9 @@ mutable struct MonodromySolver{
     trace_dropped::Int
 end
 
-# The two aliases partition the `CS` bound, so the deduplication path has a
-# method for every solver.
 const HeuristicMonodromySolver = MonodromySolver{
-    P, W, B, UP, MO, NoCertifiedSolutions,
+    P, W, B, UP, MO, HeuristicStore,
 } where {P, W <: MonodromyWorker{P}, B, UP <: UniquePoints, MO <: MonodromySettings}
-const CertifiedMonodromySolver = MonodromySolver{
-    P, W, B, UP, MO, CS,
-} where {
-    P, W <: MonodromyWorker{P}, B, UP <: UniquePoints, MO <: MonodromySettings,
-    CS <: AbstractCertifiedSolutions,
-}
 
 # `isempty` is a constant of the `GroupActions` type, so only one branch compiles.
 function with_chart_actions(
@@ -146,15 +138,15 @@ function with_monodromy_solver_from_builder(
         f::Fn, worker::W, builder::B, n::Int,
         options::MO, chart::AffineChart, use_chart::Bool,
         # Required, so a new route cannot silently downgrade to the heuristic check.
-        certified_solutions::CS,
+        store::DS,
     ) where {
-        Fn, P, W <: MonodromyWorker{P}, B, MO <: MonodromySettings, CS <: DuplicateCheckStore,
+        Fn, P, W <: MonodromyWorker{P}, B, MO <: MonodromySettings, DS <: AbstractDuplicateStore,
     }
     return with_chart_actions(options, chart, use_chart) do group_actions, orbit_chart
         f(
             monodromy_solver_from_builder(
                 worker, builder, n, options, group_actions, orbit_chart,
-                certified_solutions,
+                store,
             ),
         )
     end
@@ -162,10 +154,10 @@ end
 
 function monodromy_solver_from_builder(
         worker::W, builder::B, n::Int, options::MO,
-        group_actions::GA, orbit_chart::AffineChart, certified_solutions::CS,
+        group_actions::GA, orbit_chart::AffineChart, store::DS,
     ) where {
         P, W <: MonodromyWorker{P}, B, GA <: GroupActions, MO <: MonodromySettings,
-        CS <: DuplicateCheckStore,
+        DS <: AbstractDuplicateStore,
     }
     unique_points = UniquePoints(
         n; distance = options.distance, group_actions = group_actions, chart = orbit_chart,
@@ -178,7 +170,7 @@ function monodromy_solver_from_builder(
         WorkerPool([worker]),
         MonodromyLoop{P}[],
         unique_points,
-        certified_solutions,
+        store,
         options,
         MonodromyStatistics(),
         trace,
@@ -228,45 +220,46 @@ function monodromy_worker(
     return SubspaceMonodromyWorker(T, copy(b.base), zeros(ComplexF64, b.nvariables))
 end
 
-@noinline certification_needs_equations(F) = throw(
+@noinline duplicate_store_needs_equations(check, F) = throw(
     ArgumentError(
-        "`duplicate_check = CertifiedDuplicates()` certifies the equations of a " *
-            "`System`, which a $(typeof(F)) does not carry.",
+        "`duplicate_check = $(repr(check))` requires the equations of a `System`, " *
+            "which a $(typeof(F)) does not carry.",
     ),
 )
 
-with_certified_system(fn::F, G::System, chart::AffineChart) where {F} =
+with_store_system(fn::Fn, G::System, check, chart::AffineChart) where {Fn} =
     isempty(chart) ? fn(G) :
     fn(rebuild_sliced(G, full_subspace(nvariables(G)), chart))
-with_certified_system(
-    fn::F, G::System, L::AffineSubspace{ComplexF64}, chart::AffineChart,
-) where {F} = fn(rebuild_sliced(G, L, chart))
-with_certified_system(::F, G::SystemLike, ::AffineChart) where {F} =
-    certification_needs_equations(G)
-with_certified_system(
-    ::F, G::SystemLike, ::AffineSubspace{ComplexF64}, ::AffineChart,
-) where {F} = certification_needs_equations(G)
+with_store_system(
+    fn::Fn, G::System, check, L::AffineSubspace{ComplexF64}, chart::AffineChart,
+) where {Fn} = fn(rebuild_sliced(G, L, chart))
+with_store_system(::Fn, G::SystemLike, check, ::AffineChart) where {Fn} =
+    duplicate_store_needs_equations(check, G)
+with_store_system(
+    ::Fn, G::SystemLike, check, ::AffineSubspace{ComplexF64}, ::AffineChart,
+) where {Fn} = duplicate_store_needs_equations(check, G)
 
-with_certified_accumulator(
-    f::Fn, ::SystemLike, ::HeuristicDuplicates, base, ::AffineChart,
-) where {Fn} = f(NoCertifiedSolutions())
+with_duplicate_store(
+    f::Fn, ::SystemLike, ::HeuristicDuplicates, ::Vector{ComplexF64}, ::AffineChart,
+) where {Fn} = f(HeuristicStore())
+with_duplicate_store(
+    f::Fn, ::SystemLike, ::HeuristicDuplicates, ::AffineSubspace{ComplexF64}, ::AffineChart,
+) where {Fn} = f(HeuristicStore())
 
-function with_certified_accumulator(
-        f::Fn, F::SystemLike, check::CertifiedDuplicates, p::Vector{ComplexF64},
-        chart::AffineChart,
+function with_duplicate_store(
+        f::Fn, F::SystemLike, check, p::Vector{ComplexF64}, chart::AffineChart,
     ) where {Fn}
-    return with_certified_system(F, chart) do G
-        f(monodromy_certified_solutions(G, p, check))
+    return with_store_system(F, check, chart) do G
+        f(duplicate_store(check, G, p))
     end
 end
 
-function with_certified_accumulator(
-        f::Fn, F::SystemLike, check::CertifiedDuplicates,
-        L::AffineSubspace{ComplexF64}, chart::AffineChart,
+function with_duplicate_store(
+        f::Fn, F::SystemLike, check, L::AffineSubspace{ComplexF64}, chart::AffineChart,
     ) where {Fn}
     # The sliced system is parameter-free.
-    return with_certified_system(F, L, chart) do G
-        f(monodromy_certified_solutions(G, ComplexF64[], check))
+    return with_store_system(F, check, L, chart) do G
+        f(duplicate_store(check, G, ComplexF64[]))
     end
 end
 
@@ -286,9 +279,9 @@ function with_monodromy_solver(
         SubspaceCoords.EXTRINSIC,
     )
     worker = monodromy_worker(ev, builder)
-    return with_certified_accumulator(F, options.duplicate_check, copy(p), chart) do cs
+    return with_duplicate_store(F, options.duplicate_check, copy(p), chart) do store
         with_monodromy_solver_from_builder(
-            f, worker, builder, n, options, chart, projective, cs,
+            f, worker, builder, n, options, chart, projective, store,
         )
     end
 end
@@ -310,9 +303,9 @@ function with_monodromy_solver(
     builder = MonodromyBuilder(
         F, copy(L), chart, n, tracker_options, gamma, coords,
     )
-    return with_certified_accumulator(F, options.duplicate_check, L, chart) do cs
+    return with_duplicate_store(F, options.duplicate_check, L, chart) do store
         with_monodromy_solver_from_builder(
-            f, builder(), builder, n, options, drawn, projective, cs,
+            f, builder(), builder, n, options, drawn, projective, store,
         )
     end
 end
@@ -338,9 +331,8 @@ end
 loop(MS::MonodromySolver, i::Int) = MS.loops[i]
 nloops(MS::MonodromySolver)::Int = length(MS.loops)
 
-reset_certified!(::HeuristicMonodromySolver) = nothing
-reset_certified!(MS::CertifiedMonodromySolver) =
-    (empty!(MS.certified_solutions); nothing)
+reset_duplicate_store!(::HeuristicMonodromySolver) = nothing
+reset_duplicate_store!(MS::MonodromySolver) = (empty!(MS.duplicate_store); nothing)
 
 function reset_loops!(MS::MonodromySolver{P}) where {P}
     MS.loops = MonodromyLoop{P}[]
