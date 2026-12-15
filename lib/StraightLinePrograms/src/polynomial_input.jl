@@ -18,56 +18,37 @@ function append_unique!(
     return acc
 end
 
-@noinline function collect_variables(polys)
-    Base.@nospecialize polys
-    all_vars = empty(MP.variables(first(polys)))
-    seen = Set(all_vars)
-    for poly in polys
-        append_unique!(all_vars, seen, MP.variables(poly))
-    end
-    stable_sort!(all_vars, lt_variable)
-    return all_vars
+@inline empty_poly_vars(p::MP.RationalPoly) = empty(MP.variables(numerator(p)))
+@inline empty_poly_vars(p) = empty(MP.variables(p))
+
+# `MP.variables` is undefined on `MP.RationalPoly`.
+@inline function collect_poly_vars!(all_vars, seen, p::MP.RationalPoly)
+    append_unique!(all_vars, seen, MP.variables(numerator(p)))
+    return append_unique!(all_vars, seen, MP.variables(denominator(p)))
 end
+@inline collect_poly_vars!(all_vars, seen, p) = append_unique!(all_vars, seen, MP.variables(p))
 
-# `MP.variables` is undefined on `MP.RationalPoly`. `parameters` are matched by name
-# since they may arrive as MP variables or as `Expression`s.
-"""
-    rational_variables(polys, parameters) -> Vector
+default_variables(
+    exprs::AbstractVector{Expression}, parameters::AbstractVector,
+)::Vector{Expression} = variables(exprs; parameters = as_variables(parameters))
 
-The variables of the numerators and denominators of the rational functions `polys`, in MultivariatePolynomials order, other than `parameters`.
-"""
-@noinline function rational_variables(polys, parameters)
+# Converting to `Expression` variables matches `parameters` by name whether they arrive as
+# MultivariatePolynomials variables or as `Expression`s.
+@noinline function default_variables(
+        polys::AbstractVector, parameters::AbstractVector,
+    )::Vector{Expression}
     Base.@nospecialize polys parameters
-    all_vars = empty(MP.variables(numerator(first(polys))))
+    isempty(polys) && return Expression[]
+    all_vars = empty_poly_vars(first(polys))
     seen = Set(all_vars)
     for p in polys
-        append_unique!(all_vars, seen, MP.variables(numerator(p)))
-        append_unique!(all_vars, seen, MP.variables(denominator(p)))
+        collect_poly_vars!(all_vars, seen, p)
     end
     stable_sort!(all_vars, lt_variable)
-    isempty(parameters) && return all_vars
-    param_names = Set{Symbol}(Symbol(p) for p in parameters)
-    filter!(v -> !(Symbol(v) in param_names), all_vars)
-    return all_vars
-end
-
-"""
-    effective_variables_excluding(polys, parameters) -> Vector
-
-The variables of the MultivariatePolynomials polynomials `polys` in creation order, other than `parameters`.
-"""
-@noinline function effective_variables_excluding(polys, parameters)
-    Base.@nospecialize polys parameters
-    all_vars = collect_variables(polys)
-    if isempty(parameters)
-        return collect(all_vars)
-    end
-    param_set = Set(parameters)
-    vars = empty(all_vars)
-    for v in all_vars
-        v in param_set && continue
-        push!(vars, v)
-    end
+    vars = as_variables(all_vars)
+    isempty(parameters) && return vars
+    param_set = Set{Expression}(as_variables(parameters))
+    filter!(v -> !(v in param_set), vars)
     return vars
 end
 

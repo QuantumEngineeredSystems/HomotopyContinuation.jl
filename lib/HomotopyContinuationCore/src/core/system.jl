@@ -161,7 +161,7 @@ function System(
         compile::CompileMode.T = CompileMode.INTERPRETED,
     )::System
     vars = system_variables(variables, variable_groups) do
-        effective_variables_excluding(polys, parameters)
+        default_variables(polys, parameters)
     end
     return System(
         as_expressions(polys), as_variables(parameters), vars, compile, variable_groups,
@@ -207,7 +207,7 @@ function System(
         compile::CompileMode.T = CompileMode.INTERPRETED,
     )::System
     vars = system_variables(variables, variable_groups) do
-        rational_variables(polys, parameters)
+        default_variables(polys, parameters)
     end
     return System(
         as_expressions(polys), as_variables(parameters), vars, compile, variable_groups,

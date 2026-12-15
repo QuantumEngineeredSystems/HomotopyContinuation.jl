@@ -6,22 +6,7 @@
     )
 end
 
-@doc """
-    ExecRun
-
-Sum type for run-length encoded opcode dispatch: one variant per [`OpType.T`](@ref),
-carrying the inclusive end index `stop::Int32` of a contiguous run of instructions
-sharing that opcode. Built by [`compile_exec_runs`](@ref).
-""" ExecRun
-
 const ExecRunT = typeof(ExecRun.OP_STOP(Int32(0)))
-
-@doc """
-    ExecRunT
-
-Concrete sum-type representation of [`ExecRun`](@ref) variants stored in an
-[`Interpreter`](@ref).
-""" ExecRunT
 
 @eval @inline function make_exec_run(op::OpType.T, stop::Int32)::ExecRunT
     $(
@@ -37,12 +22,6 @@ Concrete sum-type representation of [`ExecRun`](@ref) variants stored in an
     )
 end
 
-"""
-    compile_exec_runs(instructions::Vector{Instruction}) -> Vector{ExecRunT}
-
-Group contiguous runs of [`Instruction`](@ref)s sharing the same [`OpType.T`](@ref)
-into a run-length encoded dispatch schedule for [`Interpreter`](@ref).
-"""
 function compile_exec_runs(instructions::Vector{Instruction})::Vector{ExecRunT}
     runs = ExecRunT[]
     n = length(instructions)
@@ -112,23 +91,16 @@ Interpreter(
 @inline memref_set!(r::GenericMemoryRef{<:Any, T}, val, i::Integer) where {T} =
     Core.memoryrefset!(Core.memoryrefnew(r, Int(i), false), convert(T, val), :not_atomic, false)
 
-"""
-    generate_run_arms(arm_body, run_mod; use_memref = false, use_ptr = false) -> Vector{Expr}
-
-The arms of a `Moshi.Match.@match` over an `ExecRun`, one per opcode, for
-generating a run-length encoded execute loop over `instructions` from `i` to `stop`.
-`arm_body(op, operands)` returns the expression executing `op` for `instr = instructions[i]`,
-with `operands` given as `tape[inp[k]]` (or `memref_get(tref, inp[k])` when `use_memref`,
-or `unsafe_load(tptr, inp[k])` when `use_ptr`) or `inp[k]` for an immediate operand.
-"""
-function generate_run_arms(
-        arm_body::Function, run_mod; use_memref::Bool = false, use_ptr::Bool = false,
-    )::Vector{Expr}
-    mod_name = nameof(run_mod)
-    return map(collect(instances(OpType.T))) do op
-        pattern = Expr(:call, Expr(:., mod_name, QuoteNode(Symbol(op))), :stop)
+function run_dispatch(
+        arm_body::Function; use_memref::Bool = false, use_ptr::Bool = false,
+    )::Expr
+    branches = Tuple{Expr, Expr}[]
+    for op in instances(OpType.T)
+        variant = Expr(:., :ExecRun, QuoteNode(Symbol(op)))
+        cond = :(isa_variant(run, $variant))
         if op == OpType.OP_STOP
-            return Expr(:call, :(=>), pattern, :(return nothing))
+            push!(branches, (cond, :(return nothing)))
+            continue
         end
         args = Any[
             should_use_index_not_reference(op, k) ? :(inp[$k]) :
@@ -142,6 +114,7 @@ function generate_run_arms(
         fetch_instr = use_ptr ? :(instr = unsafe_load(iptr, i)) :
             (use_memref ? :(instr = memref_get(iref, i)) : :(instr = instructions[i]))
         body = quote
+            stop = variant_getfield(run, $variant, 1)
             while i <= stop
                 $fetch_instr
                 inp = instr.input
@@ -149,54 +122,12 @@ function generate_run_arms(
                 i += Int32(1)
             end
         end
-        return Expr(:call, :(=>), pattern, body)
+        push!(branches, (cond, body))
     end
-end
-
-function generate_run_arms(fn_prefix::String)::Vector{Expr}
-    return generate_run_arms(ExecRun) do op, args
-        fn_name = Symbol(fn_prefix, op_call(op))
-        :(tape[instr.output] = $(Expr(:call, fn_name, args...)))
-    end
+    return nested_ifs(branches, :(return nothing))
 end
 
 let
-    function run_dispatch(
-            arm_body::Function; use_memref::Bool = false, use_ptr::Bool = false,
-        )::Expr
-        branches = Tuple{Expr, Expr}[]
-        for op in instances(OpType.T)
-            variant = Expr(:., :ExecRun, QuoteNode(Symbol(op)))
-            cond = :(isa_variant(run, $variant))
-            if op == OpType.OP_STOP
-                push!(branches, (cond, :(return nothing)))
-                continue
-            end
-            args = Any[
-                should_use_index_not_reference(op, k) ? :(inp[$k]) :
-                    (
-                        use_ptr ? :(unsafe_load(tptr, inp[$k])) :
-                        (use_memref ? :(memref_get(tref, inp[$k])) : :(tape[inp[$k]]))
-                    )
-                    for k in 1:arity(op)
-            ]
-            stmt = arm_body(op, args)
-            fetch_instr = use_ptr ? :(instr = unsafe_load(iptr, i)) :
-                (use_memref ? :(instr = memref_get(iref, i)) : :(instr = instructions[i]))
-            body = quote
-                stop = variant_getfield(run, $variant, 1)
-                while i <= stop
-                    $fetch_instr
-                    inp = instr.input
-                    $stmt
-                    i += Int32(1)
-                end
-            end
-            push!(branches, (cond, body))
-        end
-        return nested_ifs(branches, :(return nothing))
-    end
-
     disp_generic = run_dispatch() do op, args
         :(tape[instr.output] = $(Expr(:call, op_call(op), args...)))
     end
@@ -538,13 +469,13 @@ function check_execute_inputs(
 end
 
 """
-    execute!(u, I::Interpreter, x, p)
-    execute!(u, U, I::Interpreter, x, p)
+    execute!(u, I, x[, p]) -> u
+    execute!(u, U, I, x[, p]) -> u
 
-Evaluate the program of `I` at the variables `x` and parameters `p` into `u`, and
-with a program that computes a Jacobian also the Jacobian in `x` into `U`. A
-parameter-free program takes an empty `p`, or `p` may be omitted. Argument sizes are
-checked unless the call is marked `@inbounds`.
+Evaluate the program of an [`Interpreter`](@ref) or [`InPlaceInterpreter`](@ref) `I` at
+the variables `x` and parameters `p` into `u`, and with a program that computes a Jacobian
+also the Jacobian in `x` into `U`. A parameter-free program takes an empty `p`, or `p` may
+be omitted. Argument sizes are checked unless the call is marked `@inbounds`.
 """
 Base.@propagate_inbounds function execute!(
         u::AbstractVector, I::Interpreter, x::AbstractVector,

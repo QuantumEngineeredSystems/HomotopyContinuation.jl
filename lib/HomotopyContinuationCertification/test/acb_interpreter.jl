@@ -153,8 +153,8 @@ end
         jac_interp = AcbInterpreter(instruction_sequences(F).jacobian; prec = prec)
 
         # Off the branch cut of `sqrt` and away from the poles.
-        xv = ComplexF64[0.8 + 0.2im, 1.3 - 0.4im]
-        pv = ComplexF64[1.7 - 0.5im, -0.6 + 1.3im]
+        xv = ComplexF64[0.8 + 0.2im, 1.3 - 0.4im][1:n]
+        pv = ComplexF64[1.7 - 0.5im, -0.6 + 1.3im][1:r]
 
         u = Arblib.AcbRefMatrix(m, 1; prec = prec)
         acb_execute!(u, eval_interp, xv, pv)

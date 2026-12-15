@@ -125,7 +125,6 @@ using StraightLinePrograms: @var, Expression, subs, to_number,
     as_variables, as_expressions,
     divide_coefficients, expression_scale, has_real_coefficients,
     expression_degrees, weighted_degrees, variable_group_degrees, default_variables,
-    rational_variables, effective_variables_excluding,
     vectors, taylor_op_pow_int, op_inv, in_fast_window,
     SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
 # The systems and homotopies of the core add their own methods.

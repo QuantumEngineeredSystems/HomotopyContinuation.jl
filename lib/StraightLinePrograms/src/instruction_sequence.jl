@@ -1,10 +1,3 @@
-"""
-    Instruction
-
-One operation of an [`InstructionSequence`](@ref), recording its opcode `op::OpType.T`,
-up to four 1-based input tape slot indices `input::NTuple{4, Int32}`, and its output
-tape slot `output::Int32`.
-"""
 struct Instruction
     input::NTuple{4, Int32}
     op::OpType.T
