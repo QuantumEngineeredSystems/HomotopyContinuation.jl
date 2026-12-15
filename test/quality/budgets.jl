@@ -10,9 +10,10 @@ using Test
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
 using HomotopyContinuation
-using HomotopyContinuation: start_parameters!, target_parameters!, init
+using HomotopyContinuation: init, set_parameters!, track!, AffineChartHomotopy,
+    IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy
+using HomotopyContinuationCore: target_parameters!
 
-alloc_start_parameters(H, p) = @allocated start_parameters!(H, p)
 alloc_target_parameters(H, q) = @allocated target_parameters!(H, q)
 alloc_set_parameters(H, p, q) = @allocated set_parameters!(H, p => q)
 
@@ -45,19 +46,15 @@ alloc_sweep(F, alg) = @allocated solve(F, alg; executor = SerialExecutor())
 
     @testset "Parameter homotopy retargeting (zero allocations)" begin
         H = ParameterHomotopy(F, p0 => p1)
-        H_chart = on_affine_chart(H, randn(rng, ComplexF64, 2))
+        H_chart = AffineChartHomotopy(H, randn(rng, ComplexF64, 2))
 
-        alloc_start_parameters(H, p2)
         alloc_target_parameters(H, p2)
         alloc_set_parameters(H, p0, p1)
-        alloc_start_parameters(H_chart, p2)
         alloc_target_parameters(H_chart, p2)
         alloc_set_parameters(H_chart, p0, p1)
 
-        @test alloc_start_parameters(H, p2) == 0
         @test alloc_target_parameters(H, p2) == 0
         @test alloc_set_parameters(H, p0, p1) == 0
-        @test alloc_start_parameters(H_chart, p2) == 0
         @test alloc_target_parameters(H_chart, p2) == 0
         @test alloc_set_parameters(H_chart, p0, p1) == 0
     end

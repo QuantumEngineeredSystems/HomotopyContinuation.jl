@@ -1,5 +1,5 @@
 using Test
-using HomotopyContinuation: System, degrees, nparameters, evaluate, to_number, @var, dense_poly
+using HomotopyContinuation: System, degrees, nparameters, evaluate, @var, dense_poly
 using StraightLinePrograms: horner, to_dict
 using Random: MersenneTwister
 
@@ -36,7 +36,7 @@ include("../helpers/test_systems.jl")
         for tval in (0.0 + 0im, 1.0 + 0im, 0.5 - 0.25im)
             @test isapprox(
                 sum(u[k + 1] * tval^k for k in 0:5),
-                to_number(hc_subs(along, t => tval));
+                evaluate(hc_subs(along, t => tval));
                 rtol = 1.0e-10,
             )
         end

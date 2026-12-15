@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: AbstractHomotopy
+using HomotopyContinuation: AbstractHomotopy, rejected_steps
+using LinearAlgebra: cond
 import HomotopyContinuation: evaluate!, evaluate_and_jacobian!, taylor!
 
 # Custom homotopies tracking x³ = 1 + 7t from x = 2 at t = 1 to x = 1 at t = 0,
@@ -340,7 +341,7 @@ track_cube(H, tracker_options = TrackerOptions()) = only(
         path = track(eg, [1.01 + 1.0e-10, 2.0])
         @test H.endpoint_evals == 3
         @test is_at_infinity(path)
-        @test condition_jacobian(path) > 1.0e6
+        @test cond(path) > 1.0e6
     end
 
     @testset "a NaN QR condition cannot make singular salvage succeed" begin

@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!, init, solve!
+using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!,
+    init, solve!, accepted_steps, set_parameters!
 using DynamicPolynomials: @polyvar, subs, differentiate
 using MultivariatePolynomials: coefficient
 

@@ -1,7 +1,8 @@
 using Test, Random
 using HomotopyContinuation
 using DoubleDoubles: DoubleF64, ComplexDF64
-using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!
+using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!, set_parameters!
+using HomotopyContinuationCore: target_parameters!
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using FixedSizeArrays: FixedSizeVectorDefault, FixedSizeMatrixDefault
@@ -172,14 +173,11 @@ const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPIL
         u = buffer(zeros(ComplexF64, 2))
         evaluate!(u, H, buffer(xvals), t)
         @test u ≈ evaluate(F, xvals, pt) rtol = 1.0e-12
-        HomotopyContinuation.target_parameters!(H, p1)
+        target_parameters!(H, p1)
         evaluate!(u, H, buffer(xvals), complex(0.0))
         @test u ≈ evaluate(F, xvals, p1) rtol = 1.0e-14
-        HomotopyContinuation.start_parameters!(H, p0)
-        evaluate!(u, H, buffer(xvals), complex(1.0))
-        @test u ≈ evaluate(F, xvals, p0) rtol = 1.0e-14
         @test_throws ArgumentError set_parameters!(H, p1[1:1] => p0)
-        @test_throws ArgumentError HomotopyContinuation.target_parameters!(H, ComplexF64[])
+        @test_throws ArgumentError target_parameters!(H, ComplexF64[])
     end
 
     @testset "a parameter-free system has Taylor coefficients in x alone" begin
@@ -246,7 +244,7 @@ end
     @test_throws ArgumentError F([1, 2, 3])
 
     G = System([x + y]; variables = [x, y])
-    C = compose(G, F)
+    C = G ∘ F
     @test C([2, 3]) == [13.0]
 
     @testset "float system evaluates" begin
@@ -272,6 +270,6 @@ end
     before = copy(Random.default_rng())
     @test is_real(fix_parameters(P, [2.0]))
     @test !is_real(fix_parameters(P, [2.0im]))
-    @test is_real(compose(System([x^2 - 1]), System([x + 3])))
+    @test is_real(System([x^2 - 1]) ∘ System([x + 3]))
     @test Random.default_rng() == before
 end

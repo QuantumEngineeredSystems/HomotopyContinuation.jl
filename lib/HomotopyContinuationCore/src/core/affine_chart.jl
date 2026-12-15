@@ -4,8 +4,8 @@
 The homotopy `[H(x, t); chart(x) - 1]` for a homotopy `H(x, t)` homogeneous in one
 or more projective variable groups: it tracks representatives on the affine chart(s)
 appended as trailing rows. `chart` may be a `Vector{ComplexF64}` (one entry per
-variable of `H`) or an [`AffineChart`](@ref); [`on_affine_chart`](@ref) draws a
-random one. [`solve`](@ref) rescales start points onto the chart.
+variable of `H`) or an [`AffineChart`](@ref). [`solve`](@ref) rescales start points
+onto the chart.
 """
 struct AffineChartHomotopy{H <: AbstractHomotopy} <: AbstractHomotopy
     homotopy::H
@@ -20,31 +20,6 @@ Base.size(H::AffineChartHomotopy) =
 
 clone_homotopy(H::AffineChartHomotopy)::AffineChartHomotopy =
     AffineChartHomotopy(clone_homotopy(H.homotopy), copy(H.chart))
-
-"""
-    on_affine_chart(F::System; seed)
-    on_affine_chart(H::AbstractHomotopy; seed)
-    on_affine_chart(H::AbstractHomotopy, chart)
-
-Construct an `AffineChartSystem` (resp. `AffineChartHomotopy`) on a randomly
-generated chart, or on the given `chart`. Each entry is drawn independently from a
-normal distribution, from `seed`, an integer in `0:typemax(UInt32)` drawn from the
-system's entropy when not given.
-"""
-function on_affine_chart(F::System; seed::Integer = random_seed())
-    groups = projective_groups(F)
-    rng = Random.MersenneTwister(checked_seed(seed))
-    chart = isempty(groups) ? AffineChart(randn(rng, ComplexF64, nvariables(F))) :
-        random_affine_chart(rng, groups, nvariables(F))
-    return AffineChartSystem(system_evaluator(F), chart)
-end
-on_affine_chart(H::AbstractHomotopy; seed::Integer = random_seed()) =
-    AffineChartHomotopy(
-    H, AffineChart(randn(Random.MersenneTwister(checked_seed(seed)), ComplexF64, size(H)[2])),
-)
-on_affine_chart(H::AbstractHomotopy, chart::AffineChart) = AffineChartHomotopy(H, chart)
-on_affine_chart(H::AbstractHomotopy, chart::AbstractVector{<:Number}) =
-    AffineChartHomotopy(H, AffineChart(chart))
 
 function on_chart!(x::AbstractVector{ComplexF64}, H::AffineChartHomotopy)::Nothing
     on_chart!(x, H.chart)
@@ -116,9 +91,6 @@ set_parameters!(
     H::AffineChartHomotopy{<:SubspaceHomotopy},
     ends::Pair{<:AffineSubspace, <:AffineSubspace},
 )::Nothing = set_parameters!(H.homotopy, ends)
-start_parameters!(
-    H::AffineChartHomotopy{<:SubspaceHomotopy}, p::AffineSubspace,
-)::Nothing = start_parameters!(H.homotopy, p)
 target_parameters!(
     H::AffineChartHomotopy{<:SubspaceHomotopy}, q::AffineSubspace,
 )::Nothing = target_parameters!(H.homotopy, q)
@@ -127,9 +99,6 @@ set_parameters!(
     H::AffineChartHomotopy{ParameterHomotopy},
     ends::Pair{<:AbstractVector{<:Number}, <:AbstractVector{<:Number}},
 )::Nothing = set_parameters!(H.homotopy, ends)
-start_parameters!(
-    H::AffineChartHomotopy{ParameterHomotopy}, p::AbstractVector{<:Number},
-)::Nothing = start_parameters!(H.homotopy, p)
 target_parameters!(
     H::AffineChartHomotopy{ParameterHomotopy}, q::AbstractVector{<:Number},
 )::Nothing = target_parameters!(H.homotopy, q)

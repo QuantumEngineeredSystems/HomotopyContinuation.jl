@@ -35,13 +35,6 @@ end
 # `stdout` has abstract type `IO`, so storing the stream behind `IO` keeps the meter
 # one concrete type.
 const ProgressBar = ProgressMeter.Progress{IO}
-
-"""
-    ProgressSpinner
-
-Concrete alias for `ProgressMeter.ProgressUnknown{IO}` returned by
-[`make_progress_spinner`](@ref).
-"""
 const ProgressSpinner = ProgressMeter.ProgressUnknown{IO}
 
 function stdout_progress_core(desc::String, dt::Float64)::ProgressMeter.ProgressCore{IO}
@@ -52,26 +45,22 @@ end
 
 """
     make_progress(n::Int, desc::String = "Tracking \$n paths... ")
+    make_progress(; desc::String = "", dt::Float64 = 0.2, spinner::Bool = true)
 
-A progress bar over `n` items drawn to `stdout`, advanced by
-[`next_progress!`](@ref), and sized to the terminal width. It is a
-`ProgressMeter.Progress` of one concrete type whatever `stdout` is.
+A progress meter drawn to `stdout`. The first form builds a progress bar over
+`n` items advanced by [`next_progress!`](@ref). The keyword form builds a meter
+of unknown length updated at most every `dt` seconds with `ProgressMeter.update!`,
+displayed as a spinner when `spinner` is `true`. Both have one concrete type
+whatever `stdout` is.
 """
 make_progress(n::Int, desc::String = "Tracking $n paths... ")::ProgressBar =
     ProgressMeter.Progress(n, stdout_progress_core(desc, 0.2))
 
+make_progress(; desc::String = "", dt::Float64 = 0.2, spinner::Bool = true)::ProgressSpinner =
+    ProgressMeter.ProgressUnknown(spinner, stdout_progress_core(desc, dt))
+
 make_many_progress(n::Int)::ProgressBar =
     ProgressMeter.Progress(n, stdout_progress_core("Solving for $n targets... ", 0.2))
-
-"""
-    make_progress_spinner(desc::String, dt::Float64, spinner::Bool)
-
-A progress meter of unknown length drawn to `stdout` at most every `dt` seconds, as
-a spinner when `spinner` is `true`. It is a `ProgressMeter.ProgressUnknown` of one
-concrete type whatever `stdout` is, updated with `ProgressMeter.update!`.
-"""
-make_progress_spinner(desc::String, dt::Float64, spinner::Bool)::ProgressSpinner =
-    ProgressMeter.ProgressUnknown(spinner, stdout_progress_core(desc, dt))
 
 """
     NoProgress()

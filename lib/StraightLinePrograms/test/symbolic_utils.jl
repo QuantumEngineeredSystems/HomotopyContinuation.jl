@@ -122,10 +122,10 @@ end
     @test horner(x[1] - x[1]) == Expression(0)
 end
 
-@testset "to_number and convert" begin
+@testset "evaluate on constants and convert" begin
     @var x
     s = x + 1 - x
-    @test to_number(s) == ComplexF64(1)
+    @test evaluate(s) == ComplexF64(1)
     @test convert(Int, s) == 1
     @test convert(Int32, s) == Int32(1)
     @test convert(Int64, s) == Int64(1)
@@ -140,7 +140,7 @@ end
     @test convert(BigFloat, x + BigFloat(1.0) - x) == BigFloat(1.0)
     @test convert(ComplexF64, x + (1.0 + 0.0im) - x) == ComplexF64(1)
 
-    @test_throws ArgumentError to_number(x)
+    @test_throws ArgumentError evaluate(x)
     @test_throws InexactError convert(Int, x + 0.5 - x)
 end
 

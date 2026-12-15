@@ -103,7 +103,7 @@ function initialize_hypersurfaces(
     )::Vector{WitnessSet}
     fs = expressions(F)
     hyper_alg = Witness(; solver = TotalDegree(; tracker_options, endgame_options), codim = 1)
-    hyper_run = without_progress(run)
+    hyper_run = RunSettings(run; show_progress = false, nested = true)
     out = Vector{WitnessSet}(undef, length(fs))
     for i in eachindex(fs)
         h = System([fs[i]]; parameters = empty(vars), variables = vars)
@@ -423,7 +423,7 @@ function fill_up_trace_precheck(
     )::Bool
     precheck_chart = is_homogeneous(F) && is_linear(L) ?
         AffineChart(randn(rng, ComplexF64, nvariables(F))) : AffineChart()
-    tt_run = nested_run(run, rand(rng, UInt32))
+    tt_run = RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true)
     if length(pts) == 1
         direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
         P = pencil_points(
@@ -470,7 +470,7 @@ function fill_up!(
                     opts.monodromy_options, opts.atol, opts.rtol;
                     trace_tol = opts.trace_tol,
                 )
-                res = solve(F, monodromy, nested_run(run, rand(rng, UInt32)))
+                res = solve(F, monodromy, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true))
                 W.monodromy_stopped |= return_code(res) != MonodromyCode.SUCCESS
                 S = solutions(res)
                 distinct = S[first.(clusters(S; atol = opts.atol, rtol = opts.rtol))]

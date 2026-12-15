@@ -367,7 +367,7 @@ function pencil_points(
             rand(rng, UInt32)
         end
         prs = sweep_subspace_paths(
-            F, points, L₀_charted => targets, with_seed(run, move_seed);
+            F, points, L₀_charted => targets, RunSettings(run; seed = move_seed);
             tracker_options, endgame_options, stop = StopOnNonRegular(),
         )
         total_items = length(targets) * m
@@ -568,7 +568,7 @@ function trace_test(
             parameter_sampler = zero_first_parameter_sampler, tracker_options,
             monodromy_options = opts.monodromy_options,
         ),
-        with_seed(run, rand(rng, UInt32)),
+        RunSettings(run; seed = rand(rng, UInt32)),
     )
     # The run ends on its heuristic stop or its cap; any other stop leaves the
     # witnesses on the second component unknown.

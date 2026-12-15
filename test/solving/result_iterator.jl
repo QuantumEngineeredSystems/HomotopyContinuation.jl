@@ -3,7 +3,9 @@ using HomotopyContinuation
 using HomotopyContinuation: SerialExecutor, Result, PathResult, TotalDegree, Polyhedral,
     solution, is_success, is_real, statistics, path_results, nsolutions, solutions,
     path_number, start_solution, total_degree_start_solutions,
-    System, Continuation, trace, init, solve!
+    ResultIterator, selection, select_paths, restrict, start_solutions, extrinsic,
+    System, Continuation, init, solve!
+using HomotopyContinuationCore: HomotopyContinuationCore
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: norm
 
@@ -124,11 +126,11 @@ using LinearAlgebra: norm
                 got = Vector{String}(undef, length(it))
                 nstates = Threads.Atomic{Int}(0)
                 make_state = () -> Threads.atomic_add!(nstates, 1)
-                HomotopyContinuation.foreach_path(make_state, it) do _, k, pr
+                HomotopyContinuationCore.foreach_path(make_state, it) do _, k, pr
                     got[k] = shown(pr)
                 end
                 @test got == expected
-                @test nstates[] <= HomotopyContinuation.replay_ntasks(it)
+                @test nstates[] <= HomotopyContinuationCore.replay_ntasks(it)
             end
         end
     end
@@ -202,29 +204,6 @@ using LinearAlgebra: norm
         @test_throws ArgumentError restrict(ri, BitVector([true]))
     end
 
-    @testset "trace" begin
-        # y = x², y = x³ meet at (0,0) (twice) and (1,1); the total-degree run
-        # tracks 6 paths, 3 of which stay finite, and their coordinate sums are
-        # 0 + 0 + 1 in each coordinate.
-        G = System([y - x^2, y - x^3]; variables = [x, y])
-        td = init(G, TotalDegree(); seed = UInt32(2), show_progress = false)
-        @test length(td) == 6
-        finite = select_paths(is_success, td)
-        @test count(finite) == 3
-        @test norm(trace(restrict(td, finite)) - [1.0 + 0im, 1.0 + 0im]) < 1.0e-12
-
-        # A slice through a circle: the two endpoints are symmetric about the
-        # foot of the perpendicular, so the trace is twice that point.
-        C = System([x^2 + y^2 - 5]; variables = [x, y])
-        L = rand_subspace(2; codim = 1)
-        ri = init(slice(C, L); show_progress = false)
-        @test trace(ri) ≈ sum(solution, collect(ri))
-
-        # Diverging paths contribute nothing, and an empty selection sums to
-        # the empty vector rather than throwing.
-        @test isempty(trace(restrict(td, falses(6))))
-    end
-
     @testset "start to target route" begin
         G = System([x^2 - 1, y^2 - 1]; variables = [x, y])
         F = System([x^2 + 2 * y^2 - 3, x * y - 1]; variables = [x, y])
@@ -271,7 +250,7 @@ using LinearAlgebra: norm
         reference = [solution(pr) for pr in ri]
         function replay()
             out = Vector{Vector{ComplexF64}}(undef, length(reference))
-            HomotopyContinuation.foreach_path(() -> nothing, ri) do _, k, pr
+            HomotopyContinuationCore.foreach_path(() -> nothing, ri) do _, k, pr
                 out[k] = solution(pr)
             end
             return out

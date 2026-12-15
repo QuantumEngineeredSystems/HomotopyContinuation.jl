@@ -167,8 +167,6 @@ For an [`IntrinsicSubspaceHomotopy`](@ref), an [`ExtrinsicSubspaceHomotopy`](@re
 or a [`SubspaceTracker`](@ref) both ends are [`AffineSubspace`](@ref)s, and the
 start is rotated by the homotopy's `gamma` as at construction. An
 [`AffineChartHomotopy`](@ref) retargets the homotopy it wraps.
-[`start_parameters!`](@ref) and [`target_parameters!`](@ref) change one end
-only.
 """
 function set_parameters!(
         H::LinearParameterHomotopy,
@@ -179,12 +177,6 @@ function set_parameters!(
     check_parameter_length(H, q, "target")
     copyto!(H.start_p, p)
     copyto!(H.target_p, q)
-    return retargeted!(H)
-end
-
-function start_parameters!(H::LinearParameterHomotopy, p::AbstractVector{<:Number})::Nothing
-    check_parameter_length(H, p, "start")
-    copyto!(H.start_p, p)
     return retargeted!(H)
 end
 

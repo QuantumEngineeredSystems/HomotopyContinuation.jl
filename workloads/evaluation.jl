@@ -13,7 +13,7 @@ function run(::Val{:expression_algebra})
     @var x y a
     f = (x + a * y)^3 + sin(x) / (1 + y^2)
     g = differentiate(f, [x, y])
-    return expand(subs(g, a => 2)), to_number(subs(a, a => 1))
+    return expand(subs(g, a => 2)), evaluate(subs(a, a => 1))
 end
 
 function run(::Val{:polynomial_coefficients})

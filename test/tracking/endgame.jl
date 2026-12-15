@@ -1,7 +1,9 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: winding_number, accepted_steps, rejected_steps,
+    last_path_point, valuation, extrinsic
 using DynamicPolynomials: @polyvar
-using LinearAlgebra: norm
+using LinearAlgebra: cond, norm
 using Random: MersenneTwister
 
 include("../helpers/test_systems.jl")
@@ -40,7 +42,7 @@ include("../helpers/test_systems.jl")
         @test length(simple) == 1
         @test all(path -> winding_number(path) == 3, triple)
         @test multiplicity(only(results(result; singularity = Singularity.SINGULAR))) == 3
-        @test is_nonsingular(only(simple))
+        @test is_success(only(simple)) && !is_singular(only(simple))
     end
 
     @testset "a coordinate that stays constant does not block a double root" begin
@@ -84,7 +86,7 @@ include("../helpers/test_systems.jl")
         @test !is_success(path)
         @test return_code(path) == PathCode.TERMINATED_INVALID_START_SINGULAR_JACOBIAN
         @test !is_singular(path) && !is_at_infinity(path)
-        @test steps(path) == 0
+        @test accepted_steps(path) + rejected_steps(path) == 0
         @test last_path_point(path) == (ComplexF64[2, 0], 1.0)
         @test statistics(result).failed == 1
         @test nsolutions(result) == 0
@@ -125,7 +127,8 @@ include("../helpers/test_systems.jl")
         @test is_at_infinity(capped)
         @test is_at_infinity(uncapped)
         @test valuation(uncapped)[1] ≈ -3 atol = 1.0e-3
-        @test steps(uncapped) > steps(capped)
+        @test accepted_steps(uncapped) + rejected_steps(uncapped) >
+            accepted_steps(capped) + rejected_steps(capped)
         @test abs(only(solution(uncapped))) > 100 * abs(only(solution(capped)))
     end
 
@@ -150,7 +153,8 @@ include("../helpers/test_systems.jl")
         @test all(is_at_infinity, paths)
         norms = [abs(only(solution(path))) for path in paths]
         @test issorted(norms) && allunique(norms)
-        @test issorted(steps.(paths))
+        total_steps(p) = accepted_steps(p) + rejected_steps(p)
+        @test issorted(total_steps.(paths))
     end
 
     @testset "winding-number family remains trackable" begin
@@ -401,7 +405,7 @@ include("../helpers/test_systems.jl")
                 ),
             ); executor = SerialExecutor(), seed = UInt32(0x6006), show_progress = false,
         )
-        failed_paths = failed(result)
+        failed_paths = filter(is_failed, path_results(result))
         @test !isempty(failed_paths)
         @test all(
             p -> return_code(p) == PathCode.TERMINATED_ACCURACY,
@@ -434,8 +438,8 @@ include("../helpers/test_systems.jl")
             )
             @test is_success(path)
             @test is_singular(path)
-            @test !isnan(condition_jacobian(path))
-            @test isinf(condition_jacobian(path))
+            @test !isnan(cond(path))
+            @test isinf(cond(path))
         end
     end
 

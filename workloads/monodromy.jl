@@ -37,7 +37,7 @@ end
 function run(::Val{:monodromy_subspace_trace})
     @polyvar z[1:3]
     F = System([z[1]^2 + 2z[2]^2 + 3z[3]^2 + z[1] * z[2] - 1]; variables = z)
-    x = HomotopyContinuation.find_start_pair(F; seed = UInt32(99)).x
+    x = MonodromyHomotopy.find_start_pair(F; seed = UInt32(99)).x
     L = rand_subspace(3; codim = 2, through = x, seed = 99)
     return solve(
         F, Monodromy([x], L); executor = SerialExecutor(), seed = UInt32(99),
@@ -70,7 +70,7 @@ function run(::Val{:pencil_points})
     F = System([x^2 + y^2 - 5]; variables = [x, y])
     L = AffineSubspace(ComplexF64[1 1], ComplexF64[1])
     P = [ComplexF64[2, -1], ComplexF64[-1, 2]]
-    return HomotopyContinuation.pencil_points(
+    return MonodromyHomotopy.pencil_points(
         F, L, P, HomotopyContinuation.AffineChart(), ComplexF64[1], [0.0, 1.0, -1.0], Random.MersenneTwister(5),
         HomotopyContinuation.RunSettings(; executor = SerialExecutor(), seed = UInt32(5), show_progress = false),
     )

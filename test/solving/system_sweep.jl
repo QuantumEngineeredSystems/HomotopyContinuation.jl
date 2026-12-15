@@ -1,7 +1,8 @@
 using Test, Random
 using HomotopyContinuation
 using DoubleDoubles: ComplexDF64
-using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!
+using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!,
+    equation_scales
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using FixedSizeArrays: FixedSizeVectorDefault, FixedSizeMatrixDefault

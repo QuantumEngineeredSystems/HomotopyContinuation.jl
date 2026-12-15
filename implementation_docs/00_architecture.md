@@ -83,34 +83,38 @@ Higher-level core algorithms (parameter sweeps, subspace continuation, monodromy
 
 Tracking produces immutable `PathResult` records. Solver routes assemble these into `Result` or route-specific result types and apply clustering, multiplicity, filtering, or trace semantics above the tracker. Numerical result/status enums are explicit semantic values rather than Symbols.
 
-## Companion packages
+## Sublibraries and umbrella package
 
-Five subpackages live under `lib/`:
+Eight subpackages live under `lib/`, with `HomotopyContinuation` at the repository root acting as the user-facing umbrella re-exporting the core solver, polyhedral, and monodromy APIs (plus the `SemialgebraicSets` extension):
 
 - `lib/DoubleDoubles`: leaf double-double arithmetic (`DoubleF64`, `ComplexDF64`).
-- `lib/StraightLinePrograms`: symbolic expressions, CSE, straight-line program tapes, interpreter, Taylor arithmetic, and compiled lowering.
-- `lib/HomotopyContinuationCertification`: interval/Arb evaluation, arbitrary-precision tape execution, Krawczyk-style certification, and certified higher-level workflows, keeping Arblib out of the core package.
-- `lib/NumericalAlgebraicGeometry`: witness sets, regeneration, numerical irreducible decomposition, deflation, membership, and witness-set intersection built on core public interfaces.
-- `lib/SagbiHomotopy`: SAGBI / Khovanskii-basis homotopies with sparse direct continuation and saturation propagation built on core public interfaces.
+- `lib/StraightLinePrograms`: symbolic expressions, CSE, straight-line program tapes, interpreted/in-place/generated kernels, and Taylor arithmetic.
+- `lib/HomotopyContinuationCore`: linear-algebra primitives, systems, homotopies, adaptive path/endgame tracking, execution runtime (`SerialExecutor`, `ThreadedExecutor`, `DistributedExecutor` via `DistributedExt`), and core solvers (`TotalDegree`, `Continuation`, `ParameterSweep`, subspace sweeps).
+- `lib/PolyhedralHomotopy`: polyhedral (BKK-optimal) start systems (`Polyhedral`) and `mixed_volume` built on `HomotopyContinuationCore` and `MixedSubdivisions`.
+- `lib/MonodromyHomotopy`: monodromy group-action path tracking (`Monodromy`), duplicate-check seam, and completeness verification (`trace_test`) built on `HomotopyContinuationCore`.
+- `lib/HomotopyContinuationCertification`: interval/Arb evaluation, arbitrary-precision tape execution (`InPlaceInterpreter`), Krawczyk-style certification (`certify`), and certified monodromy/witness-set extensions (`MonodromyHomotopyExt`, `NumericalAlgebraicGeometryExt`), keeping Arblib out of the core package.
+- `lib/NumericalAlgebraicGeometry`: witness sets (`Witness`), regeneration (`Regeneration`), numerical irreducible decomposition (`IrreducibleDecomposition`), deflation, membership, and witness-set intersection built on `HomotopyContinuationCore` and `MonodromyHomotopy`.
+- `lib/SagbiHomotopy`: SAGBI / Khovanskii-basis homotopies (`Sagbi`, `SagbiSystem`) with sparse direct continuation and saturation propagation built on `HomotopyContinuationCore` and `PolyhedralHomotopy`.
 
 ## Dependency direction
 
-The intended dependency direction is:
+Dependencies are strictly acyclic and point one way:
 
 ```text
-DoubleDoubles (lib/)
+DoubleDoubles
    ↑
-StraightLinePrograms (lib/)
+StraightLinePrograms
    ↑
-primitives
-   ↑
-core
-   ↑
-tracking
-   ↑
-solving
+HomotopyContinuationCore (primitives → core → tracking → runtime → solving)
+   ↑                           ↑                        ↑
+PolyhedralHomotopy     MonodromyHomotopy     HomotopyContinuationCertification
+   ↑        ↑              ↑        ↑        (weakdeps: MonodromyHomotopy, NAG)
+   │        │              │        │
+   │   SagbiHomotopy       │   NumericalAlgebraicGeometry
+   │                       │
+   └─── HomotopyContinuation (umbrella) ───┘
 ```
 
-Optional extensions and the higher-level companion packages (`HomotopyContinuationCertification`, `NumericalAlgebraicGeometry`, `SagbiHomotopy`) depend on the public interface, and the numerical tracking core must not depend on orchestration or optional integration layers.
+Optional extensions and the higher-level sublibraries depend only on the declared `export` and `public` interfaces of their upstream packages, and the numerical tracking core does not depend on higher-level solvers or optional integration layers.
 
 When changing architecture, preserve this separation and keep policy at the highest layer that actually owns it.

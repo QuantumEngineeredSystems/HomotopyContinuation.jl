@@ -82,9 +82,9 @@ run(::Val{:progress_enabled}) =
     solve_total_degree(CompileMode.INTERPRETED, SerialExecutor(); progress = true)
 
 function run(::Val{:progress_meter})
-    progress = HomotopyContinuation.make_progress(2, "Workload items... ")
-    HomotopyContinuation.next_progress!(progress)
-    HomotopyContinuation.next_progress!(progress, ReentrantLock())
+    progress = HomotopyContinuationCore.make_progress(2, "Workload items... ")
+    HomotopyContinuationCore.next_progress!(progress)
+    HomotopyContinuationCore.next_progress!(progress, ReentrantLock())
     return progress
 end
 
@@ -117,7 +117,7 @@ function run(::Val{:composition_solve})
     outer = System([x^2 + y^2 - 2, x - y]; variables = [x, y])
     inner = System([x + 0.5y, y - 0.25x]; variables = [x, y])
     return solve(
-        compose(outer, inner), TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false,
+        outer ∘ inner, TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false,
     )
 end
 

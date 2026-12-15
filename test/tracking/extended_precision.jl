@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: AbstractHomotopy, StraightLineHomotopy, TrackerCode
+using HomotopyContinuation: AbstractHomotopy, AffineChartHomotopy,
+    StraightLineHomotopy, TrackerCode, winding_number
 import HomotopyContinuation: evaluate!, evaluate_and_jacobian!, taylor!
 
 # Custom homotopy that implements only Float64 Jacobian/Taylor (and generic
@@ -124,7 +125,7 @@ end
             [x + y - z, (x + y - z) * z + p * ((1 + q) * y^2 - z^2)];
             variables = [x, y, z], parameters = [p, q],
         )
-        H_chart = on_affine_chart(
+        H_chart = AffineChartHomotopy(
             ParameterHomotopy(F_hom, [ε, 3.0] => [ε, 0.0]),
             ComplexF64[0.0, 0.0, 1.0],
         )
@@ -155,7 +156,7 @@ end
         info = path_info(H, [0.5, 0.5]; tracker_options = stall_opts)
         @test !is_success(info)
         @test return_code(info) == TrackerCode.TERMINATED_STEP_SIZE_TOO_SMALL
-        @test steps(info) <= 20
+        @test length(info) <= 20
 
         # Disabling stall detection (0) lets the constrained step size finish.
         no_stall_opts = TrackerOptions(;

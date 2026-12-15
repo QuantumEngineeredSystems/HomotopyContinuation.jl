@@ -23,14 +23,17 @@ system's entropy when not given. `atol` and `rtol` are the tolerances of the
 Newton refinement of a found pair; `atol` is positive. Throws an `ErrorException`
 when `max_tries` draws find no pair.
 """
+default_seed()::UInt32 = seed(RunSettings())
+validate_seed(s::Integer)::UInt32 = seed(RunSettings(; seed = s))
+
 function find_start_pair(
         F::Union{System, CompositionSystem};
-        seed::Integer = random_seed(),
+        seed::Integer = default_seed(),
         max_tries::Int = 1_000,
         atol::Float64 = 1.0e-12,
         rtol::Float64 = 1.0e-12,
     )::@NamedTuple{x::Vector{ComplexF64}, p::Vector{ComplexF64}}
-    s = checked_seed(seed)
+    s = validate_seed(seed)
     check_option(atol > 0, :atol, atol, "positive")
     pair = monodromy_start_pair(
         F, Random.MersenneTwister(s), max_tries, atol, rtol,

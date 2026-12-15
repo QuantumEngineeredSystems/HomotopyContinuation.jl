@@ -1134,7 +1134,7 @@ function certify_all!(
         F, candidates, p, p.is_real_problem, alg.max_precision, alg.refine,
     )
     pool = WorkerPool(CertificationCache[cache])
-    copyto!(certs, map_paths(exec, pool, work, 1:N, StepReport(progress), NoStop()))
+    copyto!(certs, map_paths(exec, pool, work, 1:N; progress))
     return nothing
 end
 
@@ -1597,6 +1597,6 @@ function add_all!(
     report = FileDistinctReport{typeof(d), Progress}(
         d, candidates, next, report_cache, progress,
     )
-    map_paths(exec, pool, work, 1:N, report, NoStop())
+    map_paths(exec, pool, work, 1:N; report)
     return nothing
 end

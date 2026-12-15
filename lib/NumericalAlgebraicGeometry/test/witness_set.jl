@@ -1,6 +1,7 @@
 using Test, Random
 using LinearAlgebra: norm
 using HomotopyContinuationCore
+using HomotopyContinuationCore: is_linear
 using PolyhedralHomotopy: Polyhedral
 using MonodromyHomotopy
 using NumericalAlgebraicGeometry

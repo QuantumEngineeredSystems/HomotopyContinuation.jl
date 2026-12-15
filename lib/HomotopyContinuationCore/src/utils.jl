@@ -40,18 +40,8 @@ is `false`.
 check_option(ok::Bool, name::Symbol, value, requirement::String)::Nothing =
     ok ? nothing : invalid_option(name, value, requirement)
 
-"""
-    random_seed() -> UInt32
-
-Draw a fresh `UInt32` seed from `Random.RandomDevice()`.
-"""
 random_seed()::UInt32 = rand(Random.RandomDevice(), UInt32)
 
-"""
-    checked_seed(seed::Integer) -> UInt32
-
-Validate that `seed` fits in `UInt32` (throwing `ArgumentError` otherwise) and convert it.
-"""
 function checked_seed(seed::Integer)::UInt32
     check_option(0 <= seed <= typemax(UInt32), :seed, seed, "in 0:typemax(UInt32)")
     return UInt32(seed)

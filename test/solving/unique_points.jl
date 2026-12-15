@@ -1,7 +1,8 @@
 using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
-using HomotopyContinuation: UniquePoints, add_point!, InfNorm, EuclideanNorm, satisfies_triangle_inequality
+using HomotopyContinuation: UniquePoints, add_point!, search_in_radius,
+    InfNorm, EuclideanNorm, satisfies_triangle_inequality
 
 struct SquaredDistance end
 (::SquaredDistance)(x, y) = sum(abs2, x .- y)

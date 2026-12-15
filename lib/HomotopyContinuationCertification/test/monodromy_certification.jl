@@ -1,4 +1,5 @@
 using Test
+using LinearAlgebra: cond
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore:
     System, SerialExecutor, ThreadedExecutor,
@@ -6,7 +7,7 @@ using HomotopyContinuationCore:
     slice, AffineSubspace,
     SubspaceCoords, statistics,
     return_code,
-    accuracy, condition_jacobian, is_singular, residual, path_results,
+    accuracy, is_singular, residual, path_results,
     PathCode, PathResult
 using MonodromyHomotopy:
     Monodromy, MonodromyCode, base_point,
@@ -83,7 +84,7 @@ certified(base...; kwargs...) = Monodromy(
         @test abs(only(solution(accepted)) - 1) < 1.0e-12
         @test residual(accepted) < 1.0e-12
         @test accuracy(accepted) < 1.0e-12
-        @test condition_jacobian(accepted) < 1.0e3
+        @test cond(accepted) < 1.0e3
         # The same point is now a certified duplicate of the stored solution.
         again = prepare_candidate(store, near)
         verdict2, rep2, _ = admit_candidate!(store, again, raw_res, 2)

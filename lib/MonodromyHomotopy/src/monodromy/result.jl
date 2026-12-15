@@ -108,9 +108,6 @@ Returns the computed [`PathResult`](@ref)s, one per distinct solution.
 """
 path_results(r::MonodromyResult)::Vector{PathResult} = r.results
 
-# Monodromy deduplicates during the run, so every index is a representative.
-solution_indices(r::MonodromyResult) = eachindex(r.results)
-
 """
     base_point(result::MonodromyResult)
 

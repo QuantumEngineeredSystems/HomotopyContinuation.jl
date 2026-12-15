@@ -243,12 +243,12 @@ stops_after(::StopOnNonRegular, pr::PathResult)::Bool = !is_success(pr) || is_si
                          coords = SubspaceCoords.AUTO,
                          tracker_options = TrackerOptions(),
                          endgame_options = EndgameOptions(),
-                         stop = NoStop()) -> Vector{PathResult}
+                         stop) -> Vector{PathResult}
 
 Track `points` of `V(F) ∩ start` to each subspace in `targets` in target-major order,
 retargeting one [`SubspaceTracker`](@ref) per worker across targets. Returns a flat
-`Vector{PathResult}` of length `length(targets) * length(points)` unless `stop` ends
-[`map_paths`](@ref) early. Does not mutate `points`.
+`Vector{PathResult}` of length `length(targets) * length(points)` unless `stop` (which
+defaults to never stopping) ends [`map_paths`](@ref) early. Does not mutate `points`.
 """
 function sweep_subspace_paths(
         F::System,

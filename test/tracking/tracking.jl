@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: accepted_steps, rejected_steps, track!
 using DynamicPolynomials: @polyvar
 
 @testset "Path tracking through public solve" begin
@@ -26,8 +27,7 @@ using DynamicPolynomials: @polyvar
         @test is_success(baseline_path)
         @test is_success(constrained_path)
         @test accepted_steps(constrained_path) > accepted_steps(baseline_path)
-        @test steps(constrained_path) ==
-            accepted_steps(constrained_path) + rejected_steps(constrained_path)
+        @test rejected_steps(constrained_path) >= 0
     end
 
     @testset "a start point with a singular Jacobian fails without a solution" begin
@@ -80,7 +80,7 @@ using DynamicPolynomials: @polyvar
         path = only(path_results(result))
         @test is_success(path)
         @test solution(path)[1] ≈ 9 atol = 1.0e-12
-        @test steps(path) < 10
+        @test accepted_steps(path) + rejected_steps(path) < 10
     end
 
     @testset "a path needing steps below min_step_size stops on the step size" begin
@@ -94,7 +94,7 @@ using DynamicPolynomials: @polyvar
         path = only(path_results(result))
         @test is_failed(path)
         @test return_code(path) == PathCode.TERMINATED_STEP_SIZE
-        @test steps(path) < 100
+        @test accepted_steps(path) + rejected_steps(path) < 100
     end
 end
 

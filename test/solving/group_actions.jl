@@ -1,5 +1,6 @@
 using Test, Random
 using HomotopyContinuation
+using HomotopyContinuation: UniquePoints, add_point!, search_in_radius
 
 @testset "orbit closes the generators under composition" begin
     # Two transpositions generate the symmetric group, so the orbit of a point

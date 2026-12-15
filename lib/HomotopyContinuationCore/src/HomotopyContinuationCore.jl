@@ -25,50 +25,52 @@ using CommonSolve: CommonSolve, init, solve!
 using PrecompileTools: @compile_workload
 
 export solve, System
-export CompositionSystem, compose
-export FixedParameterSystem, FixedParameterHomotopy, fix_parameters
+export fix_parameters
 export @var, Expression, differentiate, subs
-export expand, monomials, dense_poly, rand_poly
-export coefficients, coeffs_as_dense_poly
-export to_number, evaluate, jacobian
+export expand, monomials
+export coefficients
+export evaluate, jacobian
 export CompileMode
 export solutions, real_solutions, nsolutions
 export results, multiplicity, Singularity
-export is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution
+export is_success, is_singular, is_at_infinity, is_real, is_excess_solution
 export return_code, PathCode
 export is_failed
 export TotalDegree, Result, PathResult
 export Continuation, ParameterSweep
-export excess_residual_tol
-export path_results, npaths, failed, at_infinity
+export path_results, npaths
 export recluster, clusters
 export statistics
-export solution, accuracy, residual, steps, accepted_steps, rejected_steps
-export winding_number, condition_jacobian, last_path_point
-export path_number, start_solution, valuation
-export TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!
-export path_iterator, path_info, PathInfo, PathStep, path_table
-export ParameterHomotopy, Homotopy, expressions, equation_scales
+export solution, accuracy, residual
+export path_number, start_solution
+export TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track
+export path_info
+export ParameterHomotopy, Homotopy, expressions
 export nvariables, nparameters, variables, parameters, variable_groups
-export VariableGroup, Projective, Affine, projective_groups
-export set_solution!, get_solution!
+export Projective, Affine
 export orbit
-export UniquePoints, search_in_radius, add_point!
 export InfNorm, EuclideanNorm
-export AffineSubspace, ExtrinsicDescription, IntrinsicDescription
-export intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords
-export rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
-export IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_parameters!
-export AffineChartHomotopy, on_affine_chart
-export trace
+export AffineSubspace
+export dim, codim, SubspaceCoords
+export rand_subspace
 export slice
-export ResultIterator, selection, select_paths, restrict, start_solutions
-export total_degree_start_solutions
 export system, subspace, degree, degrees
-export newton, NewtonResult, NewtonCache, NewtonCode
+export newton, NewtonCode
 export SerialExecutor, ThreadedExecutor, DistributedExecutor
-export write_solutions, read_solutions, write_parameters, read_parameters
 
+public CompositionSystem, FixedParameterSystem, FixedParameterHomotopy
+public equation_scales, VariableGroup, projective_groups
+public dense_poly, rand_poly, coeffs_as_dense_poly
+public ResultIterator, selection, select_paths, restrict, start_solutions
+public total_degree_start_solutions
+public winding_number, accepted_steps, rejected_steps, last_path_point, valuation
+public track!, path_iterator, PathInfo, PathStep
+public IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, AffineChartHomotopy
+public set_parameters!, NewtonResult, NewtonCache
+public ExtrinsicDescription, IntrinsicDescription, intrinsic, extrinsic, is_linear
+public ambient_dim, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
+public UniquePoints, add_point!, search_in_radius
+public write_solutions, read_solutions, write_parameters, read_parameters
 public TaylorVector
 public evaluate!, evaluate_and_jacobian!, taylor!
 public StraightLineHomotopy, SubspaceTracker, track_segment!
@@ -77,21 +79,20 @@ public SlicedSystem, chart, AffineChart
 public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 public skeel_row_scaling!, apply_row_scaling!
 public WeightedNorm, satisfies_triangle_inequality
-public NoProgress, next_progress!, make_progress, make_progress_spinner
+public NoProgress, next_progress!, make_progress
 public instruction_sequences
 public init, solve!, foreach_path, replay_ntasks
-public TrackerCode, EndgameCode, start_parameters!, target_parameters!
+public TrackerCode, EndgameCode, target_parameters!
 public TrackSeed, track_seed, current_point, endgame_steps, used_extended_precision
 public update_path_result, residual_in_double_double, clone_homotopy
-public AbstractSolutionResult, AbstractResult, AbstractHomotopy
+public AbstractSolutionResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
-public is_nested, with_seed, without_progress, nested_run
+public is_nested
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
-public map_queue!, with_queue_workers, path_worker, NoReport, StepReport, NoStop
+public map_queue!, with_queue_workers, path_worker
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
-public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
 public AbstractPathsAlgorithm, AbstractStartSystemAlgorithm, PathRoute, TrackingPlan, SolveCache, track_route!
 public worker_pool, solve_cache, start_points, early_stop_callback
 public CommonOptions, EarlyStop, checked_excess_residual_tol
@@ -99,17 +100,16 @@ public ExcessCheckers, square_up, chart_polynomial_system
 public CoefficientHomotopy, SystemEvaluator
 public CloneableSystem, as_system, full_subspace, linear_equations, rebuild_sliced
 public check_parameter_free
-public checked_seed, random_seed, wait_all
-public GroupActions, ProgressSpinner, SystemLike
+public GroupActions, SystemLike
 public check_option, compatible_projective_groups
-public conditioned_chart, find_match, show_field, show_fields, solution_indices
+public conditioned_chart, find_match, show_field, show_fields
 public system_evaluator
 
 const MP = MultivariatePolynomials
 const LA = LinearAlgebra
 
 using DoubleDoubles: DoubleF64, ComplexDF64
-using StraightLinePrograms: @var, Expression, subs, to_number,
+using StraightLinePrograms: @var, Expression, subs,
     expand, is_polynomial,
     dense_poly, rand_poly, coeffs_as_dense_poly,
     TaylorVector, InstructionSequence, CompileMode,

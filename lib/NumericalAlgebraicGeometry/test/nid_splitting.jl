@@ -1,5 +1,6 @@
 using Test, Random
 using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry
+using NumericalAlgebraicGeometry: NumericalIrreducibleDecomposition
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 

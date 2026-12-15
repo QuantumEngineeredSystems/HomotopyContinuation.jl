@@ -1,9 +1,9 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: AbstractHomotopy
+using HomotopyContinuation: AbstractHomotopy, accepted_steps, rejected_steps
 using DynamicPolynomials: @polyvar
 using CommonSolve: init, solve!
-using LinearAlgebra: norm
+using LinearAlgebra: cond, norm
 using Random: MersenneTwister
 import HomotopyContinuation: evaluate!, evaluate_and_jacobian!, taylor!
 
@@ -76,7 +76,8 @@ function public_path_parity(a, b; atol = 1.0e-10)
         path_number(u) == path_number(v) || return false
         isapprox(solution(u), solution(v); atol) || return false
         isapprox(start_solution(u), start_solution(v); atol) || return false
-        steps(u) == steps(v) || return false
+        accepted_steps(u) == accepted_steps(v) || return false
+        rejected_steps(u) == rejected_steps(v) || return false
     end
     return true
 end
@@ -98,11 +99,11 @@ end
             CloseRoots(), Continuation([ComplexF64[1], ComplexF64[-1]]); seed = UInt32(1), show_progress = false,
         )
         paths = path_results(r)
-        @test count(is_nonsingular, paths) == 2
+        @test count(p -> is_success(p) && !is_singular(p), paths) == 2
         for p in paths
             err = min(abs(solution(p)[1] - 1.0), abs(solution(p)[1] - (1.0 + 1.0e-9)))
             @test accuracy(p) >= err
-            @test accuracy(p) >= condition_jacobian(p) * eps()
+            @test accuracy(p) >= cond(p) * eps()
         end
     end
 

@@ -1,3 +1,5 @@
+const ProgressSpinner = ProgressMeter.ProgressUnknown{IO}
+
 update_progress!(
     ::NoProgress, stats::MonodromyStatistics, queued::Int, solutions::Int, finish::Bool,
 ) = nothing
@@ -262,7 +264,7 @@ function make_monodromy_progress(MS::MonodromySolver)::ProgressSpinner
     else
         "Solutions found:"
     end
-    return make_progress_spinner(desc, 0.4, false)
+    return make_progress(; desc, dt = 0.4, spinner = false)
 end
 
 @noinline function monodromy_without_progress!(

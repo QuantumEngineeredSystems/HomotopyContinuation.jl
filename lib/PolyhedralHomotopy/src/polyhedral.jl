@@ -12,7 +12,11 @@ The number of paths tracked equals the mixed volume, which is at most the Bezout
   the coordinate hyperplanes are found as well.
 * `early_stop_callback`: called with each successful [`PathResult`](@ref); returning
   `true` stops the run. Stops nothing by default.
-* `excess_residual_tol = 0.0`: see [`excess_residual_tol`](@ref). Non-negative.
+* `excess_residual_tol = 0.0`: bound on `‖F(x)‖∞` (measured on the equations
+  `evaluate` gives; divide by `equation_scales` to express it in normalized
+  units) at which an endpoint of an overdetermined system solving only the
+  squared-up system is still reported as a solution rather than an excess
+  solution. Non-negative; `0.0` performs a strict check.
 * `options...`: the keywords `tracker_options` and `endgame_options`.
 
 # Examples
@@ -49,8 +53,6 @@ Polyhedral(;
 )
 
 early_stop_callback(alg::Polyhedral)::EarlyStop = alg.early_stop
-
-excess_residual_tol(alg::Polyhedral)::Float64 = alg.excess_residual_tol
 
 # `update_weights!` mutates the `ToricHomotopy` the tracker captured.
 struct PolyhedralWorkerState
@@ -300,6 +302,23 @@ function helper_mixed_cells!(
         work.failed[] = true
         rethrow()
     end
+    return nothing
+end
+
+function wait_all(cancel::F, tasks::Vector{Task})::Nothing where {F}
+    interrupted = false
+    for t in tasks
+        while !istaskdone(t)
+            try
+                wait(t)
+            catch e
+                e isa InterruptException || break
+                interrupted = true
+                cancel()
+            end
+        end
+    end
+    interrupted && throw(InterruptException())
     return nothing
 end
 

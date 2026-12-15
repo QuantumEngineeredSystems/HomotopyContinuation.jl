@@ -60,7 +60,7 @@ cluster_of(r, i) = only(filter(∋(i), clusters(r)))
 
         @test nsolutions(raw) == 2
         @test count(is_success, path_results(raw)) == 2
-        @test all(is_nonsingular, path_results(raw))
+        @test all(pr -> is_success(pr) && !is_singular(pr), path_results(raw))
         @test sort([real(solution(pr)[1]) for pr in path_results(raw)]) ≈ [1.0, 1.01] atol = 1.0e-8
 
         # The roots are much closer than this tolerance, but regular endpoints
@@ -91,7 +91,7 @@ cluster_of(r, i) = only(filter(∋(i), clusters(r)))
         for ε in (1.0e-9, 1.0e-10)
             starts = [[1 + 1.1ε], [1 - 1.1ε]]
             r = solve(F, Continuation(starts, [1.1ε] => [ε]); show_progress = false)
-            @test all(is_nonsingular, path_results(r))
+            @test all(pr -> is_success(pr) && !is_singular(pr), path_results(r))
             @test nsolutions(r) == 2
             @test statistics(r).coincident_paths == 0
         end

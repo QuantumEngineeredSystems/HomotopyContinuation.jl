@@ -26,9 +26,9 @@ using HomotopyContinuationCore:
     TrackingPlan, WorkerPool,
     accepted_steps, chart_polynomial_system, checked_excess_residual_tol,
     current_point, executor, ntasks, nvariables, rejected_steps,
-    seed, solve, square_up, track!, track_seed, update_path_result, wait_all
+    seed, solve, square_up, track!, track_seed, update_path_result
 import HomotopyContinuationCore:
-    early_stop_callback, excess_residual_tol, npaths, path_worker,
+    early_stop_callback, npaths, path_worker,
     residual_in_double_double, solve_cache, start_points, track_route!, worker_pool
 
 const LA = LinearAlgebra
