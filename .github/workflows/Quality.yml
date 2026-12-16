@@ -162,7 +162,7 @@ jobs:
           - package: NumericalAlgebraicGeometry
             project: lib/NumericalAlgebraicGeometry/test/quality/strict_mode
             script: lib/NumericalAlgebraicGeometry/test/quality/strict_mode/strict_mode.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry")])'
           - package: SagbiHomotopy
             project: lib/SagbiHomotopy/test/quality/strict_mode
             script: lib/SagbiHomotopy/test/quality/strict_mode/strict_mode.jl

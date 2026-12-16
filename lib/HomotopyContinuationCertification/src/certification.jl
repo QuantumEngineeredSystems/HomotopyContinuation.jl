@@ -1140,10 +1140,12 @@ end
 
 """
     certify(F::System, X, [p], alg = Certification(); executor, show_progress, cache)
+    certify(S::SlicedSystem, X, [p], alg = Certification(); executor, show_progress, cache)
     certify(R::MonodromyResult, alg = Certification(); executor, show_progress, cache)
 
 Attempt to certify that the solution candidates `X` correspond to true solutions
-of the square system `F(x; p)` using interval arithmetic and the Krawczyk method.
+of the square system `F(x; p)` (or the symbolic system `System(S)` of a
+`SlicedSystem`) using interval arithmetic and the Krawczyk method.
 Returns a [`CertificationResult`](@ref).
 
 The candidates are
@@ -1205,6 +1207,35 @@ certify(
     show_progress::Bool = true,
     cache::CertificationCache = CertificationCache(F),
 ) = certify(F, X, ComplexF64[], alg; executor, show_progress, cache)
+
+struct DefaultCertificationCache end
+
+function certify(
+        S::SlicedSystem,
+        X,
+        p::AbstractVector,
+        alg::Certification = Certification();
+        executor::AbstractExecutor = ThreadedExecutor(),
+        show_progress::Bool = true,
+        cache::Union{CertificationCache, DefaultCertificationCache} = DefaultCertificationCache(),
+    )
+    F = System(S)
+    resolved_cache = cache isa DefaultCertificationCache ? CertificationCache(F) : cache
+    return certify(F, X, p, alg; executor, show_progress, cache = resolved_cache)
+end
+
+function certify(
+        S::SlicedSystem,
+        X,
+        alg::Certification = Certification();
+        executor::AbstractExecutor = ThreadedExecutor(),
+        show_progress::Bool = true,
+        cache::Union{CertificationCache, DefaultCertificationCache} = DefaultCertificationCache(),
+    )
+    F = System(S)
+    resolved_cache = cache isa DefaultCertificationCache ? CertificationCache(F) : cache
+    return certify(F, X, ComplexF64[], alg; executor, show_progress, cache = resolved_cache)
+end
 
 # Certificates hold Arb data, which does not cross processes.
 local_executor(exec::Union{SerialExecutor, ThreadedExecutor}) = exec

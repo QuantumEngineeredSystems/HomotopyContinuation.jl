@@ -16,6 +16,15 @@ supporting lazy [`ResultIterator`](@ref) execution via `CommonSolve.init`.
 abstract type AbstractPathsAlgorithm <: AbstractAlgorithm end
 
 """
+    AbstractStartSystemAlgorithm <: AbstractPathsAlgorithm
+
+Abstract supertype for start-system algorithms (such as [`TotalDegree`](@ref) and
+`Polyhedral`) that solve a parameter-free system from scratch without given start
+solutions.
+"""
+abstract type AbstractStartSystemAlgorithm <: AbstractPathsAlgorithm end
+
+"""
     RunSettings(; executor = ThreadedExecutor(), seed = rand(RandomDevice(), UInt32),
                 show_progress = true)
 

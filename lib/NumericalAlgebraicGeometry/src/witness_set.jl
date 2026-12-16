@@ -111,7 +111,7 @@ function WitnessSet(
     check_option(lost_paths >= 0, :lost_paths, lost_paths, "non-negative")
     check_option(inconclusive_queries >= 0, :inconclusive_queries, inconclusive_queries, "non-negative")
     return WitnessSet(
-        F, as_complex_subspace(L), R, ambient_vars, geometry, irreducibility,
+        F, convert(AffineSubspace{ComplexF64}, L), R, ambient_vars, geometry, irreducibility,
         inconclusive, inconclusive_queries, lost_paths, monodromy_stopped, false, UInt32(0),
     )
 end
@@ -244,8 +244,6 @@ function Base.show(io::IO, W::WitnessSet)
     return
 end
 
-const SliceSolver = Union{TotalDegree, Polyhedral}
-
 # The step limits let a move that degenerates fail fast. `Witness` keeps the default
 # limits for its slice solve, because some nonsingular slice points need more steps.
 const WITNESS_ENDGAME = EndgameOptions(;
@@ -264,9 +262,10 @@ end
 Compute a [`WitnessSet`](@ref) for a system by intersecting it with a random
 linear subspace of complementary dimension, or with the given `subspace`.
 
-`solver` is the algorithm of the underlying intersection, [`TotalDegree`](@ref)
-or [`Polyhedral`](@ref), and carries the tracker and endgame options of that
-intersection and of [`trace_test`](@ref); with a [`Monodromy`](@ref) solver, which
+`solver` is the start-system algorithm of the underlying intersection
+(`AbstractStartSystemAlgorithm`, such as [`TotalDegree`](@ref) or `Polyhedral`),
+and carries the tracker and endgame options of that intersection and of
+[`trace_test`](@ref); with a [`Monodromy`](@ref) solver, which
 runs no endgame, neither does the trace test. With a
 [`Monodromy`](@ref) solver the witness points are found by tracking loops of
 subspaces from one point of the component, which avoids the paths of a full solve.
@@ -290,7 +289,8 @@ The run keywords of [`solve`](@ref) govern `solver` too: its seed descends from 
 run's `seed`, and `show_progress` lets it draw its progress bar.
 """
 struct Witness{
-        S <: Union{SliceSolver, Monodromy}, D <: Union{Int, AffineSubspace{ComplexF64}},
+        S <: Union{AbstractStartSystemAlgorithm, Monodromy},
+        D <: Union{Int, AffineSubspace{ComplexF64}},
     } <: AbstractAlgorithm
     dimension::DimensionSpec.T
     # The dimension or codimension under `DIM` and `CODIM`, and the slice itself under
@@ -309,7 +309,10 @@ function Base.show(io::IO, ::MIME"text/plain", alg::Witness)
     return nothing
 end
 
-function Witness(; solver::Union{SliceSolver, Monodromy} = TotalDegree(), dimension...)
+function Witness(;
+        solver::Union{AbstractStartSystemAlgorithm, Monodromy} = TotalDegree(),
+        dimension...,
+    )
     spec, given = dimension_spec(values(dimension))
     solver isa Monodromy && spec == DimensionSpec.SUBSPACE && throw(
         ArgumentError(
@@ -323,7 +326,9 @@ function Witness(; solver::Union{SliceSolver, Monodromy} = TotalDegree(), dimens
     return Witness(spec, given, solver)
 end
 
-check_witness_solver(::Union{SliceSolver, Monodromy{HeuristicDuplicates}})::Nothing = nothing
+check_witness_solver(
+    ::Union{AbstractStartSystemAlgorithm, Monodromy{HeuristicDuplicates}},
+)::Nothing = nothing
 check_witness_solver(solver::Monodromy) = throw(
     ArgumentError(
         "`Witness` keeps witness points it cannot certify, so its `Monodromy` solver " *
@@ -351,7 +356,7 @@ dimension_spec(d::NamedTuple{(:codim,), <:Tuple{Integer}})::Tuple{DimensionSpec.
 dimension_spec(
     d::NamedTuple{(:subspace,), <:Tuple{AffineSubspace}},
 )::Tuple{DimensionSpec.T, AffineSubspace{ComplexF64}} =
-    (DimensionSpec.SUBSPACE, as_complex_subspace(d.subspace))
+    (DimensionSpec.SUBSPACE, convert(AffineSubspace{ComplexF64}, d.subspace))
 function dimension_spec(d::NamedTuple)::Tuple{DimensionSpec.T, Int}
     ks = keys(d)
     issubset(ks, (:dim, :codim, :subspace)) && length(ks) >= 2 && throw(
@@ -379,7 +384,7 @@ function witness_init(
         F::System,
         L::AffineSubspace,
         rng::Random.MersenneTwister,
-        alg::Witness{<:SliceSolver},
+        alg::Witness{<:AbstractStartSystemAlgorithm},
         run::RunSettings,
     )::Tuple{Vector{Vector{ComplexF64}}, Int}
     S = slice(F, L; seed = rand(rng, UInt32))
@@ -443,11 +448,11 @@ W = solve(F, Witness(; dim = 1))   # degree 2
 """
 function solve(
         F::SystemInput,
-        alg::Witness{<:SliceSolver},
+        alg::Witness{<:AbstractStartSystemAlgorithm},
         run::RunSettings,
     )::WitnessSet
     F = as_system(F)
-    check_parameter_free(F, "`Witness`")
+    check_witness_system(F, "`Witness`")
     rng = Random.MersenneTwister(seed(run))
     # `rng` and not a fresh one from `seed`, so the chart drawn downstream is
     # independent of `L`.
@@ -483,17 +488,17 @@ function variety_dimension(F::System, alg::Witness{<:Any, Int})::Int
 end
 
 function witness_slice(
-        F::System, alg::Witness{<:SliceSolver, Int}, rng::Random.MersenneTwister,
+        F::System, alg::Witness{<:AbstractStartSystemAlgorithm, Int}, rng::Random.MersenneTwister,
     )::AffineSubspace{ComplexF64}
     n = nvariables(F)
     projective = is_homogeneous(F)
     variety_dim = variety_dimension(F, alg)
-    return variety_dim == 0 ? AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[]) :
+    return variety_dim == 0 ? full_subspace(n) :
         rand_subspace(rng, n; codim = variety_dim, linear = projective)
 end
 
 function witness_slice(
-        F::System, alg::Witness{<:SliceSolver, AffineSubspace{ComplexF64}},
+        F::System, alg::Witness{<:AbstractStartSystemAlgorithm, AffineSubspace{ComplexF64}},
         ::Random.MersenneTwister,
     )::AffineSubspace{ComplexF64}
     L = alg.given
@@ -515,7 +520,7 @@ function solve(
     solver = alg.solver
     solver_run = with_seed(run, rand(rng, UInt32))
     G = as_system(F)
-    check_parameter_free(G, "`Witness`")
+    check_witness_system(G, "`Witness`")
     variety_dimension(G, alg)
     x = find_start_pair(G; seed = rand(rng, UInt32)).x
     projective = is_homogeneous(G)
@@ -539,7 +544,7 @@ end
 
 function witness_set_on_slice(
         F::System, L::AffineSubspace, rng::Random.MersenneTwister,
-        alg::Witness{<:SliceSolver}, run::RunSettings,
+        alg::Witness{<:AbstractStartSystemAlgorithm}, run::RunSettings,
     )::WitnessSet
     points, lost = witness_init(F, L, rng, alg, run)
     return as_run_output(WitnessSet(F, L, points; lost_paths = lost), seed(run))
@@ -584,7 +589,7 @@ end
 function move_slice(
         W::WitnessSet, L_in::AffineSubspace, opts::MoveOptions, run::RunSettings,
     )::WitnessSet
-    L = as_complex_subspace(L_in)
+    L = convert(AffineSubspace{ComplexF64}, L_in)
     rng = Random.Xoshiro(seed(run))
     R = arrived_points(move_witness_points(W.F, W.R, W.L, L, rng, opts, run))
     U = isempty(W.inconclusive) ? W.inconclusive :

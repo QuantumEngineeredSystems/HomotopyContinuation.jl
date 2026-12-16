@@ -6,11 +6,18 @@ Return the codimension-0 affine subspace representing all of `ℂ^n`.
 full_subspace(n::Int)::AffineSubspace{ComplexF64} =
     AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[])
 
-function linear_equations(L::AffineSubspace, vars)
+"""
+    linear_equations(L::AffineSubspace, vars::AbstractVector{Expression}) -> Vector{Expression}
+
+Return the extrinsic linear equations `A x - b` defining `L` in `vars`.
+"""
+function linear_equations(
+        L::AffineSubspace, vars::AbstractVector{Expression},
+    )::Vector{Expression}
     E = extrinsic(L)
     A, b = E.A, E.b
     n = length(vars)
-    return [
+    return Expression[
         sum(A[i, j] * vars[j] for j in 1:n) - b[i] for i in 1:size(A, 1)
     ]
 end

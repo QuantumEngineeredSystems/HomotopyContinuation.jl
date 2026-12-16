@@ -28,12 +28,12 @@ function MonodromyLoop(
         base::AffineSubspace, parameter_sampler::PS, rng::Random.AbstractRNG,
         step::Float64 = trace_step(base, PathResult[]),
     ) where {PS}
-    L = as_complex_subspace(base)
+    L = convert(AffineSubspace{ComplexF64}, base)
     # Equal spacing, L₀₁ - L == L₁ - L₀₁ == v, is load-bearing for the trace test.
     v = LA.rmul!(LA.normalize!(randn(rng, ComplexF64, codim(L))), step)
     L₀₁ = translate(L, v)
     L₁ = translate(L₀₁, v)
-    L₂ = as_complex_subspace(parameter_sampler(rng, L))
+    L₂ = convert(AffineSubspace{ComplexF64}, parameter_sampler(rng, L))
 
     return MonodromyLoop(L, L₀₁, L₁, L₂)
 end

@@ -70,26 +70,17 @@ function monomial_map_degree(
     return lattice_index(M)
 end
 
-"""
-    map_degree(basis; variables = Expression[], seed = 0x5a6b1, executor = SerialExecutor()) -> Int
-
-Compute the degree `deg(phi)` of the rational parameterization map
-`phi : C^n --> P^{k_1} x ... x P^{k_m}` by solving a generic fiber
-`phi^{-1}(phi(x_0))` via `HomotopyContinuationCore.solve`. Returns `0` if `phi` is
-not generically finite (positive-dimensional fibers).
-"""
-function map_degree(
-        basis::AbstractVector;
-        variables::AbstractVector = Expression[],
-        seed::Integer = UInt32(0x0005a6b1),
-        executor::AbstractExecutor = SerialExecutor(),
+function map_degree_run(
+        basis::AbstractVector,
+        variables::AbstractVector,
+        run::RunSettings,
     )::Int
     groups = normalize_basis(basis)
     vars = infer_basis_variables(groups, variables)
     n = length(vars)
     n == 0 && return 1
 
-    rng = Random.MersenneTwister(UInt32(seed))
+    rng = Random.MersenneTwister(seed(run))
     x0 = ComplexF64[
         (0.5 + rand(rng)) * cis(2π * rand(rng)) for _ in 1:n
     ]
@@ -131,10 +122,8 @@ function map_degree(
     solve_seed = rand(rng, UInt32)
     res = HomotopyContinuationCore.solve(
         F_fiber,
-        Polyhedral(; only_torus = false, excess_residual_tol = 1.0e-6);
-        executor = executor,
-        seed = solve_seed,
-        show_progress = false,
+        Polyhedral(; only_torus = false, excess_residual_tol = 1.0e-6),
+        nested_run(run, solve_seed),
     )
 
     L_sys = System(linear_forms; variables = vars)
@@ -151,4 +140,22 @@ function map_degree(
         added && (next_id += 1)
     end
     return length(up)
+end
+
+"""
+    map_degree(basis; variables = Expression[], seed = 0x5a6b1, executor = SerialExecutor()) -> Int
+
+Compute the degree `deg(phi)` of the rational parameterization map
+`phi : C^n --> P^{k_1} x ... x P^{k_m}` by solving a generic fiber
+`phi^{-1}(phi(x_0))` via `HomotopyContinuationCore.solve`. Returns `0` if `phi` is
+not generically finite (positive-dimensional fibers).
+"""
+function map_degree(
+        basis::AbstractVector;
+        variables::AbstractVector = Expression[],
+        seed::Integer = UInt32(0x0005a6b1),
+        executor::AbstractExecutor = SerialExecutor(),
+    )::Int
+    run = RunSettings(; executor, seed, show_progress = false)
+    return map_degree_run(basis, variables, run)
 end

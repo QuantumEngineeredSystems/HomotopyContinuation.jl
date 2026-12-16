@@ -186,5 +186,20 @@ end
         r_ser = solve(S, Sagbi(; weight = w); executor = SerialExecutor(), seed = TEST_SEED, show_progress = false)
         r_threaded = solve(S, Sagbi(; weight = w); executor = ThreadedExecutor(), seed = TEST_SEED, show_progress = false)
         @test nsolutions(r_ser) == nsolutions(r_threaded) == 5
+
+        vars6, B6, w6 = grassmannian_sagbi(2, 6)
+        rng6 = MersenneTwister(TEST_SEED)
+        A6 = randn(rng6, ComplexF64, 8, 15)
+        S6 = SagbiSystem(A6, B6; variables = vars6)
+        r6_ser = solve(
+            S6, Sagbi(; weight = w6, vary_linear_part = true);
+            executor = SerialExecutor(), seed = TEST_SEED, show_progress = false,
+        )
+        r6_thr = solve(
+            S6, Sagbi(; weight = w6, vary_linear_part = true);
+            executor = ThreadedExecutor(), seed = TEST_SEED, show_progress = false,
+        )
+        @test nsolutions(r6_ser) == nsolutions(r6_thr) == 14
+        verify_solutions(S6, solutions(r6_thr))
     end
 end

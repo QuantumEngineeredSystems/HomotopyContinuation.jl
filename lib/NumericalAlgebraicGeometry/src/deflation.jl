@@ -58,22 +58,6 @@ function numerical_rank(J::AbstractMatrix{ComplexF64}, tol::Float64)::Int
     return count(σ -> σ > tol * scale, sv)
 end
 
-function fresh_multiplier_variables(
-        existing::AbstractVector{Expression}, stage::Int, k::Int,
-    )::Vector{Expression}
-    used = Set(string(v) for v in existing)
-    out = Vector{Expression}(undef, k)
-    for j in 1:k
-        name = "λ_$(stage)_$(j)"
-        while name in used
-            name = "_" * name
-        end
-        push!(used, name)
-        out[j] = variable(name)
-    end
-    return out
-end
-
 function lift_subspace(L::AffineSubspace, target_dim::Int)::AffineSubspace{ComplexF64}
     E = extrinsic(L)
     k, n = size(E.A)
@@ -129,7 +113,11 @@ function lvz_deflation_step(
 
     vars = collect(variables(F))
     eqs = collect(expressions(F))
-    λ_vars = fresh_multiplier_variables(vars, stage, k)
+    λ_vars = Expression[]
+    sizehint!(λ_vars, k)
+    for j in 1:k
+        push!(λ_vars, unique_variable(Symbol("λ_", stage, "_", j), vars, λ_vars))
+    end
 
     Bλ = Vector{Expression}(undef, N)
     for j in 1:N
@@ -167,32 +155,13 @@ function lvz_deflation_step(
     return (true, F_next, z_next)
 end
 
-function affine_sliced_system(F::System, L::AffineSubspace{ComplexF64})::System
-    E = extrinsic(L)
-    k = size(E.A, 1)
-    k == 0 && return F
-    vars = collect(variables(F))
-    n_orig = size(E.A, 2)
-    all_eqs = Expression[]
-    sizehint!(all_eqs, length(expressions(F)) + k)
-    append!(all_eqs, expressions(F))
-    for i in 1:k
-        row = Expression(-E.b[i])
-        for j in 1:n_orig
-            row += E.A[i, j] * vars[j]
-        end
-        push!(all_eqs, row)
-    end
-    return System(all_eqs; variables = vars)
-end
-
 function refine_deflated_point(
         F::System,
         z::Vector{ComplexF64},
         L::AffineSubspace{ComplexF64},
         d::Int,
     )::Tuple{Bool, Vector{ComplexF64}}
-    S = d == 0 ? F : affine_sliced_system(F, L)
+    S = d == 0 ? F : rebuild_sliced(F, lift_subspace(L, nvariables(F)), AffineChart())
     z_best = z
     res_best = LA.norm(evaluate(S, z_best))
     converged = false
@@ -279,8 +248,7 @@ function deflate(
         run...,
     )::DeflationResult
     F = as_system(F_in)
-    check_no_variable_groups(F, "`deflate`")
-    check_parameter_free(F, "`deflate`")
+    check_witness_system(F, "`deflate`")
     n = nvariables(F)
     length(x₀) == n || throw(
         ArgumentError("`x₀` has length $(length(x₀)), but the system has $n variables."),
@@ -296,7 +264,7 @@ function deflate(
     d = Int(dim)
     x = ComplexF64[ComplexF64(v) for v in x₀]
     L_ref = if d == 0
-        AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[])
+        full_subspace(n)
     else
         A = randn(rng, ComplexF64, d, n)
         AffineSubspace(A, A * x)
@@ -315,8 +283,7 @@ function deflate(
         run...,
     )::WitnessSet
     F = as_system(F_in)
-    check_no_variable_groups(F, "`deflate`")
-    check_parameter_free(F, "`deflate`")
+    check_witness_system(F, "`deflate`")
     n = nvariables(F)
     ambient_dim(L) == n || throw(
         ArgumentError("the slice has ambient dimension $(ambient_dim(L)), but the system has $n variables."),
@@ -341,7 +308,7 @@ function deflate(
     s = seed(rs)
     rng = Random.MersenneTwister(s)
     x = ComplexF64[ComplexF64(v) for v in x₀]
-    L_c = as_complex_subspace(L)
+    L_c = convert(AffineSubspace{ComplexF64}, L)
 
     res = deflate_core(F, x, L_c, d, Int(max_deflations), Float64(rank_tol), rng, s)
     F_def = system(res)

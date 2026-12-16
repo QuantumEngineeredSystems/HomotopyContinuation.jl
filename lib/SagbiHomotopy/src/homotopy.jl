@@ -197,12 +197,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
     code = SagbiCode.SUCCESS
     if alg.check_degree
         d_mon = monomial_map_degree(S.basis, w; variables = S.variables)
-        d_map = map_degree(
-            S.basis;
-            variables = S.variables,
-            seed = rand(rng, UInt32),
-            executor = executor(run),
-        )
+        d_map = map_degree_run(S.basis, S.variables, nested_run(run, rand(rng, UInt32)))
         if d_mon < d_map
             code = SagbiCode.DEGREE_DROP
         elseif d_mon > d_map
@@ -260,10 +255,8 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
             only_torus = alg.only_torus,
             tracker_options = alg.tracker_options,
             endgame_options = alg.endgame_options,
-        );
-        executor = executor(run),
-        seed = start_seed,
-        show_progress = false,
+        ),
+        nested_run(run, start_seed),
     )
     start_sols = Vector{ComplexF64}[
         solution(pr) for pr in results(start_res; singularity = Singularity.ANY)
@@ -299,10 +292,8 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
                 start_sols;
                 tracker_options = alg.tracker_options,
                 endgame_options = alg.endgame_options,
-            );
-            executor = executor(run),
-            seed = track_seed,
-            show_progress = show_progress(run),
+            ),
+            with_seed(run, track_seed),
         )
     else
         kernels, block_basis_indices = build_shared_basis(S, w, u_var, alg.compile)
@@ -323,10 +314,8 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
                 start_sols;
                 tracker_options = alg.tracker_options,
                 endgame_options = alg.endgame_options,
-            );
-            executor = executor(run),
-            seed = track_seed,
-            show_progress = show_progress(run),
+            ),
+            with_seed(run, track_seed),
         )
     end
 
@@ -351,10 +340,8 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
                     excess_residual_tol = 1.0e-6,
                     tracker_options = alg.tracker_options,
                     endgame_options = alg.endgame_options,
-                );
-                executor = executor(run),
-                seed = bl_seed,
-                show_progress = false,
+                ),
+                nested_run(run, bl_seed),
             )
             for pr in results(bl_res; singularity = Singularity.ANY)
                 x = solution(pr)

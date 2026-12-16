@@ -14,7 +14,6 @@ using Random: Random
 using EnumX: @enumx
 using PrecompileTools: @compile_workload
 
-using PolyhedralHomotopy: Polyhedral
 using MonodromyHomotopy: Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
@@ -33,12 +32,15 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
     AbstractHomotopy, AffineChart, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
     RunSettings, SerialExecutor, executor, seed, show_progress, is_nested, with_seed, without_progress, nested_run,
-    AbstractAlgorithm, AbstractResult,
+    AbstractAlgorithm, AbstractStartSystemAlgorithm, AbstractResult,
     PathWork, WorkerPool, map_paths, NoReport, StepReport, NoStop,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
-    chart, InfNorm, EuclideanNorm
+    chart, InfNorm, EuclideanNorm,
+    as_system, check_option, check_parameter_free, full_subspace, linear_equations,
+    rebuild_sliced
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
-    is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable, subs
+    is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable,
+    unique_variable, subs
 import HomotopyContinuationCore: solve, system, subspace, solutions, solution,
     dim, codim, return_code, statistics, is_success, path_worker, algorithm_tracker_options,
     algorithm_endgame_options

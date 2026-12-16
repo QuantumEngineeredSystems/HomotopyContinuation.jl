@@ -82,7 +82,7 @@ public instruction_sequences
 public init, solve!, foreach_path, replay_ntasks
 public TrackerCode, EndgameCode, start_parameters!, target_parameters!
 public TrackSeed, track_seed, current_point, endgame_steps, used_extended_precision
-public update_path_result, residual_in_double_double
+public update_path_result, residual_in_double_double, clone_homotopy
 public AbstractSolutionResult, AbstractResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
@@ -92,12 +92,12 @@ public map_queue!, with_queue_workers, path_worker, NoReport, StepReport, NoStop
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
-public AbstractPathsAlgorithm, PathRoute, TrackingPlan, SolveCache, track_route!
+public AbstractPathsAlgorithm, AbstractStartSystemAlgorithm, PathRoute, TrackingPlan, SolveCache, track_route!
 public worker_pool, solve_cache, start_points, early_stop_callback
 public CommonOptions, EarlyStop, checked_excess_residual_tol
 public ExcessCheckers, square_up, chart_polynomial_system
 public CoefficientHomotopy, SystemEvaluator
-public CloneableSystem, as_system, full_subspace, rebuild_sliced
+public CloneableSystem, as_system, full_subspace, linear_equations, rebuild_sliced
 public check_parameter_free
 public checked_seed, random_seed, wait_all
 public GroupActions, ProgressSpinner, SystemLike

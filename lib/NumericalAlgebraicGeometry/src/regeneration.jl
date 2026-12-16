@@ -86,7 +86,7 @@ function initialize_witness_sets(
     )::Vector{WitnessPoints}
     affine = geometry == Geometry.AFFINE
     d = affine ? 1 : 2
-    L₀ = d == n ? AffineSubspace(zeros(ComplexF64, 0, n)) :
+    L₀ = d == n ? full_subspace(n) :
         rand_subspace(rng, n; dim = d, linear = !affine)
     flag = get_flag(1:codim, L₀, rng)
     out = Vector{WitnessPoints}(undef, length(flag))
@@ -295,7 +295,7 @@ function solve(
         expected_max_codim
     end
 
-    u = fresh_variable(vars)
+    u = unique_variable(:u, vars, Expression[])
     push!(vars, u)
 
     out = initialize_witness_sets(codim, n, rng, geometry)

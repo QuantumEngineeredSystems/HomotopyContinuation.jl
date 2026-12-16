@@ -28,7 +28,7 @@ result = solve(F, Polyhedral(; only_torus = true))
 result = solve(F, Polyhedral(; tracker_options = TrackerOptions(; max_steps = 500)))
 ```
 """
-struct Polyhedral <: AbstractPathsAlgorithm
+struct Polyhedral <: AbstractStartSystemAlgorithm
     common::CommonOptions
     early_stop::EarlyStop
     only_torus::Bool

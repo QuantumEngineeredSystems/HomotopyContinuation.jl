@@ -4,12 +4,12 @@ using LinearAlgebra: LinearAlgebra
 using Random: Random
 using Arblib: Arblib
 using PrecompileTools: @compile_workload
-using HomotopyContinuationCore: System, Expression, SerialExecutor, degrees, nvariables,
-    instruction_sequences, system, subspace, solutions, dim, codim, extrinsic, expressions,
+using HomotopyContinuationCore: System, SlicedSystem, AffineChart,
+    SerialExecutor, degrees, nvariables,
+    instruction_sequences, system, subspace, solutions, dim, codim, expressions,
     variables, differentiate, equation_scales, solve
 using NumericalAlgebraicGeometry: Witness, WitnessSet
-using StraightLinePrograms: InstructionSequence, Interpreter, execute!, variable,
-    unique_variable, map_subscripts
+using StraightLinePrograms: InstructionSequence, Interpreter, execute!, variable
 using HomotopyContinuationCertification: CertifiedMembershipCode, CertifiedMembershipResult,
     Interval, IComplexF64, AcbInterpreter, acb_execute!, acb_execute_jacobian!, sqr, certify,
     nsolutions
@@ -211,17 +211,8 @@ function is_hypersurface(W::WitnessSet)::Bool
     (length(expressions(F)) == 1 && n >= 2 && dim(W) == n - 1) || return false
     D = only(degrees(F))
     (D >= 1 && length(solutions(W)) == D) || return false
-    z = collect(variables(F))
-    taken = copy(z)
-    fresh(name)::Expression = (w = unique_variable(name, taken, Expression[]); push!(taken, w); w)
-    A = [fresh(Symbol("a", map_subscripts(i), "₋", map_subscripts(j))) for i in 1:(n - 1), j in 1:n]
-    b = [fresh(Symbol("b", map_subscripts(i))) for i in 1:(n - 1)]
-    G = System(
-        [expressions(F); A * z - b]; variables = z, parameters = [vec(A); b],
-    )
-    E = extrinsic(subspace(W))
     R = certify(
-        G, solutions(W), [vec(E.A); E.b];
+        SlicedSystem(F, subspace(W), AffineChart()), solutions(W);
         executor = SerialExecutor(), show_progress = false,
     )
     return nsolutions(R) == D

@@ -10,11 +10,13 @@ Interface for a user-defined homotopy `H(x, t)`. A subtype must implement
     evaluate_and_jacobian!(u, U, H, x, t)
     taylor!(u, Val(k), H, tx, t)
 
-for Taylor orders `k = 1, 2, 3`. Method signatures should accept ordinary
+for Taylor orders `k = 1, 2, 3`. User-defined subtypes should accept ordinary
 `AbstractVector` / `AbstractMatrix` arguments rather than HomotopyContinuation's
-private fixed-size storage types. During residual refinement, `x` may carry
-extended-precision scalar values, so implementations should not unnecessarily
-restrict its element type.
+private fixed-size storage types (internal and companion subtypes wrapping
+`StraightLinePrograms.Evaluator` receive `StraightLinePrograms.FSVec` / `FSMat`
+buffers directly from `HomotopyEvaluator`). During residual refinement, `x` may
+carry extended-precision scalar values, so implementations should not
+unnecessarily restrict its element type.
 
 A subtype may name its variables by defining `variables(H)`; the default is an
 empty vector. For a parameterized custom homotopy, define `parameters(H)` (or
@@ -23,8 +25,9 @@ bind values with [`fix_parameters`](@ref) before tracking.
 
 [`set_solution!`](@ref) and [`get_solution!`](@ref) are optional coordinate
 transforms and default to copying their input. Parallel solves rebuild custom
-homotopies with `deepcopy`; if that is not appropriate, track with
-`executor = SerialExecutor()`.
+homotopies per task with [`clone_homotopy`](@ref), which defaults to `deepcopy`;
+subtypes holding shared immutable kernels or non-deepcopyable state should define
+a [`clone_homotopy`](@ref) method, or track with `executor = SerialExecutor()`.
 """
 abstract type AbstractHomotopy end
 
@@ -134,7 +137,14 @@ get_solution!(
     out::AbstractVector, ::AbstractHomotopy, x::AbstractVector, ::ComplexF64,
 )::Nothing = (copyto!(out, x); nothing)
 
-# Rebuild `H` with its own mutable state, cloning the evaluators it holds.
+"""
+    clone_homotopy(H::AbstractHomotopy) -> AbstractHomotopy
+
+Return a task-local copy of `H` with independent mutable scratch buffers and
+evaluators while sharing read-only data such as lowered kernels. Parallel solves
+call `clone_homotopy` to construct one homotopy per worker task; the default
+falls back to `deepcopy(H)`.
+"""
 function clone_homotopy end
 
 clone_homotopy(H::AbstractHomotopy) = deepcopy(H)

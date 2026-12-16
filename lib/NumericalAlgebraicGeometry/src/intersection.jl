@@ -99,7 +99,7 @@ function intersect_hypersurface(
     rng = Random.MersenneTwister(seed(run))
 
     vars = collect(variables(system(W)))
-    u = fresh_variable(vars)
+    u = unique_variable(:u, vars, Expression[])
     vars_u = [vars; u]
     geometry = W.geometry
 
@@ -160,23 +160,6 @@ function intersect_hypersurface(
     remove_contained_points!(out, rng, run, atol, rtol)
     filter!(has_points, out)
     return map(W -> as_run_output(W, seed(run)), out)
-end
-
-function fresh_copy_variables(vars::Vector{Expression})::Vector{Expression}
-    used = Set{String}()
-    for v in vars
-        push!(used, string(v))
-    end
-    out = Vector{Expression}(undef, length(vars))
-    for i in eachindex(vars)
-        name = "_y_$(i)"
-        while name in used
-            name = "_" * name
-        end
-        push!(used, name)
-        out[i] = variable(name)
-    end
-    return out
 end
 
 function bilinear_dot(a::Vector{ComplexF64}, b::Vector{ComplexF64})::ComplexF64
@@ -497,9 +480,7 @@ function empty_diagnostic_witness_set(
         s::UInt32,
     )::WitnessSet
     n = nvariables(G)
-    L₀ = geometry == Geometry.PROJECTIVE ?
-        AffineSubspace(zeros(ComplexF64, 0, n)) :
-        AffineSubspace(zeros(ComplexF64, 0, n), ComplexF64[])
+    L₀ = full_subspace(n)
     return as_run_output(
         WitnessSet(
             G, L₀, Vector{Vector{ComplexF64}}();
@@ -545,7 +526,11 @@ function Base.intersect(
     end
 
     rng = Random.MersenneTwister(seed(run))
-    y_vars = fresh_copy_variables(vars)
+    y_vars = Expression[]
+    sizehint!(y_vars, n)
+    for i in 1:n
+        push!(y_vars, unique_variable(Symbol("_y_", i), vars, y_vars))
+    end
     vars_xy = Expression[]
     sizehint!(vars_xy, 2n)
     append!(vars_xy, vars)
