@@ -102,6 +102,7 @@ function HCN.with_queue_workers(
     # The first failure, in the order the processes failed; the others follow from
     # the channels it closed.
     failures = Exception[]
+    failed = Base.Event()
     try
         tracking = @async begin
             try
@@ -116,26 +117,26 @@ function HCN.with_queue_workers(
                         # closing the job channel, every other process.
                         close(out)
                         close(jobs)
-                        rethrow()
+                        notify(failed)
                     end
                 end
             finally
                 # Finished or failed, unblock the driver.
                 close(out)
+                notify(failed)
             end
         end
 
         retcode = try
             f(QueueSession{J, R}(exec, jobs, out, ntasks))
         catch e
-            # A closed channel: a process failed and `tracking` has its error.
+            # A closed channel: a process failed and `failures` has its error.
+            # Do not block on surviving workers that may still be compiling or
+            # finishing a batch once a failure has already ended the run.
             e isa InvalidStateException || rethrow()
             close(jobs)
-            try
-                wait(tracking)
-            catch
-                throw(root_cause(first(failures)))
-            end
+            wait(failed)
+            isempty(failures) || throw(root_cause(first(failures)))
             rethrow()
         end
         # The run is complete, so a process that failed above the stop, or while
