@@ -288,24 +288,68 @@ function detect_horizontal_structure(F::System; tol::Float64 = 1.0e-12)::SagbiSy
     for i in 1:n
         E, C = exponents_coefficients(exprs[i], vars)
         nterms = size(E, 2)
+        # Hash-grid coefficient bucketing: O(nterms) average time with exact `tol` matching.
+        # Cell width >= 2 * tol guarantees |real(c1) - real(c2)| <= tol => |gx1 - gx2| <= 1.
+        cell = max(2.0 * tol, 1.0e-12)
+        inv_cell = inv(cell)
+        grid = Dict{Tuple{Int64, Int64}, Vector{Int}}()
         groups_c = ComplexF64[]
         groups_exps = Vector{Vector{Int}}[]
+        overflow_groups = Int[]
         for j in 1:nterms
             c = C[j]
             abs(c) <= tol && continue
             exp_vec = Int.(E[:, j])
+            re_s = real(c) * inv_cell
+            im_s = imag(c) * inv_cell
+            in_grid = isfinite(re_s) && isfinite(im_s) && abs(re_s) < 1.0e15 && abs(im_s) < 1.0e15
             matched = 0
-            for k in eachindex(groups_c)
-                if abs(groups_c[k] - c) <= tol
-                    matched = k
-                    break
+            if in_grid
+                gx = floor(Int64, re_s)
+                gy = floor(Int64, im_s)
+                best_k = typemax(Int)
+                for dx in -1:1, dy in -1:1
+                    key = (gx + dx, gy + dy)
+                    haskey(grid, key) || continue
+                    for k in grid[key]
+                        if k < best_k && abs(groups_c[k] - c) <= tol
+                            best_k = k
+                        end
+                    end
                 end
-            end
-            if matched == 0
-                push!(groups_c, c)
-                push!(groups_exps, [exp_vec])
+                if !isempty(overflow_groups)
+                    for k in overflow_groups
+                        if k < best_k && abs(groups_c[k] - c) <= tol
+                            best_k = k
+                        end
+                    end
+                end
+                if best_k < typemax(Int)
+                    matched = best_k
+                end
+                if matched == 0
+                    push!(groups_c, c)
+                    new_k = length(groups_c)
+                    push!(groups_exps, [exp_vec])
+                    push!(get!(grid, (gx, gy), Int[]), new_k)
+                else
+                    push!(groups_exps[matched], exp_vec)
+                end
             else
-                push!(groups_exps[matched], exp_vec)
+                for k in eachindex(groups_c)
+                    if abs(groups_c[k] - c) <= tol
+                        matched = k
+                        break
+                    end
+                end
+                if matched == 0
+                    push!(groups_c, c)
+                    new_k = length(groups_c)
+                    push!(groups_exps, [exp_vec])
+                    push!(overflow_groups, new_k)
+                else
+                    push!(groups_exps[matched], exp_vec)
+                end
             end
         end
 

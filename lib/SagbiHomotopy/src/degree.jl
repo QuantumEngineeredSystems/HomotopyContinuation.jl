@@ -70,6 +70,65 @@ function monomial_map_degree(
     return lattice_index(M)
 end
 
+function expr_complexity(p::Expression, vars::Vector{Expression})::Tuple{Int, Int}
+    E, _ = exponents_coefficients(p, vars)
+    nterms = size(E, 2)
+    max_deg = 0
+    @inbounds for j in 1:nterms
+        d = 0
+        for i in axes(E, 1)
+            d += Int(E[i, j])
+        end
+        d > max_deg && (max_deg = d)
+    end
+    return max_deg, nterms
+end
+
+# Greedily select `n` Jacobian-independent rows of `J` (already ordered by ascending
+# sparsity/degree) using incremental modified Gram-Schmidt.
+function select_independent_rows(J::Matrix{ComplexF64}, n::Int)::Vector{Int}
+    m = size(J, 1)
+    selected = Int[]
+    sizehint!(selected, n)
+    basis = Matrix{ComplexF64}(undef, n, n)
+    v = Vector{ComplexF64}(undef, n)
+    for i in 1:m
+        @inbounds for j in 1:n
+            v[j] = J[i, j]
+        end
+        nrm0 = LA.norm(v)
+        (isfinite(nrm0) && nrm0 > 0.0) || continue
+        @inbounds for j in 1:n
+            v[j] /= nrm0
+        end
+        for k in eachindex(selected)
+            q = @view basis[:, k]
+            proj = LA.dot(q, v)
+            @inbounds for j in 1:n
+                v[j] -= proj * q[j]
+            end
+        end
+        # Re-orthogonalize once for numerical stability.
+        for k in eachindex(selected)
+            q = @view basis[:, k]
+            proj = LA.dot(q, v)
+            @inbounds for j in 1:n
+                v[j] -= proj * q[j]
+            end
+        end
+        nrm = LA.norm(v)
+        if isfinite(nrm) && nrm > 1.0e-5
+            push!(selected, i)
+            k = length(selected)
+            @inbounds for j in 1:n
+                basis[j, k] = v[j] / nrm
+            end
+            k == n && break
+        end
+    end
+    return selected
+end
+
 function map_degree_run(
         basis::AbstractVector,
         variables::AbstractVector,
@@ -86,31 +145,74 @@ function map_degree_run(
     ]
 
     fiber_eqs = Expression[]
-    linear_forms = Expression[]
+    fiber_costs = Tuple{Int, Int}[]
+    anchors = Expression[]
     for grp in groups
         k = length(grp)
         k <= 1 && continue
         B_sys = System(grp; variables = vars)
         vals = evaluate(B_sys, x0)
+        max_val = maximum(z -> isfinite(z) ? abs(z) : 0.0, vals; init = 0.0)
+        costs = Tuple{Int, Int}[expr_complexity(p, vars) for p in grp]
 
-        # Generic linear form l_r(x) = sum_j lambda_j b_{r,j}(x) so l_r != 0 on generic fiber.
-        λ = ComplexF64[randn(rng, ComplexF64) for _ in 1:k]
-        l_expr = Expression(0)
-        l_val = zero(ComplexF64)
+        # Anchor on the lowest-degree / sparsest basis element with non-tiny value at x0
+        # so sparse elements (such as 1 and x_i) are never mixed with high-degree ones.
+        j0 = 0
+        best_cost = (typemax(Int), typemax(Int))
         for j in 1:k
-            l_val += λ[j] * vals[j]
-            term = Expression(λ[j]) * grp[j]
-            l_expr = j == 1 ? term : l_expr + term
+            v = vals[j]
+            (isfinite(v) && abs(v) > 1.0e-5 * max(1.0, max_val)) || continue
+            if costs[j] < best_cost
+                best_cost = costs[j]
+                j0 = j
+            end
         end
-        push!(linear_forms, l_expr)
 
-        # Projective equality: l_r(x0) * b_{r,j}(x) - b_{r,j}(x0) * l_r(x) = 0
-        for j in 1:k
-            push!(fiber_eqs, Expression(l_val) * grp[j] - Expression(vals[j]) * l_expr)
+        if j0 != 0
+            anchor = grp[j0]
+            a_val = vals[j0]
+            push!(anchors, anchor)
+            deg0, nt0 = costs[j0]
+            for j in 1:k
+                j == j0 && continue
+                sc = hypot(abs(a_val), abs(vals[j]))
+                inv_sc = sc > 0.0 ? inv(sc) : 1.0
+                push!(
+                    fiber_eqs,
+                    Expression(a_val * inv_sc) * grp[j] - Expression(vals[j] * inv_sc) * anchor,
+                )
+                push!(fiber_costs, (max(costs[j][1], deg0), costs[j][2] + nt0))
+            end
+        else
+            λ = ComplexF64[randn(rng, ComplexF64) for _ in 1:k]
+            l_expr = Expression(0)
+            l_val = zero(ComplexF64)
+            max_deg = 0
+            sum_nt = 0
+            for j in 1:k
+                l_val += λ[j] * vals[j]
+                term = Expression(λ[j]) * grp[j]
+                l_expr = j == 1 ? term : l_expr + term
+                max_deg = max(max_deg, costs[j][1])
+                sum_nt += costs[j][2]
+            end
+            push!(anchors, l_expr)
+            for j in 1:k
+                sc = hypot(abs(l_val), abs(vals[j]))
+                inv_sc = sc > 0.0 ? inv(sc) : 1.0
+                push!(
+                    fiber_eqs,
+                    Expression(l_val * inv_sc) * grp[j] - Expression(vals[j] * inv_sc) * l_expr,
+                )
+                push!(fiber_costs, (max_deg, sum_nt))
+            end
         end
     end
 
     length(fiber_eqs) < n && return 0
+
+    order = sortperm(fiber_costs)
+    fiber_eqs = fiber_eqs[order]
 
     F_fiber = System(fiber_eqs; variables = vars)
     J = jacobian(F_fiber, x0)
@@ -119,22 +221,32 @@ function map_degree_run(
     num_rank = count(>(tol_rank), sv)
     num_rank < n && return 0
 
+    sel = select_independent_rows(J, n)
+    F_solve = length(sel) == n ? System(fiber_eqs[sel]; variables = vars) : F_fiber
+
     solve_seed = rand(rng, UInt32)
     res = HomotopyContinuationCore.solve(
-        F_fiber,
+        F_solve,
         Polyhedral(; only_torus = false, excess_residual_tol = 1.0e-6),
         RunSettings(run; seed = solve_seed, show_progress = false, nested = true),
     )
 
-    L_sys = System(linear_forms; variables = vars)
+    L_sys = System(anchors; variables = vars)
+    L_eval = system_evaluator(L_sys)
+    F_eval = system_evaluator(F_fiber)
+    x_buf = FSVec{ComplexF64}(zeros(ComplexF64, n))
+    l_buf = FSVec{ComplexF64}(zeros(ComplexF64, length(anchors)))
+    f_buf = FSVec{ComplexF64}(zeros(ComplexF64, length(fiber_eqs)))
     sols = Vector{ComplexF64}[solution(pr) for pr in results(res; singularity = Singularity.ANY)]
     up = UniquePoints(n)
     next_id = 0
     for x in sols
-        # Exclude base locus points where any block linear form vanishes
-        lvals = evaluate(L_sys, x)
-        all(z -> isfinite(z) && abs(z) > 1.0e-7, lvals) || continue
-        fiber_res = maximum(abs, evaluate(F_fiber, x))
+        copyto!(x_buf, x)
+        # Exclude base locus points where any block anchor vanishes.
+        evaluate!(l_buf, L_eval, x_buf, EMPTY_PARAMS)
+        all(z -> isfinite(z) && abs(z) > 1.0e-7, l_buf) || continue
+        evaluate!(f_buf, F_eval, x_buf, EMPTY_PARAMS)
+        fiber_res = maximum(abs, f_buf)
         (isfinite(fiber_res) && fiber_res < 1.0e-6) || continue
         _, added = add_point!(up, x, next_id + 1, 1.0e-6)
         added && (next_id += 1)

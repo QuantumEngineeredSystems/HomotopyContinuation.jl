@@ -76,6 +76,7 @@ function poly_add!(
     return a
 end
 
+is_poly_zero(x::Rational{Int64}, ::Float64)::Bool = iszero(x)
 is_poly_zero(x::Rational{BigInt}, ::Float64)::Bool = iszero(x)
 is_poly_zero(x::ComplexF64, tol::Float64)::Bool = abs(x) <= tol
 
@@ -177,10 +178,497 @@ function build_complex_polys(
 end
 
 # ---------------------------------------------------------------------------
+# Bit-packed sorted polynomial representation for fast subduction (n <= 16)
+# ---------------------------------------------------------------------------
+
+struct PackedPoly{C <: Number}
+    wdegs::Vector{Int}
+    exps::Vector{UInt128}
+    coeffs::Vector{C}
+end
+
+@inline function pack_exp128(exp::AbstractVector{<:Integer}, n::Int)::UInt128
+    key = UInt128(0)
+    @inbounds for k in 1:n
+        key = (key << 8) | UInt128(exp[k])
+    end
+    return key
+end
+
+@inline function try_pack_exp128(exp::AbstractVector{<:Integer}, n::Int)::Tuple{Bool, UInt128}
+    key = UInt128(0)
+    @inbounds for k in 1:n
+        ek = exp[k]
+        (ek < 0 || ek > 255) && return false, UInt128(0)
+        key = (key << 8) | UInt128(ek)
+    end
+    return true, key
+end
+
+@inline function unpack_exp128!(dst::Vector{Int}, key::UInt128, n::Int)::Vector{Int}
+    @inbounds for k in n:-1:1
+        dst[k] = Int(key & UInt128(0xff))
+        key >>= 8
+    end
+    return dst
+end
+
+@inline function safe_inv(q::Rational{Int64})::Rational{Int64}
+    numerator(q) == typemin(Int64) && throw(OverflowError("Rational{Int64} inversion overflow"))
+    return inv(q)
+end
+@inline safe_inv(q::C) where {C <: Number} = inv(q)
+
+@inline function safe_neg(q::Rational{Int64})::Rational{Int64}
+    numerator(q) == typemin(Int64) && throw(OverflowError("Rational{Int64} negation overflow"))
+    return -q
+end
+@inline safe_neg(q::C) where {C <: Number} = -q
+
+function packed_zero(::Type{C})::PackedPoly{C} where {C <: Number}
+    return PackedPoly{C}(Int[], UInt128[], C[])
+end
+
+function packed_one(::Type{C})::PackedPoly{C} where {C <: Number}
+    return PackedPoly{C}(Int[0], UInt128[UInt128(0)], C[one(C)])
+end
+
+function packed_linear_comb!(
+        dst::PackedPoly{C},
+        a::PackedPoly{C},
+        sa::C,
+        b::PackedPoly{C},
+        sb::C,
+        tol::Float64,
+    )::PackedPoly{C} where {C <: Number}
+    empty!(dst.wdegs)
+    empty!(dst.exps)
+    empty!(dst.coeffs)
+    na = length(a.exps)
+    nb = length(b.exps)
+    i = 1
+    j = 1
+    @inbounds while i <= na && j <= nb
+        wa = a.wdegs[i]
+        wb = b.wdegs[j]
+        if wa < wb || (wa == wb && a.exps[i] < b.exps[j])
+            val = sa * a.coeffs[i]
+            if !is_poly_zero(val, tol)
+                push!(dst.wdegs, wa)
+                push!(dst.exps, a.exps[i])
+                push!(dst.coeffs, val)
+            end
+            i += 1
+        elseif wb < wa || b.exps[j] < a.exps[i]
+            val = sb * b.coeffs[j]
+            if !is_poly_zero(val, tol)
+                push!(dst.wdegs, wb)
+                push!(dst.exps, b.exps[j])
+                push!(dst.coeffs, val)
+            end
+            j += 1
+        else
+            val = sa * a.coeffs[i] + sb * b.coeffs[j]
+            if !is_poly_zero(val, tol)
+                push!(dst.wdegs, wa)
+                push!(dst.exps, a.exps[i])
+                push!(dst.coeffs, val)
+            end
+            i += 1
+            j += 1
+        end
+    end
+    @inbounds while i <= na
+        val = sa * a.coeffs[i]
+        if !is_poly_zero(val, tol)
+            push!(dst.wdegs, a.wdegs[i])
+            push!(dst.exps, a.exps[i])
+            push!(dst.coeffs, val)
+        end
+        i += 1
+    end
+    @inbounds while j <= nb
+        val = sb * b.coeffs[j]
+        if !is_poly_zero(val, tol)
+            push!(dst.wdegs, b.wdegs[j])
+            push!(dst.exps, b.exps[j])
+            push!(dst.coeffs, val)
+        end
+        j += 1
+    end
+    return dst
+end
+
+function packed_add!(
+        dst::PackedPoly{C},
+        a::PackedPoly{C},
+        b::PackedPoly{C},
+        scale::C,
+        tol::Float64,
+    )::PackedPoly{C} where {C <: Number}
+    empty!(dst.wdegs)
+    empty!(dst.exps)
+    empty!(dst.coeffs)
+    na = length(a.exps)
+    nb = length(b.exps)
+    i = 1
+    j = 1
+    @inbounds while i <= na && j <= nb
+        wa = a.wdegs[i]
+        wb = b.wdegs[j]
+        if wa < wb || (wa == wb && a.exps[i] < b.exps[j])
+            push!(dst.wdegs, wa)
+            push!(dst.exps, a.exps[i])
+            push!(dst.coeffs, a.coeffs[i])
+            i += 1
+        elseif wb < wa || b.exps[j] < a.exps[i]
+            val = scale * b.coeffs[j]
+            if !is_poly_zero(val, tol)
+                push!(dst.wdegs, wb)
+                push!(dst.exps, b.exps[j])
+                push!(dst.coeffs, val)
+            end
+            j += 1
+        else
+            val = a.coeffs[i] + scale * b.coeffs[j]
+            if !is_poly_zero(val, tol)
+                push!(dst.wdegs, wa)
+                push!(dst.exps, a.exps[i])
+                push!(dst.coeffs, val)
+            end
+            i += 1
+            j += 1
+        end
+    end
+    @inbounds while i <= na
+        push!(dst.wdegs, a.wdegs[i])
+        push!(dst.exps, a.exps[i])
+        push!(dst.coeffs, a.coeffs[i])
+        i += 1
+    end
+    @inbounds while j <= nb
+        val = scale * b.coeffs[j]
+        if !is_poly_zero(val, tol)
+            push!(dst.wdegs, b.wdegs[j])
+            push!(dst.exps, b.exps[j])
+            push!(dst.coeffs, val)
+        end
+        j += 1
+    end
+    return dst
+end
+
+function packed_mul_monomial(
+        w0::Int, e0::UInt128, c0::C, b::PackedPoly{C}, tol::Float64,
+    )::PackedPoly{C} where {C <: Number}
+    nb = length(b.exps)
+    wdegs = Vector{Int}(undef, nb)
+    exps = Vector{UInt128}(undef, nb)
+    coeffs = Vector{C}(undef, nb)
+    k = 0
+    @inbounds for j in 1:nb
+        val = c0 * b.coeffs[j]
+        if !is_poly_zero(val, tol)
+            k += 1
+            wdegs[k] = w0 + b.wdegs[j]
+            exps[k] = e0 + b.exps[j]
+            coeffs[k] = val
+        end
+    end
+    if k < nb
+        resize!(wdegs, k)
+        resize!(exps, k)
+        resize!(coeffs, k)
+    end
+    return PackedPoly{C}(wdegs, exps, coeffs)
+end
+
+function packed_mul(a::PackedPoly{C}, b::PackedPoly{C}, tol::Float64)::PackedPoly{C} where {C <: Number}
+    na = length(a.exps)
+    nb = length(b.exps)
+    (na == 0 || nb == 0) && return packed_zero(C)
+    na == 1 && return packed_mul_monomial(a.wdegs[1], a.exps[1], a.coeffs[1], b, tol)
+    nb == 1 && return packed_mul_monomial(b.wdegs[1], b.exps[1], b.coeffs[1], a, tol)
+
+    ntot = na * nb
+    buf = Vector{Tuple{Int, UInt128, C}}(undef, ntot)
+    pos = 0
+    @inbounds for i in 1:na
+        wi = a.wdegs[i]
+        ei = a.exps[i]
+        ci = a.coeffs[i]
+        for j in 1:nb
+            pos += 1
+            buf[pos] = (wi + b.wdegs[j], ei + b.exps[j], ci * b.coeffs[j])
+        end
+    end
+    sort!(buf; lt = (x, y) -> x[1] < y[1] || (x[1] == y[1] && x[2] < y[2]))
+
+    wdegs = Int[]
+    exps = UInt128[]
+    coeffs = C[]
+    sizehint!(wdegs, ntot)
+    sizehint!(exps, ntot)
+    sizehint!(coeffs, ntot)
+    @inbounds begin
+        cur_w, cur_e, cur_c = buf[1]
+        for idx in 2:ntot
+            w_i, e_i, c_i = buf[idx]
+            if w_i == cur_w && e_i == cur_e
+                cur_c += c_i
+            else
+                if !is_poly_zero(cur_c, tol)
+                    push!(wdegs, cur_w)
+                    push!(exps, cur_e)
+                    push!(coeffs, cur_c)
+                end
+                cur_w = w_i
+                cur_e = e_i
+                cur_c = c_i
+            end
+        end
+        if !is_poly_zero(cur_c, tol)
+            push!(wdegs, cur_w)
+            push!(exps, cur_e)
+            push!(coeffs, cur_c)
+        end
+    end
+    return PackedPoly{C}(wdegs, exps, coeffs)
+end
+
+function packed_pow!(
+        pow_cache::Vector{Dict{Int, PackedPoly{C}}},
+        polys::Vector{PackedPoly{C}},
+        i::Int,
+        k::Int,
+        tol::Float64,
+    )::PackedPoly{C} where {C <: Number}
+    k == 0 && return packed_one(C)
+    k == 1 && return polys[i]
+    ci = pow_cache[i]
+    haskey(ci, k) && return ci[k]
+    half = k >> 1
+    p_half = packed_pow!(pow_cache, polys, i, half, tol)
+    res = packed_mul(p_half, p_half, tol)
+    if isodd(k)
+        res = packed_mul(res, polys[i], tol)
+    end
+    ci[k] = res
+    return res
+end
+
+function packed_monomial_product!(
+        pow_cache::Vector{Dict{Int, PackedPoly{C}}},
+        polys::Vector{PackedPoly{C}},
+        exps::Vector{Int},
+        tol::Float64,
+    )::PackedPoly{C} where {C <: Number}
+    has_acc = false
+    acc = packed_one(C)
+    @inbounds for i in eachindex(exps)
+        e = exps[i]
+        e == 0 && continue
+        fac = packed_pow!(pow_cache, polys, i, e, tol)
+        if !has_acc
+            acc = fac
+            has_acc = true
+        else
+            acc = packed_mul(acc, fac, tol)
+        end
+    end
+    return acc
+end
+
+function build_packed_polys(
+        polys::Vector{SparsePoly{C}}, w::Vector{Int}, n::Int,
+    )::Vector{PackedPoly{C}} where {C <: Number}
+    K = length(polys)
+    out = Vector{PackedPoly{C}}(undef, K)
+    for i in 1:K
+        terms = polys[i].terms
+        nt = length(terms)
+        buf = Vector{Tuple{Int, UInt128, C}}(undef, nt)
+        pos = 0
+        for (exp, c) in terms
+            pos += 1
+            buf[pos] = (weighted_degree(exp, w), pack_exp128(exp, n), c)
+        end
+        sort!(buf; lt = (x, y) -> x[1] < y[1] || (x[1] == y[1] && x[2] < y[2]))
+        wdegs = Vector{Int}(undef, nt)
+        exps = Vector{UInt128}(undef, nt)
+        coeffs = Vector{C}(undef, nt)
+        @inbounds for j in 1:nt
+            wdegs[j], exps[j], coeffs[j] = buf[j]
+        end
+        out[i] = PackedPoly{C}(wdegs, exps, coeffs)
+    end
+    return out
+end
+
+function try_packed_rat64(
+        polys::Vector{PackedPoly{Rational{BigInt}}},
+        lead_coeffs::Vector{Rational{BigInt}},
+    )::Tuple{Bool, Vector{PackedPoly{Rational{Int64}}}, Vector{Rational{Int64}}}
+    lo = BigInt(typemin(Int64) + 1)
+    hi = BigInt(typemax(Int64))
+    K = length(polys)
+    lc64 = Vector{Rational{Int64}}(undef, K)
+    for i in 1:K
+        q = lead_coeffs[i]
+        (lo <= numerator(q) <= hi && lo <= denominator(q) <= hi) ||
+            return false, PackedPoly{Rational{Int64}}[], Rational{Int64}[]
+        lc64[i] = Int64(numerator(q)) // Int64(denominator(q))
+    end
+    out = Vector{PackedPoly{Rational{Int64}}}(undef, K)
+    for i in 1:K
+        pi = polys[i]
+        nt = length(pi.coeffs)
+        c64 = Vector{Rational{Int64}}(undef, nt)
+        for j in 1:nt
+            q = pi.coeffs[j]
+            (lo <= numerator(q) <= hi && lo <= denominator(q) <= hi) ||
+                return false, PackedPoly{Rational{Int64}}[], Rational{Int64}[]
+            c64[j] = Int64(numerator(q)) // Int64(denominator(q))
+        end
+        out[i] = PackedPoly{Rational{Int64}}(pi.wdegs, pi.exps, c64)
+    end
+    return true, out, lc64
+end
+
+# ---------------------------------------------------------------------------
 # Multigraded leading-exponent representation search for subduction:
 # Find e in Z_{>=0}^K such that sum_{j in block r} e[j] == degs[r] for all r
 # and sum_i e[i] * alpha[i] == target.
 # ---------------------------------------------------------------------------
+
+struct FactorizationIndex
+    n::Int
+    K::Int
+    block_ranges::Vector{UnitRange{Int}}
+    alphas::Vector{Vector{Int}}
+    packed_ok::Bool
+    block_packed::Vector{Dict{UInt128, Int}}
+    block_vec::Vector{Dict{Vector{Int}, Int}}
+    suffix_max::Vector{Matrix{Int}}
+    block_max::Matrix{Int}
+end
+
+function FactorizationIndex(
+        block_ranges::Vector{UnitRange{Int}},
+        alphas::Vector{Vector{Int}},
+        n::Int,
+        K::Int,
+    )::FactorizationIndex
+    m = length(block_ranges)
+    packed_ok = n <= 16
+    if packed_ok
+        @inbounds for i in 1:K
+            α = alphas[i]
+            for k in 1:n
+                if α[k] < 0 || α[k] > 255
+                    packed_ok = false
+                    break
+                end
+            end
+            packed_ok || break
+        end
+    end
+
+    block_packed = [Dict{UInt128, Int}() for _ in 1:m]
+    block_vec = [Dict{Vector{Int}, Int}() for _ in 1:m]
+    suffix_max = Vector{Matrix{Int}}(undef, m)
+    block_max = zeros(Int, n, m)
+
+    for r in 1:m
+        rng = block_ranges[r]
+        first_i = first(rng)
+        last_i = last(rng)
+        len = length(rng)
+        smax = zeros(Int, n, len)
+        if len > 0
+            α_last = alphas[last_i]
+            @inbounds for k in 1:n
+                smax[k, len] = α_last[k]
+            end
+            @inbounds for off in (len - 1):-1:1
+                α = alphas[first_i + off - 1]
+                for k in 1:n
+                    smax[k, off] = max(α[k], smax[k, off + 1])
+                end
+            end
+            @inbounds for k in 1:n
+                block_max[k, r] = smax[k, 1]
+            end
+        end
+        suffix_max[r] = smax
+
+        if packed_ok
+            d = block_packed[r]
+            sizehint!(d, len)
+            for i in rng
+                key = pack_exp128(alphas[i], n)
+                haskey(d, key) || (d[key] = i)
+            end
+        else
+            d = block_vec[r]
+            sizehint!(d, len)
+            for i in rng
+                α = alphas[i]
+                haskey(d, α) || (d[α] = i)
+            end
+        end
+    end
+
+    return FactorizationIndex(
+        n, K, block_ranges, alphas, packed_ok, block_packed, block_vec, suffix_max, block_max,
+    )
+end
+
+function build_later_cap(degs::Vector{Int}, fidx::FactorizationIndex)::Tuple{Int, Matrix{Int}}
+    m = length(fidx.block_ranges)
+    n = fidx.n
+    last_active = 0
+    for r in 1:m
+        degs[r] > 0 && (last_active = r)
+    end
+    later_cap = zeros(Int, n, m)
+    @inbounds for r in (m - 1):-1:1
+        d_next = degs[r + 1]
+        for k in 1:n
+            later_cap[k, r] = later_cap[k, r + 1] + d_next * fidx.block_max[k, r + 1]
+        end
+    end
+    return last_active, later_cap
+end
+
+@inline function lookup_last_alpha!(
+        e::Vector{Int}, rem::Vector{Int}, r::Int, fidx::FactorizationIndex,
+    )::Bool
+    j = 0
+    if fidx.packed_ok
+        ok_p, key = try_pack_exp128(rem, fidx.n)
+        ok_p || return false
+        j = get(fidx.block_packed[r], key, 0)
+    else
+        j = get(fidx.block_vec[r], rem, 0)
+    end
+    j == 0 && return false
+    @inbounds e[j] += 1
+    return true
+end
+
+function find_leading_factorization(
+        target::Vector{Int},
+        degs::Vector{Int},
+        fidx::FactorizationIndex,
+        last_active::Int,
+        later_cap::Matrix{Int},
+    )::Tuple{Bool, Vector{Int}}
+    e = zeros(Int, fidx.K)
+    rem = copy(target)
+    ok = search_block!(e, rem, 1, degs, fidx, last_active, later_cap)
+    return ok, e
+end
 
 function find_leading_factorization(
         target::Vector{Int},
@@ -190,10 +678,9 @@ function find_leading_factorization(
         n::Int,
         K::Int,
     )::Tuple{Bool, Vector{Int}}
-    e = zeros(Int, K)
-    rem = copy(target)
-    ok = search_block!(e, rem, 1, degs, block_ranges, alphas, n)
-    return ok, e
+    fidx = FactorizationIndex(block_ranges, alphas, n, K)
+    last_active, later_cap = build_later_cap(degs, fidx)
+    return find_leading_factorization(target, degs, fidx, last_active, later_cap)
 end
 
 function search_block!(
@@ -201,42 +688,61 @@ function search_block!(
         rem::Vector{Int},
         r::Int,
         degs::Vector{Int},
-        block_ranges::Vector{UnitRange{Int}},
-        alphas::Vector{Vector{Int}},
-        n::Int,
+        fidx::FactorizationIndex,
+        last_active::Int,
+        later_cap::Matrix{Int},
     )::Bool
-    if r > length(block_ranges)
+    n = fidx.n
+    if r > last_active
         @inbounds for k in 1:n
             rem[k] == 0 || return false
         end
         return true
     end
     dr = degs[r]
-    dr == 0 && return search_block!(e, rem, r + 1, degs, block_ranges, alphas, n)
-    rng = block_ranges[r]
-    return choose_in_block!(e, rem, first(rng), last(rng), dr, r, degs, block_ranges, alphas, n)
+    dr == 0 && return search_block!(e, rem, r + 1, degs, fidx, last_active, later_cap)
+    if r == last_active && dr == 1
+        return lookup_last_alpha!(e, rem, r, fidx)
+    end
+    rng = fidx.block_ranges[r]
+    return choose_in_block!(
+        e, rem, first(rng), first(rng), last(rng), dr, r, degs, fidx, last_active, later_cap,
+    )
 end
 
 function choose_in_block!(
         e::Vector{Int},
         rem::Vector{Int},
         idx::Int,
+        first_idx::Int,
         last_idx::Int,
         left::Int,
         r::Int,
         degs::Vector{Int},
-        block_ranges::Vector{UnitRange{Int}},
-        alphas::Vector{Vector{Int}},
-        n::Int,
+        fidx::FactorizationIndex,
+        last_active::Int,
+        later_cap::Matrix{Int},
     )::Bool
     if left == 0
-        return search_block!(e, rem, r + 1, degs, block_ranges, alphas, n)
+        return search_block!(e, rem, r + 1, degs, fidx, last_active, later_cap)
     end
     if idx > last_idx
         return false
     end
+    if r == last_active && left == 1
+        return lookup_last_alpha!(e, rem, r, fidx)
+    end
 
-    α = alphas[idx]
+    n = fidx.n
+    smax = fidx.suffix_max[r]
+    off = idx - first_idx + 1
+    @inbounds for k in 1:n
+        if rem[k] > left * smax[k, off] + later_cap[k, r]
+            return false
+        end
+    end
+
+    α = fidx.alphas[idx]
     # Maximum multiplicity of alpha[idx] that fits in rem (all exponents >= 0)
     max_take = left
     @inbounds for k in 1:n
@@ -255,7 +761,7 @@ function choose_in_block!(
         @inbounds for k in 1:n
             rem[k] -= left * α[k]
         end
-        ok = search_block!(e, rem, r + 1, degs, block_ranges, alphas, n)
+        ok = search_block!(e, rem, r + 1, degs, fidx, last_active, later_cap)
         if !ok
             @inbounds for k in 1:n
                 rem[k] += left * α[k]
@@ -272,7 +778,10 @@ function choose_in_block!(
                 rem[k] -= take * α[k]
             end
         end
-        if choose_in_block!(e, rem, idx + 1, last_idx, left - take, r, degs, block_ranges, alphas, n)
+        if choose_in_block!(
+                e, rem, idx + 1, first_idx, last_idx, left - take, r, degs,
+                fidx, last_active, later_cap,
+            )
             return true
         end
         if take > 0
@@ -304,41 +813,78 @@ function min_weight_term(
     return best_exp, best_coeff, best_w
 end
 
-function subduce_tete_a_tete(
+function subduce_tete_a_tete_packed(
         u::Vector{Int},
         v::Vector{Int},
-        polys::Vector{SparsePoly{C}},
+        degs::Vector{Int},
+        polys::Vector{PackedPoly{C}},
         lead_coeffs::Vector{C},
-        alphas::Vector{Vector{Int}},
-        block_ranges::Vector{UnitRange{Int}},
-        w::Vector{Int},
-        n::Int,
+        fidx::FactorizationIndex,
+        last_active::Int,
+        later_cap::Matrix{Int},
+        pow_cache::Vector{Dict{Int, PackedPoly{C}}},
         tol::Float64,
     )::Bool where {C <: Number}
     K = length(polys)
-    # Pure-monomial generators satisfy in_w(g_i) == g_i identically, so any binomial
-    # supported solely on single-term generators evaluates to zero without subduction.
-    has_nonmonomial = false
-    @inbounds for i in 1:K
-        if (u[i] > 0 || v[i] > 0) && length(polys[i].terms) > 1
-            has_nonmonomial = true
-            break
-        end
-    end
-    has_nonmonomial || return true
-
-    # Compute multidegree d_r = sum_{j in block r} u[j]
-    m = length(block_ranges)
-    degs = Vector{Int}(undef, m)
-    for r in 1:m
-        s = 0
-        for j in block_ranges[r]
-            s += u[j]
-        end
-        degs[r] = s
+    n = fidx.n
+    cu = one(C)
+    cv = one(C)
+    for i in 1:K
+        u[i] > 0 && (cu *= lead_coeffs[i]^u[i])
+        v[i] > 0 && (cv *= lead_coeffs[i]^v[i])
     end
 
-    # Tete-a-tete: c^{-u} * G^u - c^{-v} * G^v
+    pu = packed_monomial_product!(pow_cache, polys, u, tol)
+    pv = packed_monomial_product!(pow_cache, polys, v, tol)
+
+    h = packed_zero(C)
+    scratch = packed_zero(C)
+    packed_linear_comb!(h, pu, safe_inv(cu), pv, safe_neg(safe_inv(cv)), tol)
+
+    cache = Dict{UInt128, Tuple{Bool, Vector{Int}}}()
+    beta_buf = Vector{Int}(undef, n)
+    max_steps = 50_000
+    steps = 0
+
+    while !isempty(h.exps)
+        steps += 1
+        steps > max_steps && return false
+
+        @inbounds begin
+            beta_key = h.exps[1]
+            coeff = h.coeffs[1]
+        end
+        found, e = get!(cache, beta_key) do
+            unpack_exp128!(beta_buf, beta_key, n)
+            find_leading_factorization(beta_buf, degs, fidx, last_active, later_cap)
+        end
+        found || return false
+
+        ce = one(C)
+        for i in 1:K
+            e[i] > 0 && (ce *= lead_coeffs[i]^e[i])
+        end
+        ge = packed_monomial_product!(pow_cache, polys, e, tol)
+        packed_add!(scratch, h, ge, safe_neg(coeff / ce), tol)
+        h, scratch = scratch, h
+    end
+    return true
+end
+
+function subduce_tete_a_tete_sparse(
+        u::Vector{Int},
+        v::Vector{Int},
+        degs::Vector{Int},
+        polys::Vector{SparsePoly{C}},
+        lead_coeffs::Vector{C},
+        fidx::FactorizationIndex,
+        last_active::Int,
+        later_cap::Matrix{Int},
+        w::Vector{Int},
+        tol::Float64,
+    )::Bool where {C <: Number}
+    K = length(polys)
+    n = fidx.n
     cu = one(C)
     cv = one(C)
     for i in 1:K
@@ -363,7 +909,7 @@ function subduce_tete_a_tete(
 
         beta, coeff, _ = min_weight_term(h, w)
         found, e = get!(cache, beta) do
-            find_leading_factorization(beta, degs, block_ranges, alphas, n, K)
+            find_leading_factorization(beta, degs, fidx, last_active, later_cap)
         end
         found || return false
 
@@ -375,6 +921,43 @@ function subduce_tete_a_tete(
         poly_add!(h, ge, -(coeff / ce), tol)
     end
     return true
+end
+
+function subduce_tete_a_tete(
+        u::Vector{Int},
+        v::Vector{Int},
+        polys::Vector{SparsePoly{C}},
+        lead_coeffs::Vector{C},
+        alphas::Vector{Vector{Int}},
+        block_ranges::Vector{UnitRange{Int}},
+        w::Vector{Int},
+        n::Int,
+        tol::Float64,
+    )::Bool where {C <: Number}
+    K = length(polys)
+    has_nonmonomial = false
+    @inbounds for i in 1:K
+        if (u[i] > 0 || v[i] > 0) && length(polys[i].terms) > 1
+            has_nonmonomial = true
+            break
+        end
+    end
+    has_nonmonomial || return true
+
+    m = length(block_ranges)
+    degs = Vector{Int}(undef, m)
+    for r in 1:m
+        s = 0
+        for j in block_ranges[r]
+            s += u[j]
+        end
+        degs[r] = s
+    end
+    fidx = FactorizationIndex(block_ranges, alphas, n, K)
+    last_active, later_cap = build_later_cap(degs, fidx)
+    return subduce_tete_a_tete_sparse(
+        u, v, degs, polys, lead_coeffs, fidx, last_active, later_cap, w, tol,
+    )
 end
 
 # ---------------------------------------------------------------------------
@@ -433,6 +1016,102 @@ function extract_basis_exponents(
     return flat_E, flat_C, block_ranges
 end
 
+function check_sagbi_binomial(
+        u::Vector{Int},
+        v::Vector{Int},
+        degs::Vector{Int},
+        block_ranges::Vector{UnitRange{Int}},
+        polys::Vector{SparsePoly{C}},
+        lead_coeffs::Vector{C},
+        fidx::FactorizationIndex,
+        can_pack_base::Bool,
+        packed_polys::Vector{PackedPoly{C}},
+        pow_cache::Vector{Dict{Int, PackedPoly{C}}},
+        use_rat64::Bool,
+        packed_polys64::Vector{PackedPoly{Rational{Int64}}},
+        lead_coeffs64::Vector{Rational{Int64}},
+        pow_cache64::Vector{Dict{Int, PackedPoly{Rational{Int64}}}},
+        max_exp_block::Matrix{Int},
+        max_abs_wdeg_block::Vector{Int},
+        w::Vector{Int},
+        n::Int,
+        tol::Float64,
+    )::Bool where {C <: Number}
+    K = length(polys)
+    m = length(block_ranges)
+    wdeg_lim = typemax(Int) ÷ 4
+    has_nonmonomial = false
+    @inbounds for i in 1:K
+        if (u[i] > 0 || v[i] > 0) && length(polys[i].terms) > 1
+            has_nonmonomial = true
+            break
+        end
+    end
+    has_nonmonomial || return true
+
+    for r in 1:m
+        s = 0
+        @inbounds for j in block_ranges[r]
+            s += u[j]
+        end
+        degs[r] = s
+    end
+    last_active, later_cap = build_later_cap(degs, fidx)
+
+    can_pack = can_pack_base
+    if can_pack
+        @inbounds for k in 1:n
+            ub = 0
+            for r in 1:m
+                dr = degs[r]
+                mkr = max_exp_block[k, r]
+                if mkr > 0
+                    if dr > 255 || dr > div(255 - ub, mkr)
+                        can_pack = false
+                        break
+                    end
+                    ub += dr * mkr
+                end
+            end
+            can_pack || break
+        end
+    end
+    if can_pack
+        w_ub = 0
+        @inbounds for r in 1:m
+            dr = degs[r]
+            dr == 0 && continue
+            mr = max_abs_wdeg_block[r]
+            if mr > 0 && (dr > div(wdeg_lim - w_ub, mr))
+                can_pack = false
+                break
+            end
+            w_ub += dr * mr
+        end
+    end
+
+    if can_pack
+        if use_rat64
+            try
+                return subduce_tete_a_tete_packed(
+                    u, v, degs, packed_polys64, lead_coeffs64, fidx,
+                    last_active, later_cap, pow_cache64, 0.0,
+                )
+            catch err
+                err isa OverflowError || rethrow()
+            end
+        end
+        return subduce_tete_a_tete_packed(
+            u, v, degs, packed_polys, lead_coeffs, fidx,
+            last_active, later_cap, pow_cache, tol,
+        )
+    end
+
+    return subduce_tete_a_tete_sparse(
+        u, v, degs, polys, lead_coeffs, fidx, last_active, later_cap, w, tol,
+    )
+end
+
 function check_sagbi_compiled(
         flat_E::Vector{Matrix{Int32}},
         polys::Vector{SparsePoly{C}},
@@ -444,32 +1123,53 @@ function check_sagbi_compiled(
     K = length(flat_E)
     m = length(block_ranges)
 
-    # 1. Verify every basis polynomial has a unique w-leading monomial.
+    # 1. Verify every basis polynomial has a unique w-leading monomial, and record
+    #    per-block max exponents / weighted degrees to decide packed subduction safety.
     alphas = Vector{Vector{Int}}(undef, K)
     lead_coeffs = Vector{C}(undef, K)
-    for i in 1:K
-        E = flat_E[i]
-        nterms = size(E, 2)
-        nterms == 0 && return false
-        min_w = typemax(Int)
-        min_j = 0
-        count = 0
-        for j in 1:nterms
-            d = weighted_degree(@view(E[:, j]), w)
-            if d < min_w
-                min_w = d
-                min_j = j
-                count = 1
-            elseif d == min_w
-                count += 1
+    max_exp_block = zeros(Int, n, m)
+    max_abs_wdeg_block = zeros(Int, m)
+    all_nonneg_exp = true
+    all_wdeg_safe = true
+    for r in 1:m
+        for i in block_ranges[r]
+            E = flat_E[i]
+            nterms = size(E, 2)
+            nterms == 0 && return false
+            min_w = typemax(Int)
+            min_j = 0
+            count = 0
+            for j in 1:nterms
+                @inbounds for k in 1:n
+                    ek = Int(E[k, j])
+                    if ek < 0
+                        all_nonneg_exp = false
+                    elseif ek > max_exp_block[k, r]
+                        max_exp_block[k, r] = ek
+                    end
+                end
+                d = weighted_degree(@view(E[:, j]), w)
+                if d == typemin(Int)
+                    all_wdeg_safe = false
+                else
+                    ad = abs(d)
+                    ad > max_abs_wdeg_block[r] && (max_abs_wdeg_block[r] = ad)
+                end
+                if d < min_w
+                    min_w = d
+                    min_j = j
+                    count = 1
+                elseif d == min_w
+                    count += 1
+                end
             end
+            count == 1 || return false
+            α = Int.(E[:, min_j])
+            alphas[i] = α
+            lc = get(polys[i].terms, α, zero(C))
+            is_poly_zero(lc, tol) && return false
+            lead_coeffs[i] = lc
         end
-        count == 1 || return false
-        α = Int.(E[:, min_j])
-        alphas[i] = α
-        lc = get(polys[i].terms, α, zero(C))
-        is_poly_zero(lc, tol) && return false
-        lead_coeffs[i] = lc
     end
 
     # 2. Form the (m + n) x K multigraded leading-exponent matrix A_hat.
@@ -484,18 +1184,47 @@ function check_sagbi_compiled(
         end
     end
 
-    # 3. Fast-fail: subduce low-degree kernel binomials before full saturation.
     lat_bins = reduced_kernel_binomials(A_hat)
     isempty(lat_bins) && return true
+
+    fidx = FactorizationIndex(block_ranges, alphas, n, K)
+    can_pack_base = (n <= 16) && all_nonneg_exp && all_wdeg_safe && all(x -> x <= 255, max_exp_block)
+    packed_polys = can_pack_base ? build_packed_polys(polys, w, n) : PackedPoly{C}[]
+    pow_cache = [Dict{Int, PackedPoly{C}}() for _ in 1:K]
+
+    use_rat64, packed_polys64, lead_coeffs64, pow_cache64 = if C === Rational{BigInt} && can_pack_base
+        ok64, p64, lc64 = try_packed_rat64(packed_polys, lead_coeffs)
+        if ok64
+            (true, p64, lc64, [Dict{Int, PackedPoly{Rational{Int64}}}() for _ in 1:K])
+        else
+            (false, PackedPoly{Rational{Int64}}[], Rational{Int64}[], Dict{Int, PackedPoly{Rational{Int64}}}[])
+        end
+    else
+        (false, PackedPoly{Rational{Int64}}[], Rational{Int64}[], Dict{Int, PackedPoly{Rational{Int64}}}[])
+    end
+
+    degs = Vector{Int}(undef, m)
+
+    # 3. Fast-fail: subduce low-degree kernel binomials before full saturation.
     for (u, v) in lat_bins
         sum(u) <= 3 || continue
-        subduce_tete_a_tete(u, v, polys, lead_coeffs, alphas, block_ranges, w, n, tol) || return false
+        check_sagbi_binomial(
+            u, v, degs, block_ranges, polys, lead_coeffs, fidx,
+            can_pack_base, packed_polys, pow_cache,
+            use_rat64, packed_polys64, lead_coeffs64, pow_cache64,
+            max_exp_block, max_abs_wdeg_block, w, n, tol,
+        ) || return false
     end
 
     # 4. Compute full Markov basis of the toric ideal I_{A_hat} and subduce.
     markov = toric_ideal_generators_from_binomials(lat_bins, size(A_hat, 2))
     for (u, v) in markov
-        subduce_tete_a_tete(u, v, polys, lead_coeffs, alphas, block_ranges, w, n, tol) || return false
+        check_sagbi_binomial(
+            u, v, degs, block_ranges, polys, lead_coeffs, fidx,
+            can_pack_base, packed_polys, pow_cache,
+            use_rat64, packed_polys64, lead_coeffs64, pow_cache64,
+            max_exp_block, max_abs_wdeg_block, w, n, tol,
+        ) || return false
     end
     return true
 end
@@ -550,10 +1279,26 @@ function deduplicated_shifted_supports(flat_E::Vector{Matrix{Int32}})::Vector{Ve
     return supports
 end
 
+function strictly_satisfies_range(
+        w::Vector{Int}, rows::Vector{Vector{Int}}, first_idx::Int, last_idx::Int,
+    )::Bool
+    isempty(w) && return false
+    @inbounds for i in first_idx:last_idx
+        r = rows[i]
+        s = 0
+        for j in eachindex(w)
+            s += r[j] * w[j]
+        end
+        s > 0 || return false
+    end
+    return true
+end
+
 function search_sagbi_cones(
         supports::Vector{Vector{Vector{Int}}},
         idx::Int,
         rows::Vector{Vector{Int}},
+        w_parent::Vector{Int},
         flat_E::Vector{Matrix{Int32}},
         polys::Vector{SparsePoly{C}},
         block_ranges::Vector{UnitRange{Int}},
@@ -561,7 +1306,11 @@ function search_sagbi_cones(
         tol::Float64,
     )::Tuple{Bool, Vector{Int}} where {C <: Number}
     if idx > length(supports)
-        ok, w = find_cone_interior_point(rows, n)
+        if !isempty(w_parent) && is_strict_interior(w_parent, rows)
+            ok, w = true, w_parent
+        else
+            ok, w = find_cone_interior_point(rows, n)
+        end
         ok || return false, Int[]
         if check_sagbi_compiled(flat_E, polys, block_ranges, w, n, tol)
             return true, w
@@ -581,7 +1330,11 @@ function search_sagbi_cones(
             push!(rows, diff)
         end
 
-        ok, w = find_cone_interior_point(rows, n)
+        if strictly_satisfies_range(w_parent, rows, base_len + 1, length(rows))
+            ok, w = true, w_parent
+        else
+            ok, w = find_cone_interior_point(rows, n)
+        end
         if ok
             if idx == length(supports)
                 if check_sagbi_compiled(flat_E, polys, block_ranges, w, n, tol)
@@ -590,7 +1343,7 @@ function search_sagbi_cones(
                 end
             else
                 found, w_sol = search_sagbi_cones(
-                    supports, idx + 1, rows, flat_E, polys, block_ranges, n, tol,
+                    supports, idx + 1, rows, w, flat_E, polys, block_ranges, n, tol,
                 )
                 if found
                     resize!(rows, base_len)
@@ -645,6 +1398,7 @@ function detect_sagbi_weight_compiled(
         tol::Float64,
         search_all_orthants::Bool,
     )::SagbiWeightResult where {C <: Number}
+    w_init = fill(-1, n)
     # First search the negative orthant: -w_j > 0 for all j = 1..n.
     neg_rows = Vector{Vector{Int}}(undef, n)
     for j in 1:n
@@ -652,12 +1406,16 @@ function detect_sagbi_weight_compiled(
         r[j] = -1
         neg_rows[j] = r
     end
-    found, w = search_sagbi_cones(supports, 1, neg_rows, flat_E, polys, block_ranges, n, tol)
+    found, w = search_sagbi_cones(
+        supports, 1, neg_rows, w_init, flat_E, polys, block_ranges, n, tol,
+    )
     found && return SagbiWeightResult(SagbiWeightCode.FOUND, w)
 
     if search_all_orthants
         all_rows = Vector{Int}[]
-        found, w = search_sagbi_cones(supports, 1, all_rows, flat_E, polys, block_ranges, n, tol)
+        found, w = search_sagbi_cones(
+            supports, 1, all_rows, w_init, flat_E, polys, block_ranges, n, tol,
+        )
         found && return SagbiWeightResult(SagbiWeightCode.FOUND, w)
     end
 
