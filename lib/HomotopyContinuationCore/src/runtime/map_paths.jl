@@ -200,6 +200,15 @@ struct NoStop end
 (::NoStop)(_)::Bool = false
 
 """
+    has_early_stop(stop) -> Bool
+
+Return `true` when `stop` may terminate a [`map_paths`](@ref) call early before all
+items finish.
+"""
+has_early_stop(::NoStop)::Bool = false
+has_early_stop(_)::Bool = true
+
+"""
     stops_after(stop, r) -> Bool
 
 Whether the result `r` ends a [`map_paths`](@ref) call under the criterion `stop`:

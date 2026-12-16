@@ -1,0 +1,599 @@
+struct AlgebraicOps end
+struct AllOps end
+
+struct DeviceSLP{T <: AbstractFloat, Ops, VI, VC <: AbstractVector{Complex{T}}, VR, VJ}
+    instructions::VI
+    constants::VC
+    u_rows::VR
+    u_slots::VR
+    U_assignments::VJ
+    const_offset::Int32
+    param_offset::Int32
+    var_offset::Int32
+    n_instr::Int32
+    n_consts::Int32
+    n_u::Int32
+    n_U::Int32
+    tape_len::Int32
+    m::Int32
+    n::Int32
+    np::Int32
+    all_u_assigned::Bool
+    all_U_assigned::Bool
+end
+
+function Adapt.adapt_structure(to, s::DeviceSLP{T, Ops}) where {T <: AbstractFloat, Ops}
+    instrs = adapt(to, s.instructions)
+    consts = adapt(to, s.constants)
+    u_rows = adapt(to, s.u_rows)
+    u_slots = adapt(to, s.u_slots)
+    U_assg = adapt(to, s.U_assignments)
+    return DeviceSLP{T, Ops, typeof(instrs), typeof(consts), typeof(u_rows), typeof(U_assg)}(
+        instrs, consts, u_rows, u_slots, U_assg,
+        s.const_offset, s.param_offset, s.var_offset,
+        s.n_instr, s.n_consts, s.n_u, s.n_U, s.tape_len,
+        s.m, s.n, s.np, s.all_u_assigned, s.all_U_assigned,
+    )
+end
+
+function make_host_slp(
+        ::Type{T}, ::Type{Ops}, s::HCN.GPUSLPData,
+    ) where {T <: AbstractFloat, Ops}
+    consts = Vector{Complex{T}}(undef, length(s.constants))
+    @inbounds for i in eachindex(consts)
+        consts[i] = Complex{T}(s.constants[i])
+    end
+    return DeviceSLP{
+        T, Ops, typeof(s.instructions), typeof(consts), typeof(s.u_rows), typeof(s.U_assignments),
+    }(
+        s.instructions,
+        consts,
+        s.u_rows,
+        s.u_slots,
+        s.U_assignments,
+        s.const_offset,
+        s.param_offset,
+        s.var_offset,
+        s.n_instr,
+        Int32(length(consts)),
+        Int32(length(s.u_rows)),
+        Int32(length(s.U_assignments)),
+        s.tape_len,
+        s.m,
+        s.n,
+        s.np,
+        s.all_u_assigned,
+        s.all_U_assigned,
+    )
+end
+
+struct DeviceLinearRows{T <: AbstractFloat, VI, VC <: AbstractVector{Complex{T}}}
+    offsets::VI
+    vars::VI
+    coeffs::VC
+    rhs::VC
+    nrows::Int32
+end
+
+Adapt.@adapt_structure DeviceLinearRows
+
+function make_host_linear_rows(::Type{T}, r::HCN.GPULinearRows) where {T <: AbstractFloat}
+    coeffs = Vector{Complex{T}}(undef, length(r.coeffs))
+    @inbounds for i in eachindex(coeffs)
+        coeffs[i] = Complex{T}(r.coeffs[i])
+    end
+    rhs = Vector{Complex{T}}(undef, length(r.rhs))
+    @inbounds for i in eachindex(rhs)
+        rhs[i] = Complex{T}(r.rhs[i])
+    end
+    return DeviceLinearRows(r.offsets, r.vars, coeffs, rhs, Int32(length(rhs)))
+end
+
+function convert_cvec(::Type{T}, v::Vector{ComplexF64})::Vector{Complex{T}} where {T <: AbstractFloat}
+    out = Vector{Complex{T}}(undef, length(v))
+    @inbounds for i in eachindex(out)
+        out[i] = Complex{T}(v[i])
+    end
+    return out
+end
+
+function convert_cmat(::Type{T}, m::Matrix{ComplexF64})::Matrix{Complex{T}} where {T <: AbstractFloat}
+    out = Matrix{Complex{T}}(undef, size(m))
+    @inbounds for i in eachindex(out)
+        out[i] = Complex{T}(m[i])
+    end
+    return out
+end
+
+function convert_rvec(::Type{T}, v::Vector{Float64})::Vector{T} where {T <: AbstractFloat}
+    out = Vector{T}(undef, length(v))
+    @inbounds for i in eachindex(out)
+        out[i] = T(v[i])
+    end
+    return out
+end
+
+function convert_rmat(::Type{T}, m::Matrix{Float64})::Matrix{T} where {T <: AbstractFloat}
+    out = Matrix{T}(undef, size(m))
+    @inbounds for i in eachindex(out)
+        out[i] = T(m[i])
+    end
+    return out
+end
+
+abstract type AbstractDeviceHomotopy{T <: AbstractFloat} end
+
+struct DeviceTotalDegreeHomotopy{T <: AbstractFloat, SLPJ, SLPE, VI, VR, LR, MC} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    td_degrees::VI
+    td_scales::VR
+    γ::Complex{T}
+    target_rows::LR
+    rand_A::MC
+    rand_perm::VI
+    has_rand::Bool
+    n::Int32
+    m_target_full::Int32
+end
+
+Adapt.@adapt_structure DeviceTotalDegreeHomotopy
+
+struct DeviceStartTargetHomotopy{T <: AbstractFloat, SLPJ, SLPE, SLPS, LR1, LR2, MC, VI} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    start_jac::SLPS
+    γ::Complex{T}
+    target_rows::LR1
+    homotopy_rows::LR2
+    rand_A::MC
+    rand_perm::VI
+    has_rand::Bool
+    n::Int32
+    m_target_full::Int32
+end
+
+Adapt.@adapt_structure DeviceStartTargetHomotopy
+
+struct DeviceParameterHomotopy{T <: AbstractFloat, SLPJ, SLPE, VC, LR1, LR2} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    start_p::VC
+    target_p::VC
+    target_rows::LR1
+    homotopy_rows::LR2
+    n::Int32
+end
+
+function DeviceParameterHomotopy(
+        target_jac::DeviceSLP{T}, target_eval, start_p, target_p,
+        target_rows, homotopy_rows, n::Int32,
+    ) where {T <: AbstractFloat}
+    return DeviceParameterHomotopy{
+        T, typeof(target_jac), typeof(target_eval), typeof(start_p),
+        typeof(target_rows), typeof(homotopy_rows),
+    }(target_jac, target_eval, start_p, target_p, target_rows, homotopy_rows, n)
+end
+
+Adapt.@adapt_structure DeviceParameterHomotopy
+
+struct DeviceParameterSweepHomotopy{T <: AbstractFloat, SLPJ, SLPE, VC, MC, LR1, LR2} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    start_p::VC
+    target_ps::MC
+    n_starts::Int32
+    first_target::Int32
+    target_rows::LR1
+    homotopy_rows::LR2
+    n::Int32
+end
+
+function DeviceParameterSweepHomotopy(
+        target_jac::DeviceSLP{T}, target_eval, start_p, target_ps,
+        n_starts::Int32, first_target::Int32, target_rows, homotopy_rows, n::Int32,
+    ) where {T <: AbstractFloat}
+    return DeviceParameterSweepHomotopy{
+        T, typeof(target_jac), typeof(target_eval), typeof(start_p), typeof(target_ps),
+        typeof(target_rows), typeof(homotopy_rows),
+    }(target_jac, target_eval, start_p, target_ps, n_starts, first_target, target_rows, homotopy_rows, n)
+end
+
+Adapt.@adapt_structure DeviceParameterSweepHomotopy
+
+struct DevicePolyhedralHomotopy{T <: AbstractFloat, SLPJ, SLPE, VC, MR, VR, VI} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    start_p::VC
+    target_p::VC
+    poly_w::MR
+    poly_w_max::VR
+    poly_tau0::VR
+    poly_cell_idx::VI
+    n::Int32
+end
+
+function DevicePolyhedralHomotopy(
+        target_jac::DeviceSLP{T}, target_eval, start_p, target_p,
+        poly_w, poly_w_max, poly_tau0, poly_cell_idx, n::Int32,
+    ) where {T <: AbstractFloat}
+    return DevicePolyhedralHomotopy{
+        T, typeof(target_jac), typeof(target_eval), typeof(start_p),
+        typeof(poly_w), typeof(poly_w_max), typeof(poly_cell_idx),
+    }(
+        target_jac, target_eval, start_p, target_p,
+        poly_w, poly_w_max, poly_tau0, poly_cell_idx, n,
+    )
+end
+
+Adapt.@adapt_structure DevicePolyhedralHomotopy
+
+struct DeviceMonodromyHomotopy{T <: AbstractFloat, SLPJ, SLPE, MC, LR1, LR2} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    start_ps::MC
+    target_ps::MC
+    target_rows::LR1
+    homotopy_rows::LR2
+    n::Int32
+end
+
+function DeviceMonodromyHomotopy(
+        target_jac::DeviceSLP{T}, target_eval, start_ps, target_ps,
+        target_rows, homotopy_rows, n::Int32,
+    ) where {T <: AbstractFloat}
+    return DeviceMonodromyHomotopy{
+        T, typeof(target_jac), typeof(target_eval), typeof(start_ps),
+        typeof(target_rows), typeof(homotopy_rows),
+    }(target_jac, target_eval, start_ps, target_ps, target_rows, homotopy_rows, n)
+end
+
+Adapt.@adapt_structure DeviceMonodromyHomotopy
+
+@inline has_fused_ht(::AbstractDeviceHomotopy)::Bool = false
+@inline has_fused_ht(::DeviceTotalDegreeHomotopy)::Bool = true
+@inline has_fused_ht(::DeviceStartTargetHomotopy)::Bool = true
+
+@inline has_param_ht(::AbstractDeviceHomotopy)::Bool = false
+@inline has_param_ht(::DeviceParameterHomotopy)::Bool = true
+@inline has_param_ht(::DeviceParameterSweepHomotopy)::Bool = true
+@inline has_param_ht(::DevicePolyhedralHomotopy)::Bool = true
+@inline has_param_ht(::DeviceMonodromyHomotopy)::Bool = true
+
+function make_host_total_degree(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    return DeviceTotalDegreeHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        spec.td_degrees,
+        convert_rvec(T, spec.td_scales),
+        Complex{T}(spec.γ),
+        make_host_linear_rows(T, spec.target_rows),
+        convert_cmat(T, spec.rand_A),
+        spec.rand_perm,
+        !isempty(spec.rand_perm),
+        Int32(spec.n),
+        Int32(spec.m_target_full),
+    )
+end
+
+function make_host_start_target(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    return DeviceStartTargetHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, spec.start_jac),
+        Complex{T}(spec.γ),
+        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, spec.homotopy_rows),
+        convert_cmat(T, spec.rand_A),
+        spec.rand_perm,
+        !isempty(spec.rand_perm),
+        Int32(spec.n),
+        Int32(spec.m_target_full),
+    )
+end
+
+function make_host_parameter(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    return DeviceParameterHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        convert_cvec(T, spec.start_p),
+        convert_cvec(T, spec.target_p),
+        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, spec.homotopy_rows),
+        Int32(spec.n),
+    )
+end
+
+function make_host_parameter_sweep(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    return DeviceParameterSweepHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        convert_cvec(T, spec.start_p),
+        convert_cmat(T, spec.target_ps),
+        Int32(spec.n_starts),
+        Int32(spec.first_target),
+        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, spec.homotopy_rows),
+        Int32(spec.n),
+    )
+end
+
+function make_host_polyhedral(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    return DevicePolyhedralHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        convert_cvec(T, spec.start_p),
+        convert_cvec(T, spec.target_p),
+        convert_rmat(T, spec.poly_w),
+        convert_rvec(T, spec.poly_w_max),
+        convert_rvec(T, spec.poly_tau0),
+        spec.poly_cell_idx,
+        Int32(spec.n),
+    )
+end
+
+function make_host_monodromy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    empty_ps = Matrix{Complex{T}}(undef, 0, 0)
+    return DeviceMonodromyHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        empty_ps,
+        empty_ps,
+        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, spec.homotopy_rows),
+        Int32(spec.n),
+    )
+end
+
+function with_batch_params(
+        H::DeviceMonodromyHomotopy{T}, start_ps, target_ps,
+    ) where {T <: AbstractFloat}
+    return DeviceMonodromyHomotopy(
+        H.target_jac,
+        H.target_eval,
+        start_ps,
+        target_ps,
+        H.target_rows,
+        H.homotopy_rows,
+        H.n,
+    )
+end
+
+struct DeviceTrackerParams{T <: AbstractFloat}
+    a::T
+    h_a::T
+    sqrt_1m2ha::T
+    h_a_step::T
+    β_ω::T
+    max_step_size::T
+    max_initial_step_size::T
+    min_step_size::T
+    endgame_start::T
+    max_residual::T
+    singular_cond::T
+    singular_accuracy::T
+    max_steps::Int32
+    extended_precision::Bool
+end
+
+function make_device_params(
+        ::Type{T}, topts::HCN.TrackerOptions, eopts::HCN.EndgameOptions,
+    )::DeviceTrackerParams{T} where {T <: AbstractFloat}
+    a = T(topts.a)
+    h_a = T(2) * a * (sqrt(T(4) * a * a + one(T)) - T(2) * a)
+    sqrt_1m2ha = sqrt(max(one(T) - T(2) * h_a, eps(T)))
+    beta_a = T(topts.β_a) * a
+    h_a_step = T(2) * beta_a * (sqrt(T(4) * beta_a * beta_a + one(T)) - T(2) * beta_a)
+    min_dt_floor = T === Float64 ? T(1.0e-7) : T(1.0e-4)
+    min_dt = max(T(topts.min_step_size), min_dt_floor)
+    max_dt = isfinite(topts.max_step_size) ? T(topts.max_step_size) : T(0.5)
+    max_init_dt = isfinite(topts.max_initial_step_size) ?
+        min(T(topts.max_initial_step_size), max_dt) : min(T(0.05), max_dt)
+    return DeviceTrackerParams{T}(
+        a, h_a, sqrt_1m2ha, h_a_step,
+        T(topts.β_ω),
+        max_dt,
+        max_init_dt,
+        min_dt,
+        T(eopts.endgame_start),
+        T(eopts.max_residual),
+        T(eopts.singular_cond),
+        T(eopts.singular_accuracy),
+        Int32(min(topts.max_steps, typemax(Int32))),
+        topts.extended_precision,
+    )
+end
+
+struct PathBatchBuffers{M2C, M3C, M2R, M2I, V1R, V1I}
+    x::M2C
+    x_prev::M2C
+    dx::M2C
+    dx_prev::M2C
+    x_hat::M2C
+    r::M2C
+    ht::M2C
+    Δx::M2C
+    u_work::M2C
+    w::M2R
+    row_scale::M2R
+    J::M3C
+    J_work::M3C
+    ipiv::M2I
+    tape::M2C
+    tape_res::M2C
+    tape_d::M2C
+    t::V1R
+    t_prev::V1R
+    dt::V1R
+    ω::V1R
+    μ::V1R
+    residual::V1R
+    cond_est::V1R
+    acc::V1I
+    rej::V1I
+    consec_rej::V1I
+    has_prev::V1I
+    status::V1I
+end
+
+Adapt.@adapt_structure PathBatchBuffers
+
+function allocate_batch_buffers(
+        backend::Backend, ::Type{T}, N::Int, n::Int, m_work::Int,
+        tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
+    ) where {T <: AbstractFloat}
+    mw = need_work ? m_work : 1
+    nw = need_work ? n : 1
+    tr_len = need_dual ? max(tape_res_len, 1) : 1
+    return PathBatchBuffers(
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, n),
+        allocate(backend, Complex{T}, N, mw),
+        allocate(backend, T, N, n),
+        allocate(backend, T, N, n),
+        allocate(backend, Complex{T}, N, n, n),
+        allocate(backend, Complex{T}, N, mw, nw),
+        allocate(backend, Int32, N, n),
+        allocate(backend, Complex{T}, N, max(tape_jac_len, 1)),
+        allocate(backend, Complex{T}, N, tr_len),
+        allocate(backend, Complex{T}, N, tr_len),
+        allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+    )
+end
+
+struct PolishBuffers{M2C, M3C, M2R, M2I, V1R, V1I}
+    x::M2C
+    r::M2C
+    ht::M2C
+    Δx::M2C
+    u_work::M2C
+    w::M2R
+    row_scale::M2R
+    J::M3C
+    J_work::M3C
+    ipiv::M2I
+    tape::M2C
+    accuracy::V1R
+    residual::V1R
+    cond_est::V1R
+    status::V1I
+end
+
+Adapt.@adapt_structure PolishBuffers
+
+function allocate_polish_buffers(
+        backend::Backend, N::Int, n::Int, m_work::Int, tape_jac_len::Int, need_work::Bool,
+    )
+    mw = need_work ? m_work : 1
+    nw = need_work ? n : 1
+    return PolishBuffers(
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, mw),
+        allocate(backend, Float64, N, n),
+        allocate(backend, Float64, N, n),
+        allocate(backend, ComplexF64, N, n, n),
+        allocate(backend, ComplexF64, N, mw, nw),
+        allocate(backend, Int32, N, n),
+        allocate(backend, ComplexF64, N, max(tape_jac_len, 1)),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Int32, N),
+    )
+end
+
+mutable struct ReusableBatchWorkspace{T <: AbstractFloat, BUF <: PathBatchBuffers, VI}
+    cap::Int
+    buf::BUF
+    item_ids_dev::VI
+    active_dev::VI
+    starts_host::Matrix{Complex{T}}
+    item_ids_host::Vector{Int32}
+    st_host::Vector{Int32}
+    active_host::Vector{Int32}
+end
+
+function allocate_reusable_workspace(
+        backend::Backend, ::Type{T}, cap::Int, n::Int, m_work::Int,
+        tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
+    ) where {T <: AbstractFloat}
+    buf = allocate_batch_buffers(
+        backend, T, cap, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    item_ids_dev = allocate(backend, Int32, cap)
+    active_dev = allocate(backend, Int32, cap)
+    return ReusableBatchWorkspace{T, typeof(buf), typeof(item_ids_dev)}(
+        cap,
+        buf,
+        item_ids_dev,
+        active_dev,
+        Matrix{Complex{T}}(undef, cap, n),
+        Vector{Int32}(undef, cap),
+        Vector{Int32}(undef, cap),
+        Vector{Int32}(undef, cap),
+    )
+end
+
+function ensure_workspace_capacity!(
+        ws::ReusableBatchWorkspace{T},
+        backend::Backend,
+        N::Int,
+        n::Int,
+        m_work::Int,
+        tape_jac_len::Int,
+        tape_res_len::Int,
+        need_work::Bool,
+        need_dual::Bool,
+    )::Nothing where {T <: AbstractFloat}
+    N <= ws.cap && return nothing
+    new_cap = N
+    ws.buf = allocate_batch_buffers(
+        backend, T, new_cap, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    ws.item_ids_dev = allocate(backend, Int32, new_cap)
+    ws.active_dev = allocate(backend, Int32, new_cap)
+    ws.starts_host = Matrix{Complex{T}}(undef, new_cap, n)
+    ws.item_ids_host = Vector{Int32}(undef, new_cap)
+    ws.st_host = Vector{Int32}(undef, new_cap)
+    ws.active_host = Vector{Int32}(undef, new_cap)
+    ws.cap = new_cap
+    return nothing
+end

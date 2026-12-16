@@ -46,7 +46,7 @@ export rand_subspace
 export slice
 export system, subspace, degree
 export newton
-export SerialExecutor, ThreadedExecutor, DistributedExecutor
+export SerialExecutor, ThreadedExecutor, DistributedExecutor, GPUExecutor, GPUPrecision
 
 public fix_parameters, CompileMode, NewtonCode
 public path_number, start_solution, path_info
@@ -79,6 +79,11 @@ public update_path_result, residual_in_double_double, clone_homotopy
 public AbstractSolutionResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
+public gpu_backend, gpu_precision, fallback_executor, workgroup_size, min_gpu_paths
+public GPUHomotopyKind, GPUPathStatus, GPUSLPData, GPULinearRows, GPUHomotopySpec
+public gpu_homotopy_spec, lower_tracking_plan, gpu_polyhedral_spec, gpu_monodromy_spec
+public gpu_start_point, extract_endgame_tracker, finish_gpu_batch!
+public pack_monodromy_wave, finish_gpu_monodromy_wave!, has_early_stop
 public is_nested
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
 public map_queue!, with_queue_workers, path_worker, work_modules
@@ -103,7 +108,8 @@ const LA = LinearAlgebra
 using DoubleDoubles: DoubleF64, ComplexDF64
 using StraightLinePrograms: @var, Expression, subs,
     expand, is_polynomial,
-    TaylorVector, InstructionSequence, CompileMode,
+    TaylorVector, InstructionSequence, Instruction, JacobianAssignment, OpType,
+    is_algebraic_op, CompileMode,
     FSVec, FSMat,
     stable_sortperm, isgreater_than, insertion_sort!,
     is_variable,
@@ -188,6 +194,7 @@ include("solvers/slice.jl")
 include("solvers/multi_homogeneous.jl")
 include("solvers/subspace_solve.jl")
 include("solvers/sweep.jl")
+include("runtime/gpu_interface.jl")
 
 include("precompile.jl")
 

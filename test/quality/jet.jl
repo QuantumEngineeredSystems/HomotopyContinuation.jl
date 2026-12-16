@@ -6,12 +6,15 @@ using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles
 using StraightLinePrograms: StraightLinePrograms
+using Adapt: Adapt
 using Distributed: Distributed
+using KernelAbstractions: KernelAbstractions
 using SemialgebraicSets: SemialgebraicSets
 using Serialization: Serialization
 
 include(joinpath(dirname(dirname(@__DIR__)), "workloads", "workloads.jl"))
 include(joinpath(dirname(dirname(@__DIR__)), "workloads", "distributed.jl"))
+include(joinpath(dirname(dirname(@__DIR__)), "workloads", "gpu.jl"))
 include(joinpath(dirname(@__DIR__), "helpers", "jet_analysis.jl"))
 include(joinpath(@__DIR__, "exemptions.jl"))
 
@@ -19,6 +22,7 @@ const HC = HomotopyContinuation
 const CORE = HomotopyContinuationCore
 const EXTENSION_MODULES = (
     Base.get_extension(CORE, :DistributedExt),
+    Base.get_extension(CORE, :KernelAbstractionsExt),
     Base.get_extension(HC, :SemialgebraicSetsExt),
 )
 const PACKAGE = (
@@ -36,9 +40,16 @@ end
 
 errors(result) = filter(r -> !moshi_binding(r) && !extension_contract(r), JET.get_reports(result))
 
-const ALL_WORKLOADS = (Workloads.workloads()..., DistributedWorkloads.workloads()...)
-run_workload(v::Val{N}) where {N} =
-    N in DistributedWorkloads.workloads() ? DistributedWorkloads.run(v) : Workloads.run(v)
+const ALL_WORKLOADS = (
+    Workloads.workloads()...,
+    DistributedWorkloads.workloads()...,
+    GPUWorkloads.workloads()...,
+)
+function run_workload(v::Val{N}) where {N}
+    N in DistributedWorkloads.workloads() && return DistributedWorkloads.run(v)
+    N in GPUWorkloads.workloads() && return GPUWorkloads.run(v)
+    return Workloads.run(v)
+end
 
 foreach(name -> run_workload(Val(name)), ALL_WORKLOADS)
 const SPECIALIZATIONS = compiled_specializations(TARGETS)

@@ -22,7 +22,7 @@ using HomotopyContinuationCore:
     AffineChart, AffineChartHomotopy, AffineSubspace,
     CloneableSystem, CommonOptions, CompositionSystem, Continuation,
     EndgameCode, EndgameOptions, EndgameTracker,
-    FixedParameterSystem, GroupActions, InfNorm,
+    FixedParameterSystem, GPUHomotopySpec, GPUPathStatus, GroupActions, InfNorm,
     NewtonCache, NoProgress,
     ParameterHomotopy, PathCode, PathResult, PathWork,
     Result, ResultIterator, RunSettings, SerialExecutor, Singularity, SlicedSystem,
@@ -33,7 +33,7 @@ using HomotopyContinuationCore:
     check_option, check_parameter_free,
     clusters, codim, compatible_projective_groups,
     conditioned_chart, current_point, dim, endgame_steps, executor, expressions,
-    extrinsic, find_match, full_subspace, homogenize_subspace,
+    extrinsic, find_match, full_subspace, gpu_monodromy_spec, homogenize_subspace,
     is_nested, is_singular,
     is_success, make_progress, map_paths, map_queue!, newton,
     nsolutions, ntasks, nvariables, on_chart!, parameters,
@@ -46,12 +46,14 @@ using HomotopyContinuationCore:
     with_queue_workers, with_worker_state
 import HomotopyContinuationCore:
     algorithm_endgame_options, algorithm_tracker_options,
-    chart, path_results, path_worker, return_code, show_field, solution,
+    chart, finish_gpu_monodromy_wave!, gpu_homotopy_spec, pack_monodromy_wave,
+    path_results, path_worker, return_code, show_field, solution,
     solve, statistics, system
 
 const LA = LinearAlgebra
 
 include("monodromy.jl")
+include("monodromy/gpu.jl")
 include("trace_test.jl")
 include("precompile.jl")
 

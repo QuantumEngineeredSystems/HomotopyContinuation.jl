@@ -14,6 +14,7 @@ const CODEGEN = "builds a RuntimeGeneratedFunction from an expression and erases
 const PROGRESS = "ProgressMeter writes to `stdout`, an abstractly typed global, through untyped fields"
 const VARIABLE_NAME = "names a user variable through its own `string`/`Symbol`"
 const DISTRIBUTED_RPC = "Distributed stdlib RPC and RemoteChannel transport erases message payloads"
+const KERNEL_LAUNCH = "KernelAbstractions backend capability query and kernel launch go through GPUCompiler/POCL"
 
 const EXEMPTIONS = Dict(
     (:custom_evaluate!, "lib/HomotopyContinuationCore/src/core/homotopy_evaluator.jl", "FunctionWrappers.FunctionWrapper") => FUNCTION_WRAPPER,
@@ -57,6 +58,11 @@ const EXEMPTIONS = Dict(
     (:transport_run, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.remotecall_wait") => DISTRIBUTED_RPC,
     (:transport_query, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Distributed.remotecall_fetch") => DISTRIBUTED_RPC,
     (:spawn_tracking, "lib/HomotopyContinuationCore/ext/DistributedExt/distributed_map.jl", "Base") => "`@sync`/`@async` task coordination over worker RPC calls",
+    (
+        :backend_supports_float64, "lib/HomotopyContinuationCore/ext/KernelAbstractionsExt/driver.jl",
+        "KernelAbstractions.POCL.POCLKernels.supports_float64",
+    ) => KERNEL_LAUNCH,
+    (:launch_kernel!, "lib/HomotopyContinuationCore/ext/KernelAbstractionsExt/driver.jl", "KernelAbstractions.Kernel") => KERNEL_LAUNCH,
 )
 
 # Package boundaries that invoke a `FunctionWrapper` directly, derived from `EXEMPTIONS`
