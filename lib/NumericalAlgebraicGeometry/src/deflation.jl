@@ -6,7 +6,7 @@ a deflated system whose solution set projects onto the component of `V(F)` throu
 `x₀`, together with the lifted point `solution(d)`.
 
 Inspect with [`system`](@ref), [`solution`](@ref), [`dim`](@ref),
-[`deflations`](@ref), [`is_regular`](@ref), [`is_success`](@ref) and
+[`deflations`](@ref), [`is_success`](@ref) and
 [`statistics`](@ref). The first `nvariables(F)` entries of `solution(d)` are the
 original ambient coordinates.
 """
@@ -31,14 +31,6 @@ statistics(d::DeflationResult)::@NamedTuple{seed::UInt32} = (; seed = d.seed)
 The number of Leykin-Verschelde-Zhao deflation steps applied to obtain `d`.
 """
 deflations(d::DeflationResult)::Int = d.deflations
-
-"""
-    is_regular(d::DeflationResult) -> Bool
-
-Whether the Jacobian of `system(d)` at `solution(d)` attained full rank
-`nvariables(system(d)) - dim(d)`.
-"""
-is_regular(d::DeflationResult)::Bool = d.regular
 
 function Base.show(io::IO, d::DeflationResult)
     status = d.regular ? "regular" : "singular"
@@ -314,7 +306,7 @@ function deflate(
     F_def = system(res)
     N_def = nvariables(F_def)
     L_def = lift_subspace(L_c, N_def)
-    if !is_regular(res)
+    if !is_success(res)
         return as_run_output(
             WitnessSet(
                 F_def, L_def, Vector{Vector{ComplexF64}}();

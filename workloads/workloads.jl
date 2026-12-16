@@ -11,7 +11,10 @@ using HomotopyContinuation: init, solve!, restrict, select_paths,
     set_parameters!, UniquePoints, add_point!,
     write_solutions, write_parameters, read_solutions, read_parameters,
     accepted_steps, rejected_steps, winding_number,
-    dense_poly, coeffs_as_dense_poly, rand_poly
+    dense_poly, coeffs_as_dense_poly, rand_poly,
+    CompileMode, SubspaceCoords, path_info, expand, monomials, coefficients,
+    base_point, orbit, is_failed, npaths, start_solution, path_number,
+    Projective, Affine, fix_parameters
 using HomotopyContinuationCore: HomotopyContinuationCore
 using MonodromyHomotopy: MonodromyHomotopy
 using LinearAlgebra: cond

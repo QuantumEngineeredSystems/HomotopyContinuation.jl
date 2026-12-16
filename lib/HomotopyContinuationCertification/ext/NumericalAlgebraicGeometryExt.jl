@@ -5,15 +5,14 @@ using Random: Random
 using Arblib: Arblib
 using PrecompileTools: @compile_workload
 using HomotopyContinuationCore: System, SlicedSystem, AffineChart,
-    SerialExecutor, degrees, nvariables,
+    SerialExecutor, degrees, nsolutions, nvariables,
     instruction_sequences, system, subspace, solutions, dim, codim, expressions,
     variables, differentiate, solve
 using NumericalAlgebraicGeometry: Witness, WitnessSet
 using StraightLinePrograms: CompileMode, Expression, InstructionSequence, Interpreter,
     SystemSpec, execute!, lower, variable
 using HomotopyContinuationCertification: CertifiedMembershipCode, CertifiedMembershipResult,
-    Interval, IComplexF64, AcbInterpreter, acb_execute!, acb_execute_jacobian!, sqr, certify,
-    nsolutions
+    Interval, IComplexF64, AcbInterpreter, acb_execute!, acb_execute_jacobian!, sqr, certify
 import HomotopyContinuationCertification: certify_membership
 
 # The sample circle of the Taylor coefficients; its radius only balances the

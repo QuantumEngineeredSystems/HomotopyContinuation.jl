@@ -26,7 +26,7 @@ using HomotopyContinuationCore:
     subs,
     nparameters, parameters,
     instruction_sequences,
-    newton, NewtonCache, solution, accuracy, residual,
+    newton, NewtonCache, accuracy, residual,
     PathResult, AbstractSolutionResult, TotalDegree, solve,
     ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
@@ -54,14 +54,11 @@ include("statistics.jl")
 include("membership.jl")
 include("precompile.jl")
 
-export certify, Certification, IteratorCertification,
-    DistinctCertifiedSolutions,
-    certificates, clusters, solution_candidate, enclosure, krawczyk_enclosure,
-    is_real, is_complex, is_positive, solution,
-    solutions, real_solutions, nsolutions, statistics,
-    add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates,
-    certify_membership, CertifiedMembershipCode, return_code
+export certify, Certification, certificates, enclosure, CertifiedDuplicates,
+    certify_membership, CertifiedMembershipCode, is_complex, is_positive
 
+public IteratorCertification, krawczyk_enclosure, DistinctCertifiedSolutions,
+    add_solution!, add_solutions!, AddSolutionCode, solution_candidate
 public CertificationResult, IteratorCertificationResult, CertifiedMembershipResult
 public SolutionCertificate, ExtendedSolutionCertificate, CertificationCache,
     BSPPartition, bsp, write_certificates, certificate_index

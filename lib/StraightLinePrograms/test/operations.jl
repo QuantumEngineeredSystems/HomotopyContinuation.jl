@@ -1,9 +1,9 @@
 using Test
 using Random: Random
 using DoubleDoubles: ComplexDF64, DoubleF64
-using StraightLinePrograms
-using StraightLinePrograms: CompileMode, Interpreter, execute!, EMPTY_PARAMS, Evaluator,
-    FSMat, FSVec, SystemSpec, evaluate!, evaluate_and_jacobian!, instruction_sequences, lower
+using StraightLinePrograms: @var, Expression, CompileMode, Interpreter, execute!,
+    EMPTY_PARAMS, Evaluator, FSMat, FSVec, SystemSpec, evaluate!, evaluate_and_jacobian!,
+    instruction_sequences, lower
 
 relerr(a, b) = Float64(abs(a - b) / abs(b))
 

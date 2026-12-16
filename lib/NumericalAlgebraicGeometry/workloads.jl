@@ -7,8 +7,10 @@ module GeometryWorkloads
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore
 using MonodromyHomotopy
+using MonodromyHomotopy: incomplete_tol, trace_residual, trace_tol
 using NumericalAlgebraicGeometry
-using NumericalAlgebraicGeometry: read_witness_data
+using NumericalAlgebraicGeometry: EquationSorting, deflations, inconclusive_points,
+    read_witness_data, unresolved_witness_sets
 
 const SEED = UInt32(0x1234)
 
@@ -186,7 +188,7 @@ function run(::Val{:deflation})
     x0 = 0.2 - 0.3 * y0
     d = deflate(F, [x0, y0]; dim = 1, seed = SEED)
     W = deflate(F, L, [x0, y0]; executor = SerialExecutor(), seed = SEED, show_progress = false)
-    return d, is_regular(d), is_success(d), statistics(d), deflations(d), W, degree(W)
+    return d, is_success(d), statistics(d), deflations(d), W, degree(W)
 end
 
 function run(::Val{:witness_monodromy})

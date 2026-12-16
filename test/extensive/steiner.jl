@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuationCertification: certify, statistics
+using HomotopyContinuation: fix_parameters, npaths
+using HomotopyContinuationCertification: certify
 using Random: MersenneTwister
 
 isdefined(@__MODULE__, :steiner_system) || include("../helpers/test_systems.jl")

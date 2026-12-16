@@ -1,8 +1,8 @@
 using Test
-using HomotopyContinuationCore: @var, System, instruction_sequences
+using HomotopyContinuationCore: @var, System, instruction_sequences, solution, statistics
 using HomotopyContinuationCertification:
     AcbInterpreter, acb_execute!, acb_execute_jacobian!,
-    Certification, certify, statistics, certificates, solution
+    Certification, certify, certificates
 import Arblib
 
 @testset "Principal logarithm certification" begin

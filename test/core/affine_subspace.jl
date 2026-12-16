@@ -1,7 +1,7 @@
 using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
-using HomotopyContinuation: ExtrinsicDescription, IntrinsicDescription,
+using HomotopyContinuation: ExtrinsicDescription, IntrinsicDescription, SubspaceCoords,
     ambient_dim, coord_change, extrinsic, geodesic, geodesic_distance,
     intrinsic, is_linear, rand_subspace!, translate
 

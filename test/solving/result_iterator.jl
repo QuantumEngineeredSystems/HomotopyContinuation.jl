@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation
 using HomotopyContinuation: SerialExecutor, Result, PathResult, TotalDegree, Polyhedral,
-    solution, is_success, is_real, statistics, path_results, nsolutions, solutions,
+    solution, is_success, is_real, statistics, path_results, npaths, nsolutions, solutions,
     path_number, start_solution, total_degree_start_solutions,
     ResultIterator, selection, select_paths, restrict, start_solutions, extrinsic,
     System, Continuation, init, solve!

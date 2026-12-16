@@ -1,6 +1,7 @@
 using Test
 using Random: MersenneTwister, rand
 using HomotopyContinuation
+using HomotopyContinuation: CompileMode, expand
 
 include("../helpers/test_systems.jl")
 

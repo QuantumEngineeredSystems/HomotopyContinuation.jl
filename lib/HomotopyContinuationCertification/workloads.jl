@@ -5,13 +5,14 @@ module CertificationWorkloads
 
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore: @var, System, TotalDegree,
-    SerialExecutor, ThreadedExecutor, solve, solutions, init, return_code
+    SerialExecutor, ThreadedExecutor, solve, solutions, real_solutions, nsolutions,
+    clusters, statistics, is_real, init, return_code
 using MonodromyHomotopy: Monodromy
 using NumericalAlgebraicGeometry: Witness
 using HomotopyContinuationCertification: Certification, CertifiedDuplicates,
     IteratorCertification, certify, certify_membership,
-    certificates, clusters, enclosure, DistinctCertifiedSolutions, add_solution!, add_solutions!,
-    write_certificates, nsolutions, statistics, real_solutions, is_real
+    certificates, enclosure, DistinctCertifiedSolutions, add_solution!, add_solutions!,
+    write_certificates
 
 const SEED = UInt32(0x1234)
 

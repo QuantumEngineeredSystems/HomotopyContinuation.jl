@@ -1,10 +1,11 @@
 using Test
 using DynamicPolynomials: @polyvar
-using HomotopyContinuationCore: System, TotalDegree, SerialExecutor, solve, solutions
+using HomotopyContinuationCore: System, TotalDegree, SerialExecutor, solve, solutions,
+    clusters, statistics, nsolutions, real_solutions
 using HomotopyContinuationCertification: Certification, IteratorCertification,
     CertifiedDuplicates, DistinctCertifiedSolutions,
     CertificationResult, IteratorCertificationResult,
-    certify, certificates, clusters, statistics, nsolutions, real_solutions
+    certify, certificates
 
 @testset "public constructors and entrypoints infer" begin
     @testset "options and duplicate checks" begin

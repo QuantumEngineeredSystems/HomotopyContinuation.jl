@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuationCore
-using HomotopyContinuationCore: accepted_steps, rejected_steps
+using HomotopyContinuationCore: accepted_steps, npaths, rejected_steps
 using PolyhedralHomotopy
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister

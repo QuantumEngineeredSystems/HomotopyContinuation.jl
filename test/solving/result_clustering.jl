@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: InfNorm, npaths, orbit, path_number
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
 

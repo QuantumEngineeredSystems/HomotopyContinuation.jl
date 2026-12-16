@@ -2,8 +2,9 @@ using Test
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: det, dot
 using MultivariatePolynomials: degree, differentiate
-using StraightLinePrograms
-using StraightLinePrograms: @unique_var, CompileMode, Evaluator, FSVec, SystemSpec, evaluate!, lower, nparameters
+using StraightLinePrograms: @var, @unique_var, Expression, CompileMode, Evaluator, FSVec,
+    SystemSpec, evaluate, evaluate!, expand, is_polynomial, lower, nparameters, num_den,
+    subs, variables
 
 @testset "Expression frontend" begin
     @testset "variables and unique variables" begin

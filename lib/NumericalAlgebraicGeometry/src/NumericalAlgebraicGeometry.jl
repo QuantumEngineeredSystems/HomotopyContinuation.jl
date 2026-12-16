@@ -65,14 +65,15 @@ solve(::SlicedSystem, ::Union{Witness, Regeneration, IrreducibleDecomposition}, 
     ),
 )
 
-export Witness, Regeneration, IrreducibleDecomposition, EquationSorting
-export WitnessSet, move_slice, membership, MembershipCode, WitnessSetCode
-export deflate, deflations, is_regular
-export inconclusive_points
+export Witness, Regeneration, IrreducibleDecomposition
+export WitnessSet, move_slice, membership, MembershipCode
+export deflate
 export irreducibility, Irreducibility
 export witness_set, decomposed_dims
-export irreducible_components, unresolved_witness_sets, DecompositionCode
+export irreducible_components
 
+public EquationSorting, deflations, inconclusive_points, unresolved_witness_sets,
+    WitnessSetCode, DecompositionCode
 public DeflationResult, MembershipResult, NumericalIrreducibleDecomposition, read_witness_data
 
 include("precompile.jl")

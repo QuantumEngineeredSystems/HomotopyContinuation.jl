@@ -5,7 +5,7 @@ using HomotopyContinuationCore
 using HomotopyContinuationCore: extrinsic, is_linear
 using MonodromyHomotopy
 using NumericalAlgebraicGeometry
-using NumericalAlgebraicGeometry: read_witness_data
+using NumericalAlgebraicGeometry: WitnessSetCode, inconclusive_points, read_witness_data
 
 # Format a synthetic Bertini witness_data file for testing all MPType modes and layouts.
 function format_bertini_number(x::Float64, mp_type::Int)

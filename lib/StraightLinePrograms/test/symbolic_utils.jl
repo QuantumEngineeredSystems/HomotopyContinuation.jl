@@ -1,7 +1,9 @@
 using Test
 using MultivariatePolynomials: coefficients, degree, monomials
 using Random: Random, MersenneTwister
-using StraightLinePrograms
+using StraightLinePrograms: @var, Expression, coeffs_as_dense_poly, dense_poly, evaluate,
+    expand, exponents_coefficients, horner, poly_from_exponents_coefficients, rand_poly,
+    subs, to_dict, variables
 
 @testset "expand" begin
     @var x y

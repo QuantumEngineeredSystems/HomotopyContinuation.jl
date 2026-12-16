@@ -26,3 +26,15 @@ test_explicit_imports(
         MonodromyHomotopy, StraightLinePrograms, DoubleDoubles,
     ),
 )
+
+@testset "umbrella exports match subpackages" begin
+    exported_names(m) = Set(s for s in names(m) if Base.isexported(m, s))
+    expected = setdiff(
+        exported_names(HomotopyContinuationCore) ∪
+            exported_names(PolyhedralHomotopy) ∪
+            exported_names(MonodromyHomotopy) ∪
+            Set([Symbol("@polyvar"), :HomotopyContinuation]),
+        Set([:HomotopyContinuationCore, :PolyhedralHomotopy, :MonodromyHomotopy]),
+    )
+    @test exported_names(HomotopyContinuation) == expected
+end

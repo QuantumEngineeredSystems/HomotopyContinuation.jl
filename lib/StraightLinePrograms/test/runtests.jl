@@ -1,6 +1,6 @@
 # The ordinary suite. The static contracts in `quality/` run in the Quality workflow,
 # like the main package's.
-using StraightLinePrograms
+using StraightLinePrograms: StraightLinePrograms
 using ParallelTestRunner: ParallelTestRunner, find_tests
 
 testsuite = find_tests(@__DIR__)

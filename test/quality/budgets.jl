@@ -11,7 +11,7 @@ using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
 using HomotopyContinuation
 using HomotopyContinuation: init, set_parameters!, track!, AffineChartHomotopy,
-    IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy
+    IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, fix_parameters, path_number
 using HomotopyContinuationCore: target_parameters!
 
 alloc_target_parameters(H, q) = @allocated target_parameters!(H, q)

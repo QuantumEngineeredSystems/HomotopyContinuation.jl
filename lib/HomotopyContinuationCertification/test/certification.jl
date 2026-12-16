@@ -2,14 +2,14 @@ using Test
 import HomotopyContinuationCore as HCN
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore:
-    @var, System, solve, solutions, is_real, path_results,
-    nsolutions, Expression, differentiate, TotalDegree, SerialExecutor,
+    @var, System, solve, solutions, real_solutions, is_real, path_results,
+    nsolutions, clusters, solution, statistics,
+    Expression, differentiate, TotalDegree, SerialExecutor,
     ThreadedExecutor, Projective, Affine
 using MonodromyHomotopy: Monodromy
 using HomotopyContinuationCertification:
-    Certification, certify, certificates, clusters, is_complex, is_positive,
-    enclosure, krawczyk_enclosure, solution, solution_candidate, certificate_index,
-    real_solutions, statistics,
+    Certification, certify, certificates, is_complex, is_positive,
+    enclosure, krawczyk_enclosure, solution_candidate, certificate_index,
     ExtendedSolutionCertificate, SolutionCertificate, CertificationResult,
     write_certificates, DistinctCertifiedSolutions, add_solution!, add_solutions!, AddSolutionCode,
     CertificationCache

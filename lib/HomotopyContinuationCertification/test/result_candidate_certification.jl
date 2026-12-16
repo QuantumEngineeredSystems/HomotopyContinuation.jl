@@ -1,8 +1,8 @@
 using Test
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore: System, TotalDegree, solve, solutions, results,
-    fix_parameters, Singularity
-using HomotopyContinuationCertification: Certification, certify, statistics
+    fix_parameters, Singularity, statistics
+using HomotopyContinuationCertification: Certification, certify
 
 @testset "certify takes the nonsingular solutions of a Result" begin
     # Two roots 2e-10 apart, which the endgame reports as one singular endpoint.

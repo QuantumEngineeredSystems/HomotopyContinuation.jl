@@ -1,5 +1,7 @@
 using Test, Random
 using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry
+using MonodromyHomotopy: trace_residual
+using NumericalAlgebraicGeometry: WitnessSetCode
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 

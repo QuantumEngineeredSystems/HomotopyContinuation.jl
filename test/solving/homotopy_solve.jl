@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: AbstractHomotopy, accepted_steps, rejected_steps
+using HomotopyContinuation: AbstractHomotopy, accepted_steps, fix_parameters, npaths,
+    path_number, rejected_steps, start_solution
 using DynamicPolynomials: @polyvar
 using CommonSolve: init, solve!
 using LinearAlgebra: cond, norm

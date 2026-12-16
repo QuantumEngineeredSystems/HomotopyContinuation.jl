@@ -6,6 +6,7 @@ module SagbiWorkloads
 using HomotopyContinuationCore
 using Random: MersenneTwister
 using SagbiHomotopy
+using SagbiHomotopy: grassmannian_sagbi, monomial_map_degree, weight
 
 const SEED = UInt32(0x1234)
 
@@ -103,7 +104,7 @@ function run(::Val{:horizontal_structure})
     @var x y
     F = System([3 * (x^2 + y^2) + 2 * x - 1, 5 * (x^2 + y^2) - 4 * y + 2]; variables = [x, y])
     S = detect_horizontal_structure(F)
-    return S, equations(S)
+    return S, expressions(S)
 end
 
 end

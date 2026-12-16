@@ -2,7 +2,7 @@ using Test
 using Random: MersenneTwister, randn
 using LinearAlgebra: norm
 using HomotopyContinuation
-using HomotopyContinuation: CompositionSystem, equation_scales
+using HomotopyContinuation: CompositionSystem, equation_scales, nparameters, npaths, nvariables
 using MonodromyHomotopy: find_start_pair
 
 composition_relerr(a, b) = maximum(abs, a .- b) / max(maximum(abs, b), 1.0)

@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: CompileMode, fix_parameters
 
 include("../helpers/solution_sets.jl")
 

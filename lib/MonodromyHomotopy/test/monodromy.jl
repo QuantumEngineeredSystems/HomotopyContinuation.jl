@@ -1,7 +1,9 @@
 using Test
 using HomotopyContinuationCore
+using HomotopyContinuationCore: orbit
 using MonodromyHomotopy
-using MonodromyHomotopy: find_start_pair
+using MonodromyHomotopy: ReuseLoops, base_point, find_start_pair, incomplete_tol,
+    monodromy_permutations, trace_residual, trace_tol
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: LinearAlgebra as LA
 using Random: Random

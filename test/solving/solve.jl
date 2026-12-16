@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: FixedParameterSystem, total_degree_start_solutions,
-    accepted_steps, rejected_steps
+using HomotopyContinuation: FixedParameterSystem, accepted_steps, fix_parameters, npaths,
+    path_number, rejected_steps, total_degree_start_solutions
 using DynamicPolynomials: @polyvar
 using CommonSolve: CommonSolve
 

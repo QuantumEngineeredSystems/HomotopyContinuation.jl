@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: NewtonCache
+using HomotopyContinuation: NewtonCache, NewtonCode
 using LinearAlgebra: cond
 
 @testset "standalone Newton scenarios" begin

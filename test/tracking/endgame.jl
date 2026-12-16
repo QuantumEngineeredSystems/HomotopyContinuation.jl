@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: winding_number, accepted_steps, rejected_steps,
-    last_path_point, valuation, extrinsic
+using HomotopyContinuation: accepted_steps, extrinsic, is_failed, last_path_point, npaths,
+    rejected_steps, valuation, winding_number
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: cond, norm
 using Random: MersenneTwister
