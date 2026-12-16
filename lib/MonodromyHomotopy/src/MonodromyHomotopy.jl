@@ -19,32 +19,30 @@ using StraightLinePrograms: @var, Expression, FSMat, FSVec, TaylorVector,
     map_subscripts, nparameters, stable_sort!, subs, taylor!, unique_variable,
     variables
 using HomotopyContinuationCore:
-    AbstractAlgorithm, AbstractExecutor, AbstractHomotopy, AbstractSolutionResult,
-    AffineChart, AffineChartHomotopy, AffineChartSystem, AffineSubspace,
+    AbstractAlgorithm, AbstractExecutor, AbstractSolutionResult,
+    AffineChart, AffineChartHomotopy, AffineSubspace,
     CertifiedEndpoint, CloneableSystem, CommonOptions, CompositionSystem, Continuation,
-    DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL,
     EndgameCode, EndgameOptions, EndgameTracker,
-    ExtrinsicSubspaceHomotopy, FixedParameterSystem, GroupActions, InfNorm,
-    IntrinsicSubspaceHomotopy, LinearRowsSystem, NewtonCache, NoProgress,
-    NoReport, ParameterHomotopy, PathCode, PathResult, PathWork, ProgressSpinner,
+    FixedParameterSystem, GroupActions, InfNorm,
+    NewtonCache, NoProgress,
+    ParameterHomotopy, PathCode, PathResult, PathWork, ProgressSpinner,
     Result, ResultIterator, RunSettings, SerialExecutor, Singularity, SlicedSystem,
-    SubspaceCoords, System, SystemEvaluator, SystemLike,
+    StopOnNonRegular, SubspaceCoords, SubspaceTracker, System, SystemEvaluator, SystemLike,
     TrackSeed, Tracker, TrackerCode, TrackerOptions, UniquePoints, WorkerPool,
     accepted_steps, accuracy, add_point!, algorithm_tracker_options,
-    ambient_coordinates!, ambient_dim, as_system,
-    certified_endpoint, check_option, check_parameter_free, check_start_length,
-    check_subspace_pair, checked_seed, clusters, codim, compatible_projective_groups,
+    ambient_dim, as_system,
+    certified_endpoint, check_option, check_parameter_free,
+    checked_seed, clusters, codim, compatible_projective_groups,
     conditioned_chart, current_point, dim, endgame_steps, executor, expressions,
-    extrinsic, find_match, full_subspace, group_compatible_with_subspace,
-    intrinsic, intrinsic_coordinates!, is_nested, is_nonsingular, is_singular,
-    is_success, make_progress, make_progress_spinner, map_paths, map_queue!, newton,
-    newton_cache, nsolutions, nvariables, on_chart!, parameters,
-    path_report, place_on_chart!, points_match,
-    projective_groups, rand_subspace, random_affine_chart, random_gamma, random_seed,
-    rebuild_sliced, recluster, rejected_steps, residual, resolved_coords,
-    results, seed, set_parameters!, show_fields, show_progress,
-    solutions, start_points, start_solutions, steps,
-    system_evaluator, target_parameters!, to_ambient, track!, track_seed,
+    extrinsic, find_match, full_subspace,
+    is_linear, is_nested, is_singular,
+    is_success, make_progress_spinner, map_queue!, newton,
+    nsolutions, nvariables, on_chart!, parameters,
+    projective_groups, rand_subspace, random_gamma, random_seed,
+    rebuild_sliced, rejected_steps, residual,
+    results, seed, set_parameters!, set_subspace!, show_fields,
+    solutions, start_points, start_solutions, steps, sweep_subspace_paths,
+    system_evaluator, track!, track_seed, track_segment!,
     translate, update_path_result, used_extended_precision, with_queue_workers, with_seed
 import HomotopyContinuationCore:
     chart, path_results, path_worker, return_code, show_field, solution,
@@ -63,7 +61,7 @@ export independent_normal, weighted_normal
 export trace_test, TraceTestCode
 
 public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces
-public pencil_points, PencilTranslate, arrived_points
+public pencil_points, PencilTranslate
 public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode
 public AbstractDuplicateCheck, CertifiedDuplicates
 public monodromy_certified_solutions, monodromy_certify_candidate

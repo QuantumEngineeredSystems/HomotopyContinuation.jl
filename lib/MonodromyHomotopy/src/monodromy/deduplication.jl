@@ -69,7 +69,7 @@ end
 
 # `ws` is an idle worker state, which validates a new endpoint at the base.
 function add_tracked_result!(
-        MS::HeuristicMonodromySolver, ws::MonodromyWorkerState,
+        MS::HeuristicMonodromySolver, ws::MonodromyWorker,
         results::Vector{PathResult}, r::MonodromyJobResult, ::NoCandidate,
     )::Tuple{Int, Bool}
     atol, rtol = dedup_tolerances(MS.options, r)
@@ -87,7 +87,7 @@ function add_tracked_result!(
 end
 
 function add_tracked_result!(
-        MS::CertifiedMonodromySolver, ::MonodromyWorkerState,
+        MS::CertifiedMonodromySolver, ::MonodromyWorker,
         results::Vector{PathResult}, r::MonodromyJobResult,
         candidate::AbstractCertifiedCandidate,
     )::Tuple{Int, Bool}

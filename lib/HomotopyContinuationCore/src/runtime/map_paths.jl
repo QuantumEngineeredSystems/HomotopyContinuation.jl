@@ -149,12 +149,6 @@ end
 
 (r::StepReport)(::Int, _)::Nothing = next_progress!(r.progress)
 
-"""
-    path_report(progress)
-
-Wrap a progress object from [`make_progress`](@ref) (or [`NoProgress`](@ref)) into a
-per-path reporter for [`map_paths`](@ref).
-"""
 path_report(::NoProgress)::NoReport = NoReport()
 path_report(progress::ProgressBar)::PathReport{ProgressBar} = PathReport(progress)
 

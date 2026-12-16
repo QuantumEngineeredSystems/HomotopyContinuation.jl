@@ -227,3 +227,78 @@ solve(F::CloneableSystem, alg::ParameterSweep{Vector{ComplexF64}}, run::RunSetti
     run_sweep(solve_cache(F, alg, run), alg, run.show_progress)
 solve(F::CloneableSystem, alg::ParameterSweep{AffineSubspace{ComplexF64}}, run::RunSettings) =
     run_sweep(solve_cache(F, alg, run), alg, run.show_progress)
+
+"""
+    StopOnNonRegular()
+
+A [`map_paths`](@ref) stop criterion that stops as soon as any path fails or ends at a
+singular endpoint (`!is_success(pr) || is_singular(pr)`).
+"""
+struct StopOnNonRegular end
+
+stops_after(::StopOnNonRegular, pr::PathResult)::Bool = !is_success(pr) || is_singular(pr)
+
+"""
+    sweep_subspace_paths(F::System, points, start => targets, run::RunSettings;
+                         coords = SubspaceCoords.AUTO,
+                         tracker_options = TrackerOptions(),
+                         endgame_options = EndgameOptions(),
+                         stop = NoStop()) -> Vector{PathResult}
+
+Track `points` of `V(F) ∩ start` to each subspace in `targets` in target-major order,
+retargeting one [`SubspaceTracker`](@ref) per worker across targets. Returns a flat
+`Vector{PathResult}` of length `length(targets) * length(points)` unless `stop` ends
+[`map_paths`](@ref) early. Does not mutate `points`.
+"""
+function sweep_subspace_paths(
+        F::System,
+        points::Vector{Vector{ComplexF64}},
+        ends::Pair{AffineSubspace{ComplexF64}, Vector{AffineSubspace{ComplexF64}}},
+        run::RunSettings;
+        coords::SubspaceCoords.T = SubspaceCoords.AUTO,
+        tracker_options::TrackerOptions = TrackerOptions(),
+        endgame_options::EndgameOptions = EndgameOptions(),
+        stop::S = NoStop(),
+    )::Vector{PathResult} where {S}
+    L_start, targets = first(ends), last(ends)
+    isempty(targets) && return PathResult[]
+    starts = Vector{ComplexF64}[copy(p) for p in points]
+    chart, gamma = subspace_solve_setup(F, starts, L_start, targets[1], run.seed)
+    proj = projective_groups(F)
+    for k in 2:length(targets)
+        check_subspace_pair(F, L_start, targets[k])
+        for g in proj
+            group_compatible_with_subspace(L_start, g) || continue
+            group_compatible_with_subspace(targets[k], g) ==
+                group_compatible_with_subspace(targets[1], g) || throw(
+                ArgumentError(
+                    "All target subspaces in `sweep_subspace_paths` must agree on " *
+                        "projective-group compatibility.",
+                ),
+            )
+        end
+    end
+    groups = projective_groups(F, chart)
+    resolved = resolved_coords(coords, L_start)
+    route = SubspaceRoute(F, L_start, targets[1], chart, gamma, resolved)
+    plan = TrackingPlan(
+        route, starts, groups, tracker_options, endgame_options,
+        ExcessCheckers(), run.seed,
+    )
+    worker = path_worker(plan)
+    np = length(starts)
+    total = length(targets) * np
+    work = SweepWork(plan, targets, np, 1)
+    pool = WorkerPool([SweepState(worker, 1)])
+    return run.show_progress ?
+        sweep_subspace_paths_progress(run.executor, pool, work, total, stop) :
+        map_paths(run.executor, pool, work, 1:total, NoReport(), stop)
+end
+
+@noinline function sweep_subspace_paths_progress(
+        exec::E, pool::WorkerPool{SweepState{SubspaceTracker}},
+        work::SweepWork{TrackingPlan{SubspaceRoute, Vector{ComplexF64}}, AffineSubspace{ComplexF64}},
+        total::Int, stop::S,
+    )::Vector{PathResult} where {E <: AbstractExecutor, S}
+    return map_paths(exec, pool, work, 1:total, path_report(make_progress(total)), stop)
+end

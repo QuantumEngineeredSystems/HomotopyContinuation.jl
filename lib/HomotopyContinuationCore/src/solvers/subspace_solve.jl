@@ -21,7 +21,7 @@ subspace_worker(
 )
 
 function SubspaceTracker(
-        F::System, ends::Pair{<:AffineSubspace, <:AffineSubspace};
+        F::SystemLike, ends::Pair{<:AffineSubspace, <:AffineSubspace};
         chart::AffineChart = AffineChart(),
         gamma::Number = DEFAULT_GAMMA,
         coords::SubspaceCoords.T = SubspaceCoords.INTRINSIC,
@@ -50,13 +50,80 @@ function SubspaceTracker(
         )
     end
     u = FSVec{ComplexF64}(zeros(ComplexF64, size(intrinsic)[2]))
-    ws = SubspaceTracker(resolved, intrinsic, extrinsic, eg, u, projective_groups(F, chart))
+    ws = SubspaceTracker(resolved, intrinsic, extrinsic, eg, u, chart, projective_groups(F, chart))
     check_subspace_dimensions(ws)
     return ws
 end
 
 track(T::SubspaceTracker, x₀::AbstractVector{<:Number})::PathResult =
     track_path!(T, convert(Vector{ComplexF64}, x₀), 0)
+
+"""
+    track_segment!(T::SubspaceTracker, x::Vector{ComplexF64}, seed::TrackSeed = TrackSeed()) -> Tuple{TrackerCode.T, TrackSeed}
+
+Track the ambient point `x` from `t = 1` to `t = 0` without running the endgame, using
+`T`'s underlying path tracker. Updates `x` in place to the ambient endpoint on
+`TrackerCode.SUCCESS` and returns `(code, track_seed)` for chaining subsequent segments.
+"""
+function track_segment!(
+        T::SubspaceTracker, x::Vector{ComplexF64}, seed::TrackSeed = TrackSeed(),
+    )::Tuple{TrackerCode.T, TrackSeed}
+    tr = T.tracker.tracker
+    isempty(T.chart) || on_chart!(x, T.chart)
+    if T.coords == SubspaceCoords.INTRINSIC
+        intrinsic_coordinates!(T.u, T.intrinsic, x, complex(1.0))
+        code = track!(tr, T.u, 1.0 => 0.0, seed)
+        code == TrackerCode.SUCCESS &&
+            ambient_coordinates!(x, T.intrinsic, current_point(tr), complex(0.0))
+        return code, track_seed(tr)
+    end
+    code = track!(tr, x, 1.0 => 0.0, seed)
+    code == TrackerCode.SUCCESS && copyto!(x, current_point(tr))
+    return code, track_seed(tr)
+end
+
+function track!(
+        T::SubspaceTracker, x::Vector{ComplexF64}, seed::TrackSeed = TrackSeed(),
+    )::EndgameCode.T
+    eg = T.tracker
+    isempty(T.chart) || on_chart!(x, T.chart)
+    if T.coords == SubspaceCoords.INTRINSIC
+        intrinsic_coordinates!(T.u, T.intrinsic, x, complex(1.0))
+        code = track!(eg, T.u, 1.0 => 0.0, seed)
+        code == EndgameCode.SUCCESS &&
+            ambient_coordinates!(x, T.intrinsic, solution(eg), complex(0.0))
+        return code
+    end
+    code = track!(eg, x, 1.0 => 0.0, seed)
+    if code == EndgameCode.SUCCESS
+        copyto!(x, solution(eg))
+        if !isempty(T.chart) && !is_singular(eg)
+            on_chart!(x, T.chart)
+        end
+    end
+    return code
+end
+
+function PathResult(T::SubspaceTracker)::PathResult
+    pr = PathResult(T.tracker)
+    if T.coords == SubspaceCoords.INTRINSIC
+        return with_projective_groups(to_ambient(pr, T.intrinsic), T.projective_groups)
+    end
+    if !isempty(T.chart) && is_success(pr) && !is_singular(pr)
+        sol = copy(pr.solution)
+        on_chart!(sol, T.chart)
+        pr = update_path_result(pr; solution = sol)
+    end
+    return with_projective_groups(pr, T.projective_groups)
+end
+
+accuracy(T::SubspaceTracker)::Float64 = accuracy(T.tracker)
+track_seed(T::SubspaceTracker)::TrackSeed = track_seed(T.tracker)
+is_singular(T::SubspaceTracker)::Bool = is_singular(T.tracker)
+accepted_steps(T::SubspaceTracker)::Int = accepted_steps(T.tracker)
+rejected_steps(T::SubspaceTracker)::Int = rejected_steps(T.tracker)
+endgame_steps(T::SubspaceTracker)::Int = endgame_steps(T.tracker)
+used_extended_precision(T::SubspaceTracker)::Bool = used_extended_precision(T.tracker)
 
 function set_parameters!(
         T::SubspaceTracker, ends::Pair{<:AffineSubspace, <:AffineSubspace},
@@ -92,7 +159,7 @@ function track_path!(
 end
 
 function check_subspace_pair(
-        F::System, V::AffineSubspace, W::AffineSubspace,
+        F::SystemLike, V::AffineSubspace, W::AffineSubspace,
     )::Nothing
     check_subspace_pair(V, W)
     n = nvariables(F)

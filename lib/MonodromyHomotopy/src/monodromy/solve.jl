@@ -109,7 +109,7 @@ monodromy_job(
 )
 
 function admit!(
-        MS::MonodromySolver{P}, ws::MonodromyWorkerState{P}, results::Vector{PathResult},
+        MS::MonodromySolver{P}, ws::MonodromyWorker{P}, results::Vector{PathResult},
         jobs::Vector{MonodromyJob{P}}, r::MonodromyJobResult,
         rng::Random.MersenneTwister,
     )::Nothing where {P}
@@ -174,7 +174,7 @@ opens_second_loop(::MonodromySolver{AffineSubspace{ComplexF64}})::Bool = false
 path_worker(work::LoopWork) = work.builder()
 
 function (::LoopWork)(
-        ws::MonodromyWorkerState{P}, job::MonodromyJob{P},
+        ws::MonodromyWorker{P}, job::MonodromyJob{P},
     )::MonodromyJobResult where {P}
     return track_loop!(ws, job)
 end
@@ -190,7 +190,7 @@ mutable struct LoopAdmission{P, S <: MonodromySolver{P}, PR}
 end
 
 function (a::LoopAdmission{P})(
-        ws::MonodromyWorkerState{P}, k::Int, r::MonodromyJobResult,
+        ws::MonodromyWorker{P}, k::Int, r::MonodromyJobResult,
     )::Bool where {P}
     MS = a.MS
     opts = MS.options
@@ -504,15 +504,6 @@ function monodromy_subspace(
         G, cp, alg.options, algorithm_tracker_options(alg),
         alg.coords, rng, S,
     ) do MS
-        mH, nH = MS.pool.states[1].homotopy_size
-        mH < nH && throw(
-            ArgumentError(
-                "The homotopy for the subspace intersection is underdetermined " *
-                    "($mH equations for $nH unknowns). The subspace has dimension " *
-                    "$(dim(cp)), so the component dimension it implies is likely " *
-                    "overstated for this system.",
-            ),
-        )
         monodromy_solve!(MS, F, S, cp, alg, run)
     end
 end

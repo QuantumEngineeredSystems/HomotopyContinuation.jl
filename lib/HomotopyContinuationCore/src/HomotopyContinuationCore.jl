@@ -71,7 +71,8 @@ export write_solutions, read_solutions, write_parameters, read_parameters
 
 public TaylorVector
 public evaluate!, evaluate_and_jacobian!, taylor!
-public StraightLineHomotopy, SubspaceTracker
+public StraightLineHomotopy, SubspaceTracker, track_segment!
+public sweep_subspace_paths, StopOnNonRegular, set_subspace!
 public SlicedSystem, chart, AffineChart
 public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 public skeel_row_scaling!, apply_row_scaling!
@@ -99,15 +100,10 @@ public CoefficientHomotopy, SystemEvaluator
 public CloneableSystem, as_system, full_subspace, rebuild_sliced
 public check_parameter_free
 public checked_seed, random_seed, wait_all
-public AffineChartSystem, CertifiedEndpoint, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL
-public GroupActions, LinearRowsSystem, ProgressSpinner, SystemLike
-public ambient_coordinates!, certified_endpoint
-public check_option, check_start_length, check_subspace_pair, compatible_projective_groups
-public conditioned_chart, find_match, group_compatible_with_subspace
-public intrinsic_coordinates!, newton_cache
-public path_report, place_on_chart!, points_match, random_affine_chart
-public resolved_coords, show_field, show_fields, solution_indices
-public system_evaluator, to_ambient
+public CertifiedEndpoint, GroupActions, ProgressSpinner, SystemLike
+public certified_endpoint, check_option, compatible_projective_groups
+public conditioned_chart, find_match, show_field, show_fields, solution_indices
+public system_evaluator
 
 const MP = MultivariatePolynomials
 const LA = LinearAlgebra
