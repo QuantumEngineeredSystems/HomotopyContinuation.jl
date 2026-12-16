@@ -719,9 +719,8 @@ function init!(
 
     # Either value alone may be given, so that a caller preserves a toric-phase μ while
     # ω is still derived at the handoff.
-    jacobian_fresh = false
     if isnan(ω) || isnan(μ)
-        valid, ω_init, μ_init, jacobian_fresh = start_newton!(tracker, t₁)
+        valid, ω_init, μ_init = start_newton!(tracker, t₁)
 
         if !valid
             evaluate_and_jacobian!(
@@ -749,21 +748,21 @@ function init!(
         state.accuracy = max(μ, eps())
     end
 
-    return start_segment!(tracker, t₁, max_initial_step_size, jacobian_fresh)
+    return start_segment!(tracker, t₁, max_initial_step_size)
 end
 
 # Newton's contraction ω and accuracy μ at the tracker's point at `t₁`, in extended
 # precision if double precision cannot start there.
-function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64, Float64, Bool}
+function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64, Float64}
     state = tracker.state
     was_full = tracker.corrector.full_extended_precision
     use_ext = state.extended_prec && tracker.options.extended_precision
-    valid, ω, μ, jacobian_fresh = init_newton!(
+    valid, ω, μ = init_newton!(
         state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
         state.jacobian, state.norm, use_ext,
     )
     if !valid && !use_ext && tracker.options.extended_precision
-        valid, ω, μ, jacobian_fresh = init_newton!(
+        valid, ω, μ = init_newton!(
             state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
             state.jacobian, state.norm, true,
         )
@@ -776,7 +775,7 @@ function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64,
             !was_full &&
             extended_supported(tracker.homotopy, length(state.x))
         tracker.corrector.full_extended_precision = true
-        valid, ω, μ, jacobian_fresh = init_newton!(
+        valid, ω, μ = init_newton!(
             state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
             state.jacobian, state.norm, true,
         )
@@ -788,17 +787,16 @@ function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64,
     if !valid
         tracker.corrector.full_extended_precision = was_full
     end
-    return (valid, ω, μ, jacobian_fresh)
+    return (valid, ω, μ)
 end
 
 # Expands the predictor at the tracker's point at `t₁` and proposes the first step.
 function start_segment!(
         tracker::Tracker, t₁::ComplexF64, max_initial_step_size::Float64,
-        jacobian_fresh::Bool = false,
     )::TrackerCode.T
     state = tracker.state
     pred = tracker.predictor
-    if !tracker.corrector.full_extended_precision && !jacobian_fresh
+    if !tracker.corrector.full_extended_precision
         linearize!(tracker.corrector, tracker.homotopy, state.x, t₁, state.jacobian, false)
     end
     update_predictor!(tracker)
@@ -835,7 +833,7 @@ function restart!(
     state.endpoint_refined_stalled = false
     reset_history!(tracker.predictor)
     init!(state.norm, state.x)
-    valid, ω, μ, jacobian_fresh = start_newton!(tracker, t₁)
+    valid, ω, μ = start_newton!(tracker, t₁)
     if !valid
         state.accuracy = NaN
         state.ω = 1.0
@@ -851,7 +849,7 @@ function restart!(
     state.ω_prev = ω
     state.μ = max(μ, eps())
     state.accuracy = state.μ
-    return start_segment!(tracker, t₁, max_initial_step_size, jacobian_fresh)
+    return start_segment!(tracker, t₁, max_initial_step_size)
 end
 
 """

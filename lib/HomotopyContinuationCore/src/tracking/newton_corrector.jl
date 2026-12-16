@@ -484,7 +484,7 @@ function init_newton!(
         J::Jacobian,
         norm::WeightedNorm,
         extended_precision::Bool = false,
-    )::Tuple{Bool, Float64, Float64, Bool}
+    )::Tuple{Bool, Float64, Float64}
     a = NC.a
     Δx = NC.Δx
     r = NC.r
@@ -509,19 +509,13 @@ function init_newton!(
     ω = NaN
     μ = NaN
     valid = false
-    jacobian_fresh = false
 
-    for attempt in 1:3
+    for _attempt in 1:3
         @inbounds @simd for i in 1:n
             x̄_mem[i] = x₀_mem[i] + ε * w_mem[i]
         end
 
-        reused_x0_jac = attempt == 1 && isfinite(v) && ε <= 1.0e-4
-        if reused_x0_jac
-            solve_newton_residual!(NC, H, x̄, t, J, norm, extended_precision, 1.0e-8)
-        else
-            solve_newton_step!(NC, H, x̄, t, J, norm, extended_precision, 1.0e-8)
-        end
+        solve_newton_step!(NC, H, x̄, t, J, norm, extended_precision, 1.0e-8)
         norm_Δx₀ = norm(Δx)
 
         if isnan(norm_Δx₀)
@@ -560,7 +554,6 @@ function init_newton!(
                 end
             else
                 valid = true
-                jacobian_fresh = reused_x0_jac && ε <= 1.0e-7 && norm_Δx₀ <= 10.0 * ε
                 break
             end
         else
@@ -570,8 +563,8 @@ function init_newton!(
 
     if !valid
         copyto!(x̄, x₀)
-        return (false, NaN, NaN, false)
+        return (false, NaN, NaN)
     end
 
-    return (true, ω, μ, jacobian_fresh)
+    return (true, ω, μ)
 end
