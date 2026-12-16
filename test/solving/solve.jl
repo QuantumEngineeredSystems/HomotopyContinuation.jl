@@ -1,5 +1,7 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: FixedParameterSystem, total_degree_start_solutions,
+    accepted_steps, rejected_steps
 using DynamicPolynomials: @polyvar
 using CommonSolve: CommonSolve
 
@@ -578,8 +580,9 @@ include("../helpers/solution_sets.jl")
             executor = SerialExecutor(), seed = UInt32(0x1234), show_progress = false,
         )
         @test nsolutions(r0) == nsolutions(ru) == nsolutions(rm) == 8
-        base_steps = sum(steps, path_results(r0))
-        @test abs(sum(steps, path_results(ru)) - base_steps) <= 4
-        @test abs(sum(steps, path_results(rm)) - base_steps) <= 4
+        total_steps(p) = accepted_steps(p) + rejected_steps(p)
+        base_steps = sum(total_steps, path_results(r0))
+        @test abs(sum(total_steps, path_results(ru)) - base_steps) <= 4
+        @test abs(sum(total_steps, path_results(rm)) - base_steps) <= 4
     end
 end

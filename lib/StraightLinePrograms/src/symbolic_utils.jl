@@ -250,7 +250,7 @@ function numeric_coefficients(c::Vector{Expression})::Vector{ComplexF64}
                     "` is not a number; use `to_dict` for symbolic coefficients",
             ),
         )
-        out[i] = to_number(e)
+        out[i] = evaluate(e)
     end
     return out
 end
@@ -467,7 +467,7 @@ function coeffs_as_dense_poly(
         is_constant_node(c.node) || throw(
             ArgumentError("the coefficient `" * string(c) * "` is not a number"),
         )
-        out[i] = to_number(c)
+        out[i] = evaluate(c)
         delete!(terms, e)
     end
     isempty(terms) || throw(
@@ -571,13 +571,6 @@ end
 
 horner(f::Expression, var::Expression)::Expression = horner(f, Expression[var])
 
-"""
-    to_number(e::Expression) -> ComplexF64
-
-The value of `e`, which must carry no variables, evaluated in `ComplexF64`.
-"""
-to_number(e::Expression)::ComplexF64 = numeric_value(e.node, e)
-
 function is_constant_node(e::SymExprT)::Bool
     return @match e begin
         SymExpr.ENum(_) => true
@@ -604,33 +597,34 @@ end
 
 # A broad `convert(::Type{T}, ::Expression) where T <: Number` invalidates
 # `Base.convert(::Type{T}, ::Number)`, so conversions go through concrete constructors.
-Base.Float64(e::Expression) = Float64(to_number(e))
-Base.Float32(e::Expression) = Float32(to_number(e))
-Base.Float16(e::Expression) = Float16(to_number(e))
-Base.BigFloat(e::Expression) = BigFloat(to_number(e))
-Base.Int8(e::Expression) = Int8(to_number(e))
-Base.Int16(e::Expression) = Int16(to_number(e))
-Base.Int32(e::Expression) = Int32(to_number(e))
-Base.Int64(e::Expression) = Int64(to_number(e))
-Base.Int128(e::Expression) = Int128(to_number(e))
-Base.UInt8(e::Expression) = UInt8(to_number(e))
-Base.UInt16(e::Expression) = UInt16(to_number(e))
-Base.UInt32(e::Expression) = UInt32(to_number(e))
-Base.UInt64(e::Expression) = UInt64(to_number(e))
-Base.UInt128(e::Expression) = UInt128(to_number(e))
-Base.BigInt(e::Expression) = BigInt(to_number(e))
+Base.Float64(e::Expression) = Float64(evaluate(e))
+Base.Float32(e::Expression) = Float32(evaluate(e))
+Base.Float16(e::Expression) = Float16(evaluate(e))
+Base.BigFloat(e::Expression) = BigFloat(evaluate(e))
+Base.Int8(e::Expression) = Int8(evaluate(e))
+Base.Int16(e::Expression) = Int16(evaluate(e))
+Base.Int32(e::Expression) = Int32(evaluate(e))
+Base.Int64(e::Expression) = Int64(evaluate(e))
+Base.Int128(e::Expression) = Int128(evaluate(e))
+Base.UInt8(e::Expression) = UInt8(evaluate(e))
+Base.UInt16(e::Expression) = UInt16(evaluate(e))
+Base.UInt32(e::Expression) = UInt32(evaluate(e))
+Base.UInt64(e::Expression) = UInt64(evaluate(e))
+Base.UInt128(e::Expression) = UInt128(evaluate(e))
+Base.BigInt(e::Expression) = BigInt(evaluate(e))
 Base.Integer(e::Expression) = Int64(e)
 Base.Signed(e::Expression) = Int64(e)
 Base.Unsigned(e::Expression) = UInt64(e)
-Base.Complex{T}(e::Expression) where {T <: Real} = Complex{T}(to_number(e))
-Base.Complex(e::Expression) = to_number(e)
+Base.Complex{T}(e::Expression) where {T <: Real} = Complex{T}(evaluate(e))
+Base.Complex(e::Expression) = evaluate(e)
 
 """
     evaluate(f, subs...)
 
 Substitute into the expression or array of expressions `f` and return the
 resulting numbers. Every variable must be given a value, either as
-`variables => values` pairs or as one dictionary.
+`variables => values` pairs or as one dictionary; a constant expression or array
+needs no substitutions.
 
 Always complex, including when every value comes out real: narrowing to `Float64`
 would make the return type depend on the values rather than on the argument types.
@@ -641,13 +635,15 @@ Call `real.` on the result when a real answer is wanted.
 evaluate([x^2, x * y], [x, y] => [2, 3])   # ComplexF64[4.0 + 0.0im, 6.0 + 0.0im]
 ```
 """
-evaluate(f::Expression, pairs::Pair...)::ComplexF64 = to_number(subs(f, pairs...))
-evaluate(f::Expression, pairs::AbstractDict)::ComplexF64 = to_number(subs(f, pairs))
+evaluate(f::Expression)::ComplexF64 = numeric_value(f.node, f)
+evaluate(f::Expression, pairs::Pair...)::ComplexF64 = evaluate(subs(f, pairs...))
+evaluate(f::Expression, pairs::AbstractDict)::ComplexF64 = evaluate(subs(f, pairs))
 
+evaluate(f::AbstractArray{Expression}) = map(evaluate, f)
 evaluate(f::AbstractArray{Expression}, pairs::Pair...) =
-    map(to_number, subs(f, pairs...))
+    map(evaluate, subs(f, pairs...))
 evaluate(f::AbstractArray{Expression}, pairs::AbstractDict) =
-    map(to_number, subs(f, pairs))
+    map(evaluate, subs(f, pairs))
 
 (f::Expression)(pairs::Pair...) = evaluate(f, pairs...)
 (f::Expression)(pairs::AbstractDict) = evaluate(f, pairs)

@@ -1,6 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: init, solve!
+using HomotopyContinuation: init, solve!, write_solutions, read_solutions,
+    write_parameters, read_parameters
 
 include("../helpers/solution_sets.jl")
 

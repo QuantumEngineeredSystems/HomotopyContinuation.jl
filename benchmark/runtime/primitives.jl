@@ -3,7 +3,8 @@
 
 using BenchmarkTools
 using HomotopyContinuation
-using HomotopyContinuation: MatrixWorkspace, updated!, InfNorm
+using HomotopyContinuation: InfNorm
+using HomotopyContinuationCore: MatrixWorkspace, updated!
 using FixedSizeArrays: FixedSizeArray
 using LinearAlgebra: LinearAlgebra
 

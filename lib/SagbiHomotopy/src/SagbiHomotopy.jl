@@ -20,9 +20,9 @@ using PolyhedralHomotopy: Polyhedral
 using HomotopyContinuationCore: HomotopyContinuationCore,
     Continuation, Result, Singularity, Homotopy,
     TrackerOptions, EndgameOptions, RunSettings, DEFAULT_REAL_TOL,
-    AbstractAlgorithm, AbstractResult, AbstractExecutor, SerialExecutor,
+    AbstractAlgorithm, AbstractExecutor, SerialExecutor,
     AbstractHomotopy, UniquePoints, add_point!, results, solution,
-    random_gamma, seed, nested_run, with_seed,
+    random_gamma, seed,
     expressions, jacobian
 using DoubleDoubles: ComplexDF64
 using StraightLinePrograms: StraightLinePrograms,
@@ -45,14 +45,15 @@ include("shared_homotopy.jl")
 include("homotopy.jl")
 include("grassmannian.jl")
 
-export SagbiSystem, Sagbi, SagbiResult, SagbiCode
-export SagbiWeightResult, SagbiWeightCode
+export SagbiSystem, Sagbi, SagbiCode
+export SagbiWeightCode
 export basis, nblocks, equations, homotopy_result, base_locus_solutions, weight
 export weighted_degree, initial_form, is_monomial_initial, leading_monomial, weight_deformation
 export is_sagbi_basis, detect_sagbi_weight
 export map_degree, monomial_map_degree
 export detect_horizontal_structure, grassmannian_sagbi
 
+public SagbiResult, SagbiWeightResult
 public column_hnf, integer_kernel_basis, lattice_index, toric_ideal_generators
 
 include("precompile.jl")

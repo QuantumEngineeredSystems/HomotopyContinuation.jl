@@ -1,8 +1,7 @@
 """
     CompositionSystem
 
-The composition `G(F(x; p); p)` of two systems, built by [`compose`](@ref) or
-the infix operator `∘`. Accepted wherever a system is only evaluated: parameter
+The composition `G(F(x; p); p)` of two systems, built by the infix operator `G ∘ F`. Accepted wherever a system is only evaluated: parameter
 homotopies ([`solve`](@ref) with start solutions), `Monodromy` and
 [`newton`](@ref). `solve(C)` works too, since the total-degree start system
 needs only the folded degrees. Routes that need the composed monomials or
@@ -97,11 +96,11 @@ composition_parameters(F::System)::Vector{Expression} =
 composition_parameters(C::CompositionSystem)::Vector{Expression} = C.parameters
 
 """
-    compose(G::SystemLike, F::SystemLike) -> CompositionSystem
+    G ∘ F -> CompositionSystem
 
-Construct the composition `G(F(x; p); p)`, also written `G ∘ F`. Both stages
-receive the same parameters, so their parameter lists must agree unless one of
-them is parameter-free.
+Construct the composition `G(F(x; p); p)` of two [`SystemLike`](@ref) systems.
+Both stages receive the same parameters, so their parameter lists must agree
+unless one of them is parameter-free.
 
 ```julia
 @polyvar x y a b
@@ -110,7 +109,7 @@ g = System([x + y * a, x - b]; parameters = [a, b])
 C = g ∘ f
 ```
 """
-function compose(g::SystemLike, f::SystemLike)::CompositionSystem
+function Base.:∘(g::SystemLike, f::SystemLike)::CompositionSystem
     ng = size(g)[2]
     m = size(f)[1]
     ng == m || throw(
@@ -129,8 +128,6 @@ function compose(g::SystemLike, f::SystemLike)::CompositionSystem
         stages, composition_variables(f), isempty(pg) ? pf : pg, degs, homogeneous,
     )
 end
-
-Base.:∘(g::SystemLike, f::SystemLike)::CompositionSystem = compose(g, f)
 
 Base.size(C::CompositionSystem)::Tuple{Int, Int} =
     (size(last(C.stages))[1], size(first(C.stages))[2])

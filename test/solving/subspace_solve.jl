@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: SubspaceTracker
+using HomotopyContinuation: SubspaceTracker, extrinsic, last_path_point, set_parameters!
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: norm
 

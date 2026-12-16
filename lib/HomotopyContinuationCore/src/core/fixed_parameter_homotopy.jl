@@ -75,19 +75,3 @@ function taylor!(
     taylor!(u, v, H.homotopy, tx, t, H.parameters)
     return nothing
 end
-
-function set_solution!(
-        x::AbstractVector, H::FixedParameterHomotopy,
-        y::AbstractVector, t::ComplexF64,
-    )::Nothing
-    set_solution!(x, H.homotopy, y, t)
-    return nothing
-end
-
-function get_solution!(
-        out::AbstractVector, H::FixedParameterHomotopy,
-        x::AbstractVector, t::ComplexF64,
-    )::Nothing
-    get_solution!(out, H.homotopy, x, t)
-    return nothing
-end

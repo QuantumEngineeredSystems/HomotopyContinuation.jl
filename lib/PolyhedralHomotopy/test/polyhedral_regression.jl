@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuationCore
+using HomotopyContinuationCore: accepted_steps, rejected_steps
 using PolyhedralHomotopy
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
@@ -61,7 +62,7 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         r = solve(F, Polyhedral(); seed = UInt32(123), show_progress = false)
 
         @test nsolutions(r) > 0
-        @test sum(steps, path_results(r)) > 0
+        @test sum(p -> accepted_steps(p) + rejected_steps(p), path_results(r)) > 0
         for p in path_results(r)
             is_success(p) || continue
             @test accepted_steps(p) >= 2
@@ -151,7 +152,8 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         @test isequal(solution.(path_results(r1)), solution.(path_results(r2)))
         @test [return_code(p) for p in path_results(r1)] ==
             [return_code(p) for p in path_results(r2)]
-        @test steps.(path_results(r1)) == steps.(path_results(r2))
+        total_steps(p) = accepted_steps(p) + rejected_steps(p)
+        @test total_steps.(path_results(r1)) == total_steps.(path_results(r2))
 
         @polyvar z[1:5]
         F5 = System(cyclic(z))
@@ -160,6 +162,6 @@ max_residual(F, x) = maximum(abs.(evaluate(F, x)))
         @test isequal(solution.(path_results(rs)), solution.(path_results(rt)))
         @test [return_code(p) for p in path_results(rs)] ==
             [return_code(p) for p in path_results(rt)]
-        @test steps.(path_results(rs)) == steps.(path_results(rt))
+        @test total_steps.(path_results(rs)) == total_steps.(path_results(rt))
     end
 end

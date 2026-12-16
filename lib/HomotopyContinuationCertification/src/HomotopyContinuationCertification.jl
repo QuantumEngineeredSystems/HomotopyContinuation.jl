@@ -30,9 +30,9 @@ using HomotopyContinuationCore:
     PathResult, AbstractSolutionResult, TotalDegree, solve,
     ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
-    make_progress, make_progress_spinner, NoProgress, next_progress!,
+    make_progress, NoProgress, next_progress!,
     AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks,
-    PathWork, WorkerPool, map_paths, StepReport, NoStop
+    PathWork, WorkerPool, map_paths
 
 using StraightLinePrograms: InstructionSequence, Interpreter,
     AbstractTapeBackend, InPlaceInterpreter,
@@ -55,14 +55,14 @@ include("membership.jl")
 include("precompile.jl")
 
 export certify, Certification, IteratorCertification,
-    CertificationResult, IteratorCertificationResult, DistinctCertifiedSolutions,
+    DistinctCertifiedSolutions,
     certificates, clusters, solution_candidate, enclosure, krawczyk_enclosure,
     is_real, is_complex, is_positive, solution,
     solutions, real_solutions, nsolutions, statistics,
     add_solution!, add_solutions!, AddSolutionCode, CertifiedDuplicates,
     certify_membership, CertifiedMembershipCode, return_code
 
-public CertifiedMembershipResult
+public CertificationResult, IteratorCertificationResult, CertifiedMembershipResult
 public SolutionCertificate, ExtendedSolutionCertificate, CertificationCache,
     BSPPartition, bsp, write_certificates, certificate_index
 public Interval, IComplex, IComplexF64, mid, diam, rad, mag, mig, hull, isinterior, sqr,

@@ -138,7 +138,7 @@ function run(::Val{:find_start_pair})
     )
     rng = MersenneTwister(0x5cc2)
     inner = System(randn(rng, ComplexF64, 2, 2) * [x, y] + randn(rng, ComplexF64, 2); variables = [x, y])
-    return HomotopyContinuation.find_start_pair(family ∘ inner; seed = 0x5cc2)
+    return MonodromyHomotopy.find_start_pair(family ∘ inner; seed = 0x5cc2)
 end
 
 run(::Val{:path_info}) = path_info(parameter_homotopy(), [1.0, 1.0], 1.0 => 0.0)

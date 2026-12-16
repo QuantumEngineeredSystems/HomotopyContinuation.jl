@@ -1,7 +1,8 @@
 using Test, Random
 using HomotopyContinuation
 using DoubleDoubles: ComplexDF64
-using HomotopyContinuation: TaylorVector, evaluate!, taylor!
+using HomotopyContinuation: FixedParameterSystem, TaylorVector, evaluate!, taylor!,
+    equation_scales, accepted_steps, rejected_steps
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using FixedSizeArrays: FixedSizeVectorDefault
@@ -36,7 +37,7 @@ _key(R) = sort(
     end
 
     @testset "a composition binds through the same public behavior" begin
-        C = compose(System([x + y, x - y]; variables = [x, y]), F)
+        C = System([x + y, x - y]; variables = [x, y]) ∘ F
         H = fix_parameters(C, pvals)
         @test H isa FixedParameterSystem
         @test nparameters(H) == 0
@@ -50,7 +51,7 @@ _key(R) = sort(
     end
 
     @testset "newton accepts a fixed-parameter system" begin
-        C = compose(System([x + y, x - y]; variables = [x, y]), F)
+        C = System([x + y, x - y]; variables = [x, y]) ∘ F
         H = fix_parameters(C, pvals)
         y₀ = solution(newton(fix_parameters(F, pvals), [1.0 + 0im, 1.0]; max_iters = 50))
         r = newton(H, y₀ .+ 1.0e-6)
@@ -69,7 +70,7 @@ _key(R) = sort(
         @test jacobian(H, xvals) .* scales ≈ jacobian_at(substituted, [x, y], xvals) rtol = 1.0e-12
 
         outer = [x + y, x - y]
-        C = fix_parameters(compose(System(outer; variables = [x, y]), F), pvals)
+        C = fix_parameters(System(outer; variables = [x, y]) ∘ F, pvals)
         composed = [MP.subs(g, [x, y] => substituted) for g in outer]
         @test evaluate(C, xvals) ≈ value_at(composed, [x, y], xvals) rtol = 1.0e-12
         @test jacobian(C, xvals) ≈ jacobian_at(composed, [x, y], xvals) rtol = 1.0e-12
@@ -113,7 +114,8 @@ end
         ref = solve(G, TotalDegree(); executor = SerialExecutor(), seed = seed, show_progress = false)
         @test nsolutions(r) == nsolutions(ref) == 2
         @test _key(r) ≈ _key(ref)
-        @test sort(steps.(path_results(r))) == sort(steps.(path_results(ref)))
+        total_steps(p) = accepted_steps(p) + rejected_steps(p)
+        @test sort(total_steps.(path_results(r))) == sort(total_steps.(path_results(ref)))
     end
 
     @testset "polyhedral matches the substituted system" begin
@@ -185,8 +187,8 @@ end
     end
 
     @testset "composition" begin
-        C = compose(System([x + y, x - y]; variables = [x, y]), F)
-        Cref = compose(System([x + y, x - y]; variables = [x, y]), G)
+        C = System([x + y, x - y]; variables = [x, y]) ∘ F
+        Cref = System([x + y, x - y]; variables = [x, y]) ∘ G
         r = solve(
             fix_parameters(C, [2, 4]),
             TotalDegree(); executor = SerialExecutor(), seed = UInt32(3), show_progress = false,

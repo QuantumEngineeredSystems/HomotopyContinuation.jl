@@ -25,28 +25,28 @@ using HomotopyContinuationCore:
     EndgameCode, EndgameOptions, EndgameTracker,
     FixedParameterSystem, GroupActions, InfNorm,
     NewtonCache, NoProgress,
-    ParameterHomotopy, PathCode, PathResult, PathWork, ProgressSpinner,
+    ParameterHomotopy, PathCode, PathResult, PathWork,
     Result, ResultIterator, RunSettings, SerialExecutor, Singularity, SlicedSystem,
     StopOnNonRegular, SubspaceCoords, SubspaceTracker, System, SystemEvaluator, SystemLike,
     TrackSeed, Tracker, TrackerCode, TrackerOptions, UniquePoints, WorkerPool,
     accepted_steps, accuracy, add_point!, algorithm_tracker_options,
     ambient_dim, as_system,
     check_option, check_parameter_free,
-    checked_seed, clusters, codim, compatible_projective_groups,
+    clusters, codim, compatible_projective_groups,
     conditioned_chart, current_point, dim, endgame_steps, executor, expressions,
     extrinsic, find_match, full_subspace,
     is_linear, is_nested, is_singular,
-    is_success, make_progress_spinner, map_queue!, newton,
+    is_success, make_progress, map_queue!, newton,
     nsolutions, nvariables, on_chart!, parameters,
-    projective_groups, rand_subspace, random_gamma, random_seed,
+    projective_groups, rand_subspace, random_gamma,
     rebuild_sliced, rejected_steps, residual,
     results, seed, set_parameters!, set_subspace!, show_fields,
-    solutions, start_points, start_solutions, steps, sweep_subspace_paths,
+    solutions, start_points, start_solutions, sweep_subspace_paths,
     system_evaluator, track!, track_seed, track_segment!,
-    translate, update_path_result, used_extended_precision, with_queue_workers, with_seed
+    translate, update_path_result, used_extended_precision, with_queue_workers
 import HomotopyContinuationCore:
     chart, path_results, path_worker, return_code, show_field, solution,
-    solution_indices, solve, statistics, system
+    solve, statistics, system
 
 const LA = LinearAlgebra
 
@@ -54,12 +54,12 @@ include("monodromy.jl")
 include("trace_test.jl")
 include("precompile.jl")
 
-export Monodromy, MonodromyResult, MonodromyCode, monodromy_permutations
+export Monodromy, MonodromyCode, monodromy_permutations
 export trace_residual, base_point, trace_tol, incomplete_tol
-export ReuseLoops, HeuristicDuplicates, MonodromyOptions
-export independent_normal, weighted_normal
+export ReuseLoops, MonodromyOptions
 export trace_test, TraceTestCode
 
+public MonodromyResult, HeuristicDuplicates, independent_normal, weighted_normal
 public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces
 public pencil_points, PencilTranslate
 public AbstractDuplicateCheck, AbstractDuplicateStore, DuplicateVerdict

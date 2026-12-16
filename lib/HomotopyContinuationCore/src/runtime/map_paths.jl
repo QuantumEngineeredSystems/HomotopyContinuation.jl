@@ -81,12 +81,6 @@ end
 
 # Every task finishes before the call returns, so none still holds a pool state.
 # An interrupt calls `cancel()` and is rethrown once every task has finished.
-"""
-    wait_all(cancel, tasks::Vector{Task})
-
-Wait for every task in `tasks` to finish, invoking `cancel()` on `InterruptException`
-and rethrowing the interrupt after all tasks have completed.
-"""
 function wait_all(cancel::F, tasks::Vector{Task})::Nothing where {F}
     interrupted = false
     for t in tasks
@@ -114,11 +108,6 @@ end
 
 # `report(i, r)` sees each admitted result once, never concurrently; `stop(r)` is pure.
 
-"""
-    NoReport()
-
-The report of a [`map_paths`](@ref) call that reports nothing.
-"""
 struct NoReport end
 
 (::NoReport)(::Int, _)::Nothing = nothing
@@ -137,12 +126,6 @@ function (r::PathReport)(::Int, pr::PathResult)::Nothing
     return nothing
 end
 
-"""
-    StepReport(progress)
-
-The report of a [`map_paths`](@ref) call that advances `progress` by one step per
-result, through [`next_progress!`](@ref).
-"""
 struct StepReport{P}
     progress::P
 end
@@ -201,11 +184,6 @@ function record_failure!(ledger::PathLedger, k::Int)::Nothing
     return nothing
 end
 
-"""
-    NoStop()
-
-The stop criterion of a [`map_paths`](@ref) call that never stops early.
-"""
 struct NoStop end
 
 (::NoStop)(_)::Bool = false
@@ -222,18 +200,28 @@ stops_after(stop::EarlyStop, r::PathResult)::Bool = is_success(r) && stop.f(r)
 stops_after(stop::S, r::PathResult) where {S} = is_success(r) && stop(r)::Bool
 
 """
+    map_paths(exec::AbstractExecutor, pool::WorkerPool, work::PathWork{R}, idxs::UnitRange{Int};
+              progress = NoProgress(), report, stop) -> Vector{R}
     map_paths(exec, pool::WorkerPool, work::PathWork{R}, idxs::UnitRange{Int}, report, stop) -> Vector{R}
-    map_paths(ntasks::Int, pool, work, idxs, report = no report, stop = never)
+    map_paths(ntasks::Int, pool, work, idxs, report = no report, stop = never) -> Vector{R}
 
 The results of `work` at the items `idxs`, in order, computed with the states of
 `pool` on the executor `exec` or on `ntasks` local tasks. `report(i, r)` sees each
-returned result once, in position order and never concurrently. If
+returned result once, in position order and never concurrently; by default each
+result advances `progress` via [`next_progress!`](@ref). If
 [`stops_after`](@ref)`(stop, r)` holds for a result, the returned vector ends at
 the first such position. The returned results are the same for every executor and
 task count; a failure is rethrown only if the computation in position order
-reaches it. An executor extends this function to distribute the items.
+reaches it. An executor extends the six-argument form to distribute the items.
 """
 function map_paths end
+
+function map_paths(
+        exec::AbstractExecutor, pool::WorkerPool, work::W, idxs::UnitRange{Int};
+        progress = NoProgress(), report = StepReport(progress), stop = NoStop(),
+    ) where {W <: PathWork}
+    return map_paths(exec, pool, work, idxs, report, stop)
+end
 
 # Indices are claimed in increasing order, so the computed prefix `idxs[1:k]` up to
 # the first stop is the same for every executor and task count.

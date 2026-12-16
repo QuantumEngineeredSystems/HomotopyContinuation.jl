@@ -1,5 +1,7 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: path_iterator, PathInfo, PathStep,
+    accepted_steps, rejected_steps
 using DynamicPolynomials: @polyvar
 
 function parameter_homotopy()
@@ -59,8 +61,8 @@ end
     @test info isa AbstractVector{PathStep}
     @test is_success(info)
     @test !isempty(info)
-    @test steps(info) == length(info) == length(collect(info))
-    @test accepted_steps(info) + rejected_steps(info) == steps(info)
+    @test length(info) == length(collect(info))
+    @test accepted_steps(info) + rejected_steps(info) == length(info)
     @test info.n_factorizations > 0
     @test info.n_ldivs > 0
     @test first(info).s == 1.0
@@ -68,28 +70,27 @@ end
     @test all(step -> step.cond >= 0, info)
 
     @test sprint(show, info) ==
-        "PathInfo($(steps(info)) steps, $(accepted_steps(info)) ✓ / " *
+        "PathInfo($(length(info)) steps, $(accepted_steps(info)) ✓ / " *
         "$(rejected_steps(info)) ✗, $(return_code(info)))"
 
     out = sprint(show, MIME("text/plain"), info)
     @test occursin("PathInfo:", out)
     @test occursin("SUCCESS", out)
-    @test count(==('│'), out) == 14 * (steps(info) + 1)
-    @test !isempty(sprint(path_table, info))
+    @test count(==('│'), out) == 14 * (length(info) + 1)
 
     @testset "a limited display elides the middle rows" begin
         long = path_info(
             parameter_homotopy(), [1.0, 1.0], 1.0 => 0.0;
             tracker_options = TrackerOptions(; max_step_size = 0.01),
         )
-        @test steps(long) > 20
+        @test length(long) > 20
         out = sprint(
             show, MIME("text/plain"), long;
             context = (:limit => true, :displaysize => (14, 200)),
         )
         @test occursin("⋮", out)
-        @test count(==('│'), out) < 14 * (steps(long) + 1)
-        @test !occursin("⋮", sprint(path_table, long))
+        @test count(==('│'), out) < 14 * (length(long) + 1)
+        @test !occursin("⋮", sprint(show, MIME("text/plain"), long))
     end
 
     @testset "a path stopped by the step limit is not a success" begin
@@ -98,7 +99,7 @@ end
             tracker_options = TrackerOptions(; max_step_size = 0.01, max_steps = 5),
         )
         @test !is_success(capped)
-        @test steps(capped) <= 5
+        @test length(capped) <= 5
         @test occursin("TERMINATED_MAX_STEPS", sprint(show, capped))
     end
 

@@ -6,7 +6,15 @@ module Workloads
 # first solve.
 
 using HomotopyContinuation
-using HomotopyContinuation: init, solve!
+using HomotopyContinuation: init, solve!, restrict, select_paths,
+    coord_change, geodesic, translate, geodesic_distance, intrinsic, extrinsic, ambient_dim,
+    set_parameters!, UniquePoints, add_point!,
+    write_solutions, write_parameters, read_solutions, read_parameters,
+    accepted_steps, rejected_steps, winding_number,
+    dense_poly, coeffs_as_dense_poly, rand_poly
+using HomotopyContinuationCore: HomotopyContinuationCore
+using MonodromyHomotopy: MonodromyHomotopy
+using LinearAlgebra: cond
 using Random: MersenneTwister, Random, randn
 
 const SEED = UInt32(0x1234)

@@ -50,20 +50,13 @@ function cluster_solutions(
 end
 
 """
-    AbstractResult
-
-Supertype of what a [`solve`](@ref) route returns.
-"""
-abstract type AbstractResult end
-
-"""
     AbstractSolutionResult
 
 Supertype of the results that hold a set of solution points, each backed by a
 [`PathResult`](@ref). `solutions`, `nsolutions`, `results` and `real_solutions`
 are defined once for all of them against `path_results`.
 """
-abstract type AbstractSolutionResult <: AbstractResult end
+abstract type AbstractSolutionResult end
 
 """
     Result
@@ -161,11 +154,7 @@ only the deduplicated successful solutions.
 """
 path_results(r::Result)::Vector{PathResult} = r.path_results
 
-"""
-    solution_indices(r::Result)
-
-Generator of representative path indices (the first index of each solution cluster) in `r`.
-"""
+solution_indices(r::AbstractSolutionResult) = eachindex(path_results(r))
 solution_indices(r::Result) = (first(c) for c in r.clusters)
 
 """
@@ -199,20 +188,6 @@ end
 The number of paths the solve tracked, failed and diverging ones included.
 """
 npaths(r::Result)::Int = r.tracked_paths
-
-"""
-    failed(r::Result)
-
-The path results whose tracking failed (see [`is_failed`](@ref)).
-"""
-failed(r::Result)::Vector{PathResult} = filter(is_failed, r.path_results)
-
-"""
-    at_infinity(r::Result)
-
-The path results that diverged to infinity or zero (see [`is_at_infinity`](@ref)).
-"""
-at_infinity(r::Result)::Vector{PathResult} = filter(is_at_infinity, r.path_results)
 
 """
     statistics(r::Result) -> NamedTuple

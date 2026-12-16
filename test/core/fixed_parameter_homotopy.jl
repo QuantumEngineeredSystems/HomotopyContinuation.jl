@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: AbstractHomotopy
+using HomotopyContinuation: AbstractHomotopy, FixedParameterHomotopy
 import HomotopyContinuation:
     evaluate!, evaluate_and_jacobian!, taylor!, parameters, variables, variable_groups
 
@@ -51,13 +51,6 @@ Base.size(::_ParameterFreeHomotopy) = (1, 1)
     @test variables(H) == [ξ]
     @test parameters(H) == [α]
     @test variable_groups(H) == [[1]]
-
-    x = zeros(ComplexF64, 1)
-    set_solution!(x, H, ComplexF64[2], 0.5 + 0im)
-    @test x == ComplexF64[2]
-    y = zeros(ComplexF64, 1)
-    get_solution!(y, H, x, 0.5 + 0im)
-    @test y == x
 
     @test_throws ArgumentError fix_parameters(H, ComplexF64[])
     @test_throws ArgumentError fix_parameters(H, [1, 2])

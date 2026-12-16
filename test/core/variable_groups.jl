@@ -2,6 +2,8 @@ using Test
 using Random: MersenneTwister
 using Serialization: Serialization
 using HomotopyContinuation
+using HomotopyContinuation: VariableGroup
+using HomotopyContinuationCore: projective_groups
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 
@@ -209,7 +211,7 @@ end
 
         @polyvar a
         inner = System([x^2 - 4w^2 + a, y^2 - w^2]; variables = [x, y, w], parameters = [a])
-        G = fix_parameters(compose(System([u, v]), inner), [0.0])
+        G = fix_parameters(System([u, v]) ∘ inner, [0.0])
         r = solve(G, Polyhedral(); seed = UInt32(1), show_progress = false)
         @test nsolutions(r) == 4 && length(real_solutions(r)) == 4
     end

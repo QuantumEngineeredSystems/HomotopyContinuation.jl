@@ -729,7 +729,7 @@ function certify(
     return if show_progress
         certify_iterator(
             ri, F, predicate, cert_params, cache, alg,
-            make_progress_spinner("Certifying iterator... ", PROGRESS_DT, true),
+            make_progress(; desc = "Certifying iterator... ", dt = PROGRESS_DT, spinner = true),
         )
     else
         certify_iterator(ri, F, predicate, cert_params, cache, alg, NoProgress())

@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: extrinsic
 using DynamicPolynomials: @polyvar
 using CommonSolve: CommonSolve
 using LinearAlgebra: norm, rank

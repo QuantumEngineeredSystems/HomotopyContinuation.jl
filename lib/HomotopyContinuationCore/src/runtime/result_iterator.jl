@@ -206,29 +206,6 @@ Base.filter(f, ri::ResultIterator)::Vector{PathResult} =
     collect(Iterators.filter(f, ri))
 
 """
-    trace(ri::ResultIterator)
-
-The coordinate-wise sum of the solutions `ri` selects, accumulated one path at a
-time so the solutions are never all held at once. A path that does not end at a
-finite point contributes nothing.
-
-For a witness set moving along a pencil of parallel slices the trace is affine in
-the slice parameter, which is what the trace test exploits.
-"""
-function trace(ri::ResultIterator)::Vector{ComplexF64}
-    t = ComplexF64[]
-    started = false
-    for r in ri
-        if !started
-            t = zeros(ComplexF64, length(solution(r)))
-            started = true
-        end
-        is_success(r) && (t .+= solution(r))
-    end
-    return t
-end
-
-"""
     HC.solve!(ri::ResultIterator) -> Result
 
 Track every path `ri` selects with the executor and progress setting of the run
@@ -244,4 +221,4 @@ end
 
 # Nonsingular endpoints only: a singular endpoint is no regular start point.
 start_points(ri::ResultIterator)::Vector{Vector{ComplexF64}} =
-    [solution(pr) for pr in ri if is_nonsingular(pr)]
+    [solution(pr) for pr in ri if is_success(pr) && !is_singular(pr)]

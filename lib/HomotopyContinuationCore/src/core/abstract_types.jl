@@ -23,8 +23,7 @@ empty vector. For a parameterized custom homotopy, define `parameters(H)` (or
 `nparameters(H)` directly) and the corresponding methods with a final parameter vector `p`, then
 bind values with [`fix_parameters`](@ref) before tracking.
 
-[`set_solution!`](@ref) and [`get_solution!`](@ref) are optional coordinate
-transforms and default to copying their input. Parallel solves rebuild custom
+Parallel solves rebuild custom
 homotopies per task with [`clone_homotopy`](@ref), which defaults to `deepcopy`;
 subtypes holding shared immutable kernels or non-deepcopyable state should define
 a [`clone_homotopy`](@ref) method, or track with `executor = SerialExecutor()`.
@@ -118,26 +117,6 @@ nparameters(H::AbstractHomotopy)::Int = length(parameters(H))
 variable_groups(::AbstractHomotopy)::Vector{Vector{Int}} = Vector{Int}[]
 
 """
-    set_solution!(x, H::AbstractHomotopy, y, t) -> nothing
-
-Map an external representative `y` to `H`'s internal coordinates at `t`.
-The default is an identity copy.
-"""
-set_solution!(
-    x::AbstractVector, ::AbstractHomotopy, y::AbstractVector, ::ComplexF64,
-)::Nothing = (copyto!(x, y); nothing)
-
-"""
-    get_solution!(out, H::AbstractHomotopy, x, t) -> nothing
-
-Map `H`'s internal coordinates `x` back to the reported representative at `t`.
-The default is an identity copy.
-"""
-get_solution!(
-    out::AbstractVector, ::AbstractHomotopy, x::AbstractVector, ::ComplexF64,
-)::Nothing = (copyto!(out, x); nothing)
-
-"""
     clone_homotopy(H::AbstractHomotopy) -> AbstractHomotopy
 
 Return a task-local copy of `H` with independent mutable scratch buffers and
@@ -159,19 +138,10 @@ for high-precision endpoint classification. Defaults to `false`.
 residual_in_double_double(::AbstractHomotopy)::Bool = false
 
 """
-    start_parameters!(H, p) -> nothing
-
-Move the start (`t = 1`) end of `H` to `p`, keeping its target: parameter values
-for a [`ParameterHomotopy`](@ref), an [`AffineSubspace`](@ref) for a subspace
-homotopy. See [`set_parameters!`](@ref) for both ends at once. A user-defined [`AbstractHomotopy`](@ref) that a parameter sweep
-retargets implements it; the default does nothing.
-"""
-start_parameters!(::AbstractHomotopy, ::AbstractVector)::Nothing = nothing
-
-"""
     target_parameters!(H, q) -> nothing
 
-Move the target (`t = 0`) end of `H` to `q`, keeping its start; otherwise as
-[`start_parameters!`](@ref).
+Move the target (`t = 0`) end of `H` to `q`, keeping its start: parameter values
+for a [`ParameterHomotopy`](@ref), an [`AffineSubspace`](@ref) for a subspace
+homotopy. See [`set_parameters!`](@ref) for both ends at once.
 """
 target_parameters!(::AbstractHomotopy, ::AbstractVector)::Nothing = nothing

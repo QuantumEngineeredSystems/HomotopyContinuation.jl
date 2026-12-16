@@ -123,7 +123,7 @@ function map_degree_run(
     res = HomotopyContinuationCore.solve(
         F_fiber,
         Polyhedral(; only_torus = false, excess_residual_tol = 1.0e-6),
-        nested_run(run, solve_seed),
+        RunSettings(run; seed = solve_seed, show_progress = false, nested = true),
     )
 
     L_sys = System(linear_forms; variables = vars)

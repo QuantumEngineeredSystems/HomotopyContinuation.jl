@@ -6,7 +6,7 @@ using HomotopyContinuation
 using HomotopyContinuation: TotalDegree, Polyhedral, Result, PathResult,
     TrackerOptions, EndgameOptions,
     solutions, real_solutions, nsolutions, results, Singularity,
-    multiplicity,
+    multiplicity, winding_number,
     is_success, is_real, is_singular, npaths, mixed_volume, @var
 using DynamicPolynomials: @polyvar
 using CommonSolve: CommonSolve

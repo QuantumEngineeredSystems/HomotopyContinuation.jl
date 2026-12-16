@@ -3,7 +3,7 @@ using DynamicPolynomials: @polyvar
 using LinearAlgebra: det, dot
 using MultivariatePolynomials: degree, differentiate
 using StraightLinePrograms
-using StraightLinePrograms: Evaluator, FSVec, SystemSpec, evaluate!, lower, nparameters
+using StraightLinePrograms: @unique_var, CompileMode, Evaluator, FSVec, SystemSpec, evaluate!, lower, nparameters
 
 @testset "Expression frontend" begin
     @testset "variables and unique variables" begin
@@ -96,8 +96,8 @@ using StraightLinePrograms: Evaluator, FSVec, SystemSpec, evaluate!, lower, npar
         @test subs(f, Dict(x => z^2, y => Expression(3), w => u)) == z^4 * (3u + z^2)
         @test_throws ArgumentError subs(f, [x, y] => [z])
 
-        @test to_number(subs(f, [x, y, w] => [2, 3, -5])) == -52
-        @test to_number.(subs([f, 2f], [x, y, w] => [2, 3, -5])) == [-52, -104]
+        @test evaluate(subs(f, [x, y, w] => [2, 3, -5])) == -52
+        @test evaluate.(subs([f, 2f], [x, y, w] => [2, 3, -5])) == [-52, -104]
     end
 
     @testset "determinant and conjugation obey their mathematical identities" begin
@@ -178,8 +178,8 @@ using StraightLinePrograms: Evaluator, FSVec, SystemSpec, evaluate!, lower, npar
         for f in (x / (y - 1) + y, (1 + 1 / x)^-2 * y, a / (x * y) + 1 / (x + y), 1 / x^1.5 + y)
             numerator, denominator = num_den(f)
             values = Dict(x => 0.3 + 0.7im, y => -1.1 + 0.2im, a => 2.0 - 0.5im)
-            @test to_number(subs(f, values)) ≈
-                to_number(subs(numerator, values)) / to_number(subs(denominator, values))
+            @test evaluate(subs(f, values)) ≈
+                evaluate(subs(numerator, values)) / evaluate(subs(denominator, values))
         end
     end
 
@@ -274,7 +274,7 @@ using StraightLinePrograms: Evaluator, FSVec, SystemSpec, evaluate!, lower, npar
         @test Expression(2)^10 == Expression(1024)
         @test Expression(-1)^(10^6 + 1) == Expression(-1)
         @test Expression(im)^(10^6 + 1) == Expression(im)
-        @test isfinite(ComplexF64(to_number(Expression(1 + im)^2046)))
+        @test isfinite(ComplexF64(evaluate(Expression(1 + im)^2046)))
         @test_throws ArgumentError Expression(Inf)
         @test_throws ArgumentError Expression(NaN)
     end

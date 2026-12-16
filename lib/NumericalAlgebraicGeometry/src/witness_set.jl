@@ -55,7 +55,7 @@ counts the points of this slice that a hypersurface query could not place.
 short of success; all three enter its [`return_code`](@ref), and the counts its
 [`statistics`](@ref). A set built here is not from a run and has seed `0`.
 """
-struct WitnessSet <: AbstractResult
+struct WitnessSet
     F::System
     L::AffineSubspace{ComplexF64}
     R::Vector{Vector{ComplexF64}}
@@ -388,7 +388,7 @@ function witness_init(
         run::RunSettings,
     )::Tuple{Vector{Vector{ComplexF64}}, Int}
     S = slice(F, L; seed = rand(rng, UInt32))
-    res = solve(S, alg.solver, with_seed(run, rand(rng, UInt32)))
+    res = solve(S, alg.solver, RunSettings(run; seed = rand(rng, UInt32)))
     points = [solution(pr) for pr in results(res; singularity = Singularity.NONSINGULAR)]
     lost = count(pr -> is_failed(pr) || is_singular(pr), path_results(res))
     return points, lost
@@ -407,7 +407,7 @@ move_witness_points(
     L_target::AffineSubspace, rng::Random.AbstractRNG, opts::MoveOptions,
     run::RunSettings,
 )::Result = solve(
-    F, Continuation(starts, L_start => L_target; opts...), with_seed(run, rand(rng, UInt32)),
+    F, Continuation(starts, L_start => L_target; opts...), RunSettings(run; seed = rand(rng, UInt32)),
 )
 
 # A regular endpoint near a singular one is still a witness point, so each path is
@@ -417,7 +417,7 @@ move_witness_points(
 function arrived_points(res::Result)::Vector{Vector{ComplexF64}}
     paths = any(is_singular, path_results(res)) ?
         path_results(recluster(res; atol = 0.0, rtol = 0.0)) : path_results(res)
-    R = Vector{ComplexF64}[solution(pr) for pr in paths if is_nonsingular(pr)]
+    R = Vector{ComplexF64}[solution(pr) for pr in paths if is_success(pr) && !is_singular(pr)]
     length(R) <= 1 && return R
     return R[first.(clusters(R))]
 end
@@ -518,7 +518,7 @@ function solve(
     )::WitnessSet
     rng = Random.MersenneTwister(seed(run))
     solver = alg.solver
-    solver_run = with_seed(run, rand(rng, UInt32))
+    solver_run = RunSettings(run; seed = rand(rng, UInt32))
     G = as_system(F)
     check_witness_system(G, "`Witness`")
     variety_dimension(G, alg)

@@ -1,5 +1,7 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: write_solutions, read_solutions,
+    write_parameters, read_parameters
 using Random: MersenneTwister
 
 @testset "public solution and parameter I/O" begin

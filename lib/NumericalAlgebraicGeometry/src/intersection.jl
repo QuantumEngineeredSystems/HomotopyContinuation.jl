@@ -237,7 +237,7 @@ function merge_same_dim_witness_sets(
                 lost += statistics(Wk).lost_paths
             else
                 moved = move_slice(
-                    Wk, L_target, move_opts, nested_run(run, rand(rng, UInt32)),
+                    Wk, L_target, move_opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true),
                 )
                 append!(pts, solutions(moved))
                 append!(inconc, inconclusive_points(moved))
@@ -322,13 +322,13 @@ function intersect_sequential_equations(
         for Wi in current
             append!(
                 next_sets,
-                intersect_hypersurface(Wi, H_clean, opts, nested_run(run, rand(rng, UInt32))),
+                intersect_hypersurface(Wi, H_clean, opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true)),
             )
         end
         merged = merge_same_dim_witness_sets(next_sets, opts, rng, run)
         if length(merged) > 1
             remove_contained_points!(
-                merged, rng, nested_run(run, rand(rng, UInt32)), opts.atol, opts.rtol,
+                merged, rng, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), opts.atol, opts.rtol,
             )
         end
         kept = WitnessSet[]
@@ -548,13 +548,13 @@ function Base.intersect(
             tracker_options = opts.tracker_options,
             endgame_options = opts.endgame_options,
         )
-        W_prod = move_slice(W_prod, L_gen, move_opts, nested_run(run, rand(rng, UInt32)))
+        W_prod = move_slice(W_prod, L_gen, move_opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true))
     end
     # Random invertible combinations R * (x - y) = 0 cut out the same diagonal x = y
     # while keeping intermediate slices off the singular join vertices {0} × V₂ and V₁ × {0}.
     diag_eqs = random_diagonal_equations(rng, vars, y_vars)
     diag_sets, seq_lost, seq_inconc, seq_mono = intersect_sequential_equations(
-        W_prod, diag_eqs, vars_xy, opts, rng, without_progress(run),
+        W_prod, diag_eqs, vars_xy, opts, rng, RunSettings(run; show_progress = false, nested = true),
     )
 
     input_lost = base_lost + seq_lost
@@ -582,7 +582,7 @@ function Base.intersect(
     end
     if length(out) > 1
         remove_contained_points!(
-            out, rng, nested_run(run, rand(rng, UInt32)), opts.atol, opts.rtol,
+            out, rng, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), opts.atol, opts.rtol,
         )
     end
     filter!(W -> degree(W) > 0 || !isempty(W.inconclusive), out)
@@ -603,7 +603,7 @@ function Base.intersect(
     rng = Random.MersenneTwister(seed(run))
     if size(V)[1] == 1
         H = hypersurface_witness_set(V, rng, opts, run, W.geometry)
-        out = intersect_hypersurface(W, H, opts, nested_run(run, rand(rng, UInt32)))
+        out = intersect_hypersurface(W, H, opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true))
         return WitnessSet[as_run_output(Wi, seed(run)) for Wi in out]
     end
     vars = collect(variables(system(W)))
@@ -656,7 +656,7 @@ function hypersurface_witness_set(
     # An affine slice of a homogeneous hypersurface is wanted here, when the witness
     # set it meets is affine, so the slice bypasses `Witness(; subspace)`.
     L = hypersurface_slice(rng, nvariables(V), geometry)
-    hyper_run = with_seed(run, rand(rng, UInt32))
+    hyper_run = RunSettings(run; seed = rand(rng, UInt32))
     Wp = witness_set_on_slice(V, L, Random.MersenneTwister(seed(hyper_run)), alg, hyper_run)
     return WitnessSet(
         V, subspace(Wp), solutions(Wp); geometry, lost_paths = statistics(Wp).lost_paths,

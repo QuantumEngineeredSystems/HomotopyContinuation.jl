@@ -240,7 +240,7 @@ function breakup_run(
             single_loop_per_start_solution = true,
         )
     end
-    return solve(G, monodromy, nested_run(run, rand(rng, UInt32)))
+    return solve(G, monodromy, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true))
 end
 
 # The subsets of an orbit with more points than this are not searched.
@@ -892,7 +892,7 @@ function decompose_with_monodromy(
     done = identity.done
     looped = identity.looped
     running_degree = length(master)
-    filing_run = without_progress(run)
+    filing_run = RunSettings(run; show_progress = false, nested = true)
     pt = isempty(master) ?
         PointTraces(ComplexF64[], 1.0, Matrix{ComplexF64}[], Float64[], Float64[], BitVector()) :
         PointTraces(L, master, identity.chart, rng, amb)
@@ -1102,7 +1102,7 @@ supersets they were split from. Construct with [`IrreducibleDecomposition`](@ref
 Every reader returns a flat vector ordered by decreasing dimension and selects
 dimensions with `dims`, by default [`decomposed_dims`](@ref)`(N)`.
 """
-struct NumericalIrreducibleDecomposition <: AbstractResult
+struct NumericalIrreducibleDecomposition
     # Ordered by decreasing dimension, both of them.
     supersets::Vector{WitnessSet}
     parts::Vector{WitnessSet}
@@ -1377,6 +1377,6 @@ function solve(
     regeneration = Regeneration(;
         alg.tracker_options, alg.monodromy_options, alg.atol, alg.rtol,
     )
-    Ws = solve(F, regeneration, with_seed(run, rand(rng, UInt32)))
-    return decompose(Ws, alg, with_seed(run, rand(rng, UInt32)), seed(run))
+    Ws = solve(F, regeneration, RunSettings(run; seed = rand(rng, UInt32)))
+    return decompose(Ws, alg, RunSettings(run; seed = rand(rng, UInt32)), seed(run))
 end

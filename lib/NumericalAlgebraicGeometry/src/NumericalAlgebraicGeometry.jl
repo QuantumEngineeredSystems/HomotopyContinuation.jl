@@ -27,13 +27,13 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     ambient_dim, rand_subspace, set_parameters!, slice,
     TotalDegree, Continuation,
     Result, PathResult, Singularity, results, nsolutions,
-    is_failed, is_nonsingular, is_singular, path_results,
+    is_failed, is_singular, path_results,
     last_path_point, accuracy, UniquePoints, add_point!, clusters, recluster,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
     AbstractHomotopy, AffineChart, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
-    RunSettings, SerialExecutor, executor, seed, show_progress, is_nested, with_seed, without_progress, nested_run,
-    AbstractAlgorithm, AbstractStartSystemAlgorithm, AbstractResult,
-    PathWork, WorkerPool, map_paths, NoReport, StepReport, NoStop,
+    RunSettings, SerialExecutor, executor, seed, show_progress, is_nested,
+    AbstractAlgorithm, AbstractStartSystemAlgorithm,
+    PathWork, WorkerPool, map_paths,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
     chart, InfNorm, EuclideanNorm,
     as_system, check_option, check_parameter_free, full_subspace, linear_equations,
@@ -67,12 +67,13 @@ solve(::SlicedSystem, ::Union{Witness, Regeneration, IrreducibleDecomposition}, 
 
 export Witness, Regeneration, IrreducibleDecomposition, EquationSorting
 export WitnessSet, move_slice, membership, MembershipCode, WitnessSetCode
-export deflate, DeflationResult, deflations, is_regular
-public MembershipResult, read_witness_data
+export deflate, deflations, is_regular
 export inconclusive_points
 export irreducibility, Irreducibility
-export NumericalIrreducibleDecomposition, witness_set, decomposed_dims
+export witness_set, decomposed_dims
 export irreducible_components, unresolved_witness_sets, DecompositionCode
+
+public DeflationResult, MembershipResult, NumericalIrreducibleDecomposition, read_witness_data
 
 include("precompile.jl")
 

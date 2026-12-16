@@ -1,6 +1,9 @@
 using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
+using HomotopyContinuation: ExtrinsicDescription, IntrinsicDescription,
+    ambient_dim, coord_change, extrinsic, geodesic, geodesic_distance,
+    intrinsic, is_linear, rand_subspace!, translate
 
 @testset "AffineSubspace round trips" begin
     Random.seed!(7)

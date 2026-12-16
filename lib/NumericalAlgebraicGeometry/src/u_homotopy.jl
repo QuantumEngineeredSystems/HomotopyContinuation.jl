@@ -145,7 +145,7 @@ function intersect_with_hypersurface!(
         F₀, G₀, chart, γ, starts, state.tracker_options, state.endgame_options,
     )
     endpoints = map_paths(
-        executor(run), WorkerPool{UWorker}(), work, 1:length(starts), NoReport(), NoStop(),
+        executor(run), WorkerPool{UWorker}(), work, 1:length(starts),
     )
     for q in endpoints
         q.outcome == UOutcome.LOST && (X.lost_paths += 1)
@@ -207,7 +207,7 @@ function track_u_root(
         st::UWorker, q0::Vector{ComplexF64}, endgame_start::Float64,
     )::UEndpoint
     pr = track(st.endgame, q0)
-    if is_nonsingular(pr)
+    if is_success(pr) && !is_singular(pr)
         q = solution(pr)
         # A valid endpoint is trackable slightly back from t = 0.
         code = track!(st.tracker, q, 0.0 => 0.1)

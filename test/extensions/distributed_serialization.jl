@@ -1,5 +1,8 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: FixedParameterSystem, winding_number,
+    accepted_steps, rejected_steps, last_path_point, valuation
+using LinearAlgebra: cond
 using DynamicPolynomials: @polyvar
 using Distributed: Distributed, addprocs, rmprocs, workers, remotecall_eval
 using Random: seed!
@@ -26,7 +29,6 @@ function same_path_semantics(a, b)
         is_real(u) == is_real(v) || return false
         winding_number(u) == winding_number(v) || return false
         multiplicity(u) == multiplicity(v) || return false
-        steps(u) == steps(v) || return false
         accepted_steps(u) == accepted_steps(v) || return false
         rejected_steps(u) == rejected_steps(v) || return false
         isequal(solution(u), solution(v)) || return false
@@ -34,7 +36,7 @@ function same_path_semantics(a, b)
         isequal(last_path_point(u), last_path_point(v)) || return false
         isequal(accuracy(u), accuracy(v)) || return false
         isequal(residual(u), residual(v)) || return false
-        isequal(condition_jacobian(u), condition_jacobian(v)) || return false
+        isequal(cond(u), cond(v)) || return false
         isequal(valuation(u), valuation(v)) || return false
     end
     return true

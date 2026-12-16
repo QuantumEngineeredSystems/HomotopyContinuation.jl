@@ -1,5 +1,9 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: winding_number, accepted_steps, rejected_steps,
+    last_path_point, valuation, dense_poly
+using HomotopyContinuationCore: HomotopyContinuationCore
+using LinearAlgebra: cond
 using DynamicPolynomials: @polyvar
 using Distributed: Distributed, addprocs, rmprocs, workers, remotecall_eval
 using Serialization: serialize, deserialize
@@ -25,7 +29,6 @@ function same_path_semantics(a, b)
         is_real(u) == is_real(v) || return false
         winding_number(u) == winding_number(v) || return false
         multiplicity(u) == multiplicity(v) || return false
-        steps(u) == steps(v) || return false
         accepted_steps(u) == accepted_steps(v) || return false
         rejected_steps(u) == rejected_steps(v) || return false
         isequal(solution(u), solution(v)) || return false
@@ -33,7 +36,7 @@ function same_path_semantics(a, b)
         isequal(last_path_point(u), last_path_point(v)) || return false
         isequal(accuracy(u), accuracy(v)) || return false
         isequal(residual(u), residual(v)) || return false
-        isequal(condition_jacobian(u), condition_jacobian(v)) || return false
+        isequal(cond(u), cond(v)) || return false
         isequal(valuation(u), valuation(v)) || return false
     end
     return true
@@ -408,15 +411,14 @@ include("../helpers/solution_sets.jl")
 
         @testset "path-solve remote exception, early stop with failure, and lost process" begin
             work_def = quote
-                using HomotopyContinuation
-                using HomotopyContinuation: PathWork, path_worker, WorkerPool, map_paths,
-                    NoReport, NoStop, stops_after
+                using HomotopyContinuationCore: HomotopyContinuationCore,
+                    PathWork, path_worker, WorkerPool, map_paths, stops_after
                 if !isdefined(Main, :FailingPathWork)
                     struct FailingPathWork <: PathWork{Int}
                         fail_at::Int
                         sleep_s::Float64
                     end
-                    HomotopyContinuation.path_worker(::FailingPathWork) = nothing
+                    HomotopyContinuationCore.path_worker(::FailingPathWork) = nothing
                     function (w::FailingPathWork)(::Nothing, i::Int)::Int
                         w.sleep_s > 0 && sleep(w.sleep_s)
                         i == w.fail_at && error("boom at $i")
@@ -425,44 +427,42 @@ include("../helpers/solution_sets.jl")
                     struct StopAtInt
                         k::Int
                     end
-                    HomotopyContinuation.stops_after(s::StopAtInt, r::Int)::Bool = r == s.k
+                    HomotopyContinuationCore.stops_after(s::StopAtInt, r::Int)::Bool = r == s.k
                 end
             end
             remotecall_eval(Main, vcat([Distributed.myid()], pids), work_def)
 
             # Remote exception during a path solve surfaces as an error.
             work_fail = Base.invokelatest(Main.FailingPathWork, 3, 0.0)
-            pool_fail = Base.invokelatest(HomotopyContinuation.WorkerPool, work_fail)
+            pool_fail = Base.invokelatest(HomotopyContinuationCore.WorkerPool, work_fail)
             @test_throws Exception Base.invokelatest(
-                HomotopyContinuation.map_paths,
+                HomotopyContinuationCore.map_paths,
                 DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6,
-                HomotopyContinuation.NoReport(), HomotopyContinuation.NoStop(),
             )
 
             # Failure at a later position combined with an early stop before it returns
             # the stopped prefix without throwing.
             stopped = Base.invokelatest(
-                HomotopyContinuation.map_paths,
-                DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6,
-                HomotopyContinuation.NoReport(), Base.invokelatest(Main.StopAtInt, 2),
+                HomotopyContinuationCore.map_paths,
+                DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6;
+                stop = Base.invokelatest(Main.StopAtInt, 2),
             )
             @test stopped == [1, 2]
 
             # Failure before the early-stop position still throws.
             @test_throws Exception Base.invokelatest(
-                HomotopyContinuation.map_paths,
-                DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6,
-                HomotopyContinuation.NoReport(), Base.invokelatest(Main.StopAtInt, 4),
+                HomotopyContinuationCore.map_paths,
+                DistributedExecutor(pids; batch_size = 1), pool_fail, work_fail, 1:6;
+                stop = Base.invokelatest(Main.StopAtInt, 4),
             )
 
             # Driver InterruptException stops workers from taking remaining batches and
             # leaves the worker pool reusable.
             work_slow = Base.invokelatest(Main.FailingPathWork, 0, 0.25)
-            pool_slow = Base.invokelatest(HomotopyContinuation.WorkerPool, work_slow)
+            pool_slow = Base.invokelatest(HomotopyContinuationCore.WorkerPool, work_slow)
             int_task = @async Base.invokelatest(
-                HomotopyContinuation.map_paths,
+                HomotopyContinuationCore.map_paths,
                 DistributedExecutor(pids; batch_size = 1), pool_slow, work_slow, 1:20,
-                HomotopyContinuation.NoReport(), HomotopyContinuation.NoStop(),
             )
             sleep(0.1)
             schedule(int_task, InterruptException(); error = true)
@@ -470,11 +470,10 @@ include("../helpers/solution_sets.jl")
             @test istaskfailed(int_task)
             @test int_task.exception isa InterruptException
             work_ok = Base.invokelatest(Main.FailingPathWork, 0, 0.0)
-            pool_ok = Base.invokelatest(HomotopyContinuation.WorkerPool, work_ok)
+            pool_ok = Base.invokelatest(HomotopyContinuationCore.WorkerPool, work_ok)
             @test Base.invokelatest(
-                HomotopyContinuation.map_paths,
+                HomotopyContinuationCore.map_paths,
                 DistributedExecutor(pids; batch_size = 1), pool_ok, work_ok, 1:4,
-                HomotopyContinuation.NoReport(), HomotopyContinuation.NoStop(),
             ) == [1, 2, 3, 4]
 
             # A lost process during a path solve ends with ProcessExitedException.
@@ -482,11 +481,10 @@ include("../helpers/solution_sets.jl")
             try
                 remotecall_eval(Main, lost_solve, work_def)
                 slow_work = Base.invokelatest(Main.FailingPathWork, 0, 1.0)
-                slow_pool = Base.invokelatest(HomotopyContinuation.WorkerPool, slow_work)
+                slow_pool = Base.invokelatest(HomotopyContinuationCore.WorkerPool, slow_work)
                 task = @async Base.invokelatest(
-                    HomotopyContinuation.map_paths,
+                    HomotopyContinuationCore.map_paths,
                     DistributedExecutor(lost_solve; batch_size = 1), slow_pool, slow_work, 1:20,
-                    HomotopyContinuation.NoReport(), HomotopyContinuation.NoStop(),
                 )
                 sleep(0.5)
                 @test !istaskdone(task)

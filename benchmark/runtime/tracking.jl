@@ -7,8 +7,8 @@ using FixedSizeArrays: FixedSizeArray
 using HomotopyContinuation:
     HomotopyContinuation,
     System, StraightLineHomotopy,
-    Tracker, EndgameTracker, TrackerOptions, TrackerCode, EndgameCode, track!,
-    MatrixWorkspace, WeightedNorm
+    Tracker, EndgameTracker, TrackerOptions, TrackerCode, EndgameCode, track!
+using HomotopyContinuationCore: MatrixWorkspace, WeightedNorm
 
 const _HC_CORE_TRACK = get(
     Base.loaded_modules,

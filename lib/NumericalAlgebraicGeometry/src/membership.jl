@@ -241,9 +241,9 @@ function run_membership(
     # Branching once compiles each call against one concrete report type.
     return if show_progress
         progress = make_progress(length(P), "Testing membership: ")
-        map_paths(executor(run), pool, work, 1:length(P), StepReport(progress), NoStop())
+        map_paths(executor(run), pool, work, 1:length(P); progress)
     else
-        map_paths(executor(run), pool, work, 1:length(P), NoReport(), NoStop())
+        map_paths(executor(run), pool, work, 1:length(P))
     end
 end
 
@@ -394,7 +394,7 @@ function place_singular_endpoints!(
             opts = membership_options(atol, max(rtol, e.rtol))
             on_higher = any(higher) do Y
                 query(_) = membership_codes(
-                    [x], Y, opts, nested_run(run, rand(rng, UInt32)), true,
+                    [x], Y, opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), true,
                 )
                 only(decide_membership!(query, query(1))) == MembershipCode.MEMBER
             end
@@ -423,7 +423,7 @@ function remove_contained_points!(
             isempty(idx) && break
             query(sub) = membership_codes(
                 P[sub], out[j], membership_options(atol, rtol),
-                nested_run(run, rand(rng, UInt32)), true,
+                RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), true,
             )
             codes = decide_membership!(query(idx)) do k
                 query(idx[k])

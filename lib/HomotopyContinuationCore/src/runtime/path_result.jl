@@ -30,12 +30,12 @@ end
 
 The outcome of tracking one path: its [`return_code`](@ref), the endpoint
 [`solution`](@ref) with its [`accuracy`](@ref), [`residual`](@ref) and
-[`condition_jacobian`](@ref), and the tracking effort ([`steps`](@ref),
-[`winding_number`](@ref)). Read it through those accessors and the predicates
-[`is_success`](@ref), [`is_singular`](@ref), [`is_real`](@ref),
-[`is_at_infinity`](@ref), [`is_excess_solution`](@ref) and [`is_failed`](@ref).
-Exactly one of `is_success`, `is_at_infinity`, `is_excess_solution` and
-`is_failed` holds.
+`LinearAlgebra.cond`, and the tracking effort ([`accepted_steps`](@ref),
+[`rejected_steps`](@ref), [`winding_number`](@ref)). Read it through those
+accessors and the predicates [`is_success`](@ref), [`is_singular`](@ref),
+[`is_real`](@ref), [`is_at_infinity`](@ref), [`is_excess_solution`](@ref) and
+[`is_failed`](@ref). Exactly one of `is_success`, `is_at_infinity`,
+`is_excess_solution` and `is_failed` holds.
 """
 struct PathResult
     return_code::PathCode.T
@@ -160,14 +160,6 @@ therefore not a proof of multiplicity; `certify` decides that question rigorousl
 """
 is_singular(r::PathResult)::Bool = is_success(r) && counts_as_singular(r)
 
-"""
-    is_nonsingular(r::PathResult)
-
-`true` if the path succeeded and its endpoint is a regular root (see
-[`is_singular`](@ref)).
-"""
-is_nonsingular(r::PathResult)::Bool = is_success(r) && !counts_as_singular(r)
-
 # Derived on read, so `recluster` at a different tolerance cannot inherit a stale `true`.
 counts_as_singular(r::PathResult)::Bool = r.singular || r.multiplicity > 1
 
@@ -235,14 +227,6 @@ Number of rejected tracker steps along the path.
 rejected_steps(r::PathResult)::Int = r.rejected_steps
 
 """
-    steps(r::PathResult)
-
-Total number of steps the path tracker performed (accepted + rejected).
-Endgame steps are reported separately (see [`Base.show`](@ref)).
-"""
-steps(r::PathResult)::Int = accepted_steps(r) + rejected_steps(r)
-
-"""
     winding_number(r::PathResult)
 
 Estimated winding number of a singular endpoint (`0` when not estimated).
@@ -250,14 +234,14 @@ Estimated winding number of a singular endpoint (`0` when not estimated).
 winding_number(r::PathResult)::Int = r.winding_number
 
 """
-    condition_jacobian(r::PathResult)
+    LinearAlgebra.cond(r::PathResult) -> Float64
 
 Estimated condition number of the Jacobian at the endpoint. Above `1e8`, unless the
 endgame already found the endpoint singular, it is measured at the endpoint refined
 in double-double precision, and is `Inf` when that refinement does not converge or
 the condition number keeps growing under Newton, as at a multiple root.
 """
-condition_jacobian(r::PathResult)::Float64 = r.condition_jacobian
+LA.cond(r::PathResult)::Float64 = r.condition_jacobian
 
 """
     last_path_point(r::PathResult)
@@ -307,8 +291,8 @@ function Base.show(io::IO, ::MIME"text/plain", r::PathResult)
     println(io, " • condition_jacobian: ", r.condition_jacobian)
     r.winding_number > 0 && println(io, " • winding_number: ", r.winding_number)
     print(
-        io, " • steps: ", steps(r), " (", r.accepted_steps, " accepted, ",
-        r.rejected_steps, " rejected); ", r.steps_eg, " endgame",
+        io, " • steps: ", r.accepted_steps + r.rejected_steps, " (", r.accepted_steps,
+        " accepted, ", r.rejected_steps, " rejected); ", r.steps_eg, " endgame",
     )
     return
 end

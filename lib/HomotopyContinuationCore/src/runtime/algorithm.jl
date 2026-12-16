@@ -27,6 +27,7 @@ abstract type AbstractStartSystemAlgorithm <: AbstractPathsAlgorithm end
 """
     RunSettings(; executor = ThreadedExecutor(), seed = rand(RandomDevice(), UInt32),
                 show_progress = true)
+    RunSettings(run::RunSettings; executor, seed, show_progress, nested)
 
 The settings of one run, which every verb that tracks paths takes as its keywords
 `executor`, `seed` and `show_progress`: the [`AbstractExecutor`](@ref) the paths
@@ -36,10 +37,10 @@ reproduces the same run on every executor, whatever the state of the global rand
 number generator.
 
 An algorithm defined in another package implements
-`solve(problem, alg, run::RunSettings)` and reads the settings with
+`solve(problem, alg, run::RunSettings)`, reads the settings with
 [`executor`](@ref), [`seed`](@ref), [`show_progress`](@ref) and
-[`is_nested`](@ref), and derives the runs of its stages with [`with_seed`](@ref),
-[`without_progress`](@ref) and [`nested_run`](@ref).
+[`is_nested`](@ref), and derives the runs of its stages with
+`RunSettings(run; ...)`.
 """
 struct RunSettings{E <: AbstractExecutor}
     executor::E
@@ -49,11 +50,21 @@ struct RunSettings{E <: AbstractExecutor}
 end
 
 function RunSettings(;
-        executor::AbstractExecutor = ThreadedExecutor(),
+        executor::E = ThreadedExecutor(),
         seed::Integer = random_seed(),
         show_progress::Bool = true,
-    )::RunSettings
+    )::RunSettings{E} where {E <: AbstractExecutor}
     return RunSettings(executor, checked_seed(seed), show_progress, false)
+end
+
+function RunSettings(
+        run::RunSettings;
+        executor::E = run.executor,
+        seed::Integer = run.seed,
+        show_progress::Bool = run.show_progress,
+        nested::Bool = run.nested,
+    )::RunSettings{E} where {E <: AbstractExecutor}
+    return RunSettings(executor, checked_seed(seed), show_progress, nested)
 end
 
 """
@@ -77,30 +88,6 @@ Whether `run` is a stage of another run. A run warns at the API boundary only wh
 it is not nested, so the warnings of a stage are left to the run that called it.
 """
 is_nested(run::RunSettings)::Bool = run.nested
-
-"""
-    with_seed(run::RunSettings, seed::UInt32) -> RunSettings
-
-`run` with another seed, for a part of the same run.
-"""
-with_seed(run::RunSettings{E}, seed::UInt32) where {E} =
-    RunSettings{E}(run.executor, seed, run.show_progress, run.nested)
-
-"""
-    without_progress(run::RunSettings) -> RunSettings
-
-`run` as a stage: on the same executor and seed, without progress or warnings.
-"""
-without_progress(run::RunSettings{E}) where {E} =
-    RunSettings{E}(run.executor, run.seed, false, true)
-
-"""
-    nested_run(run::RunSettings, seed::UInt32) -> RunSettings
-
-A stage of `run` on its own seed, without progress or warnings.
-"""
-nested_run(run::RunSettings{E}, seed::UInt32) where {E} =
-    RunSettings{E}(run.executor, seed, false, true)
 
 """
     CommonOptions(tracker_options::TrackerOptions, endgame_options::EndgameOptions)
@@ -220,23 +207,6 @@ end
 Return the [`EarlyStop`](@ref) callback configured on `alg` (defaults to never stopping).
 """
 early_stop_callback(alg::AbstractAlgorithm)::EarlyStop = NEVER_STOP
-
-"""
-    excess_residual_tol(alg) -> Float64
-
-The bound on `‖F(x)‖∞` at which an endpoint that solves only the squared-up
-system is still reported as a solution, set by the `excess_residual_tol` keyword
-of [`TotalDegree`](@ref) and `Polyhedral`. For an overdetermined system an
-endpoint solving the squared-up system but not the original one is otherwise
-reported as an excess solution; a positive bound keeps it, which is what a system
-consistent only up to a measurement error needs. The bound is read on the
-equations [`evaluate`](@ref) gives rather than on the squared-up system the
-[`residual`](@ref) of a [`PathResult`](@ref) is measured on; divide by
-[`equation_scales`](@ref) to state it in the units of a system whose coefficients
-were normalized. `0.0` for a strict check, and for every algorithm that does not
-square a system up.
-"""
-excess_residual_tol(::AbstractAlgorithm)::Float64 = 0.0
 
 """
     checked_excess_residual_tol(tol::Real) -> Float64

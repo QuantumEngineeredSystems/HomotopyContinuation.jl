@@ -130,19 +130,10 @@ Number of rejected steps in `info`.
 rejected_steps(info::PathInfo)::Int = length(info.steps) - accepted_steps(info)
 
 """
-    steps(info::PathInfo)
-
-Number of attempted steps in `info` (accepted + rejected), the same as
-`length(info)`.
-"""
-steps(info::PathInfo)::Int = length(info.steps)
-
-"""
     path_info(tracker::Tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> PathInfo
 
 Track `x₀` from `t₁` to `t₀` and record every attempted step as a
-[`PathStep`](@ref). Displaying the result prints the step table, which
-[`path_table`](@ref) prints on its own.
+[`PathStep`](@ref). Displaying the result prints the step table.
 """
 function path_info(
         tracker::Tracker, x₀::AbstractVector{<:Number},
@@ -242,16 +233,7 @@ function print_row(io::IO, widths::Vector{Int}, row::PathRow)::Nothing
     return nothing
 end
 
-"""
-    path_table([io::IO = stdout], info::PathInfo)
-
-Print the step table of `info`: one row per attempted step, `✓`/`✗` marking
-whether it was accepted and a starred `μ` a step taken in extended precision.
-
-Every step is printed unless `io` limits its height, as the display of `info`
-itself does.
-"""
-function path_table(io::IO, info::PathInfo)::Nothing
+function print_path_table(io::IO, info::PathInfo)::Nothing
     head, tail = path_table_rows(io, length(info))
     rows = Vector{PathRow}(undef, length(head) + length(tail))
     k = 0
@@ -276,8 +258,6 @@ function path_table(io::IO, info::PathInfo)::Nothing
     return nothing
 end
 
-path_table(info::PathInfo)::Nothing = path_table(stdout, info)
-
 function Base.show(io::IO, info::PathInfo)
     print(
         io, "PathInfo(", length(info), " steps, ", accepted_steps(info), " ✓ / ",
@@ -297,6 +277,6 @@ function Base.show(io::IO, ::MIME"text/plain", info::PathInfo)
     println(io, " • ldivs → ", info.n_ldivs)
     any(step -> step.extended_prec, info.steps) &&
         println(io, " • a starred μ marks a step taken in extended precision")
-    path_table(io, info)
+    print_path_table(io, info)
     return
 end

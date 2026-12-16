@@ -65,11 +65,12 @@ include("codegen.jl")
 include("polynomial_input.jl")
 include("lowering.jl")
 
-export @var, @unique_var, Expression, variables, evaluate, subs, to_number
+export @var, Expression, variables, evaluate, subs
 export expand, num_den, horner, to_dict, is_polynomial
 export exponents_coefficients, poly_from_exponents_coefficients
 export dense_poly, rand_poly, coeffs_as_dense_poly
-export TaylorVector, InstructionSequence, Interpreter, execute!, CompileMode
+
+public @unique_var, TaylorVector, InstructionSequence, Interpreter, execute!, CompileMode
 
 public FSVec, FSMat, stable_sort!, stable_sortperm, isgreater_than
 public insertion_sort!

@@ -1,7 +1,6 @@
 using Test
 using HomotopyContinuation: SemialgebraicSetsHCSolver, System, TotalDegree,
-    Polyhedral, SerialExecutor, CompileMode, nsolutions, statistics, real_solutions,
-    excess_residual_tol
+    Polyhedral, SerialExecutor, CompileMode, nsolutions, statistics, real_solutions
 using HomotopyContinuation: solve as hc_solve
 using SemialgebraicSets: SemialgebraicSets, @set, algebraicset
 using DynamicPolynomials: @polyvar
@@ -110,10 +109,6 @@ _perturbed_set(x, y, ε::Float64, solver) = algebraicset(
             ),
         )
         @test isempty(collect(strict))
-
-        # The knob lives on the algorithm.
-        alg = TotalDegree(; excess_residual_tol = 1.0e-2)
-        @test excess_residual_tol(alg) == 1.0e-2
     end
 
     # The knob lives on the algorithm, so it works without SemialgebraicSets too.

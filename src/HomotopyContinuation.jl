@@ -11,46 +11,43 @@ using CommonSolve: init, solve!
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: coefficients, degree, differentiate, monomials
 using PrecompileTools: @compile_workload
-using StraightLinePrograms: @var, Expression, subs, to_number, expand,
+using StraightLinePrograms: @var, Expression, subs, expand,
     dense_poly, rand_poly, coeffs_as_dense_poly, TaylorVector, CompileMode,
     evaluate, variables, evaluate!, evaluate_and_jacobian!, taylor!,
-    nparameters, instruction_sequences
+    nparameters
 using PolyhedralHomotopy: Polyhedral, mixed_volume
 using MonodromyHomotopy:
     Monodromy, MonodromyResult, MonodromyCode, monodromy_permutations,
     trace_residual, base_point, trace_tol, incomplete_tol,
     ReuseLoops, HeuristicDuplicates, MonodromyOptions,
     independent_normal, weighted_normal,
-    trace_test, TraceTestCode, TraceTestResult, trace_test_settings,
-    trace_test_on_slice, slice_traces, pencil_points, PencilTranslate,
-    AbstractDuplicateCheck,
-    EndpointRtol, find_start_pair, rebase
+    trace_test, TraceTestCode, TraceTestResult, EndpointRtol
 using HomotopyContinuationCore:
-    solve, System, CompositionSystem, compose,
+    solve, System, CompositionSystem,
     FixedParameterSystem, FixedParameterHomotopy, fix_parameters,
     jacobian, solutions, real_solutions, nsolutions,
     results, multiplicity, Singularity,
-    is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution,
+    is_success, is_singular, is_at_infinity, is_real, is_excess_solution,
     return_code, PathCode, is_failed,
     TotalDegree, Result, PathResult,
-    Continuation, ParameterSweep, excess_residual_tol,
-    path_results, npaths, failed, at_infinity, recluster, clusters, statistics,
-    solution, accuracy, residual, steps, accepted_steps, rejected_steps,
-    winding_number, condition_jacobian, last_path_point,
+    Continuation, ParameterSweep,
+    path_results, npaths, recluster, clusters, statistics,
+    solution, accuracy, residual, accepted_steps, rejected_steps,
+    winding_number, last_path_point,
     path_number, start_solution, valuation,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
-    path_iterator, path_info, PathInfo, PathStep, path_table,
+    path_iterator, path_info, PathInfo, PathStep,
     ParameterHomotopy, Homotopy, expressions, equation_scales,
     nvariables, parameters, variable_groups,
-    VariableGroup, Projective, Affine, projective_groups,
-    set_solution!, get_solution!, orbit,
+    VariableGroup, Projective, Affine,
+    orbit,
     UniquePoints, search_in_radius, add_point!,
     AffineSubspace, ExtrinsicDescription, IntrinsicDescription,
     intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords,
     rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change,
     IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_parameters!,
-    AffineChartHomotopy, on_affine_chart,
-    trace, slice,
+    AffineChartHomotopy,
+    slice,
     ResultIterator, selection, select_paths, restrict, start_solutions,
     total_degree_start_solutions,
     system, subspace, degrees,
@@ -58,23 +55,14 @@ using HomotopyContinuationCore:
     SerialExecutor, ThreadedExecutor, DistributedExecutor,
     write_solutions, read_solutions, write_parameters, read_parameters,
     StraightLineHomotopy, SubspaceTracker, SlicedSystem, chart, AffineChart,
-    NoProgress, next_progress!, make_progress, make_progress_spinner,
-    foreach_path, replay_ntasks,
-    TrackerCode, EndgameCode, start_parameters!, target_parameters!,
-    AbstractSolutionResult, AbstractResult, AbstractHomotopy,
+    TrackerCode, EndgameCode,
+    AbstractSolutionResult, AbstractHomotopy,
     AbstractExecutor, DEFAULT_REAL_TOL,
-    RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size,
-    is_nested, with_seed, without_progress, nested_run,
-    PathWork, WorkerPool, with_worker_state, map_paths, stops_after,
-    map_queue!, with_queue_workers, path_worker, NoReport, StepReport, NoStop,
+    RunSettings, executor, seed, show_progress,
     residual_in_double_double, clone_homotopy, TrackSeed, track_seed,
-    random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm,
+    on_chart!, is_homogeneous, AbstractAlgorithm,
     AbstractStartSystemAlgorithm,
-    algorithm_tracker_options, algorithm_endgame_options,
-    FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS,
-    InfNorm, EuclideanNorm, WeightedNorm, satisfies_triangle_inequality,
-    MatrixWorkspace, updated!, factorize!, iterative_refinement!,
-    skeel_row_scaling!, apply_row_scaling!
+    InfNorm, EuclideanNorm, satisfies_triangle_inequality
 
 """
     @polyvar x y z[1:3]
@@ -120,79 +108,68 @@ function SemialgebraicSetsHCSolver(args...; kwargs...)
 end
 
 export @polyvar, solve, System
-export CompositionSystem, compose
-export FixedParameterSystem, FixedParameterHomotopy, fix_parameters
+export fix_parameters
 export @var, Expression, differentiate, subs
-export expand, monomials, dense_poly, rand_poly
-export coefficients, coeffs_as_dense_poly
-export to_number, evaluate, jacobian
+export expand, monomials
+export coefficients
+export evaluate, jacobian
 export CompileMode
 export solutions, real_solutions, nsolutions
 export results, multiplicity, Singularity
-export is_success, is_singular, is_nonsingular, is_at_infinity, is_real, is_excess_solution
+export is_success, is_singular, is_at_infinity, is_real, is_excess_solution
 export return_code, PathCode
 export is_failed
 export TotalDegree, Polyhedral, Result, PathResult, mixed_volume
 export Continuation, ParameterSweep, Monodromy
-export excess_residual_tol
-export path_results, npaths, failed, at_infinity
+export path_results, npaths
 export recluster, clusters
 export statistics
-export solution, accuracy, residual, steps, accepted_steps, rejected_steps
-export winding_number, condition_jacobian, last_path_point
-export path_number, start_solution, valuation
-export TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!
-export path_iterator, path_info, PathInfo, PathStep, path_table
-export ParameterHomotopy, Homotopy, expressions, equation_scales
+export solution, accuracy, residual
+export path_number, start_solution
+export TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track
+export path_info
+export ParameterHomotopy, Homotopy, expressions
 export nvariables, nparameters, variables, parameters, variable_groups
-export VariableGroup, Projective, Affine, projective_groups
-export set_solution!, get_solution!
+export Projective, Affine
 export orbit
-export UniquePoints, search_in_radius, add_point!
 export InfNorm, EuclideanNorm
-export AffineSubspace, ExtrinsicDescription, IntrinsicDescription
-export intrinsic, extrinsic, is_linear, dim, codim, ambient_dim, SubspaceCoords
-export rand_subspace, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
-export IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, set_parameters!
-export AffineChartHomotopy, on_affine_chart
-export MonodromyResult, MonodromyCode, monodromy_permutations, trace
+export AffineSubspace
+export dim, codim, SubspaceCoords
+export rand_subspace
+export MonodromyCode, monodromy_permutations
 export trace_residual, base_point, trace_tol, incomplete_tol
-export ReuseLoops, HeuristicDuplicates, MonodromyOptions
-export independent_normal, weighted_normal
+export ReuseLoops, MonodromyOptions
 export slice
-export ResultIterator, selection, select_paths, restrict, start_solutions
-export total_degree_start_solutions
 export trace_test, TraceTestCode
 export system, subspace, degree, degrees
-export newton, NewtonResult, NewtonCache, NewtonCode
+export newton, NewtonCode
 export SerialExecutor, ThreadedExecutor, DistributedExecutor
 export SemialgebraicSetsHCSolver
-export write_solutions, read_solutions, write_parameters, read_parameters
 
-public TaylorVector
-public evaluate!, evaluate_and_jacobian!, taylor!
-public StraightLineHomotopy, SubspaceTracker
-public SlicedSystem, chart, AffineChart
-public MatrixWorkspace, updated!, factorize!, iterative_refinement!
-public skeel_row_scaling!, apply_row_scaling!
-public WeightedNorm, satisfies_triangle_inequality
-public NoProgress, next_progress!, make_progress, make_progress_spinner
-public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate
-public instruction_sequences
-public init, solve!, foreach_path, replay_ntasks
-public AbstractDuplicateCheck
-public TrackerCode, EndgameCode, start_parameters!, target_parameters!
-public AbstractSolutionResult, AbstractResult, AbstractHomotopy
-public AbstractExecutor, DEFAULT_REAL_TOL
-public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
-public is_nested, with_seed, without_progress, nested_run
-public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
-public map_queue!, with_queue_workers, path_worker, NoReport, StepReport, NoStop
-public residual_in_double_double, clone_homotopy, TrackSeed, track_seed
-public EndpointRtol, find_start_pair, rebase
-public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm, AbstractStartSystemAlgorithm
-public algorithm_tracker_options, algorithm_endgame_options
-public FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
+public AbstractAlgorithm, AbstractStartSystemAlgorithm, AbstractExecutor
+public RunSettings, executor, seed, show_progress, DEFAULT_REAL_TOL
+public init, solve!
+public AbstractHomotopy, clone_homotopy, residual_in_double_double
+public TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!
+public satisfies_triangle_inequality, AbstractSolutionResult
+public StraightLineHomotopy, SubspaceTracker, SlicedSystem
+public AffineChart, chart, on_chart!, is_homogeneous
+public TrackerCode, EndgameCode, TrackSeed, track_seed
+public TraceTestResult, EndpointRtol
+public CompositionSystem, FixedParameterSystem, FixedParameterHomotopy
+public equation_scales, VariableGroup
+public dense_poly, rand_poly, coeffs_as_dense_poly
+public ResultIterator, selection, select_paths, restrict, start_solutions
+public total_degree_start_solutions
+public winding_number, accepted_steps, rejected_steps, last_path_point, valuation
+public track!, path_iterator, PathInfo, PathStep
+public IntrinsicSubspaceHomotopy, ExtrinsicSubspaceHomotopy, AffineChartHomotopy
+public set_parameters!, NewtonResult, NewtonCache
+public ExtrinsicDescription, IntrinsicDescription, intrinsic, extrinsic, is_linear
+public ambient_dim, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
+public UniquePoints, add_point!, search_in_radius
+public write_solutions, read_solutions, write_parameters, read_parameters
+public MonodromyResult, HeuristicDuplicates, independent_normal, weighted_normal
 
 include("precompile.jl")
 

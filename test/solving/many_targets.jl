@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: extrinsic
 using LinearAlgebra: norm
 using Random: seed!
 

@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: accepted_steps, rejected_steps
 using DynamicPolynomials: @polyvar
 using Random: MersenneTwister
 
@@ -26,7 +27,8 @@ using Random: MersenneTwister
         threaded = path_results(solve(F, alg; executor = ThreadedExecutor(; ntasks = ntasks), seed = UInt32(0x5eed), show_progress = false))
         @test path_number.(threaded) == path_number.(serial)
         @test isequal(solution.(threaded), solution.(serial))
-        @test steps.(threaded) == steps.(serial)
+        total_steps(p) = accepted_steps(p) + rejected_steps(p)
+        @test total_steps.(threaded) == total_steps.(serial)
 
         rng = MersenneTwister(7)
         points = [randn(rng, ComplexF64, 5) for _ in 1:500]

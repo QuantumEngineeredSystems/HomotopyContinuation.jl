@@ -1,7 +1,7 @@
 using Test
-using LinearAlgebra: norm
+using LinearAlgebra: cond, norm
 using HomotopyContinuation: @var, System, StraightLineHomotopy,
-    EndgameTracker, track, is_success, solution, condition_jacobian
+    EndgameTracker, track, is_success, solution
 
 @testset "regular endpoint landing and condition across even, odd, and overdetermined sizes" begin
     for n in (1, 2, 3, 5, 8)
@@ -14,7 +14,7 @@ using HomotopyContinuation: @var, System, StraightLineHomotopy,
         eg = EndgameTracker(StraightLineHomotopy(G => F; gamma = 0.6 + 0.8im))
         res = track(eg, roots_start)
         @test is_success(res)
-        @test isfinite(condition_jacobian(res)) && condition_jacobian(res) > 0.0
+        @test isfinite(cond(res)) && cond(res) > 0.0
         @test norm(abs.(solution(res)) .- abs.(roots_target), Inf) < 1.0e-11
     end
 
@@ -24,6 +24,6 @@ using HomotopyContinuation: @var, System, StraightLineHomotopy,
     eg_od = EndgameTracker(StraightLineHomotopy(G_od => F_od; gamma = 0.8 + 0.6im))
     res_od = track(eg_od, ComplexF64[1.0, 2.0])
     @test is_success(res_od)
-    @test isfinite(condition_jacobian(res_od)) && condition_jacobian(res_od) >= 1.0
+    @test isfinite(cond(res_od)) && cond(res_od) >= 1.0
     @test norm(solution(res_od) .- ComplexF64[1.5, -0.5], Inf) < 1.0e-11
 end

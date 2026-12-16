@@ -46,8 +46,11 @@ function run(::Val{:result_queries})
     p = first(path_results(r))
     return (
         statistics(r), nsolutions(r), nsolutions(r; only_real = true), real_solutions(r), results(r; singularity = Singularity.NONSINGULAR),
-        results(r; singularity = Singularity.SINGULAR), at_infinity(r), failed(r), npaths(r), nsolutions(r; singularity = Singularity.ANY),
-        solution(p), accuracy(p), residual(p), steps(p), winding_number(p),
-        condition_jacobian(p), start_solution(p), path_number(p), multiplicity(p),
+        results(r; singularity = Singularity.SINGULAR),
+        filter(is_at_infinity, path_results(r)), filter(is_failed, path_results(r)),
+        npaths(r), nsolutions(r; singularity = Singularity.ANY),
+        solution(p), accuracy(p), residual(p), accepted_steps(p) + rejected_steps(p),
+        winding_number(p),
+        cond(p), start_solution(p), path_number(p), multiplicity(p),
     )
 end

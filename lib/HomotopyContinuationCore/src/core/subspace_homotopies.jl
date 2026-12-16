@@ -402,8 +402,6 @@ function update_subspaces!(
     return nothing
 end
 
-start_parameters!(H::SubspaceHomotopy, p::AffineSubspace)::Nothing =
-    set_parameters!(H, convert(AffineSubspace{ComplexF64}, p) => H.target)
 function target_parameters!(H::SubspaceHomotopy, q::AffineSubspace)::Nothing
     check_subspace_homotopy_ends(H, H.start, q)
     return update_subspaces!(H, H.start, convert(AffineSubspace{ComplexF64}, q))

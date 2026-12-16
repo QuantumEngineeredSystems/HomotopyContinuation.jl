@@ -1,6 +1,5 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: CONSERVATIVE_TRACKER_OPTIONS
 using HomotopyContinuationCertification: certify, statistics
 using Random: MersenneTwister
 
@@ -58,7 +57,12 @@ const REAL_CONICS = [
     # `singular_cond`; certification confirms all 3264 are regular, distinct and real.
     @testset "tracked to the real conics" begin
         real_res = solve(
-            F, Continuation(solutions(generic), p => REAL_CONICS; tracker_options = CONSERVATIVE_TRACKER_OPTIONS); seed = STEINER_SEED, show_progress = false,
+            F,
+            Continuation(
+                solutions(generic), p => REAL_CONICS;
+                tracker_options = TrackerOptions(; β_ω = 4.0, β_τ = 0.25, strict_β_τ = 0.1875),
+            );
+            seed = STEINER_SEED, show_progress = false,
         )
         endpoints = [solution(r) for r in results(real_res; singularity = Singularity.ANY)]
         @test length(endpoints) == 3264

@@ -1,6 +1,7 @@
 using Test, Random
 using HomotopyContinuation
-using HomotopyContinuation: find_start_pair
+using HomotopyContinuation: extrinsic
+using MonodromyHomotopy: find_start_pair
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 

@@ -2,6 +2,7 @@ using Test
 using DynamicPolynomials: @polyvar
 using LinearAlgebra: norm
 using HomotopyContinuationCore
+using HomotopyContinuationCore: extrinsic, is_linear
 using MonodromyHomotopy
 using NumericalAlgebraicGeometry
 using NumericalAlgebraicGeometry: read_witness_data

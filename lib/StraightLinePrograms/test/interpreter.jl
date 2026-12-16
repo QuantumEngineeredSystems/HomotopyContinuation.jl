@@ -1,7 +1,8 @@
 using Test
 using DynamicPolynomials: @polyvar
 using StraightLinePrograms
-using StraightLinePrograms: SystemSpec, instruction_sequences, lower, default_variables,
+using StraightLinePrograms: CompileMode, Interpreter, execute!, SystemSpec,
+    instruction_sequences, lower, default_variables,
     AbstractTapeBackend, InPlaceInterpreter, execute_jacobian!,
     tape_length, tape, reset_tape!, check_tape_backend, op_sqr
 import StraightLinePrograms: tape_set!, tape_apply!
