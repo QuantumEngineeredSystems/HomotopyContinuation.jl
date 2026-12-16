@@ -1,9 +1,9 @@
 # HomotopyContinuation.jl
 
-[![Tests](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Tests.yml/badge.svg?branch=main)](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Tests.yml)
-[![Quality](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Quality.yml/badge.svg?branch=main)](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Quality.yml)
-[![Lint](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Lint.yml/badge.svg?branch=main)](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Lint.yml)
-[![Performance](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Performance.yml/badge.svg?branch=main)](https://github.com/oameye/HomotopyContinuation.jl/actions/workflows/Performance.yml)
+[![Tests](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Tests.yml/badge.svg?branch=main)](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Tests.yml)
+[![Quality](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Quality.yml/badge.svg?branch=main)](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Quality.yml)
+[![Lint](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Lint.yml/badge.svg?branch=main)](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Lint.yml)
+[![Performance](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Performance.yml/badge.svg?branch=main)](https://github.com/QuantumEngineeredSystems/HomotopyContinuation.jl/actions/workflows/Performance.yml)
 
 Numerical homotopy continuation for polynomial and analytic systems in Julia.
 
