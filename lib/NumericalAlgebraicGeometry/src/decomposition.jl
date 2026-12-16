@@ -392,6 +392,27 @@ function slice_traces_view(pt::PointTraces, idx::Vector{Int})
     )
 end
 
+function conservative_certify_tracker_options(opts::TrackerOptions)::TrackerOptions
+    defaults = TrackerOptions()
+    a = min(opts.a, defaults.a)
+    β_τ = min(opts.β_τ, defaults.β_τ)
+    strict_β_τ = min(opts.strict_β_τ, defaults.strict_β_τ)
+    return TrackerOptions(;
+        opts.max_steps,
+        opts.max_step_size,
+        opts.max_initial_step_size,
+        opts.extended_precision,
+        opts.extended_precision_stall_steps,
+        opts.extended_precision_stall_progress,
+        opts.min_step_size,
+        a,
+        opts.β_a,
+        opts.β_ω,
+        β_τ,
+        strict_β_τ,
+    )
+end
+
 function certify_orbit_pieces!(
         decomposition::Vector{WitnessSet},
         done::BitVector,
@@ -427,6 +448,29 @@ function certify_orbit_pieces!(
             tests_fresh = [T_fresh]
             isempty(T_long.traces) || push!(tests_fresh, T_long)
             pieces = irreducible_pieces(tests_fresh, pencil, alg.trace_tol)
+        end
+    end
+    if isempty(pieces)
+        # Under loose user tracker options, the long-step trace or pencil can jump a path
+        # onto a nearby component and contradict a passing orbit; retry with options at
+        # least as conservative as the default tracker.
+        tight = conservative_certify_tracker_options(alg.tracker_options)
+        if tight != alg.tracker_options
+            T_tight = slice_traces(
+                G, L, P_grown, chart, rng, filing_run;
+                tracker_options = tight, trace_vars = amb,
+            )
+            T_long_tight = slice_traces(
+                G, L, P_grown, chart, rng, filing_run;
+                tracker_options = tight, step_scale = LONG_STEP, trace_vars = amb,
+            )
+            if !isempty(T_tight.traces)
+                tests_tight = [T_tight]
+                isempty(T_long_tight.traces) || push!(tests_tight, T_long_tight)
+                pencil_tight = trace_pencil(G, L, P_grown, chart, rng, filing_run, tight, amb)
+                isempty(pencil_tight.translates) ||
+                    (pieces = irreducible_pieces(tests_tight, pencil_tight, alg.trace_tol))
+            end
         end
     end
     isempty(pieces) && return 0
