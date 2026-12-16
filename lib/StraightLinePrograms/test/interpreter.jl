@@ -4,11 +4,17 @@ using StraightLinePrograms
 using StraightLinePrograms: CompileMode, Interpreter, execute!, SystemSpec,
     instruction_sequences, lower, default_variables,
     AbstractTapeBackend, InPlaceInterpreter, execute_jacobian!,
-    tape_length, tape, reset_tape!, check_tape_backend, op_sqr
-import StraightLinePrograms: tape_set!, tape_apply!
+    reset_tape!, check_tape_backend, op_sqr
+import StraightLinePrograms: allocate_tape, tape_set!, tape_apply!
 
-struct RefBackend <: AbstractTapeBackend end
+struct RefBackend <: AbstractTapeBackend
+    short::Bool
+end
+RefBackend() = RefBackend(false)
 struct IncompleteBackend <: AbstractTapeBackend end
+
+allocate_tape(b::RefBackend, n::Int) =
+    [Ref(0.0 + 0.0im) for _ in 1:(b.short ? 0 : n)]
 
 tape_set!(::RefBackend, dst::Base.RefValue{ComplexF64}, src::Base.RefValue{ComplexF64}) =
     (dst[] = src[]; dst)
@@ -77,17 +83,10 @@ end
 
     make_cells(n) = [Ref(0.0 + 0.0im) for _ in 1:n]
     make_cell_mat(m, n) = [Ref(0.0 + 0.0im) for _ in 1:m, _ in 1:n]
-    ip_eval = InPlaceInterpreter(
-        RefBackend(), seqs.evaluate, make_cells(tape_length(seqs.evaluate)),
-        (Ref(0.0 + 0.0im), Ref(0.0 + 0.0im)),
-    )
-    ip_jac = InPlaceInterpreter(
-        RefBackend(), seqs.jacobian, make_cells(tape_length(seqs.jacobian)),
-        (Ref(0.0 + 0.0im), Ref(0.0 + 0.0im)),
-    )
+    ip_eval = InPlaceInterpreter(RefBackend(), seqs.evaluate)
+    ip_jac = InPlaceInterpreter(RefBackend(), seqs.jacobian)
 
     @test length(ip_eval) == length(seqs.evaluate)
-    @test length(tape(ip_eval)) == tape_length(seqs.evaluate)
     @test occursin("InPlaceInterpreter", sprint(show, ip_eval))
 
     xv = ComplexF64[0.4 + 0.2im, -0.3 + 0.5im, 0.6 - 0.1im]
@@ -112,9 +111,7 @@ end
     @test getindex.(u_ip2) ≈ u_ref rtol = 1.0e-12
     @test getindex.(U_ip2) ≈ U_ref rtol = 1.0e-12
 
-    new_tape = make_cells(tape_length(seqs.evaluate))
-    @test reset_tape!(ip_eval, new_tape, (Ref(0.0 + 0.0im), Ref(0.0 + 0.0im))) === ip_eval
-    @test tape(ip_eval) === new_tape
+    @test reset_tape!(ip_eval, RefBackend()) === ip_eval
     execute!(u_ip, ip_eval, xv, pv)
     @test getindex.(u_ip) ≈ u_ref rtol = 1.0e-12
 
@@ -124,18 +121,13 @@ end
     @test_throws DimensionMismatch execute!(make_cells(1), ip_eval, xv, pv)
     @test_throws DimensionMismatch execute_jacobian!(make_cell_mat(1, 3), ip_jac, xv, pv)
     @test_throws DimensionMismatch execute_jacobian!(make_cell_mat(length(exprs), 2), ip_jac, xv, pv)
-    @test_throws DimensionMismatch reset_tape!(ip_eval, make_cells(0), (Ref(0.0 + 0.0im), Ref(0.0 + 0.0im)))
+    @test_throws DimensionMismatch reset_tape!(ip_eval, RefBackend(true))
+    @test_throws DimensionMismatch InPlaceInterpreter(RefBackend(true), seqs.evaluate)
 
     pf_kernels = lower(SystemSpec([x^2 + 1], [x], Expression[]), CompileMode.INTERPRETED)
     pf_seqs = instruction_sequences(pf_kernels)
-    pf_eval = InPlaceInterpreter(
-        RefBackend(), pf_seqs.evaluate, make_cells(tape_length(pf_seqs.evaluate)),
-        (Ref(0.0 + 0.0im), Ref(0.0 + 0.0im)),
-    )
-    pf_jac = InPlaceInterpreter(
-        RefBackend(), pf_seqs.jacobian, make_cells(tape_length(pf_seqs.jacobian)),
-        (Ref(0.0 + 0.0im), Ref(0.0 + 0.0im)),
-    )
+    pf_eval = InPlaceInterpreter(RefBackend(), pf_seqs.evaluate)
+    pf_jac = InPlaceInterpreter(RefBackend(), pf_seqs.jacobian)
     u_pf = make_cells(1)
     U_pf = make_cell_mat(1, 1)
     execute!(u_pf, pf_eval, ComplexF64[3.0])

@@ -30,13 +30,17 @@ function set_exact!(x::ArbRef, val::Rational{BigInt})::ArbRef
     return Arblib.div!(x, x, Arblib.Arb(denominator(val); prec = precision(x)))
 end
 
-struct AcbBackend <: AbstractTapeBackend end
+struct AcbBackend <: AbstractTapeBackend
+    prec::Int
+end
+
+allocate_tape(b::AcbBackend, n::Int)::AcbRefVector = AcbRefVector(n; prec = b.prec)
+allocate_element(b::AcbBackend)::Arblib.Acb = Arblib.Acb(; prec = b.prec)
 
 @inline tape_set!(::AcbBackend, t::Arblib.AcbOrRef, x) = Arblib.set!(t, x)
 @inline tape_constant!(
     ::AcbBackend, t::AcbRef, ::ComplexF64, exact::Complex{Rational{BigInt}},
 ) = set_exact!(t, exact)
-@inline tape_zero!(::AcbBackend, dst) = Arblib.zero!(dst)
 
 @inline tape_apply!(::AcbBackend, ::typeof(-), t::Arblib.AcbOrRef, x::Arblib.AcbOrRef) =
     Arblib.neg!(t, x)
@@ -109,22 +113,16 @@ tape_constant(::Type{IComplexF64}, ::ComplexF64, exact::Complex{Rational{BigInt}
     IComplexF64(exact)
 
 function AcbInterpreter(seq::InstructionSequence; prec::Int = 128)
-    t = AcbRefVector(tape_length(seq); prec = prec)
-    scratch = (Arblib.Acb(; prec = prec), Arblib.Acb(; prec = prec))
-    return AcbInterpreter(InPlaceInterpreter(AcbBackend(), seq, t, scratch))
+    return AcbInterpreter(InPlaceInterpreter(AcbBackend(prec), seq))
 end
 
-# The tape data is shared and only the precision view changes, so the constants are
-# enclosed again at the new precision.
 """
     setprecision!(I::AcbInterpreter, prec::Int) -> AcbInterpreter
 
 Set the working precision of `I` to `prec` bits.
 """
 function setprecision!(I::AcbInterpreter, prec::Int)
-    new_tape = Base.setprecision(tape(I.inner), prec)
-    new_scratch = (Arblib.Acb(; prec = prec), Arblib.Acb(; prec = prec))
-    reset_tape!(I.inner, new_tape, new_scratch)
+    reset_tape!(I.inner, AcbBackend(prec))
     return I
 end
 

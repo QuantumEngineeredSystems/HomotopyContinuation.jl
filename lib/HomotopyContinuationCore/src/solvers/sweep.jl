@@ -30,6 +30,7 @@ end
 path_worker(w::SweepWork) = SweepState(path_worker(w.plan), 0)
 
 builds_independent_workers(w::SweepWork)::Bool = builds_independent_workers(w.plan)
+work_modules(w::SweepWork) = work_modules(w.plan)
 
 function (w::SweepWork)(state::SweepState, f::Int)::PathResult
     k, i = fldmod1(f, w.npaths)

@@ -2,12 +2,28 @@
     AbstractTapeBackend
 
 Abstract supertype for in-place arithmetic backends driven by [`InPlaceInterpreter`](@ref).
-A concrete subtype implements [`tape_set!`](@ref) and [`tape_apply!`](@ref) for the
-primitive unary and binary operations (plus optionally [`tape_constant!`](@ref),
-[`tape_zero!`](@ref), and `tape_apply!(b, op_sqr, t, x)`), and can verify completeness at
-load time with [`check_tape_backend`](@ref).
+A concrete subtype implements [`allocate_tape`](@ref), [`tape_set!`](@ref), and
+[`tape_apply!`](@ref) for the primitive unary and binary operations (plus optionally
+[`allocate_element`](@ref), [`tape_constant!`](@ref), and `tape_apply!(b, op_sqr, t, x)`),
+and can verify completeness at load time with [`check_tape_backend`](@ref).
 """
 abstract type AbstractTapeBackend end
+
+"""
+    allocate_tape(backend::AbstractTapeBackend, n::Int)
+
+Allocate a mutable vector of `n` tape slots for `backend`.
+"""
+allocate_tape(b::AbstractTapeBackend, n::Int) = throw(MethodError(allocate_tape, (b, n)))
+
+"""
+    allocate_element(backend::AbstractTapeBackend)
+
+Allocate one standalone mutable scratch element for `backend`. Defaults to
+`allocate_tape(backend, 1)[1]`; backends whose tape elements are view handles tied to the
+tape vector must override this to return an independent element.
+"""
+allocate_element(b::AbstractTapeBackend) = allocate_tape(b, 1)[1]
 
 """
     tape_set!(backend::AbstractTapeBackend, dst, src)
@@ -25,12 +41,6 @@ exact complex rational value. Defaults to `tape_set!(backend, dst, rounded)`.
 tape_constant!(b::AbstractTapeBackend, dst, rounded::ComplexF64, ::BigExactConstant) =
     tape_set!(b, dst, rounded)
 
-"""
-    tape_zero!(backend::AbstractTapeBackend, dst)
-
-Zero every entry of the output buffer `dst` in place when a program leaves entries
-unassigned. Defaults to writing `zero(ComplexF64)` into each entry with [`tape_set!`](@ref).
-"""
 function tape_zero!(b::AbstractTapeBackend, dst)
     @inbounds for i in eachindex(dst)
         tape_set!(b, dst[i], zero(ComplexF64))
@@ -52,6 +62,7 @@ tape_apply!(b::AbstractTapeBackend, f, dst, x, y) =
 @inline tape_apply!(b::AbstractTapeBackend, ::typeof(op_sqr), dst, x) =
     tape_apply!(b, *, dst, x, x)
 
+const FALLBACK_ALLOCATE_TAPE = which(allocate_tape, Tuple{AbstractTapeBackend, Int})
 const FALLBACK_TAPE_SET = which(tape_set!, Tuple{AbstractTapeBackend, Any, Any})
 const FALLBACK_TAPE_APPLY_1 = which(tape_apply!, Tuple{AbstractTapeBackend, Any, Any, Any})
 const FALLBACK_TAPE_APPLY_2 = which(tape_apply!, Tuple{AbstractTapeBackend, Any, Any, Any, Any})
@@ -177,15 +188,19 @@ end
 """
     check_tape_backend(::Type{B}, ::Type{E}, ::Type{S} = E) -> Nothing
 
-Verify that the [`AbstractTapeBackend`](@ref) subtype `B` overrides [`tape_set!`](@ref) and
-every primitive [`tape_apply!`](@ref) signature required by [`InPlaceInterpreter`](@ref)
-for tape elements of type `E` and scratch values of type `S`, including the mixed `(E, S)`
-combinations used by composite instructions. Throws an error listing any missing methods.
+Verify that the [`AbstractTapeBackend`](@ref) subtype `B` overrides [`allocate_tape`](@ref),
+[`tape_set!`](@ref), and every primitive [`tape_apply!`](@ref) signature required by
+[`InPlaceInterpreter`](@ref) for tape elements of type `E` and scratch values of type `S`,
+including the mixed `(E, S)` combinations used by composite instructions. Throws an error
+listing any missing methods.
 """
 function check_tape_backend(
         ::Type{B}, ::Type{E}, ::Type{S} = E,
     )::Nothing where {B <: AbstractTapeBackend, E, S}
     missing_ops = String[]
+    if which(allocate_tape, Tuple{B, Int}) === FALLBACK_ALLOCATE_TAPE
+        push!(missing_ops, "allocate_tape(::$B, ::Int)")
+    end
     if which(tape_set!, Tuple{B, E, E}) === FALLBACK_TAPE_SET
         push!(missing_ops, "tape_set!(::$B, ::$E, ::$E)")
     end
@@ -220,25 +235,19 @@ function check_tape_backend(
     return nothing
 end
 
+# `reset_tape!` replaces the backend, tape, and scratch buffers (for example when
+# changing working precision), so those fields are not `const`.
 """
-    tape_length(seq::InstructionSequence) -> Int
+    InPlaceInterpreter(backend::AbstractTapeBackend, seq::InstructionSequence)
 
-Number of tape slots required to execute `seq`.
-"""
-tape_length(seq::InstructionSequence)::Int = seq.tape_space_needed
-
-# `reset_tape!` swaps the tape and scratch buffers (for example when changing working
-# precision), so neither field can be `const`.
-"""
-    InPlaceInterpreter(backend::AbstractTapeBackend, seq::InstructionSequence, tape, scratch)
-
-Run the straight-line program `seq` in place over a mutable `tape` (of length at least
-`tape_length(seq)`) and a two-element `scratch` buffer using `backend`. Program constants
-are loaded into `tape` with [`tape_constant!`](@ref). Evaluate with [`execute!`](@ref) or
-[`execute_jacobian!`](@ref), and replace the backing buffers with [`reset_tape!`](@ref).
+Run the straight-line program `seq` in place over a mutable tape and scratch elements
+allocated by `backend` via [`allocate_tape`](@ref) and [`allocate_element`](@ref). Program
+constants are loaded into the tape with [`tape_constant!`](@ref). Evaluate with
+[`execute!`](@ref) or [`execute_jacobian!`](@ref), and replace the backing buffers for a
+new backend state with [`reset_tape!`](@ref).
 """
 mutable struct InPlaceInterpreter{B <: AbstractTapeBackend, V <: AbstractVector, S}
-    const backend::B
+    backend::B
     const sequence::InstructionSequence
     const runs::Vector{ExecRunT}
     tape::V
@@ -255,12 +264,15 @@ function load_inplace_constants!(
 end
 
 function InPlaceInterpreter(
-        backend::B, seq::InstructionSequence, t::V, scratch::S,
-    ) where {B <: AbstractTapeBackend, V <: AbstractVector, S}
-    length(t) >= tape_length(seq) || throw_execute_size("tape", length(t), tape_length(seq))
+        backend::B, seq::InstructionSequence,
+    ) where {B <: AbstractTapeBackend}
+    n = seq.tape_space_needed
+    t = allocate_tape(backend, n)
+    length(t) >= n || throw_execute_size("tape", length(t), n)
+    scratch = (allocate_element(backend), allocate_element(backend))
     load_inplace_constants!(backend, t, seq)
     runs = compile_exec_runs(seq.instructions)
-    return InPlaceInterpreter{B, V, S}(backend, seq, runs, t, scratch)
+    return InPlaceInterpreter{B, typeof(t), typeof(scratch)}(backend, seq, runs, t, scratch)
 end
 
 Base.length(I::InPlaceInterpreter)::Int = length(I.sequence)
@@ -270,23 +282,20 @@ function Base.show(io::IO, I::InPlaceInterpreter{B, V}) where {B, V}
 end
 
 """
-    tape(I::InPlaceInterpreter)
+    reset_tape!(I::InPlaceInterpreter{B}, backend::B) -> I
 
-The backing tape buffer currently held by `I`.
-"""
-tape(I::InPlaceInterpreter) = I.tape
-
-"""
-    reset_tape!(I::InPlaceInterpreter, tape, scratch) -> I
-
-Replace the tape and scratch buffers of `I` and reload its program constants with
+Replace `I`'s backend, reallocate its tape and scratch buffers via [`allocate_tape`](@ref)
+and [`allocate_element`](@ref), and reload its program constants with
 [`tape_constant!`](@ref).
 """
 function reset_tape!(
-        I::InPlaceInterpreter{B, V, S}, t::V, scratch::S,
-    )::InPlaceInterpreter{B, V, S} where {B, V, S}
-    length(t) >= tape_length(I.sequence) ||
-        throw_execute_size("tape", length(t), tape_length(I.sequence))
+        I::InPlaceInterpreter{B, V, S}, backend::B,
+    )::InPlaceInterpreter{B, V, S} where {B <: AbstractTapeBackend, V <: AbstractVector, S}
+    n = I.sequence.tape_space_needed
+    t = allocate_tape(backend, n)::V
+    length(t) >= n || throw_execute_size("tape", length(t), n)
+    scratch = (allocate_element(backend), allocate_element(backend))::S
+    I.backend = backend
     I.tape = t
     I.scratch = scratch
     load_inplace_constants!(I.backend, I.tape, I.sequence)

@@ -105,9 +105,7 @@ with probability one; the answer for a given `F` is always the same.
 """
 is_real(F::System)::Bool = has_real_coefficients(expressions(F))
 
-function is_real(
-        F::Union{SystemEvaluator, CompositionSystem, FixedParameterSystem, AbstractSystem},
-    )::Bool
+function is_real(F::EvaluableSystem)::Bool
     S = evaluation_target(F)
     m, n = size(F)
     rng = Random.Xoshiro(0x7265616c)

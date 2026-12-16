@@ -26,7 +26,7 @@ using HomotopyContinuationCore:
     subs,
     nparameters, parameters,
     instruction_sequences,
-    newton, NewtonCache, solution,
+    newton, NewtonCache, solution, accuracy, residual,
     PathResult, AbstractSolutionResult, TotalDegree, solve,
     ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
@@ -36,10 +36,10 @@ using HomotopyContinuationCore:
 
 using StraightLinePrograms: InstructionSequence, Interpreter,
     AbstractTapeBackend, InPlaceInterpreter,
-    execute!, execute_jacobian!, tape_length, tape, reset_tape!,
+    execute!, execute_jacobian!, reset_tape!,
     check_tape_backend, op_sqr, has_real_coefficients, variable
-import StraightLinePrograms: tape_constant, tape_set!, tape_constant!, tape_zero!,
-    tape_apply!
+import StraightLinePrograms: allocate_tape, allocate_element, tape_constant,
+    tape_set!, tape_constant!, tape_apply!
 
 import HomotopyContinuationCore: is_real, solution, solutions, real_solutions, nsolutions, clusters,
     statistics, return_code, path_worker

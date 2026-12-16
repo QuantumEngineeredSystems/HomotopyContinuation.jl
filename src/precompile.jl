@@ -1,25 +1,10 @@
 @compile_workload begin
-    let seed = UInt32(0x1234)
-        total_degree_serial = () -> begin
-            @polyvar u v
-            F = System([u^2 + v - 1, u * v - 0.5]; variables = [u, v])
-            solve(F, TotalDegree(); executor = SerialExecutor(), seed, show_progress = false)
-        end
-        polyhedral_serial = () -> begin
-            @polyvar u v
-            F = System([u^2 + v - 1, u * v - 0.5]; variables = [u, v])
-            solve(F, Polyhedral(); executor = SerialExecutor(), seed, show_progress = false)
-        end
-        parameter_homotopy_solve = () -> begin
+    let
+        polyvar_lowering = () -> begin
             @polyvar u v a b
-            F = System([u^2 - a, u * v - a + b]; variables = [u, v], parameters = [a, b])
-            solve(
-                F, Continuation([[1.0 + 0.0im, 1.0 + 0.0im]], [1.0 + 0.0im, 0.0 + 0.0im] => [2.0 + 0.0im, 4.0 + 0.0im]);
-                executor = SerialExecutor(), seed, show_progress = false,
-            )
+            System([u^2 + v - 1, u * v - 0.5])
+            System([u^2 - a, u * v - a + b]; variables = [u, v], parameters = [a, b])
         end
-        for route in (total_degree_serial, polyhedral_serial, parameter_homotopy_solve)
-            precompile(route, ()) || @warn "cannot precompile $route"
-        end
+        precompile(polyvar_lowering, ()) || @warn "cannot precompile $polyvar_lowering"
     end
 end

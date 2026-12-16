@@ -78,9 +78,10 @@ function path_worker(plan::TrackingPlan{PolyhedralRoute})::PolyhedralWorkerState
     r = plan.route
     toric_H = ToricHomotopy(Evaluator(r.support_system), r.start_coeffs)
     toric_tracker = Tracker(toric_H; options = plan.tracker_options)
-    coeff_H = CoefficientHomotopy(
+    coeff_H = ParameterHomotopy(
         SystemEvaluator(r.support_system),
-        reduce(vcat, r.start_coeffs) => reduce(vcat, r.target_coeffs),
+        reduce(vcat, r.start_coeffs) => reduce(vcat, r.target_coeffs);
+        homogeneous_in_parameters = true,
     )
     coeff_tracker = EndgameTracker(
         coeff_H; options = plan.endgame_options, tracker_options = plan.tracker_options,

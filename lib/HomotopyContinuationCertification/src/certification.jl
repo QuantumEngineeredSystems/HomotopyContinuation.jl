@@ -1452,6 +1452,34 @@ function file_certificate!(
     return (code, 0, stored)
 end
 
+prepare_distinct_candidate!(
+    d::DistinctCertifiedSolutions, x::Vector{ComplexF64},
+) = certify_candidate!(d, x, d.cache, 0)
+
+function file_distinct_candidate!(
+        d::DistinctCertifiedSolutions{S, C}, cert::C, index::Int,
+    ) where {S, C}
+    Threads.atomic_max!(d.tally.largest_index, index)
+    return file_certificate!(d, cert, index, d.cache)
+end
+
+# Measured at the certified midpoint by one Newton update, which is discarded so the
+# point stays the midpoint of the proven enclosure.
+function certified_endpoint_diagnostics(
+        d::DistinctCertifiedSolutions, midpoint::Vector{ComplexF64},
+    )::@NamedTuple{accuracy::Float64, residual::Float64, condition_jacobian::Float64}
+    nc = d.cache.newton_cache
+    step = newton(
+        nc, midpoint, complexF64_params(d.parameters);
+        atol = 0.0, rtol = 0.0, max_iters = 1,
+    )
+    return (;
+        accuracy = accuracy(step),
+        residual = residual(step),
+        condition_jacobian = LinearAlgebra.cond(nc),
+    )
+end
+
 # The decision `offer!` reaches for `s`, given the certificate it would compute, so
 # that certificates computed concurrently file exactly as a serial run files them.
 function file_offered!(

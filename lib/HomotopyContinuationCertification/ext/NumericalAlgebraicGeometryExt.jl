@@ -7,9 +7,10 @@ using PrecompileTools: @compile_workload
 using HomotopyContinuationCore: System, SlicedSystem, AffineChart,
     SerialExecutor, degrees, nvariables,
     instruction_sequences, system, subspace, solutions, dim, codim, expressions,
-    variables, differentiate, equation_scales, solve
+    variables, differentiate, solve
 using NumericalAlgebraicGeometry: Witness, WitnessSet
-using StraightLinePrograms: InstructionSequence, Interpreter, execute!, variable
+using StraightLinePrograms: CompileMode, Expression, InstructionSequence, Interpreter,
+    SystemSpec, execute!, lower, variable
 using HomotopyContinuationCertification: CertifiedMembershipCode, CertifiedMembershipResult,
     Interval, IComplexF64, AcbInterpreter, acb_execute!, acb_execute_jacobian!, sqr, certify,
     nsolutions
@@ -46,9 +47,9 @@ function certify_membership(
 end
 
 # The evaluators of the system, built once: Arb's interpreter compiles its tape. The
-# Jacobian of the gradient system, row `(i - 1) n + j` holding `∂ⱼfᵢ`, is the Hessian
-# once each row is multiplied back by the scale `System` divided that equation by;
-# the scales are powers of two, so this is exact.
+# gradient expressions come from `expressions(F)` directly without re-scaling, so the
+# Jacobian of the lowered gradient system is the exact Hessian of `expressions(F)` with
+# row `(i - 1) n + j` holding `∇(∂ⱼfᵢ)`.
 mutable struct SystemEvaluator
     const degrees::Vector{Int}
     const seq_eval::InstructionSequence
@@ -57,18 +58,17 @@ mutable struct SystemEvaluator
     const interval::Interpreter{Vector{IComplexF64}}
     const interval_jacobian::Interpreter{Vector{IComplexF64}}
     const interval_hessian::Interpreter{Vector{IComplexF64}}
-    const hessian_scales::Vector{Float64}
     arb::AcbInterpreter
     arb_jacobian::AcbInterpreter
     arb_hessian::AcbInterpreter
 
     function SystemEvaluator(
             degrees, seq_eval, seq_jac, seq_hessian,
-            interval, interval_jacobian, interval_hessian, hessian_scales,
+            interval, interval_jacobian, interval_hessian,
         )
         return new(
             degrees, seq_eval, seq_jac, seq_hessian,
-            interval, interval_jacobian, interval_hessian, hessian_scales,
+            interval, interval_jacobian, interval_hessian,
         )
     end
 end
@@ -76,15 +76,15 @@ end
 function SystemEvaluator(F::System)
     z = collect(variables(F))
     f = expressions(F)
-    G = System(vec([differentiate(fi, zj) for zj in z, fi in f]); variables = z)
+    grad_exprs = vec(Expression[differentiate(fi, zj) for zj in z, fi in f])
+    grad_kernels = lower(SystemSpec(grad_exprs, z, Expression[]), CompileMode.INTERPRETED)
     seqs = instruction_sequences(F)
-    hessian = instruction_sequences(G).jacobian
+    hessian = instruction_sequences(grad_kernels).jacobian
     return SystemEvaluator(
         degrees(F), seqs.evaluate, seqs.jacobian, hessian,
         Interpreter(Vector{IComplexF64}, seqs.evaluate),
         Interpreter(Vector{IComplexF64}, seqs.jacobian),
         Interpreter(Vector{IComplexF64}, hessian),
-        equation_scales(G),
     )
 end
 
@@ -148,7 +148,7 @@ function enclosures(
     execute!(g, H, ev.interval_hessian, xI .+ Δ, p)
     return map(1:m) do i
         rows = ((i - 1) * n + 1):(i * n)
-        return second_order(u[i], view(U, i, :), view(H, rows, :), view(ev.hessian_scales, rows), Δ)
+        return second_order(u[i], view(U, i, :), view(H, rows, :), Δ)
     end
 end
 
@@ -178,18 +178,18 @@ function enclosures(
         ∇f = [IComplexF64(U[i, j]) for j in 1:n]
         rows = ((i - 1) * n + 1):(i * n)
         Hi = [IComplexF64(H[k, l]) for k in rows, l in 1:n]
-        return second_order(IComplexF64(u[i, 1]), ∇f, Hi, view(ev.hessian_scales, rows), Δ)
+        return second_order(IComplexF64(u[i, 1]), ∇f, Hi, Δ)
     end
 end
 
 function second_order(
         f::IComplexF64, ∇f::AbstractVector{IComplexF64}, H::AbstractMatrix{IComplexF64},
-        scales::AbstractVector{Float64}, Δ::IComplexF64,
+        Δ::IComplexF64,
     )::IComplexF64
     Δ² = Δ * Δ
     q = zero(IComplexF64)
     for l in axes(H, 2), j in axes(H, 1)
-        q = muladd(H[j, l] * scales[j], Δ², q)
+        q = muladd(H[j, l], Δ², q)
     end
     e = muladd(q, complex(0.5), f)
     for g in ∇f

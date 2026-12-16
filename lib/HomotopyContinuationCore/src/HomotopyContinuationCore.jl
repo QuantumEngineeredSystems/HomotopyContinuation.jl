@@ -79,7 +79,7 @@ public SlicedSystem, chart, AffineChart
 public MatrixWorkspace, updated!, factorize!, iterative_refinement!
 public skeel_row_scaling!, apply_row_scaling!
 public WeightedNorm, satisfies_triangle_inequality
-public NoProgress, next_progress!, make_progress
+public NoProgress, next_progress!, make_progress, update_progress!
 public instruction_sequences
 public init, solve!, foreach_path, replay_ntasks
 public TrackerCode, EndgameCode, target_parameters!
@@ -90,14 +90,14 @@ public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
 public is_nested
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
-public map_queue!, with_queue_workers, path_worker
+public map_queue!, with_queue_workers, path_worker, work_modules
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public AbstractPathsAlgorithm, AbstractStartSystemAlgorithm, PathRoute, TrackingPlan, SolveCache, track_route!
 public worker_pool, solve_cache, start_points, early_stop_callback
 public CommonOptions, EarlyStop, checked_excess_residual_tol
 public ExcessCheckers, square_up, chart_polynomial_system
-public CoefficientHomotopy, SystemEvaluator
+public SystemEvaluator, homogenize_subspace
 public CloneableSystem, as_system, full_subspace, linear_equations, rebuild_sliced
 public check_parameter_free
 public GroupActions, SystemLike

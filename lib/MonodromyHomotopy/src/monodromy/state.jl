@@ -38,6 +38,16 @@ function MonodromyLoop(
     return MonodromyLoop(L, L₀₁, L₁, L₂)
 end
 
+"""
+    trace_step(xs) -> Float64
+    trace_step(points, chart::AffineChart, trace_vars::Int) -> Float64
+
+Default translation step scale for a trace test through `xs`: the median finite positive
+Euclidean norm of the points (projected onto `chart` and restricted to the first
+`trace_vars` coordinates in the second form), or `1.0` when none is finite and positive.
+"""
+function trace_step end
+
 trace_step(::Vector{ComplexF64}, ::Vector{PathResult}, ::Int = 0)::Float64 = 0.0
 function trace_step(::AffineSubspace, results::Vector{PathResult}, trace_vars::Int = 0)::Float64
     return trace_vars > 0 ?

@@ -79,4 +79,14 @@ non-finite coordinate.
 * `seed`: the seed of the random direction `v`, tried when the conjugate gradient of
   `f` at the point proves nothing; a fresh random one by default.
 """
-function certify_membership end
+function certify_membership(args...; kwargs...)
+    Base.@nospecialize args kwargs
+    # The extension's typed methods on `WitnessSet` are more specific than this
+    # `Vararg` fallback, so they take over once NumericalAlgebraicGeometry is loaded.
+    throw(
+        ArgumentError(
+            "`certify_membership` needs the NumericalAlgebraicGeometry extension. " *
+                "Run `using NumericalAlgebraicGeometry`.",
+        ),
+    )
+end

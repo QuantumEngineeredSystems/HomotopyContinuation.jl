@@ -21,6 +21,15 @@ function path_worker end
 builds_independent_workers(::PathWork)::Bool = true
 
 """
+    work_modules(work::PathWork) -> Tuple{Vararg{Module}}
+
+Modules that must be loaded on a worker process before `work` can run there.
+Defaults to `(parentmodule(typeof(work)),)`. Composite works override this to
+include the modules of their wrapped work or route.
+"""
+work_modules(work::PathWork)::Tuple{Module} = (parentmodule(typeof(work)),)
+
+"""
     WorkerPool(work::PathWork)
 
 The worker states of one executor, starting with one state built from `work`. A
