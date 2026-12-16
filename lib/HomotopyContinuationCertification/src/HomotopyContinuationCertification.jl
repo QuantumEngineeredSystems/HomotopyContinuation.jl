@@ -31,7 +31,8 @@ using HomotopyContinuationCore:
     ResultIterator, selection, restrict, is_success, is_singular, npaths,
     foreach_path, replay_ntasks,
     make_progress, NoProgress, next_progress!,
-    AbstractExecutor, SerialExecutor, ThreadedExecutor, ntasks,
+    AbstractExecutor, SerialExecutor, ThreadedExecutor, GPUExecutor, ntasks,
+    fallback_executor,
     PathWork, WorkerPool, map_paths
 
 using StraightLinePrograms: InstructionSequence, Interpreter,

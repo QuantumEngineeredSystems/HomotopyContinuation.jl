@@ -7,7 +7,7 @@ module GPUWorkloads
 using Adapt: Adapt
 using KernelAbstractions: KernelAbstractions
 using HomotopyContinuation
-using HomotopyContinuation: fix_parameters
+using HomotopyContinuation: SubspaceCoords, fix_parameters
 
 const SEED = UInt32(0x1234)
 
@@ -31,6 +31,9 @@ const WORKLOADS = (
     :polyhedral_gpu_fp32,
     :monodromy_gpu_fp64,
     :monodromy_gpu_fp32,
+    :homotopy_gpu_fp64,
+    :subspace_intrinsic_gpu_fp64,
+    :subspace_extrinsic_gpu_fp64,
 )
 
 workloads() = WORKLOADS
@@ -193,6 +196,61 @@ function run(::Val{:monodromy_gpu_fp32})
     )
     return solve(
         F, Monodromy([starts[1]], p0; max_loops_no_progress = 2);
+        executor = exec, seed = SEED, show_progress = false,
+    )
+end
+
+function run(::Val{:homotopy_gpu_fp64})
+    @var x y t
+    H = Homotopy([x^2 + (1 - t) * y - 1, y^2 + (1 - t) * x - 4], t; variables = [x, y])
+    starts = [ComplexF64[1.0, 2.0], ComplexF64[-1.0, -2.0]]
+    exec = GPUExecutor(
+        KernelAbstractions.CPU();
+        precision = GPUPrecision.FLOAT64,
+        fallback = SerialExecutor(),
+        min_gpu_paths = 1,
+        workgroup_size = 64,
+    )
+    return solve(H, Continuation(starts); executor = exec, seed = SEED, show_progress = false)
+end
+
+function subspace_problem()
+    @polyvar x y z
+    F = System([x^2 + y^2 + z^2 - 1, x * y - z + 0.25]; variables = [x, y, z])
+    L1 = AffineSubspace(ComplexF64[1.0 0.3 -0.2], ComplexF64[0.1])
+    L2 = AffineSubspace(ComplexF64[0.2 1.0 0.4], ComplexF64[-0.15])
+    starts = solutions(
+        solve(slice(F, L1), TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false),
+    )
+    return F, starts, L1, L2
+end
+
+function run(::Val{:subspace_intrinsic_gpu_fp64})
+    F, starts, L1, L2 = subspace_problem()
+    exec = GPUExecutor(
+        KernelAbstractions.CPU();
+        precision = GPUPrecision.FLOAT64,
+        fallback = SerialExecutor(),
+        min_gpu_paths = 1,
+        workgroup_size = 64,
+    )
+    return solve(
+        F, Continuation(starts, L1 => L2; coords = SubspaceCoords.INTRINSIC);
+        executor = exec, seed = SEED, show_progress = false,
+    )
+end
+
+function run(::Val{:subspace_extrinsic_gpu_fp64})
+    F, starts, L1, L2 = subspace_problem()
+    exec = GPUExecutor(
+        KernelAbstractions.CPU();
+        precision = GPUPrecision.FLOAT64,
+        fallback = SerialExecutor(),
+        min_gpu_paths = 1,
+        workgroup_size = 64,
+    )
+    return solve(
+        F, Continuation(starts, L1 => L2; coords = SubspaceCoords.EXTRINSIC);
         executor = exec, seed = SEED, show_progress = false,
     )
 end

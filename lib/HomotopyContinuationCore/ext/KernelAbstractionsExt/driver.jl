@@ -9,15 +9,16 @@ const DEFAULT_BATCH_BYTES = 512 * 1024 * 1024
 
 function batch_buffer_dims(spec::HCN.GPUHomotopySpec)
     n = spec.n
-    m_work = max(n, spec.m_target_full)
-    need_work = spec.kind == HCN.GPUHomotopyKind.START_TARGET || !isempty(spec.rand_perm)
+    is_intr = spec.kind == HCN.GPUHomotopyKind.SUBSPACE_INTRINSIC
+    m_work = max(n, spec.m_target_full, Int(spec.target_jac.n))
+    need_work = spec.kind == HCN.GPUHomotopyKind.START_TARGET || !isempty(spec.rand_perm) || is_intr
     tape_jac_len = max(
         Int(spec.target_jac.tape_len),
         Int(spec.start_jac.tape_len),
         Int(spec.target_eval.tape_len),
     )
     tape_res_len = Int(spec.target_eval.tape_len)
-    need_dual = Int(spec.target_eval.np) > 0
+    need_dual = Int(spec.target_eval.np) > 0 || is_intr
     return (n, m_work, tape_jac_len, tape_res_len, need_work, need_dual)
 end
 
@@ -43,7 +44,26 @@ function pack_starts_soa!(
     )::Nothing where {T}
     n = spec.n
     is_sweep = spec.kind == HCN.GPUHomotopyKind.PARAMETER_SWEEP
+    is_intr = spec.kind == HCN.GPUHomotopyKind.SUBSPACE_INTRINSIC
     has_sel = !isempty(spec.selected_idxs)
+    if is_intr
+        sub = spec.subspace
+        γ1 = sub.γ1
+        a0 = sub.a0
+        n_amb = size(γ1, 1)
+        @inbounds for (p, item) in enumerate(items)
+            sidx = has_sel ? spec.selected_idxs[item] : item
+            x0 = spec.starts[sidx]
+            for j in 1:n
+                acc = zero(ComplexF64)
+                for i in 1:n_amb
+                    acc += conj(γ1[i, j]) * (x0[i] - a0[i])
+                end
+                starts_soa[p, j] = Complex{T}(acc)
+            end
+        end
+        return nothing
+    end
     @inbounds for (p, item) in enumerate(items)
         sidx = if is_sweep
             fldmod1(item, spec.n_starts)[2]
@@ -934,13 +954,14 @@ function finish_batch_into!(
         rejs::Vector{Int32},
         statuses::Vector{Int32},
         windings::Vector{Int32},
+        subspace::HCN.GPUSubspaceData,
         report::P,
         stop::S,
     )::Nothing where {W <: HCN.PathWork{HCN.PathResult}, P, S}
     slot[1] = HCN.finish_gpu_batch!(
         fallback, pool, work, batch_items,
         xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
-        report, stop, windings,
+        report, stop, windings, subspace,
     )
     return nothing
 end
@@ -994,7 +1015,7 @@ function run_gpu_precision_loop(
             batch_prs = HCN.finish_gpu_batch!(
                 fallback, pool, work, batch_items,
                 xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
-                report, stop, windings,
+                report, stop, windings, spec.subspace,
             )
             append!(out, batch_prs)
             length(batch_prs) < length(batch_items) && break
@@ -1022,14 +1043,14 @@ function run_gpu_precision_loop(
                 pending_task = Threads.@spawn finish_batch_into!(
                     pending_slot, fallback, pool, work, batch_items,
                     xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings,
-                    report, stop,
+                    spec.subspace, report, stop,
                 )
                 has_pending = true
             else
                 batch_prs = HCN.finish_gpu_batch!(
                     fallback, pool, work, batch_items,
                     xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
-                    report, stop, windings,
+                    report, stop, windings, spec.subspace,
                 )
                 append!(out, batch_prs)
             end
@@ -1199,7 +1220,7 @@ function run_gpu_mixed_loop(
         batch_prs = HCN.finish_gpu_batch!(
             fallback, pool, work, batch_items,
             xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
-            report, stop, windings,
+            report, stop, windings, spec.subspace,
         )
         append!(out, batch_prs)
         length(batch_prs) < N && break
@@ -1236,6 +1257,14 @@ function run_gpu_mixed_ops(
     elseif kind == HCN.GPUHomotopyKind.PARAMETER_SWEEP
         return run_gpu_mixed_loop(
             make_host_parameter_sweep, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    elseif kind == HCN.GPUHomotopyKind.SUBSPACE_EXTRINSIC
+        return run_gpu_mixed_loop(
+            make_host_subspace_extrinsic, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    elseif kind == HCN.GPUHomotopyKind.SUBSPACE_INTRINSIC
+        return run_gpu_mixed_loop(
+            make_host_subspace_intrinsic, Ops, exec, pool, work, spec, idxs, report, stop,
         )
     else
         # Polyhedral Phase 1 log-time toric homotopy requires FP64 Jacobians; run full FP64+DF64.
@@ -1290,6 +1319,14 @@ function run_gpu_precision_ops(
     elseif kind == HCN.GPUHomotopyKind.PARAMETER_SWEEP
         return run_gpu_for_maker(
             make_host_parameter_sweep, T, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    elseif kind == HCN.GPUHomotopyKind.SUBSPACE_EXTRINSIC
+        return run_gpu_for_maker(
+            make_host_subspace_extrinsic, T, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    elseif kind == HCN.GPUHomotopyKind.SUBSPACE_INTRINSIC
+        return run_gpu_for_maker(
+            make_host_subspace_intrinsic, T, Ops, exec, pool, work, spec, idxs, report, stop,
         )
     else
         return run_gpu_for_maker(

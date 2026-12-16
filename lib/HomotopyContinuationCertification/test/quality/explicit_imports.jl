@@ -1,4 +1,6 @@
 using Test
+using Adapt: Adapt
+using KernelAbstractions: KernelAbstractions
 using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
@@ -22,6 +24,7 @@ test_explicit_imports(
     extensions = (
         Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
         Base.get_extension(Cert, :MonodromyHomotopyExt),
+        Base.get_extension(Cert, :KernelAbstractionsExt),
     ),
     extension_qualified_owners = (HomotopyContinuationCore, MonodromyHomotopy, NAG),
     test_dir = dirname(@__DIR__),
