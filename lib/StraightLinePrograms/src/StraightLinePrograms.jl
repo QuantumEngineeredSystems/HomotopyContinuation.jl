@@ -60,6 +60,7 @@ include("tape_compiler.jl")
 include("expression_compiler.jl")
 include("polynomial_compiler.jl")
 include("interpreter.jl")
+include("inplace_interpreter.jl")
 include("codegen.jl")
 include("polynomial_input.jl")
 include("lowering.jl")
@@ -74,15 +75,16 @@ public FSVec, FSMat, stable_sort!, stable_sortperm, isgreater_than
 public insertion_sort!
 public is_variable, variable, variable_array, unique_variable, map_subscripts
 public as_variables, as_expressions, default_variables
-public rational_variables, effective_variables_excluding
 public divide_coefficients, expression_scale, has_real_coefficients
 public expression_degrees, weighted_degrees, variable_group_degrees
-public support_coefficients, vectors, taylor_op_pow_int, op_inv, in_fast_window
+public support_coefficients, vectors, taylor_op_pow_int, op_inv, op_sqr, in_fast_window
 public SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
 public evaluate!, evaluate_and_jacobian!, taylor!, taylor_pair!, nparameters
 public evaluate_once!, evaluate_and_jacobian_once!, compile_mode, instruction_sequences
 public constant_param_derivative
-public OpType, op_call, Instruction, ExecRun, ExecRunT
-public generate_run_arms, compile_exec_runs, tape_constant
+public tape_constant
+public AbstractTapeBackend, InPlaceInterpreter, execute_jacobian!
+public tape_length, tape, reset_tape!, check_tape_backend
+public tape_set!, tape_constant!, tape_zero!, tape_apply!
 
 end # module

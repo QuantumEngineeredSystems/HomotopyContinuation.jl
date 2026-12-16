@@ -6,13 +6,12 @@
     CompileMode.COMPILED
     CompileMode.COMPILED_ALL
 
-Evaluation backend of a [`System`](@ref) or [`Homotopy`](@ref), chosen with the
-`compile` keyword. `INTERPRETED`, the default, runs a tape interpreter and
-generates no code, so the first evaluation starts at once. `COMPILED` generates
-Julia code for the value and the Jacobian and interprets the Taylor
-coefficients; `COMPILED_ALL` also generates the Taylor kernels. The compiled
-modes pay a compilation pause per system for faster evaluation, which pays off
-when one system is solved many times. All modes evaluate the same function.
+Evaluation backend selected when lowering a [`SystemSpec`](@ref) with [`lower`](@ref).
+`INTERPRETED`, the default, runs a tape interpreter and generates no code, so the first
+evaluation starts at once. `COMPILED` generates Julia code for the value and the Jacobian
+and interprets the Taylor coefficients; `COMPILED_ALL` also generates the Taylor kernels.
+The compiled modes pay a compilation pause per program for faster evaluation, which pays
+off when one program is evaluated many times. All modes evaluate the same function.
 """
 @enumx CompileMode::Int8 begin
     INTERPRETED

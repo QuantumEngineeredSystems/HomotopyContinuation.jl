@@ -1,5 +1,5 @@
 # Base's `sort!` compiles its algorithm selection for every comparator, a first-use
-# cost System construction would pay for each of its orderings.
+# cost lowering would pay for each of its orderings.
 const STABLE_SORT_RUN = 32
 
 """

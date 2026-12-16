@@ -742,15 +742,15 @@ function variables(
     return acc
 end
 
-# Named wrapper so `System` can fill in its `variables` keyword, which shadows
-# the `variables` function.
+# Named wrapper for callers whose `variables` keyword shadows the `variables` function.
 """
     default_variables(exprs, params) -> Vector{Expression}
 
-The variables of `exprs` other than `params`, in canonical order.
+The variables of `exprs` (symbolic [`Expression`](@ref)s or MultivariatePolynomials
+polynomials or rational functions) other than `params`, in canonical order.
 """
 default_variables(
-    exprs::AbstractVector{Expression}, params::Vector{Expression},
+    exprs::AbstractVector{Expression}, params::AbstractVector{Expression},
 )::Vector{Expression} = variables(exprs; parameters = params)
 
 function differentiate_node(e::SymExprT, v::Symbol)::SymExprT

@@ -16,12 +16,9 @@ using Random: Random
 using ProgressMeter: ProgressMeter
 using LinearAlgebra: LinearAlgebra
 
-import MultivariatePolynomials as MP
-
 using Arblib: Arblib, AcbMatrix, AcbRef, AcbRefVector, AcbRefMatrix, ArbRef, Mag
 using EnumX: @enumx
 using IntervalTrees: IntervalTrees
-using Moshi.Match: @match
 using PrecompileTools: @compile_workload
 
 using HomotopyContinuationCore:
@@ -42,11 +39,12 @@ using MonodromyHomotopy:
     AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
     CertifiedDuplicates
 
-# The arbitrary-precision interpreter mirrors the tape's operation vocabulary.
-using StraightLinePrograms: InstructionSequence, Instruction, Interpreter, execute!,
-    ExecRun, ExecRunT, OpType, op_call, generate_run_arms,
-    compile_exec_runs, has_real_coefficients, variable
-import StraightLinePrograms: tape_constant
+using StraightLinePrograms: InstructionSequence, Interpreter,
+    AbstractTapeBackend, InPlaceInterpreter,
+    execute!, execute_jacobian!, tape_length, tape, reset_tape!,
+    check_tape_backend, op_sqr, has_real_coefficients, variable
+import StraightLinePrograms: tape_constant, tape_set!, tape_constant!, tape_zero!,
+    tape_apply!
 
 import HomotopyContinuationCore: is_real, solution, solutions, real_solutions, nsolutions, clusters,
     statistics, return_code, path_worker
