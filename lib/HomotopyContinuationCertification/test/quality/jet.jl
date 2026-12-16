@@ -10,7 +10,11 @@ include(joinpath(dirname(dirname(@__DIR__)), "workloads.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "jet_analysis.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "quality", "exemptions.jl"))
 
-const TARGETS = (Cert, Base.get_extension(Cert, :NumericalAlgebraicGeometryExt))
+const TARGETS = (
+    Cert,
+    Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
+    Base.get_extension(Cert, :MonodromyHomotopyExt),
+)
 
 include(joinpath(@__DIR__, "exemptions.jl"))
 

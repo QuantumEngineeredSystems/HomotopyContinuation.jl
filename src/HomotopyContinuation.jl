@@ -23,10 +23,7 @@ using MonodromyHomotopy:
     independent_normal, weighted_normal,
     trace_test, TraceTestCode, TraceTestResult, trace_test_settings,
     trace_test_on_slice, slice_traces, pencil_points, PencilTranslate,
-    AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode,
-    AbstractDuplicateCheck, CertifiedDuplicates,
-    monodromy_certified_solutions, monodromy_certify_candidate,
-    monodromy_file_certified!, monodromy_certified_endpoint,
+    AbstractDuplicateCheck,
     EndpointRtol, find_start_pair, rebase
 using HomotopyContinuationCore:
     solve, System, CompositionSystem, compose,
@@ -182,10 +179,7 @@ public NoProgress, next_progress!, make_progress, make_progress_spinner
 public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces, pencil_points, PencilTranslate
 public instruction_sequences
 public init, solve!, foreach_path, replay_ntasks
-public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode
-public AbstractDuplicateCheck, CertifiedDuplicates
-public monodromy_certified_solutions, monodromy_certify_candidate
-public monodromy_file_certified!, monodromy_certified_endpoint
+public AbstractDuplicateCheck
 public TrackerCode, EndgameCode, start_parameters!, target_parameters!
 public AbstractSolutionResult, AbstractResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL

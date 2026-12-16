@@ -343,11 +343,7 @@ include("../../../test/helpers/solution_sets.jl")
         @test system(heuristic) === F
         @test trace_tol(heuristic) == 1.0e-6
 
-        @test_throws TypeError Monodromy(; duplicate_check = :certified)
-        # Without HomotopyContinuationCertification loaded.
-        @test_throws ArgumentError Monodromy(;
-            duplicate_check = MonodromyHomotopy.CertifiedDuplicates(),
-        )
+        @test_throws ArgumentError Monodromy(; duplicate_check = :certified)
     end
     # The trace sums one path per solution along the newest loop. A stop inside a
     # generation leaves it short, and a short sum is not a trace test.

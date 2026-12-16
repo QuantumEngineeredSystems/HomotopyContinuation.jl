@@ -21,7 +21,7 @@ using StraightLinePrograms: @var, Expression, FSMat, FSVec, TaylorVector,
 using HomotopyContinuationCore:
     AbstractAlgorithm, AbstractExecutor, AbstractSolutionResult,
     AffineChart, AffineChartHomotopy, AffineSubspace,
-    CertifiedEndpoint, CloneableSystem, CommonOptions, CompositionSystem, Continuation,
+    CloneableSystem, CommonOptions, CompositionSystem, Continuation,
     EndgameCode, EndgameOptions, EndgameTracker,
     FixedParameterSystem, GroupActions, InfNorm,
     NewtonCache, NoProgress,
@@ -31,7 +31,7 @@ using HomotopyContinuationCore:
     TrackSeed, Tracker, TrackerCode, TrackerOptions, UniquePoints, WorkerPool,
     accepted_steps, accuracy, add_point!, algorithm_tracker_options,
     ambient_dim, as_system,
-    certified_endpoint, check_option, check_parameter_free,
+    check_option, check_parameter_free,
     checked_seed, clusters, codim, compatible_projective_groups,
     conditioned_chart, current_point, dim, endgame_steps, executor, expressions,
     extrinsic, find_match, full_subspace,
@@ -62,10 +62,8 @@ export trace_test, TraceTestCode
 
 public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces
 public pencil_points, PencilTranslate
-public AbstractCertifiedSolutions, AbstractCertifiedCandidate, AddSolutionCode
-public AbstractDuplicateCheck, CertifiedDuplicates
-public monodromy_certified_solutions, monodromy_certify_candidate
-public monodromy_file_certified!, monodromy_certified_endpoint
+public AbstractDuplicateCheck, AbstractDuplicateStore, DuplicateVerdict
+public check_duplicate_check, duplicate_store, prepare_candidate, admit_candidate!
 public EndpointRtol, find_start_pair, rebase
 
 end # module

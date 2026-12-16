@@ -2,15 +2,15 @@ using Test
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore:
     System, SerialExecutor, ThreadedExecutor,
-    solve, solutions, nsolutions, results, Singularity,
+    solve, solution, solutions, nsolutions, results, Singularity,
     slice, AffineSubspace,
     SubspaceCoords, statistics,
     return_code,
-    residual, path_results
+    accuracy, condition_jacobian, is_singular, residual, path_results,
+    PathCode, PathResult
 using MonodromyHomotopy:
     Monodromy, MonodromyCode, base_point,
-    monodromy_certified_solutions, monodromy_certify_candidate, monodromy_file_certified!,
-    monodromy_certified_endpoint, AddSolutionCode
+    DuplicateVerdict, duplicate_store, prepare_candidate, admit_candidate!
 using HomotopyContinuationCertification:
     Certification, CertificationCache, CertifiedDuplicates, DistinctCertifiedSolutions,
     certify
@@ -72,24 +72,31 @@ certified(base...; kwargs...) = Monodromy(
         # A point 1e-7 short of a simple root, which a path would report singular
         # from its winding number and conditioning: certification files it as new
         # and stores the refined midpoint, at which the solution is well conditioned.
-        store = monodromy_certified_solutions(F, p, CertifiedDuplicates())
+        store = duplicate_store(CertifiedDuplicates(), F, p)
         near = ComplexF64[1.0 + 1.0e-7]
-        candidate = monodromy_certify_candidate(store, near)
-        @test monodromy_file_certified!(store, candidate, 1) == (AddSolutionCode.NEW, 1)
-        endpoint = monodromy_certified_endpoint(store, candidate)
-        @test abs(only(endpoint.solution) - 1) < 1.0e-12
-        @test endpoint.residual < 1.0e-12
-        @test endpoint.accuracy < 1.0e-12
-        @test endpoint.condition < 1.0e3
+        raw_res = PathResult(PathCode.SUCCESS, near; singular = true)
+        candidate = prepare_candidate(store, near)
+        verdict, rep, accepted = admit_candidate!(store, candidate, raw_res, 1)
+        @test verdict == DuplicateVerdict.NEW
+        @test rep == 1
+        @test !is_singular(accepted)
+        @test abs(only(solution(accepted)) - 1) < 1.0e-12
+        @test residual(accepted) < 1.0e-12
+        @test accuracy(accepted) < 1.0e-12
+        @test condition_jacobian(accepted) < 1.0e3
         # The same point is now a certified duplicate of the stored solution.
-        again = monodromy_certify_candidate(store, near)
-        @test monodromy_file_certified!(store, again, 2) == (AddSolutionCode.DUPLICATE, 1)
+        again = prepare_candidate(store, near)
+        verdict2, rep2, _ = admit_candidate!(store, again, raw_res, 2)
+        @test verdict2 == DuplicateVerdict.DUPLICATE
+        @test rep2 == 1
 
         # A point that is no solution certifies as neither. Refinement is off:
         # Newton would pull it onto a solution first.
-        raw = monodromy_certified_solutions(F, p, CertifiedDuplicates(; refine = false))
-        far = monodromy_certify_candidate(raw, ComplexF64[100.0])
-        @test first(monodromy_file_certified!(raw, far, 1)) == AddSolutionCode.INCONCLUSIVE
+        raw = duplicate_store(CertifiedDuplicates(; refine = false), F, p)
+        far_pt = ComplexF64[100.0]
+        far = prepare_candidate(raw, far_pt)
+        verdict3, _, _ = admit_candidate!(raw, far, PathResult(PathCode.SUCCESS, far_pt), 1)
+        @test verdict3 == DuplicateVerdict.DISCARDED
     end
 
     @testset "equivalence classes" begin

@@ -130,15 +130,7 @@ function admit!(
     end
     loop_tracked!(stats)
 
-    candidate = certify_candidate(MS, r)
-    # An interrupt lands before or after this block, never between the stored
-    # endpoint, its result and its permutation entry.
-    got_added = disable_sigint() do
-        slot, added = add_tracked_result!(MS, ws, results, r, candidate)
-        opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
-        slot != 0 && count_track!(stats, r.loop_id, r.id, slot)
-        added
-    end
+    got_added = admit_endpoint!(MS, ws, results, r)
     got_added || return nothing
     id = length(results)
 
@@ -311,7 +303,7 @@ function monodromy_solve_body!(
     )::MonodromyResult{S, P} where {P, S, E <: AbstractExecutor}
     MS.statistics = MonodromyStatistics()
     empty!(MS.unique_points)
-    reset_certified!(MS)
+    reset_duplicate_store!(MS)
     reset_trace!(MS)
     reset_loops!(MS)
     results = check_start_solutions!(MS, X)
@@ -364,7 +356,7 @@ function monodromy_solve_body!(
             trace_paths = traced ? length(results) : MS.trace_paths,
             trace_dropped = traced ? 0 : MS.trace_dropped,
             seed,
-            certified_check = MS.options.duplicate_check isa CertifiedDuplicates,
+            certified_check = !(MS.options.duplicate_check isa HeuristicDuplicates),
             fruitless_bound = fruitless_bound(stats),
         ),
         stats.permutations,

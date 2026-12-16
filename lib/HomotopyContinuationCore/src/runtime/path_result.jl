@@ -134,33 +134,6 @@ track_seed(
 )
 
 """
-    CertifiedEndpoint
-
-Named tuple `(; solution, accuracy, residual, condition)` carrying midpoint diagnostics
-for a certified endpoint passed to [`certified_endpoint`](@ref).
-"""
-const CertifiedEndpoint = @NamedTuple{
-    solution::Vector{ComplexF64}, accuracy::Float64, residual::Float64,
-    condition::Float64,
-}
-
-# The certified enclosure holds a single solution, so the endpoint is simple whatever
-# the tracker's condition estimate said.
-"""
-    certified_endpoint(r::PathResult, e::CertifiedEndpoint) -> PathResult
-
-Return a copy of `r` with its solution, accuracy, residual, and condition replaced by
-the certified midpoint diagnostics `e`.
-"""
-certified_endpoint(r::PathResult, e::CertifiedEndpoint)::PathResult = with_fields(
-    r,
-    (
-        solution = e.solution, accuracy = e.accuracy, residual = e.residual,
-        condition_jacobian = e.condition, singular = false,
-    ),
-)
-
-"""
     is_success(r::PathResult) -> Bool
 
 `true` if the path reached a finite endpoint at `t = 0`, regular or singular.
