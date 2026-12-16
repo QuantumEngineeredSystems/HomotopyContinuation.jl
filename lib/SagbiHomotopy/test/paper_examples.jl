@@ -198,11 +198,11 @@ end
             S6, Sagbi(; weight = w6, vary_linear_part = true);
             executor = SerialExecutor(), seed = TEST_SEED, show_progress = false,
         )
-        r6_thr = solve(
+        r6_threaded = solve(
             S6, Sagbi(; weight = w6, vary_linear_part = true);
             executor = ThreadedExecutor(), seed = TEST_SEED, show_progress = false,
         )
-        @test nsolutions(r6_ser) == nsolutions(r6_thr) == 14
-        verify_solutions(S6, solutions(r6_thr))
+        @test nsolutions(r6_ser) == nsolutions(r6_threaded) == 14
+        verify_solutions(S6, solutions(r6_threaded))
     end
 end
