@@ -285,6 +285,35 @@ const HC = HomotopyContinuation
         @test same_solution_set(solutions(r_t64), solutions(ref_t))
         @test same_solution_set(solutions(r_t32), solutions(ref_t))
 
+        # Cooperative shared-memory LU tiers (n = 8, 18, 36 > 32) in FP64 and FP32.
+        @testset "cooperative SMEM LU (n = $n_dim)" for n_dim in (8, 18, 36)
+            @var w[1:n_dim] q_coop
+            F_coop = System(
+                [w[i]^2 + 0.1 * w[mod1(i + 1, n_dim)] - q_coop for i in 1:n_dim];
+                variables = collect(w),
+                parameters = [q_coop],
+            )
+            x0_coop = fill(ComplexF64(1.0), n_dim)
+            p0_coop = ComplexF64[1.1]
+            p1_coop = ComplexF64[1.5 + 0.2im]
+            ref_coop = solve(
+                F_coop, Continuation([x0_coop], p0_coop => p1_coop);
+                executor = SerialExecutor(), seed = UInt32(13), show_progress = false,
+            )
+            r_coop64 = solve(
+                F_coop, Continuation([x0_coop], p0_coop => p1_coop);
+                executor = exec_lo, seed = UInt32(13), show_progress = false,
+            )
+            r_coop32 = solve(
+                F_coop, Continuation([x0_coop], p0_coop => p1_coop);
+                executor = exec_f32, seed = UInt32(13), show_progress = false,
+            )
+            @test nsolutions(r_coop64) == nsolutions(ref_coop) == 1
+            @test nsolutions(r_coop32) == nsolutions(ref_coop) == 1
+            @test same_solution_set(solutions(r_coop64), solutions(ref_coop))
+            @test same_solution_set(solutions(r_coop32), solutions(ref_coop))
+        end
+
         it = CommonSolve.init(F_sq, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
         @test_throws ArgumentError HomotopyContinuationCore.replay_ntasks(it)
         @test_throws ArgumentError HomotopyContinuationCore.foreach_path((s, k, pr) -> nothing, () -> nothing, it)
