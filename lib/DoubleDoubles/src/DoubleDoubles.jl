@@ -10,7 +10,9 @@ module DoubleDoubles
 using Printf: Printf
 
 include("double_f64.jl")
+include("double_f32.jl")
 
 export DoubleF64, ComplexDF64
+public DoubleF32, ComplexDF32
 
 end

@@ -1,6 +1,7 @@
 module KernelAbstractionsExt
 
 using Adapt: Adapt, adapt
+using DoubleDoubles: DoubleF64, DoubleF32
 using KernelAbstractions: KernelAbstractions, Backend, allocate, synchronize,
     @kernel, @index, @Const, @localmem, @synchronize
 using StraightLinePrograms: execute_runs_soa!, execute_runs_dual_soa!,
