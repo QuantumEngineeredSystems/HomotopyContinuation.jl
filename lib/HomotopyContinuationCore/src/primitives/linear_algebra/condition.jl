@@ -303,12 +303,6 @@ function inf_norm_matrix(
     return norm_val
 end
 
-"""
-    LinearAlgebra.cond(WS::MatrixWorkspace)
-
-Estimate the condition number of `WS` in the infinity norm. A NaN entry gives
-NaN, as `LinearAlgebra.cond` does.
-"""
 function LA.cond(WS::MatrixWorkspace)
     m, n = size(WS)
     if m == n == 1

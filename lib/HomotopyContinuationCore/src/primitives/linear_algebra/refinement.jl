@@ -234,16 +234,6 @@ function iterative_refinement!(
     return iterative_refinement!(x, M, b, norm, tol, max_iters)
 end
 
-"""
-    iterative_refinement!(x, WS::MatrixWorkspace, b; tol = sqrt(eps()), max_iters = 3)
-
-Improve an approximate solution `x` of `WS * x = b` in place by mixed-precision
-iterative refinement, with residuals computed in double-double precision. Stops
-once the relative correction in the infinity norm is below `tol`, when it stops
-decreasing, or after `max_iters` rounds, and returns `(accuracy, diverged)`: the
-last relative correction and whether the refinement stopped because it grew or
-became non-finite.
-"""
 function iterative_refinement!(
         x::AbstractVector{ComplexF64},
         M::MatrixWorkspace,

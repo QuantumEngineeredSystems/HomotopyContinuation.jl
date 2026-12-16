@@ -4,7 +4,6 @@ using DoubleDoubles: DoubleF64, ComplexDF64
 using HomotopyContinuation: CompileMode, TaylorVector, coefficients, degrees,
     evaluate!, evaluate_and_jacobian!, fix_parameters, nparameters, nvariables,
     set_parameters!, taylor!
-using HomotopyContinuationCore: target_parameters!
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using FixedSizeArrays: FixedSizeVectorDefault, FixedSizeMatrixDefault
@@ -167,7 +166,7 @@ const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPIL
         @test u ≈ evaluate(F, xvals, p0) rtol = 1.0e-14
     end
 
-    @testset "set_parameters! retargets both ends, the one-sided forms one" begin
+    @testset "set_parameters! retargets both ends" begin
         F = System(polys; variables = vars, parameters = params)
         H = ParameterHomotopy(F, p0 => p0)
         set_parameters!(H, p1 => p0)
@@ -175,11 +174,7 @@ const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPIL
         u = buffer(zeros(ComplexF64, 2))
         evaluate!(u, H, buffer(xvals), t)
         @test u ≈ evaluate(F, xvals, pt) rtol = 1.0e-12
-        target_parameters!(H, p1)
-        evaluate!(u, H, buffer(xvals), complex(0.0))
-        @test u ≈ evaluate(F, xvals, p1) rtol = 1.0e-14
         @test_throws ArgumentError set_parameters!(H, p1[1:1] => p0)
-        @test_throws ArgumentError target_parameters!(H, ComplexF64[])
     end
 
     @testset "a parameter-free system has Taylor coefficients in x alone" begin

@@ -1,14 +1,6 @@
 # Exact integer linear algebra (BigInt HNF, integer kernel basis, lattice index)
 # and a self-contained Bland-rule Simplex solver for strict cone feasibility.
 
-"""
-    column_hnf(A::AbstractMatrix{<:Integer}) -> (H::Matrix{BigInt}, U::Matrix{BigInt}, rank::Int)
-
-Compute the column Hermite Normal Form of `A` over `BigInt`: `A * U == H` with
-`U` unimodular. The first `rank` columns of `H` are linearly independent in
-lower-echelon form with positive pivots, and the remaining columns of `U` form
-a Z-basis of `ker_Z(A)`.
-"""
 function column_hnf(A::AbstractMatrix{<:Integer})::Tuple{Matrix{BigInt}, Matrix{BigInt}, Int}
     m, n = size(A)
     H = Matrix{BigInt}(undef, m, n)
@@ -102,23 +94,12 @@ function unimodular_col_update!(
     return nothing
 end
 
-"""
-    integer_kernel_basis(A::AbstractMatrix{<:Integer}) -> Matrix{BigInt}
-
-Return a matrix whose columns form a Z-basis of `ker_Z(A)`.
-"""
 function integer_kernel_basis(A::AbstractMatrix{<:Integer})::Matrix{BigInt}
     _, U, r = column_hnf(A)
     n = size(A, 2)
     return U[:, (r + 1):n]
 end
 
-"""
-    lattice_index(A::AbstractMatrix{<:Integer}) -> Int
-
-Return the index `[Z^m : im_Z(A)]` when `A` has full row rank `m`, or `0`
-when `rank(A) < m`.
-"""
 function lattice_index(A::AbstractMatrix{<:Integer})::Int
     m = size(A, 1)
     m == 0 && return 1

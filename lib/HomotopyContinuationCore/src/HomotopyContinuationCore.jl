@@ -55,7 +55,6 @@ public expand, monomials, coefficients, degrees, nvariables, nparameters, npaths
 public Projective, Affine, orbit, InfNorm, EuclideanNorm, SubspaceCoords
 public CompositionSystem, FixedParameterSystem, FixedParameterHomotopy
 public equation_scales, VariableGroup, projective_groups
-public dense_poly, rand_poly, coeffs_as_dense_poly
 public ResultIterator, selection, select_paths, restrict, start_solutions
 public total_degree_start_solutions
 public winding_number, accepted_steps, rejected_steps, last_path_point, valuation
@@ -66,18 +65,15 @@ public ExtrinsicDescription, IntrinsicDescription, intrinsic, extrinsic, is_line
 public ambient_dim, rand_subspace!, translate, geodesic, geodesic_distance, coord_change
 public UniquePoints, add_point!, search_in_radius
 public write_solutions, read_solutions, write_parameters, read_parameters
-public TaylorVector
 public evaluate!, evaluate_and_jacobian!, taylor!
 public StraightLineHomotopy, SubspaceTracker, track_segment!
 public sweep_subspace_paths, StopOnNonRegular, set_subspace!
 public SlicedSystem, chart, AffineChart
-public MatrixWorkspace, updated!, factorize!, iterative_refinement!
-public skeel_row_scaling!, apply_row_scaling!
-public WeightedNorm, satisfies_triangle_inequality
+public satisfies_triangle_inequality
 public NoProgress, next_progress!, make_progress, update_progress!
 public instruction_sequences
 public init, solve!, foreach_path, replay_ntasks
-public TrackerCode, EndgameCode, target_parameters!
+public TrackerCode, EndgameCode
 public TrackSeed, track_seed, current_point, endgame_steps, used_extended_precision
 public update_path_result, residual_in_double_double, clone_homotopy
 public AbstractSolutionResult, AbstractHomotopy
@@ -88,7 +84,8 @@ public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
 public map_queue!, with_queue_workers, path_worker, work_modules
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
-public AbstractPathsAlgorithm, AbstractStartSystemAlgorithm, PathRoute, TrackingPlan, SolveCache, track_route!
+public AbstractStartSystemAlgorithm, PathRoute, HomotopyRoute, route_homotopy
+public TrackingPlan, plan_route, tracker_options, endgame_options, SolveCache, track_route!
 public worker_pool, solve_cache, start_points, early_stop_callback
 public CommonOptions, EarlyStop, checked_excess_residual_tol
 public ExcessCheckers, square_up, chart_polynomial_system
@@ -106,7 +103,6 @@ const LA = LinearAlgebra
 using DoubleDoubles: DoubleF64, ComplexDF64
 using StraightLinePrograms: @var, Expression, subs,
     expand, is_polynomial,
-    dense_poly, rand_poly, coeffs_as_dense_poly,
     TaylorVector, InstructionSequence, CompileMode,
     FSVec, FSMat,
     stable_sortperm, isgreater_than, insertion_sort!,

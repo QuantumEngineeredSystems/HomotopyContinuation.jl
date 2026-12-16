@@ -74,20 +74,6 @@ Base.@kwdef struct WeightedNormOptions
     scale_max::Float64 = exp2(511)
 end
 
-"""
-    WeightedNorm(n::Integer)
-    WeightedNorm(weights::AbstractVector{<:Real})
-
-The weighted infinity norm with positive, finite `weights`, all one for
-`WeightedNorm(n)`. It can be passed wherever a `distance` is taken, and it
-satisfies the triangle inequality.
-
-`N::WeightedNorm` is callable: `N(x)` is the norm
-``\\max_i |x_i / w_i|`` and `N(x, y)` the distance
-``\\max_i |(x_i - y_i) / w_i|``. Vectors whose length differs from the number
-of weights throw a `DimensionMismatch`. The tracker adapts the weights of its own
-`WeightedNorm` along a path, so one `WeightedNorm` belongs to one worker.
-"""
 struct WeightedNorm
     weights::FSVec{Float64}
     inv_weights::FSVec{Float64}
@@ -336,8 +322,8 @@ end
     satisfies_triangle_inequality(distance) -> Bool
 
 Return `true` when `distance` is a metric satisfying the triangle inequality so
-spatial-tree searches can prune subtrees safely. Defaults to `false`; `InfNorm`,
-`EuclideanNorm`, and `WeightedNorm` return `true`.
+spatial-tree searches can prune subtrees safely. Defaults to `false`; [`InfNorm`](@ref)
+and [`EuclideanNorm`](@ref) return `true`.
 """
 satisfies_triangle_inequality(_)::Bool = false
 satisfies_triangle_inequality(::InfNorm)::Bool = true

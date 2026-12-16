@@ -5,6 +5,14 @@ Abstract supertype for tracking-route descriptors carried by a [`TrackingPlan`](
 """
 abstract type PathRoute end
 
+"""
+    HomotopyRoute <: PathRoute
+
+Abstract supertype for [`PathRoute`](@ref) descriptors whose worker is an
+[`EndgameTracker`](@ref) tracking an [`AbstractHomotopy`](@ref). Subtypes
+implement [`route_homotopy`](@ref) and inherit [`worker_pool`](@ref),
+[`path_worker`](@ref), and [`track_route!`](@ref) automatically.
+"""
 abstract type HomotopyRoute <: PathRoute end
 
 builds_independent_workers(::PathRoute)::Bool = true
@@ -36,6 +44,27 @@ TrackingPlan(
     options.endgame_options, excess_checkers, run.seed,
 )
 
+"""
+    plan_route(plan::TrackingPlan) -> PathRoute
+
+Return the [`PathRoute`](@ref) carried by `plan`.
+"""
+plan_route(plan::TrackingPlan) = plan.route
+
+"""
+    tracker_options(plan::TrackingPlan) -> TrackerOptions
+
+Return the [`TrackerOptions`](@ref) configured on `plan`.
+"""
+tracker_options(plan::TrackingPlan)::TrackerOptions = plan.tracker_options
+
+"""
+    endgame_options(plan::TrackingPlan) -> EndgameOptions
+
+Return the [`EndgameOptions`](@ref) configured on `plan`.
+"""
+endgame_options(plan::TrackingPlan)::EndgameOptions = plan.endgame_options
+
 builds_independent_workers(plan::TrackingPlan)::Bool =
     builds_independent_workers(plan.route)
 
@@ -43,6 +72,15 @@ route_module(r::PathRoute)::Module = parentmodule(typeof(r))
 
 work_modules(plan::TrackingPlan)::Tuple{Module, Module} =
     (parentmodule(typeof(plan)), route_module(plan.route))
+
+"""
+    route_homotopy(route::HomotopyRoute) -> AbstractHomotopy
+
+Build a fresh task-local [`AbstractHomotopy`](@ref) instance for `route`.
+[`HomotopyRoute`](@ref) subtypes implement this hook so [`path_worker`](@ref)
+can wrap it in an [`EndgameTracker`](@ref) automatically.
+"""
+function route_homotopy end
 
 path_worker(plan::TrackingPlan{<:HomotopyRoute})::EndgameTracker =
     route_tracker(plan.route, plan.tracker_options, plan.endgame_options)

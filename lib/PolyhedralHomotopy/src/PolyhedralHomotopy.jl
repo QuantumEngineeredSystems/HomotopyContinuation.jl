@@ -25,9 +25,11 @@ using HomotopyContinuationCore:
     System, SystemEvaluator, TrackSeed, Tracker, TrackerCode, TrackerOptions,
     TrackingPlan, WorkerPool,
     accepted_steps, chart_polynomial_system, checked_excess_residual_tol,
-    current_point, executor, ntasks, nvariables, rejected_steps,
-    seed, solve, square_up, track!, track_seed, update_path_result
+    current_point, endgame_options, executor, ntasks, nvariables, plan_route,
+    rejected_steps, seed, solve, square_up, track!, track_seed, tracker_options,
+    update_path_result
 import HomotopyContinuationCore:
+    algorithm_endgame_options, algorithm_tracker_options,
     early_stop_callback, npaths, path_worker,
     residual_in_double_double, solve_cache, start_points, track_route!, worker_pool
 

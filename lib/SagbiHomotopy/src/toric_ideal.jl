@@ -444,13 +444,6 @@ function toric_ideal_generators_from_binomials(
     return Tuple{Vector{Int}, Vector{Int}}[(g.lead, g.tail) for g in G]
 end
 
-"""
-    toric_ideal_generators(A::AbstractMatrix{<:Integer}) -> Vector{Tuple{Vector{Int}, Vector{Int}}}
-
-Compute a generating set (Markov basis) of the homogeneous toric ideal
-`I_A = ker(C[z_1,...,z_K] -> C[x], z_i -> x^{A[:, i]})`. Each element `(u, v)`
-represents the binomial `z^u - z^v` with `u, v >= 0` and disjoint support.
-"""
 function toric_ideal_generators(A::AbstractMatrix{<:Integer})::Vector{Tuple{Vector{Int}, Vector{Int}}}
     return toric_ideal_generators_from_binomials(reduced_kernel_binomials(A), size(A, 2))
 end

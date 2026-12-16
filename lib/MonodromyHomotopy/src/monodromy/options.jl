@@ -420,6 +420,9 @@ Monodromy(
 ) where {D, GA, CB, PS, DC, B} =
     Monodromy{DC, typeof(options), B}(common, options, coords, starts, base)
 
+algorithm_tracker_options(alg::Monodromy)::TrackerOptions = alg.common.tracker_options
+algorithm_endgame_options(alg::Monodromy)::EndgameOptions = alg.common.endgame_options
+
 # The base of `Monodromy()`, which the algorithm using it supplies.
 struct NoBase end
 

@@ -52,6 +52,8 @@ Polyhedral(;
     checked_excess_residual_tol(excess_residual_tol),
 )
 
+algorithm_tracker_options(alg::Polyhedral)::TrackerOptions = alg.common.tracker_options
+algorithm_endgame_options(alg::Polyhedral)::EndgameOptions = alg.common.endgame_options
 early_stop_callback(alg::Polyhedral)::EarlyStop = alg.early_stop
 
 # `update_weights!` mutates the `ToricHomotopy` the tracker captured.
@@ -75,16 +77,18 @@ worker_pool(::PolyhedralRoute)::WorkerPool{PolyhedralWorkerState} =
 
 # The constructors copy the shared coefficient vectors.
 function path_worker(plan::TrackingPlan{PolyhedralRoute})::PolyhedralWorkerState
-    r = plan.route
+    r = plan_route(plan)
+    topts = tracker_options(plan)
+    eopts = endgame_options(plan)
     toric_H = ToricHomotopy(Evaluator(r.support_system), r.start_coeffs)
-    toric_tracker = Tracker(toric_H; options = plan.tracker_options)
+    toric_tracker = Tracker(toric_H; options = topts)
     coeff_H = ParameterHomotopy(
         SystemEvaluator(r.support_system),
         reduce(vcat, r.start_coeffs) => reduce(vcat, r.target_coeffs);
         homogeneous_in_parameters = true,
     )
     coeff_tracker = EndgameTracker(
-        coeff_H; options = plan.endgame_options, tracker_options = plan.tracker_options,
+        coeff_H; options = eopts, tracker_options = topts,
     )
     n = size(toric_H)[2]
     return PolyhedralWorkerState(

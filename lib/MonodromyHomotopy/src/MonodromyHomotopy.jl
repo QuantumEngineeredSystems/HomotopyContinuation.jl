@@ -28,7 +28,7 @@ using HomotopyContinuationCore:
     Result, ResultIterator, RunSettings, SerialExecutor, Singularity, SlicedSystem,
     StopOnNonRegular, SubspaceCoords, SubspaceTracker, System, SystemEvaluator, SystemLike,
     TrackSeed, Tracker, TrackerCode, TrackerOptions, UniquePoints, WorkerPool,
-    accepted_steps, accuracy, add_point!, algorithm_tracker_options,
+    accepted_steps, accuracy, add_point!,
     ambient_dim, as_system,
     check_option, check_parameter_free,
     clusters, codim, compatible_projective_groups,
@@ -45,6 +45,7 @@ using HomotopyContinuationCore:
     translate, update_path_result, update_progress!, used_extended_precision,
     with_queue_workers, with_worker_state
 import HomotopyContinuationCore:
+    algorithm_endgame_options, algorithm_tracker_options,
     chart, path_results, path_worker, return_code, show_field, solution,
     solve, statistics, system
 

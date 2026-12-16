@@ -5,13 +5,13 @@ import HomotopyContinuationCore as HC
 using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles, ComplexDF64
-using StraightLinePrograms: StraightLinePrograms, FSVec, FSMat
+using StraightLinePrograms: StraightLinePrograms, FSVec, FSMat, TaylorVector
 using HomotopyContinuationCore: System, StraightLineHomotopy,
     Tracker, TrackerCode, TrackerOptions,
     NewtonCorrector, CorrectorCode, NewtonCorrectorResult,
     Predictor, PredictionMethod,
     Jacobian, MatrixWorkspace, WeightedNorm,
-    TaylorVector, EndgameTracker, EndgameCode, EndgameOptions,
+    EndgameTracker, EndgameCode, EndgameOptions,
     EndgameState, Valuation
 using HomotopyContinuationCore: ParameterHomotopy, evaluate!,
     evaluate_and_jacobian!, taylor!, updated!

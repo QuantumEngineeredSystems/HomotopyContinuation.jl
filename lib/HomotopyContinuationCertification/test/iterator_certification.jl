@@ -9,7 +9,7 @@ using HomotopyContinuationCore:
     ParameterHomotopy, select_paths, Continuation, solution, is_singular
 using HomotopyContinuationCertification:
     IteratorCertification, IteratorCertificationResult, BSPPartition,
-    Certification, IComplexF64, certify, bsp,
+    Certification, certify, bsp,
     certificates, certificate_index, enclosure
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -275,10 +275,13 @@ end
     F = System([x^2 - 2, y - 1]; variables = [x, y])
     ri = init(F; executor = SerialExecutor(), seed = 0x17, show_progress = false)
     base = certify(F, ri, quiet(; leaf_size_bound = 2))
-    pos = only(
-        filter(c -> real(IComplexF64(Arblib.ref(enclosure(c), 1, 1))).lo > 0, certificates(base)),
-    )
-    re = real(IComplexF64(Arblib.ref(enclosure(pos), 1, 1)))
+    a, b = Arblib.Arf(; prec = 53), Arblib.Arf(; prec = 53)
+    function real_bounds(c)
+        Arblib.get_interval!(a, b, Arblib.realref(Arblib.ref(enclosure(c), 1, 1)); prec = 53)
+        return (lo = Arblib.get_d(a, RoundDown), hi = Arblib.get_d(b, RoundUp))
+    end
+    pos = only(filter(c -> real_bounds(c).lo > 0, certificates(base)))
+    re = real_bounds(pos)
     @test re.lo < re.hi
 
     # Cut at the upper endpoint: the enclosure ends on the cut and merges both leaves.

@@ -11,6 +11,9 @@ StartPair(x::Vector{ComplexF64}, p::Vector{ComplexF64}) = StartPair(true, x, p)
 
 is_parameterized(pair::StartPair)::Bool = !isempty(pair.p)
 
+default_seed()::UInt32 = seed(RunSettings())
+validate_seed(s::Integer)::UInt32 = seed(RunSettings(; seed = s))
+
 """
     find_start_pair(F; seed, max_tries = 1_000, atol = 1e-12, rtol = 1e-12) -> (; x, p)
 
@@ -23,9 +26,6 @@ system's entropy when not given. `atol` and `rtol` are the tolerances of the
 Newton refinement of a found pair; `atol` is positive. Throws an `ErrorException`
 when `max_tries` draws find no pair.
 """
-default_seed()::UInt32 = seed(RunSettings())
-validate_seed(s::Integer)::UInt32 = seed(RunSettings(; seed = s))
-
 function find_start_pair(
         F::Union{System, CompositionSystem};
         seed::Integer = default_seed(),
