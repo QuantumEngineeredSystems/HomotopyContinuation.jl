@@ -1602,13 +1602,32 @@ function file_certificate!(
     return (code, 0, stored)
 end
 
+worker_certification_cache(d::DistinctCertifiedSolutions)::CertificationCache =
+    CertificationCache(d.system)
+
 prepare_distinct_candidate!(
     d::DistinctCertifiedSolutions, x::Vector{ComplexF64},
-) = certify_candidate!(d, x, d.cache, 0)
+    cache::CertificationCache = d.cache,
+) = certify_candidate!(d, x, cache, 0)
 
 function file_distinct_candidate!(
-        d::DistinctCertifiedSolutions{S, C}, cert::C, index::Int,
+        d::DistinctCertifiedSolutions{S, C}, status::AddSolutionCode.T,
+        representative::Int, cert::C, index::Int,
     ) where {S, C}
+    if status == AddSolutionCode.DUPLICATE
+        return (AddSolutionCode.DUPLICATE, representative, cert)
+    end
+    # A certificate filed by an earlier job after this worker certified may already
+    # enclose this candidate; checking before branching on INCONCLUSIVE vs NEW keeps
+    # verdicts and precision refinement identical to serial admission.
+    s = solution_candidate(cert)
+    found, certᵢ = Base.@lock d.access_lock begin
+        isempty(d.distinct.stored) ? (false, cert) :
+            guaranteed_duplicate_certificate(d.distinct, s)
+    end
+    found && return (AddSolutionCode.DUPLICATE, certificate_index(certᵢ), certᵢ)
+    status == AddSolutionCode.INCONCLUSIVE &&
+        return (AddSolutionCode.INCONCLUSIVE, 0, cert)
     Threads.atomic_max!(d.tally.largest_index, index)
     return file_certificate!(d, cert, index, d.cache)
 end

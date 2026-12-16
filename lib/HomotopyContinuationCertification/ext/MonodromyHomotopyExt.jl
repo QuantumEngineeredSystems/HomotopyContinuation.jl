@@ -12,15 +12,16 @@ using MonodromyHomotopy:
     Monodromy, MonodromyResult, base_point,
     AbstractDuplicateStore, DuplicateVerdict
 import MonodromyHomotopy:
-    check_duplicate_check, duplicate_store, prepare_candidate, admit_candidate!
+    check_duplicate_check, duplicate_store, prepare_cache, empty_candidates,
+    prepare_candidate, admit_candidate!
 using HomotopyContinuationCertification:
     HomotopyContinuationCertification as Cert,
     Certification, CertificationCache, CertifiedDuplicates, DistinctCertifiedSolutions,
     AddSolutionCode
 import HomotopyContinuationCertification: certify
 
-# Monodromy certifies one candidate at a time, so the accumulator's own
-# certification cache serves every candidate.
+# Filing and midpoint diagnostics run on the admitting task using `d.cache`, while
+# concurrent candidate certification uses each worker's own `CertificationCache`.
 struct CertifiedDuplicateStore{D <: DistinctCertifiedSolutions} <: AbstractDuplicateStore
     distinct::D
 end
@@ -44,10 +45,25 @@ function duplicate_store(
     )
 end
 
+prepare_cache(store::CertifiedDuplicateStore)::CertificationCache =
+    Cert.worker_certification_cache(store.distinct)
+
+empty_candidates(
+    ::CertifiedDuplicateStore{DistinctCertifiedSolutions{S, C}},
+) where {S, C} = CertifiedCandidate{C}[]
+
 function prepare_candidate(
         store::CertifiedDuplicateStore, x::Vector{ComplexF64},
     )
     status, representative, cert = Cert.prepare_distinct_candidate!(store.distinct, x)
+    return CertifiedCandidate(status, representative, cert)
+end
+
+function prepare_candidate(
+        store::CertifiedDuplicateStore, x::Vector{ComplexF64},
+        cache::CertificationCache,
+    )
+    status, representative, cert = Cert.prepare_distinct_candidate!(store.distinct, x, cache)
     return CertifiedCandidate(status, representative, cert)
 end
 
@@ -59,14 +75,9 @@ function admit_candidate!(
         res::PathResult,
         index::Int,
     )::Tuple{DuplicateVerdict.T, Int, PathResult} where {S, C}
-    if candidate.status == AddSolutionCode.DUPLICATE
-        return (DuplicateVerdict.DUPLICATE, candidate.representative, res)
-    elseif candidate.status == AddSolutionCode.INCONCLUSIVE
-        return (DuplicateVerdict.DISCARDED, 0, res)
-    end
     d = store.distinct
     status, representative, stored = Cert.file_distinct_candidate!(
-        d, candidate.certificate, index,
+        d, candidate.status, candidate.representative, candidate.certificate, index,
     )
     if status == AddSolutionCode.DUPLICATE
         return (DuplicateVerdict.DUPLICATE, representative, res)

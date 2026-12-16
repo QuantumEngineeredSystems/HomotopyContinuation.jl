@@ -82,7 +82,7 @@ function track_start!(
     retarget!(ws, ws.base, ws.base)
     copyto!(ws.x_buffer, x)
     u = tracker_input!(ws)
-    track!(ws.tracker, u, 1.0 => 0.0, TrackSeed())
+    track!(ws.tracker, u, 0.0 => 0.0, TrackSeed())
     r = PathResult(ws.tracker)
     copyto!(ws.x_buffer, solution(r))
     isempty(ws.chart) || on_chart!(ws.x_buffer, ws.chart)
@@ -94,7 +94,7 @@ function track_start!(
     )::PathResult
     retarget!(ws, ws.base, ws.base)
     copyto!(ws.x_buffer, x)
-    track!(ws.tracker, ws.x_buffer, TrackSeed())
+    track!(ws.tracker, ws.x_buffer, 0.0 => 0.0, TrackSeed())
     return PathResult(ws.tracker)
 end
 
@@ -412,15 +412,16 @@ function monodromy_job_result(
     )::MonodromyJobResult
     acc = accuracy(tracker)
     sd = track_seed(tracker)
+    κ = LA.cond(tracker)
     is_singular(tracker) && return MonodromyJobResult(
         job.id, job.loop_id, true, true, ComplexF64[], acc,
-        sd.ω, sd.μ, accepted_steps(tracker), rejected_steps(tracker),
+        sd.ω, sd.μ, NaN, κ, accepted_steps(tracker), rejected_steps(tracker),
         endgame_steps(tracker), used_extended_precision(tracker), trace,
     )
     return MonodromyJobResult(
         job.id, job.loop_id, true, false, copy(x), acc, sd.ω, sd.μ,
-        accepted_steps(tracker), rejected_steps(tracker), endgame_steps(tracker),
-        used_extended_precision(tracker), trace,
+        residual(tracker), κ, accepted_steps(tracker), rejected_steps(tracker),
+        endgame_steps(tracker), used_extended_precision(tracker), trace,
     )
 end
 

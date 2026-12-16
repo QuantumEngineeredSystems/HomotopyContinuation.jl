@@ -57,11 +57,17 @@ algorithm_endgame_options(alg::Polyhedral)::EndgameOptions = alg.common.endgame_
 early_stop_callback(alg::Polyhedral)::EarlyStop = alg.early_stop
 
 # `update_weights!` mutates the `ToricHomotopy` the tracker captured.
-struct PolyhedralWorkerState
-    toric_homotopy::ToricHomotopy
-    toric_tracker::Tracker
-    coeff_tracker::EndgameTracker
-    x_buffer::Vector{ComplexF64}
+mutable struct PolyhedralWorkerState
+    const toric_homotopy::ToricHomotopy
+    const toric_tracker::Tracker
+    const coeff_tracker::EndgameTracker
+    const x_buffer::Vector{ComplexF64}
+    const x_start::Vector{ComplexF64}
+    const stage1_nz_weights::Vector{Float64}
+    last_cell_id::Int
+    last_min_w::Float64
+    last_max_w::Float64
+    stage2_applied::Bool
 end
 
 struct PolyhedralRoute <: PathRoute
@@ -91,22 +97,63 @@ function path_worker(plan::TrackingPlan{PolyhedralRoute})::PolyhedralWorkerState
         coeff_H; options = eopts, tracker_options = topts,
     )
     n = size(toric_H)[2]
+    nparams = length(toric_H.weights)
     return PolyhedralWorkerState(
-        toric_H, toric_tracker, coeff_tracker, Vector{ComplexF64}(undef, n),
+        toric_H, toric_tracker, coeff_tracker,
+        Vector{ComplexF64}(undef, n), Vector{ComplexF64}(undef, n),
+        Vector{Float64}(undef, nparams),
+        0, NaN, NaN, false,
     )
 end
 
 struct PolyhedralStart
     cell::MixedSubdivisions.MixedCell
-    x::Vector{ComplexF64}
+    cell_id::Int
+    points::Matrix{ComplexF64}
+    col::Int
 end
 
-track_route!(
-    r::PolyhedralRoute, ws::PolyhedralWorkerState, s::PolyhedralStart, i::Int,
-)::PathResult = track_polyhedral_path!(ws, r.support, r.lifting, s.cell, s.x, i)
+struct PolyhedralStarts <: AbstractVector{PolyhedralStart}
+    cells::Vector{MixedSubdivisions.MixedCell}
+    cell_index::Vector{Int32}
+    points::Matrix{ComplexF64}
+end
 
-start_points(starts::Vector{PolyhedralStart})::Vector{Vector{ComplexF64}} =
-    [copy(s.x) for s in starts]
+Base.size(s::PolyhedralStarts)::Tuple{Int} = (length(s.cell_index),)
+Base.length(s::PolyhedralStarts)::Int = length(s.cell_index)
+Base.IndexStyle(::Type{PolyhedralStarts}) = IndexLinear()
+
+@inline function Base.getindex(s::PolyhedralStarts, i::Int)::PolyhedralStart
+    @boundscheck checkbounds(s.cell_index, i)
+    cell_id = Int(@inbounds s.cell_index[i])
+    cell = @inbounds s.cells[cell_id]
+    return PolyhedralStart(cell, cell_id, s.points, i)
+end
+
+function track_route!(
+        r::PolyhedralRoute, ws::PolyhedralWorkerState, s::PolyhedralStart, i::Int,
+    )::PathResult
+    x₀ = ws.x_start
+    pts = s.points
+    col = s.col
+    @inbounds for row in eachindex(x₀)
+        x₀[row] = pts[row, col]
+    end
+    return track_polyhedral_path!(ws, r.support, r.lifting, s.cell, s.cell_id, x₀, i)
+end
+
+function start_points(starts::PolyhedralStarts)::Vector{Vector{ComplexF64}}
+    n, m = size(starts.points)
+    out = Vector{Vector{ComplexF64}}(undef, m)
+    @inbounds for j in 1:m
+        x = Vector{ComplexF64}(undef, n)
+        for i in 1:n
+            x[i] = starts.points[i, j]
+        end
+        out[j] = x
+    end
+    return out
+end
 
 function compare_cols(A::Matrix{Int32}, a::Int, B::Matrix{Int32}, b::Int)::Int
     @inbounds for r in axes(A, 1)
@@ -602,27 +649,25 @@ function solve_cache(
 end
 
 function solve_binomial_range!(
-        all_starts::Vector{PolyhedralStart},
+        points::Matrix{ComplexF64},
+        cell_index::Vector{Int32},
         mixed_cells::Vector{MixedSubdivisions.MixedCell},
         offsets::Vector{Int},
         support::Vector{Matrix{Int32}},
         start_coeffs::Vector{Vector{ComplexF64}},
         n::Int, lo::Int, hi::Int,
     )::Nothing
-    local_max = 1
-    @inbounds for idx in lo:hi
-        v = Int(MixedSubdivisions.volume(mixed_cells[idx]))
-        v > local_max && (local_max = v)
-    end
-    BSS = BinomialSystemSolver(n; max_d_hat = local_max)
-    X = Matrix{ComplexF64}(undef, n, local_max)
+    BSS = BinomialSystemSolver(n)
     @inbounds for idx in lo:hi
         cell = mixed_cells[idx]
-        d_hat = solve_binomial!(X, BSS, support, start_coeffs, cell)
         base = offsets[idx]
+        vol = Int(MixedSubdivisions.volume(cell))
+        d_hat = solve_binomial!(
+            view(points, :, (base + 1):(base + vol)), BSS, support, start_coeffs, cell,
+        )
+        cid = Int32(idx)
         for j in 1:d_hat
-            x = ComplexF64[X[i, j] for i in 1:n]
-            all_starts[base + j] = PolyhedralStart(cell, x)
+            cell_index[base + j] = cid
         end
     end
     return nothing
@@ -633,22 +678,23 @@ function solve_mixed_cells(
         support::Vector{Matrix{Int32}},
         start_coeffs::Vector{Vector{ComplexF64}},
         n::Int, nt::Int,
-    )::Vector{PolyhedralStart}
+    )::PolyhedralStarts
     ncells = length(mixed_cells)
-    ncells == 0 && return PolyhedralStart[]
+    ncells == 0 && return PolyhedralStarts(mixed_cells, Int32[], Matrix{ComplexF64}(undef, n, 0))
     offsets = Vector{Int}(undef, ncells + 1)
     offsets[1] = 0
     @inbounds for idx in 1:ncells
         offsets[idx + 1] = offsets[idx] + Int(MixedSubdivisions.volume(mixed_cells[idx]))
     end
     total_starts = offsets[ncells + 1]
-    all_starts = Vector{PolyhedralStart}(undef, total_starts)
+    points = Matrix{ComplexF64}(undef, n, total_starts)
+    cell_index = Vector{Int32}(undef, total_starts)
     nworkers = min(nt, ncells)
     if nworkers <= 1
         solve_binomial_range!(
-            all_starts, mixed_cells, offsets, support, start_coeffs, n, 1, ncells,
+            points, cell_index, mixed_cells, offsets, support, start_coeffs, n, 1, ncells,
         )
-        return all_starts
+        return PolyhedralStarts(mixed_cells, cell_index, points)
     end
     # Partition cells into roughly equal-volume contiguous ranges so heavy cells stay balanced.
     ranges = Tuple{Int, Int}[]
@@ -670,13 +716,13 @@ function solve_mixed_cells(
     tasks = Task[
         Threads.@spawn(
             solve_binomial_range!(
-                all_starts, mixed_cells, offsets, support, start_coeffs, n, r[1], r[2],
+                points, cell_index, mixed_cells, offsets, support, start_coeffs, n, r[1], r[2],
             )
         ) for r in view(ranges, 2:length(ranges))
     ]
     try
         solve_binomial_range!(
-            all_starts, mixed_cells, offsets, support, start_coeffs, n,
+            points, cell_index, mixed_cells, offsets, support, start_coeffs, n,
             ranges[1][1], ranges[1][2],
         )
     catch
@@ -687,7 +733,7 @@ function solve_mixed_cells(
     for t in tasks
         istaskfailed(t) && throw(TaskFailedException(t))
     end
-    return all_starts
+    return PolyhedralStarts(mixed_cells, cell_index, points)
 end
 
 function init_polyhedral(
@@ -748,14 +794,14 @@ const TORIC_INITIAL_SEED = TrackSeed(;
 # `t^w` is numerically poor for large `w` and `t` near 1, so `max_weight >= 10`
 # splits the path in two stages.
 function track_toric_phase!(
-        tracker::Tracker,
-        H::ToricHomotopy,
+        ws::PolyhedralWorkerState,
         x₀::AbstractVector{ComplexF64},
+        min_weight::Float64,
         max_weight::Float64,
-        support::Vector{Matrix{Int32}},
-        lifting::Vector{Vector{Int32}},
-        cell::MixedSubdivisions.MixedCell,
     )::TrackerCode.T
+    tracker = ws.toric_tracker
+    H = ws.toric_homotopy
+
     if max_weight < 10.0
         return track!(tracker, x₀, 0.0 => 1.0, TORIC_INITIAL_SEED)
     end
@@ -766,27 +812,64 @@ function track_toric_phase!(
 
     stage_seed = track_seed(tracker; extended_precision = false, keep_steps = true)
 
-    new_min_w, _ = update_weights!(
-        H, support, lifting, cell.normal, cell.β, cell.indices, NaN, 10.0,
-    )
+    # Stage 2 rescales all nonzero weights by `10 / max_weight` in place (O(nnz)),
+    # preserving sorted order without recomputing support dot products. Mark
+    # `stage2_applied` before mutating `H` so an interrupt leaves cache state valid.
+    scale2 = 10.0 / max_weight
+    ws.stage2_applied = true
+    rescale_weights!(H, scale2)
+    new_min_w = min_weight * scale2
     t_restart = t₀^(1.0 / new_min_w)
 
     return track!(tracker, current_point(tracker), t_restart => 1.0, stage_seed)
 end
 
-function track_polyhedral_path!(
-        toric_tracker::Tracker, coeff_tracker::EndgameTracker,
-        toric_H::ToricHomotopy, support::Vector{Matrix{Int32}},
-        lifting::Vector{Vector{Int32}}, x_buffer::Vector{ComplexF64},
-        cell::MixedSubdivisions.MixedCell, x₀::Vector{ComplexF64}, k::Int,
-    )::PathResult
-    _, max_w = update_weights!(
-        toric_H, support, lifting, cell.normal, cell.β, cell.indices, 1.0, NaN,
+function prepare_cell_weights!(
+        ws::PolyhedralWorkerState,
+        support::Vector{Matrix{Int32}},
+        lifting::Vector{Vector{Int32}},
+        cell::MixedSubdivisions.MixedCell,
+        cell_id::Int,
+    )::Tuple{Float64, Float64}
+    H = ws.toric_homotopy
+    if cell_id > 0 && ws.last_cell_id == cell_id
+        if ws.stage2_applied
+            restore_weights!(H, ws.stage1_nz_weights)
+            ws.stage2_applied = false
+        end
+        return ws.last_min_w, ws.last_max_w
+    end
+    ws.last_cell_id = 0
+    ws.stage2_applied = false
+    min_w, max_w = update_weights!(
+        H, support, lifting, cell.normal, cell.β, cell.indices, 1.0, NaN,
     )
+    if cell_id > 0 && max_w >= 10.0
+        nnz = H.n_nonzero
+        nzw = H.nz_weights
+        snap = ws.stage1_nz_weights
+        @inbounds for k in 1:nnz
+            snap[k] = nzw[k]
+        end
+    end
+    ws.last_cell_id = cell_id
+    ws.last_min_w = min_w
+    ws.last_max_w = max_w
+    return min_w, max_w
+end
 
-    code = track_toric_phase!(
-        toric_tracker, toric_H, x₀, max_w, support, lifting, cell,
-    )
+function track_polyhedral_path!(
+        ws::PolyhedralWorkerState, support::Vector{Matrix{Int32}},
+        lifting::Vector{Vector{Int32}}, cell::MixedSubdivisions.MixedCell,
+        cell_id::Int, x₀::Vector{ComplexF64}, k::Int,
+    )::PathResult
+    toric_tracker = ws.toric_tracker
+    coeff_tracker = ws.coeff_tracker
+    x_buffer = ws.x_buffer
+
+    min_w, max_w = prepare_cell_weights!(ws, support, lifting, cell, cell_id)
+
+    code = track_toric_phase!(ws, x₀, min_w, max_w)
 
     if code != TrackerCode.SUCCESS
         return PathResult(
@@ -811,15 +894,6 @@ function track_polyhedral_path!(
         rejected_steps = rejected_steps(pr) + toric_rejected,
     )
 end
-
-track_polyhedral_path!(
-    ws::PolyhedralWorkerState, support::Vector{Matrix{Int32}},
-    lifting::Vector{Vector{Int32}}, cell::MixedSubdivisions.MixedCell,
-    x₀::Vector{ComplexF64}, k::Int,
-)::PathResult = track_polyhedral_path!(
-    ws.toric_tracker, ws.coeff_tracker, ws.toric_homotopy, support, lifting,
-    ws.x_buffer, cell, x₀, k,
-)
 
 # The mixed volume rather than a solve, whose start solutions would be discarded.
 function npaths(F::CloneableSystem, alg::Polyhedral, seed::UInt32)::Int

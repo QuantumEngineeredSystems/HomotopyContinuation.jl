@@ -7,6 +7,7 @@ Polyhedral (BKK-optimal) homotopy continuation using mixed subdivisions:
 """
 module PolyhedralHomotopy
 
+using Base.Checked: checked_add, checked_mul, checked_sub
 using LinearAlgebra: LinearAlgebra
 using Random: Random
 using MixedSubdivisions: MixedSubdivisions

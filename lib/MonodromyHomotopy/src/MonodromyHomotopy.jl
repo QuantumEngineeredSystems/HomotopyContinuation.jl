@@ -27,7 +27,7 @@ using HomotopyContinuationCore:
     ParameterHomotopy, PathCode, PathResult, PathWork,
     Result, ResultIterator, RunSettings, SerialExecutor, Singularity, SlicedSystem,
     StopOnNonRegular, SubspaceCoords, SubspaceTracker, System, SystemEvaluator, SystemLike,
-    TrackSeed, Tracker, TrackerCode, TrackerOptions, UniquePoints, WorkerPool,
+    ThreadedExecutor, TrackSeed, Tracker, TrackerCode, TrackerOptions, UniquePoints, WorkerPool,
     accepted_steps, accuracy, add_point!,
     ambient_dim, as_system,
     check_option, check_parameter_free,
@@ -35,8 +35,8 @@ using HomotopyContinuationCore:
     conditioned_chart, current_point, dim, endgame_steps, executor, expressions,
     extrinsic, find_match, full_subspace, homogenize_subspace,
     is_nested, is_singular,
-    is_success, make_progress, map_queue!, newton,
-    nsolutions, nvariables, on_chart!, parameters,
+    is_success, make_progress, map_paths, map_queue!, newton,
+    nsolutions, ntasks, nvariables, on_chart!, parameters,
     projective_groups, rand_subspace, random_gamma,
     rebuild_sliced, rejected_steps, residual,
     results, seed, set_parameters!, set_subspace!, show_fields, show_progress,
@@ -64,6 +64,7 @@ public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces
 public pencil_points, PencilTranslate, trace_step
 public AbstractDuplicateCheck, AbstractDuplicateStore, DuplicateVerdict
 public check_duplicate_check, duplicate_store, prepare_candidate, admit_candidate!
+public prepare_cache, empty_candidates
 public EndpointRtol, find_start_pair, rebase
 
 end # module

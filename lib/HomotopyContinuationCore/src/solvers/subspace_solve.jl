@@ -83,18 +83,21 @@ function track_segment!(
 end
 
 function track!(
-        T::SubspaceTracker, x::Vector{ComplexF64}, seed::TrackSeed = TrackSeed(),
+        T::SubspaceTracker, x::Vector{ComplexF64},
+        interval::Pair{<:Number, <:Number}, seed::TrackSeed = TrackSeed(),
     )::EndgameCode.T
     eg = T.tracker
+    t₁ = ComplexF64(first(interval))
+    t₀ = ComplexF64(last(interval))
     isempty(T.chart) || on_chart!(x, T.chart)
     if T.coords == SubspaceCoords.INTRINSIC
-        intrinsic_coordinates!(T.u, T.intrinsic, x, complex(1.0))
-        code = track!(eg, T.u, 1.0 => 0.0, seed)
+        intrinsic_coordinates!(T.u, T.intrinsic, x, t₁)
+        code = track!(eg, T.u, t₁ => t₀, seed)
         code == EndgameCode.SUCCESS &&
-            ambient_coordinates!(x, T.intrinsic, solution(eg), complex(0.0))
+            ambient_coordinates!(x, T.intrinsic, solution(eg), t₀)
         return code
     end
-    code = track!(eg, x, 1.0 => 0.0, seed)
+    code = track!(eg, x, t₁ => t₀, seed)
     if code == EndgameCode.SUCCESS
         copyto!(x, solution(eg))
         if !isempty(T.chart) && !is_singular(eg)
@@ -103,6 +106,9 @@ function track!(
     end
     return code
 end
+
+track!(T::SubspaceTracker, x::Vector{ComplexF64}, seed::TrackSeed = TrackSeed())::EndgameCode.T =
+    track!(T, x, 1.0 => 0.0, seed)
 
 function PathResult(T::SubspaceTracker)::PathResult
     pr = PathResult(T.tracker; projective_groups = T.projective_groups)
@@ -124,6 +130,8 @@ accepted_steps(T::SubspaceTracker)::Int = accepted_steps(T.tracker)
 rejected_steps(T::SubspaceTracker)::Int = rejected_steps(T.tracker)
 endgame_steps(T::SubspaceTracker)::Int = endgame_steps(T.tracker)
 used_extended_precision(T::SubspaceTracker)::Bool = used_extended_precision(T.tracker)
+LA.cond(T::SubspaceTracker)::Float64 = LA.cond(T.tracker)
+residual(T::SubspaceTracker)::Float64 = residual(T.tracker)
 
 function set_parameters!(
         T::SubspaceTracker, ends::Pair{<:AffineSubspace, <:AffineSubspace},

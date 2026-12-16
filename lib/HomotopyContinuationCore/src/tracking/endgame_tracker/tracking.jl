@@ -162,6 +162,14 @@ is_singular(eg::EndgameTracker)::Bool =
     eg.state.code == EndgameCode.SUCCESS && eg.state.singular
 accepted_steps(eg::EndgameTracker)::Int = accepted_steps(eg.tracker)
 rejected_steps(eg::EndgameTracker)::Int = rejected_steps(eg.tracker)
+LA.cond(eg::EndgameTracker)::Float64 = eg.state.cond
+
+function residual(eg::EndgameTracker)::Float64
+    tr = eg.tracker
+    return eg.state.code == EndgameCode.SUCCESS ?
+        homotopy_residual!(tr.corrector.r, tr.homotopy, eg.state.solution, complex(0.0)) :
+        homotopy_residual!(tr.corrector.r, tr.homotopy, tr.state.x, tr.state.segment.t)
+end
 
 """
     endgame_steps(eg::EndgameTracker) -> Int
