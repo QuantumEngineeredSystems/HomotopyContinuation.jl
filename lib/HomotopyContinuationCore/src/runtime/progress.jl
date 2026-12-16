@@ -49,7 +49,7 @@ end
 
 A progress meter drawn to `stdout`. The first form builds a progress bar over
 `n` items advanced by [`next_progress!`](@ref). The keyword form builds a meter
-of unknown length updated at most every `dt` seconds with `ProgressMeter.update!`,
+of unknown length updated at most every `dt` seconds with [`update_progress!`](@ref),
 displayed as a spinner when `spinner` is `true`. Both have one concrete type
 whatever `stdout` is.
 """
@@ -86,6 +86,40 @@ function update_progress!(
     )::Nothing
     record!(stats, r)
     ProgressMeter.update!(progress, ntracked; showvalues = progress_showvalues(stats, ntracked))
+    return nothing
+end
+
+"""
+    update_progress!(showvalues_fn, progress, count::Int; finish::Bool = false)
+
+Update a spinner progress meter created by `make_progress(; ...)` with `count` and
+the key-value rows returned by `showvalues_fn()`. When `finish` is `false`, updates
+are throttled to the meter's `dt` interval so `showvalues_fn()` is only called when
+the meter will redraw. When `finish` is `true`, finalizes the meter. A
+[`NoProgress`](@ref) meter is a no-op.
+"""
+@inline function update_progress!(
+        ::F, ::NoProgress, ::Int; finish::Bool = false,
+    )::Nothing where {F}
+    return nothing
+end
+function update_progress!(
+        showvalues_fn::F,
+        progress::ProgressSpinner,
+        count::Int;
+        finish::Bool = false,
+    )::Nothing where {F}
+    if finish
+        ProgressMeter.update!(progress, count)
+        ProgressMeter.finish!(progress; showvalues = showvalues_fn())
+    else
+        # ProgressMeter infers these as `Float64` and `Real`; narrowing keeps
+        # arithmetic dispatch out of callers' compiled code.
+        tlast = progress.tlast::Float64
+        dt = progress.dt::Float64
+        time() > tlast + dt || return nothing
+        ProgressMeter.update!(progress, count; showvalues = showvalues_fn())
+    end
     return nothing
 end
 

@@ -107,6 +107,7 @@ mutable struct MonodromySolver{
         P, W <: MonodromyWorker{P}, B, UP <: UniquePoints, MO <: MonodromySettings,
         DS <: AbstractDuplicateStore,
     }
+    const base::P
     const work::LoopWork{B}
     const pool::WorkerPool{W}
     loops::Vector{MonodromyLoop{P}}
@@ -166,6 +167,7 @@ function monodromy_solver_from_builder(
     0 <= tv <= n || throw(ArgumentError("`trace_vars` must be in 0:$n, got $tv."))
     trace = zeros(ComplexF64, tv == 0 ? n : tv, 3)
     return MonodromySolver(
+        worker.base,
         LoopWork(builder),
         WorkerPool([worker]),
         MonodromyLoop{P}[],
@@ -314,7 +316,7 @@ function add_loop!(
         MS::MonodromySolver, rng::Random.AbstractRNG,
         results::Vector{PathResult},
     )
-    base = MS.pool.states[1].base
+    base = MS.base
     push!(
         MS.loops,
         MonodromyLoop(

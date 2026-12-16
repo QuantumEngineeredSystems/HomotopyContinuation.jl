@@ -1,29 +1,13 @@
-const ProgressSpinner = ProgressMeter.ProgressUnknown{IO}
-
-update_progress!(
-    ::NoProgress, stats::MonodromyStatistics, queued::Int, solutions::Int, finish::Bool,
-) = nothing
-function update_progress!(
-        progress::ProgressSpinner,
+function update_monodromy_progress!(
+        progress,
         stats::MonodromyStatistics,
         queued::Int,
         solutions::Int,
         finish::Bool,
-    )
-    if finish
-        ProgressMeter.update!(progress, solutions)
-        showvalues = make_showvalues(stats, queued, solutions)
-        ProgressMeter.finish!(progress; showvalues = showvalues)
-    else
-        # ProgressMeter infers these as `Float64` and `Real`; narrowing keeps
-        # arithmetic dispatch out of monodromy's compiled code.
-        tlast = progress.tlast::Float64
-        dt = progress.dt::Float64
-        time() > tlast + dt || return nothing
-        showvalues = make_showvalues(stats, queued, solutions)
-        ProgressMeter.update!(progress, solutions; showvalues = showvalues)
+    )::Nothing
+    return update_progress!(progress, solutions; finish) do
+        make_showvalues(stats, queued, solutions)
     end
-    return nothing
 end
 
 function generation_stop(
@@ -189,7 +173,7 @@ function (a::LoopAdmission{P})(
     MS = a.MS
     opts = MS.options
     admit!(MS, ws, a.results, a.jobs, r, a.rng)
-    update_progress!(
+    update_monodromy_progress!(
         a.progress, MS.statistics, length(a.jobs) - k, length(a.results), false,
     )
     # With permutations the generation runs to its end, so that every loop
@@ -239,7 +223,7 @@ function run_generations!(
         map_queue!(trackers, MS.pool, MS.work, jobs, admission, max_jobs)
         retcode = admission.code
     end
-    update_progress!(progress, MS.statistics, 0, length(results), true)
+    update_monodromy_progress!(progress, MS.statistics, 0, length(results), true)
     return retcode
 end
 
@@ -252,13 +236,13 @@ function monodromy_solve!(
         run::RunSettings{E},
     )::MonodromyResult{S, P} where {P, S, E <: AbstractExecutor}
     warning = !is_nested(run)
-    run.show_progress &&
-        return monodromy_with_progress!(MS, F, X, p, run.seed, run.executor, warning)
-    return monodromy_without_progress!(MS, F, X, p, run.seed, run.executor, warning)
+    show_progress(run) &&
+        return monodromy_with_progress!(MS, F, X, p, seed(run), executor(run), warning)
+    return monodromy_without_progress!(MS, F, X, p, seed(run), executor(run), warning)
 end
 
 
-function make_monodromy_progress(MS::MonodromySolver)::ProgressSpinner
+function make_monodromy_progress(MS::MonodromySolver)
     desc = if MS.options.equivalence_classes
         "Solutions (modulo group action) found:"
     else
@@ -409,7 +393,7 @@ function solve(
     )
     # A tagged stream, uncorrelated with the loop draws `monodromy_solve!` seeds from
     # `seed`.
-    rng = tagged_rng(run.seed, 0x0000_0001)
+    rng = tagged_rng(seed(run), 0x0000_0001)
     if G isa System
         ev = system_evaluator(G)
         start_pair = monodromy_start_pair(G, rng, ev)
@@ -428,7 +412,7 @@ function solve(
     }
     return monodromy_parameters(
         F, monodromy_system(F), alg.starts, alg.base, alg, run,
-        tagged_rng(run.seed, 0x0000_0001),
+        tagged_rng(seed(run), 0x0000_0001),
     )
 end
 
@@ -441,7 +425,7 @@ function solve(
     }
     return monodromy_subspace(
         F, monodromy_system(F), alg.starts, alg.base, alg, run,
-        tagged_rng(run.seed, 0x0000_0001),
+        tagged_rng(seed(run), 0x0000_0001),
     )
 end
 

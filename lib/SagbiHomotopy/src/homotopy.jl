@@ -214,7 +214,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
     ζ = alg.vary_linear_part ? random_gamma(rng) : complex(1.0)
 
     # Count unique basis elements and total linear nonzeros to choose between:
-    # - Direct `HC.Homotopy` (uses HC's zero-overhead HomotopyBackend.Evaluated + CSE;
+    # - Direct `Homotopy` (uses Core's `ParameterHomotopy` + CSE;
     #   up to 8x faster on sparse / multi-block systems)
     # - `SharedSagbiHomotopy` (avoids n-fold basis duplication on dense systems like Gr(k, m))
     uniq_basis = Set{Expression}()

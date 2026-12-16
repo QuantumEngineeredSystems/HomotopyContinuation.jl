@@ -7,6 +7,7 @@ end
 path_worker(w::SelectedPaths) = path_worker(w.plan)
 
 builds_independent_workers(w::SelectedPaths)::Bool = builds_independent_workers(w.plan)
+work_modules(w::SelectedPaths) = work_modules(w.plan)
 
 (w::SelectedPaths)(worker, k::Int)::PathResult = w.plan(worker, w.idxs[k])
 

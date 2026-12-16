@@ -1,13 +1,12 @@
 module MonodromyHomotopyExt
 
-using LinearAlgebra: LinearAlgebra
 using PrecompileTools: @compile_workload
 
 using StraightLinePrograms: variable
 using HomotopyContinuationCore:
     System, AffineSubspace, AffineChart, chart, system, nvariables,
     full_subspace, rebuild_sliced,
-    PathResult, update_path_result, newton, solution, solutions, accuracy, residual,
+    PathResult, update_path_result, solution, solutions,
     AbstractExecutor, SerialExecutor, ThreadedExecutor, solve
 using MonodromyHomotopy:
     Monodromy, MonodromyResult, base_point,
@@ -33,7 +32,6 @@ struct CertifiedCandidate{C <: Cert.AbstractSolutionCertificate}
     status::AddSolutionCode.T
     representative::Int
     certificate::C
-    cache::CertificationCache
 end
 
 check_duplicate_check(::CertifiedDuplicates)::Nothing = nothing
@@ -49,10 +47,8 @@ end
 function prepare_candidate(
         store::CertifiedDuplicateStore, x::Vector{ComplexF64},
     )
-    d = store.distinct
-    cache = d.cache
-    status, representative, cert = Cert.certify_candidate!(d, x, cache, 0)
-    return CertifiedCandidate(status, representative, cert, cache)
+    status, representative, cert = Cert.prepare_distinct_candidate!(store.distinct, x)
+    return CertifiedCandidate(status, representative, cert)
 end
 
 # Diagnostics are measured on filing, not on certification: only distinct candidates
@@ -69,9 +65,8 @@ function admit_candidate!(
         return (DuplicateVerdict.DISCARDED, 0, res)
     end
     d = store.distinct
-    Threads.atomic_max!(d.tally.largest_index, index)
-    status, representative, stored = Cert.file_certificate!(
-        d, candidate.certificate, index, candidate.cache,
+    status, representative, stored = Cert.file_distinct_candidate!(
+        d, candidate.certificate, index,
     )
     if status == AddSolutionCode.DUPLICATE
         return (DuplicateVerdict.DUPLICATE, representative, res)
@@ -79,21 +74,15 @@ function admit_candidate!(
         return (DuplicateVerdict.DISCARDED, 0, res)
     end
     midpoint = solution(stored)::Vector{ComplexF64}
-    cache = candidate.cache
-    # Measured at the certified midpoint by one Newton update, which is discarded so the
-    # point stays the midpoint of the proven enclosure.
-    step = newton(
-        cache.newton_cache, midpoint, Cert.complexF64_params(d.parameters);
-        atol = 0.0, rtol = 0.0, max_iters = 1,
-    )
+    diag = Cert.certified_endpoint_diagnostics(d, midpoint)
     # The certified enclosure holds a single solution, so the endpoint is simple whatever
     # the tracker's condition estimate said.
     accepted = update_path_result(
         res;
         solution = midpoint,
-        accuracy = accuracy(step),
-        residual = residual(step),
-        condition_jacobian = LinearAlgebra.cond(cache.newton_cache),
+        accuracy = diag.accuracy,
+        residual = diag.residual,
+        condition_jacobian = diag.condition_jacobian,
         singular = false,
     )
     return (DuplicateVerdict.NEW, index, accepted)
@@ -103,22 +92,22 @@ function certify(
         F::System, R::MonodromyResult, alg::Certification = Certification();
         executor::AbstractExecutor = ThreadedExecutor(),
         show_progress::Bool = true,
-        # Checked before the default cache is built, which would reject a sliced
-        # run's `F` as not square instead.
-        cache::CertificationCache = CertificationCache((parameter_base_point(R); F)),
+        cache::Union{CertificationCache, Cert.DefaultCertificationCache} = Cert.DefaultCertificationCache(),
     )
     p = parameter_base_point(R)
-    return certify(F, solutions(R), p, alg; executor, show_progress, cache)
+    resolved_cache = cache isa Cert.DefaultCertificationCache ? CertificationCache(F) : cache
+    return certify(F, solutions(R), p, alg; executor, show_progress, cache = resolved_cache)
 end
 
 function certify(
         F::System, R::MonodromyResult, p::AbstractVector, alg::Certification = Certification();
         executor::AbstractExecutor = ThreadedExecutor(),
         show_progress::Bool = true,
-        cache::CertificationCache = CertificationCache((parameter_base_point(R); F)),
+        cache::Union{CertificationCache, Cert.DefaultCertificationCache} = Cert.DefaultCertificationCache(),
     )
     parameter_base_point(R)
-    return certify(F, solutions(R), p, alg; executor, show_progress, cache)
+    resolved_cache = cache isa Cert.DefaultCertificationCache ? CertificationCache(F) : cache
+    return certify(F, solutions(R), p, alg; executor, show_progress, cache = resolved_cache)
 end
 
 function parameter_base_point(R::MonodromyResult)::Vector{ComplexF64}
@@ -133,16 +122,14 @@ function parameter_base_point(R::MonodromyResult)::Vector{ComplexF64}
     )
 end
 
-struct DefaultCertificationCache end
-
 function certify(
         R::MonodromyResult, alg::Certification = Certification();
         executor::AbstractExecutor = ThreadedExecutor(),
         show_progress::Bool = true,
-        cache::Union{CertificationCache, DefaultCertificationCache} = DefaultCertificationCache(),
+        cache::Union{CertificationCache, Cert.DefaultCertificationCache} = Cert.DefaultCertificationCache(),
     )
     F = certified_system(R)
-    resolved_cache = cache isa DefaultCertificationCache ? CertificationCache(F) : cache
+    resolved_cache = cache isa Cert.DefaultCertificationCache ? CertificationCache(F) : cache
     return certify(
         F, solutions(R), certified_parameters(R), alg;
         executor, show_progress, cache = resolved_cache,

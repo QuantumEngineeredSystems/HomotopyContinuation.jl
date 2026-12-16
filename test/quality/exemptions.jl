@@ -9,7 +9,7 @@
 
 const FUNCTION_WRAPPER =
     "FunctionWrapper call; FunctionWrappers' cold `reinit_wrapper` branch for a null pointer dispatches"
-const BOX = "RefValue{Any} box erases a factory or worker"
+const BOX = "RefValue{Any} box erases a custom homotopy factory"
 const CODEGEN = "builds a RuntimeGeneratedFunction from an expression and erases it behind a FunctionWrapper"
 const PROGRESS = "ProgressMeter writes to `stdout`, an abstractly typed global, through untyped fields"
 const VARIABLE_NAME = "names a user variable through its own `string`/`Symbol`"
@@ -38,9 +38,8 @@ const EXEMPTIONS = Dict(
     ) => CODEGEN,
     (:next_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.next!") => PROGRESS,
     (:update_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
+    (:update_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.finish!") => PROGRESS,
     (:update_many_progress!, "lib/HomotopyContinuationCore/src/runtime/progress.jl", "ProgressMeter.update!") => PROGRESS,
-    (:update_progress!, "lib/MonodromyHomotopy/src/monodromy/solve.jl", "ProgressMeter.update!") => PROGRESS,
-    (:update_progress!, "lib/MonodromyHomotopy/src/monodromy/solve.jl", "ProgressMeter.finish!") => PROGRESS,
     (:support_mixed_volume, "lib/PolyhedralHomotopy/src/polyhedral.jl", ":self") => "MixedSubdivisions reports progress through ProgressMeter",
     (
         :support_mixed_volume, "lib/PolyhedralHomotopy/src/polyhedral.jl",
@@ -84,6 +83,7 @@ const NOT_KERNELS = Dict(
         :evaluation_arguments => "argument conversion for the allocating `evaluate` and `jacobian`",
         :path_parameters => "argument conversion for the allocating `evaluate` and `jacobian`",
         :Homotopy => "the symbolic constructor builds its system through the dispatch exemptions",
+        :ParameterHomotopy => CONSTRUCTION,
         :ExtendedPredictorWorkspace => CONSTRUCTION,
         :Predictor => CONSTRUCTION,
         :Valuation => CONSTRUCTION,

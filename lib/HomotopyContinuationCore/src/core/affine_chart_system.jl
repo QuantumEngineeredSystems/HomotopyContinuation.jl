@@ -56,6 +56,33 @@ function chart_equations(c::AffineChart, vars::AbstractVector)::Vector{Expressio
     ]
 end
 
+"""
+    homogenize_subspace(L::AffineSubspace{ComplexF64}, chart::AffineChart) -> AffineSubspace{ComplexF64}
+
+Rewrite an affine subspace `L = {A x = b}` as the linear subspace `(A - b cᵀ) x = 0` when
+`chart` is a single full-space affine chart `c ⋅ x = 1` over the ambient space of `L`, and
+return `L` unchanged when `L` is already linear or `chart` is empty or multi-group.
+"""
+function homogenize_subspace(
+        L::AffineSubspace{ComplexF64}, chart::AffineChart,
+    )::AffineSubspace{ComplexF64}
+    n = ambient_dim(L)
+    (length(chart) == 1 && length(chart.groups[1]) == n && !is_linear(L)) || return L
+    g = chart.groups[1]
+    c = chart.normals[1]
+    E = extrinsic(L)
+    A = copy(E.A)
+    b = E.b
+    @inbounds for l in eachindex(g, c)
+        col = g[l]
+        cl = c[l]
+        for i in axes(A, 1)
+            A[i, col] -= b[i] * cl
+        end
+    end
+    return AffineSubspace(A, zeros(ComplexF64, codim(L)))
+end
+
 struct AffineChartSystem{S} <: AbstractSystem
     system::S
     chart::AffineChart

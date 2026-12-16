@@ -393,6 +393,22 @@ include("../helpers/solution_sets.jl")
                 end
                 @test err isa ArgumentError
                 @test occursin("does not have HomotopyContinuation loaded", err.msg)
+
+                # With only HomotopyContinuationCore loaded on the worker, Polyhedral
+                # (whose TrackingPlan is wrapped in SelectedPaths) must report the
+                # missing PolyhedralHomotopy package.
+                remotecall_eval(Main, bare, :(using HomotopyContinuationCore))
+                err_poly = try
+                    solve(
+                        F, Polyhedral();
+                        executor = DistributedExecutor(bare), seed = UInt32(99), show_progress = false,
+                    )
+                    nothing
+                catch e
+                    e
+                end
+                @test err_poly isa ArgumentError
+                @test occursin("PolyhedralHomotopy", err_poly.msg)
             finally
                 rmprocs(bare)
             end

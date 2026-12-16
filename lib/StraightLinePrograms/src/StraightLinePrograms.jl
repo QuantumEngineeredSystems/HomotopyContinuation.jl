@@ -85,7 +85,7 @@ public evaluate_once!, evaluate_and_jacobian_once!, compile_mode, instruction_se
 public constant_param_derivative
 public tape_constant
 public AbstractTapeBackend, InPlaceInterpreter, execute_jacobian!
-public tape_length, tape, reset_tape!, check_tape_backend
-public tape_set!, tape_constant!, tape_zero!, tape_apply!
+public allocate_tape, allocate_element, reset_tape!, check_tape_backend
+public tape_set!, tape_constant!, tape_apply!
 
 end # module

@@ -11,7 +11,6 @@ using EnumX: @enumx
 using LinearAlgebra: LinearAlgebra
 using MultivariatePolynomials: degree
 using PrecompileTools: @compile_workload
-using ProgressMeter: ProgressMeter
 using Random: Random
 
 using StraightLinePrograms: @var, Expression, FSMat, FSVec, TaylorVector,
@@ -34,16 +33,17 @@ using HomotopyContinuationCore:
     check_option, check_parameter_free,
     clusters, codim, compatible_projective_groups,
     conditioned_chart, current_point, dim, endgame_steps, executor, expressions,
-    extrinsic, find_match, full_subspace,
-    is_linear, is_nested, is_singular,
+    extrinsic, find_match, full_subspace, homogenize_subspace,
+    is_nested, is_singular,
     is_success, make_progress, map_queue!, newton,
     nsolutions, nvariables, on_chart!, parameters,
     projective_groups, rand_subspace, random_gamma,
     rebuild_sliced, rejected_steps, residual,
-    results, seed, set_parameters!, set_subspace!, show_fields,
+    results, seed, set_parameters!, set_subspace!, show_fields, show_progress,
     solutions, start_points, start_solutions, sweep_subspace_paths,
     system_evaluator, track!, track_seed, track_segment!,
-    translate, update_path_result, used_extended_precision, with_queue_workers
+    translate, update_path_result, update_progress!, used_extended_precision,
+    with_queue_workers, with_worker_state
 import HomotopyContinuationCore:
     chart, path_results, path_worker, return_code, show_field, solution,
     solve, statistics, system
@@ -61,7 +61,7 @@ export trace_test, TraceTestCode
 
 public MonodromyResult, HeuristicDuplicates, independent_normal, weighted_normal
 public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces
-public pencil_points, PencilTranslate
+public pencil_points, PencilTranslate, trace_step
 public AbstractDuplicateCheck, AbstractDuplicateStore, DuplicateVerdict
 public check_duplicate_check, duplicate_store, prepare_candidate, admit_candidate!
 public EndpointRtol, find_start_pair, rebase

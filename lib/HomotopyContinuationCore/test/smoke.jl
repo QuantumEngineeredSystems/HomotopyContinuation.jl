@@ -1,10 +1,12 @@
 using Test
 using HomotopyContinuationCore:
-    @var, AffineChart, AffineSubspace, EndgameCode, NewtonCache, PathResult, RunSettings,
+    @var, AffineChart, AffineSubspace, CommonOptions, EndgameCode, EndgameOptions,
+    HomotopyContinuationCore, NewtonCache, PathResult, PathRoute, PathWork, RunSettings,
     SerialExecutor, SlicedSystem, StopOnNonRegular, SubspaceCoords, SubspaceTracker,
-    System, TotalDegree, TrackSeed, TrackerCode, extrinsic, is_success, newton, nsolutions,
-    set_parameters!, set_subspace!, solution, solve, stops_after, sweep_subspace_paths,
-    track!, track_segment!, translate
+    System, TotalDegree, TrackSeed, TrackerCode, TrackerOptions, TrackingPlan, extrinsic,
+    is_real, is_success, newton, nsolutions, set_parameters!, set_subspace!, slice,
+    solution, solve, stops_after, sweep_subspace_paths, track!, track_segment!, translate,
+    work_modules
 
 @testset "HomotopyContinuationCore standalone solve" begin
     @var x y
@@ -66,4 +68,34 @@ end
         pr = PathResult(T)
         @test is_success(pr)
     end
+end
+
+module WorkModulesFixture
+    using HomotopyContinuationCore: PathRoute, PathWork
+    struct CustomRoute <: PathRoute end
+    struct CustomWork <: PathWork{Int} end
+end
+
+@testset "is_real on SlicedSystem and work_modules" begin
+    @var x y
+    F_real = System([x^2 + y^2 - 5]; variables = [x, y])
+    F_complex = System([x^2 + im * y^2 - 5]; variables = [x, y])
+    L_real = AffineSubspace([1.0 1.0], [1.0])
+    L_complex = AffineSubspace(ComplexF64[1.0 im], ComplexF64[1.0])
+
+    @test is_real(slice(F_real, L_real))
+    @test !is_real(slice(F_real, L_complex))
+    @test !is_real(slice(F_complex, L_real))
+
+    @test work_modules(WorkModulesFixture.CustomWork()) == (WorkModulesFixture,)
+    plan = TrackingPlan(
+        WorkModulesFixture.CustomRoute(),
+        [ComplexF64[1.0]],
+        Vector{Int}[],
+        CommonOptions(TrackerOptions(), EndgameOptions()),
+        RunSettings(; executor = SerialExecutor(), seed = UInt32(1), show_progress = false),
+    )
+    mods = work_modules(plan)
+    @test HomotopyContinuationCore in mods
+    @test WorkModulesFixture in mods
 end

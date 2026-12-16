@@ -261,28 +261,6 @@ struct PointTraces
     valid::BitVector
 end
 
-function trace_step_scale(
-        points::Vector{Vector{ComplexF64}},
-        chart::AffineChart,
-        trace_vars::Int,
-    )::Float64
-    norms = Float64[]
-    for x in points
-        if isempty(chart)
-            ν = LA.norm(view(x, 1:trace_vars))
-        else
-            y = copy(x)
-            on_chart!(y, chart)
-            ν = LA.norm(view(y, 1:trace_vars))
-        end
-        (isfinite(ν) && ν > 0) && push!(norms, ν)
-    end
-    isempty(norms) && return 1.0
-    stable_sort!(norms, isless)
-    n = length(norms)
-    return isodd(n) ? norms[(n + 1) ÷ 2] : 0.5 * (norms[n ÷ 2] + norms[n ÷ 2 + 1])
-end
-
 function PointTraces(
         L::AffineSubspace{ComplexF64},
         points::Vector{Vector{ComplexF64}},
@@ -291,7 +269,7 @@ function PointTraces(
         trace_vars::Int,
     )::PointTraces
     direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
-    step_unit = trace_step_scale(points, chart, trace_vars)
+    step_unit = trace_step(points, chart, trace_vars)
     return PointTraces(
         direction, step_unit, Matrix{ComplexF64}[], Float64[], Float64[], BitVector(),
     )
@@ -313,16 +291,10 @@ function update_point_traces!(
     n_new <= n_old && return nothing
     new_pts = master[(n_old + 1):n_new]
     m = length(new_pts)
-    local_scale = trace_step_scale(new_pts, chart, trace_vars)
-    step = pt.step_unit / local_scale
-    P = if isfinite(step) && !iszero(step)
-        pencil_points(
-            G, L, new_pts, chart, pt.direction, Float64[step, -step, 0.0], rng, run;
-            tracker_options, trace_vars,
-        )
-    else
-        PencilTranslate[]
-    end
+    P = pencil_points(
+        G, L, new_pts, chart, pt.direction, Float64[1.0, -1.0, 0.0], rng, run;
+        tracker_options, trace_vars, step_scale = pt.step_unit,
+    )
     if !isempty(P)
         C₁, C₋₁, C₀ = (T.points for T in P)
         for i in 1:m
@@ -345,11 +317,9 @@ function update_point_traces!(
     if m > 1
         for i in 1:m
             single = Vector{ComplexF64}[new_pts[i]]
-            s_i = trace_step_scale(single, chart, trace_vars)
-            step_i = pt.step_unit / s_i
             Pi = pencil_points(
-                G, L, single, chart, pt.direction, Float64[step_i, -step_i, 0.0], rng, run;
-                tracker_options, trace_vars,
+                G, L, single, chart, pt.direction, Float64[1.0, -1.0, 0.0], rng, run;
+                tracker_options, trace_vars, step_scale = pt.step_unit,
             )
             if isempty(Pi)
                 push!(pt.traces, zeros(ComplexF64, trace_vars, 3))
@@ -493,11 +463,11 @@ function certify_degree1_orbits!(
     # Batch only candidates whose scale is comparable to the batch median so a
     # large-norm point on a higher-degree component is never tested with a tiny
     # relative step.
-    batch_scale = trace_step_scale(master[candidates], chart, amb)
+    batch_scale = trace_step(master[candidates], chart, amb)
     batched = Int[]
     singles = Int[]
     for k in candidates
-        s_k = trace_step_scale([master[k]], chart, amb)
+        s_k = trace_step([master[k]], chart, amb)
         ratio = s_k / batch_scale
         if isfinite(ratio) && 0.1 <= ratio <= 10.0
             push!(batched, k)

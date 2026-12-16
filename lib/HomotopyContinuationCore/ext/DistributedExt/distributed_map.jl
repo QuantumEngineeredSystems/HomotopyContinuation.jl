@@ -41,7 +41,7 @@ end
 
 function required_pkg_ids(work)::Vector{Base.PkgId}
     ids = Base.PkgId[Base.PkgId(HCN)]
-    for raw_m in (parentmodule(typeof(work)), work isa HCN.TrackingPlan ? parentmodule(typeof(work.route)) : HCN)
+    for raw_m in HCN.work_modules(work)
         m = Base.moduleroot(raw_m)
         (m === Main || m === Base || m === Core || m === HCN) && continue
         id = Base.PkgId(m)

@@ -39,6 +39,11 @@ TrackingPlan(
 builds_independent_workers(plan::TrackingPlan)::Bool =
     builds_independent_workers(plan.route)
 
+route_module(r::PathRoute)::Module = parentmodule(typeof(r))
+
+work_modules(plan::TrackingPlan)::Tuple{Module, Module} =
+    (parentmodule(typeof(plan)), route_module(plan.route))
+
 path_worker(plan::TrackingPlan{<:HomotopyRoute})::EndgameTracker =
     route_tracker(plan.route, plan.tracker_options, plan.endgame_options)
 
@@ -140,7 +145,7 @@ function route_tracker(
     return endgame_tracker(AffineChartHomotopy(H, r.chart), topts, eopts)
 end
 
-# `ParameterHomotopy`, since the tangent shortcut of `CoefficientHomotopy` is valid
+# `homogeneous_in_parameters = false`, since the order-1 tangent shortcut is valid
 # only for systems linear and homogeneous in the parameters.
 struct ParameterRoute{S <: SystemLike} <: HomotopyRoute
     system::S
@@ -176,18 +181,25 @@ end
 (f::ClonedHomotopyFactory)()::HomotopyEvaluator =
     HomotopyEvaluator(clone_homotopy(f.homotopy))
 
+homotopy_module(H::AbstractHomotopy)::Module = parentmodule(typeof(H))
+homotopy_module(H::AffineChartHomotopy)::Module = homotopy_module(H.homotopy)
+homotopy_module(H::FixedParameterHomotopy)::Module = homotopy_module(H.homotopy)
+
 # Erases user homotopy types so `TrackingPlan`, `SolveCache`,
 # and the executor loops compile once regardless of the concrete homotopy.
 struct CustomHomotopyRoute <: HomotopyRoute
     factory::Base.RefValue{Any}
     independent::Bool
+    mod::Module
 
-    CustomHomotopyRoute(factory::SharedHomotopyFactory) = new(Ref{Any}(factory), false)
+    CustomHomotopyRoute(factory::SharedHomotopyFactory) =
+        new(Ref{Any}(factory), false, homotopy_module(factory.homotopy))
     CustomHomotopyRoute(factory::ClonedHomotopyFactory) =
-        new(Ref{Any}(factory), true)
+        new(Ref{Any}(factory), true, homotopy_module(factory.homotopy))
 end
 
 builds_independent_workers(r::CustomHomotopyRoute)::Bool = r.independent
+route_module(r::CustomHomotopyRoute)::Module = r.mod
 
 @noinline route_tracker(
     r::CustomHomotopyRoute, topts::TrackerOptions, eopts::EndgameOptions,

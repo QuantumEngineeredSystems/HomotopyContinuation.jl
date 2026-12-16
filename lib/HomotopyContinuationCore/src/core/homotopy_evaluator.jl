@@ -135,9 +135,6 @@ end
     struct Parameter
         H::ParameterHomotopy
     end
-    struct Coefficient
-        H::CoefficientHomotopy
-    end
     struct IntrinsicSubspace
         H::IntrinsicSubspaceHomotopy
     end
@@ -168,8 +165,6 @@ HomotopyEvaluator(H::StraightLineHomotopy)::HomotopyEvaluator =
     HomotopyBackend.StraightLine(H)
 HomotopyEvaluator(H::ParameterHomotopy)::HomotopyEvaluator =
     HomotopyBackend.Parameter(H)
-HomotopyEvaluator(H::CoefficientHomotopy)::HomotopyEvaluator =
-    HomotopyBackend.Coefficient(H)
 HomotopyEvaluator(H::IntrinsicSubspaceHomotopy)::HomotopyEvaluator =
     HomotopyBackend.IntrinsicSubspace(H)
 HomotopyEvaluator(H::ExtrinsicSubspaceHomotopy)::HomotopyEvaluator =
@@ -183,7 +178,6 @@ function Base.size(H::HomotopyEvaluator)::Tuple{Int, Int}
     return @match H begin
         HomotopyBackend.StraightLine(h) => size(h)
         HomotopyBackend.Parameter(h) => size(h)
-        HomotopyBackend.Coefficient(h) => size(h)
         HomotopyBackend.IntrinsicSubspace(h) => size(h)
         HomotopyBackend.ExtrinsicSubspace(h) => size(h)
         HomotopyBackend.Charted(inner, chart) => begin
@@ -209,7 +203,6 @@ Base.deepcopy_internal(::HomotopyEvaluator, ::IdDict) = throw(
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Charted(inner, chart) =>
@@ -226,7 +219,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
         _ => evaluate_wrapped_homotopy!(u, H, x, t)
     end
     return nothing
@@ -239,7 +231,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Charted(inner, chart) =>
@@ -256,7 +247,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
         _ => evaluate_wrapped_homotopy!(u, H, x, t)
     end
     return nothing
@@ -269,7 +259,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Charted(inner, chart) =>
@@ -286,7 +275,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate!(u, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate!(u, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate!(u, h, x, t)
         _ => evaluate_wrapped_homotopy!(u, H, x, t)
     end
     return nothing
@@ -304,7 +292,6 @@ end
     return @match H begin
         HomotopyBackend.StraightLine(_) => true
         HomotopyBackend.Parameter(_) => true
-        HomotopyBackend.Coefficient(_) => true
         HomotopyBackend.IntrinsicSubspace(_) => true
         HomotopyBackend.ExtrinsicSubspace(_) => true
         _ => residual_in_double_double_wrapped(H)
@@ -325,7 +312,6 @@ end
     return @match H begin
         HomotopyBackend.StraightLine(h) => extended_jacobian_supported(h)
         HomotopyBackend.Parameter(h) => extended_jacobian_supported(h)
-        HomotopyBackend.Coefficient(h) => extended_jacobian_supported(h)
         _ => extended_jacobian_supported_wrapped(H)
     end
 end
@@ -340,7 +326,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Charted(inner, chart) =>
@@ -357,7 +342,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
         _ => evaluate_and_jacobian_wrapped_homotopy!(u, U, H, x, t)
     end
     return nothing
@@ -370,7 +354,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => taylor!(u, Val(1), h, x, t)
         HomotopyBackend.Parameter(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.Coefficient(h) => taylor!(u, Val(1), h, x, t)
         HomotopyBackend.IntrinsicSubspace(h) => taylor!(u, Val(1), h, x, t)
         HomotopyBackend.ExtrinsicSubspace(h) => taylor!(u, Val(1), h, x, t)
         HomotopyBackend.Charted(inner, chart) => taylor_on_chart!(u, Val(1), inner, chart, x, t)
@@ -386,7 +369,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => taylor!(u, Val(1), h, x, t)
         HomotopyBackend.Parameter(h) => taylor!(u, Val(1), h, x, t)
-        HomotopyBackend.Coefficient(h) => taylor!(u, Val(1), h, x, t)
         _ => taylor_wrapped_homotopy!(u, Val(1), H, x, t)
     end
     return nothing
@@ -401,7 +383,6 @@ for (K, N) in ((2, 3), (3, 4))
             @match H begin
                 HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
                 HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
                 HomotopyBackend.IntrinsicSubspace(h) => taylor!(u, v, h, tx, t)
                 HomotopyBackend.ExtrinsicSubspace(h) => taylor!(u, v, h, tx, t)
                 HomotopyBackend.Charted(inner, chart) => taylor_on_chart!(u, v, inner, chart, tx, t)
@@ -417,7 +398,6 @@ for (K, N) in ((2, 3), (3, 4))
             @match H begin
                 HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
                 HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
-                HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
                 _ => taylor_wrapped_homotopy!(u, v, H, tx, t)
             end
             return nothing
@@ -432,7 +412,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Charted(inner, chart) =>
             evaluate_and_jacobian_on_chart!(u, U, inner, chart, x, t)
         _ => throw_extended_unsupported()
@@ -447,7 +426,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => evaluate_and_jacobian!(u, U, h, x, t)
         HomotopyBackend.Parameter(h) => evaluate_and_jacobian!(u, U, h, x, t)
-        HomotopyBackend.Coefficient(h) => evaluate_and_jacobian!(u, U, h, x, t)
         _ => evaluate_and_jacobian_df64_wrapped_homotopy!(u, U, H, x, t)
     end
     return nothing
@@ -460,7 +438,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
         HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
-        HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
         HomotopyBackend.Charted(inner, chart) => taylor_on_chart!(u, v, inner, chart, tx, t)
         _ => throw_extended_unsupported()
     end
@@ -474,7 +451,6 @@ end
     @match H begin
         HomotopyBackend.StraightLine(h) => taylor!(u, v, h, tx, t)
         HomotopyBackend.Parameter(h) => taylor!(u, v, h, tx, t)
-        HomotopyBackend.Coefficient(h) => taylor!(u, v, h, tx, t)
         _ => taylor_df64_wrapped_homotopy!(u, v, H, tx, t)
     end
     return nothing

@@ -118,15 +118,16 @@ end
 function check_start_solutions!(
         MS::MonodromySolver, X::AbstractVector{<:AbstractVector},
     )::Vector{PathResult}
-    ws = MS.pool.states[1]
     results = PathResult[]
     check = MS.options.monodromy_options.check_start_solutions
-    for x in X
-        res = track_start!(ws, ComplexF64.(x))
-        check && !is_success(res) && continue
-        _, added, accepted = add_endpoint!(MS, res, length(results) + 1)
-        if added
-            push!(results, accepted)
+    with_worker_state(MS.pool, MS.work) do ws
+        for x in X
+            res = track_start!(ws, ComplexF64.(x))
+            check && !is_success(res) && continue
+            _, added, accepted = add_endpoint!(MS, res, length(results) + 1)
+            if added
+                push!(results, accepted)
+            end
         end
     end
     return results

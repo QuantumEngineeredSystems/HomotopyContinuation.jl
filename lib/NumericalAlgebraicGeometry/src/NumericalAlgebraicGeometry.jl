@@ -18,7 +18,7 @@ using MonodromyHomotopy: Monodromy, MonodromyCode, MonodromyOptions,
     HeuristicDuplicates,
     MonodromyResult, monodromy_permutations, weighted_normal, trace_residual,
     TraceTestResult, TraceTestCode, trace_test_settings, trace_test_on_slice, slice_traces,
-    pencil_points, PencilTranslate, find_start_pair, rebase
+    pencil_points, PencilTranslate, trace_step, find_start_pair, rebase
 import MonodromyHomotopy: trace_test, trace_tol, incomplete_tol
 using HomotopyContinuationCore: HomotopyContinuationCore,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,

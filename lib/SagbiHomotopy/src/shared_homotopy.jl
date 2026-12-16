@@ -63,6 +63,8 @@ Base.size(H::SharedSagbiHomotopy)::Tuple{Int, Int} = (H.n, H.n)
 clone_homotopy(H::SharedSagbiHomotopy)::SharedSagbiHomotopy =
     SharedSagbiHomotopy(H.n, H.γ, EvaluatorKernels(H.basis_eval), H.blocks, H.vary_linear)
 
+residual_in_double_double(::SharedSagbiHomotopy)::Bool = true
+
 # u(t) = (1 - t) * (1 + γ * t) = 1 + (γ - 1) * t - γ * t^2
 @inline function arc_u(γ::ComplexF64, t::ComplexF64)::ComplexF64
     return (one(ComplexF64) - t) * (one(ComplexF64) + γ * t)

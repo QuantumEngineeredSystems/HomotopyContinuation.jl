@@ -40,7 +40,7 @@ Each budget is exact zero or a comparison between two measurements of the same r
 
 | Operation | Measured (bytes) | Enforced Property |
 | --- | ---: | --- |
-| `start_parameters!` / `target_parameters!` / `set_parameters!` (`ParameterHomotopy` & `AffineChartHomotopy`) | 0 | `== 0` |
+| `target_parameters!` / `set_parameters!` (`ParameterHomotopy` & `AffineChartHomotopy`) | 0 | `== 0` |
 | `set_parameters!` + `track!` on `Tracker` and `EndgameTracker` | 0 | `== 0` |
 | `ParameterSweep` extra target vs worker setup (2 paths) | 7,823 vs 17,225 | target `<` setup |
 | `target_parameters!` / `set_parameters!` on cached subspace homotopy (`gamma = 1`) | 0 | `== 0` |

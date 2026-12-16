@@ -257,6 +257,14 @@ on_chart_points(X::Vector{Vector{ComplexF64}}, chart::AffineChart)::Vector{Vecto
         return y
 end
 
+function trace_step(
+        points::Vector{Vector{ComplexF64}}, chart::AffineChart,
+        trace_vars::Int = isempty(points) ? 0 : length(first(points)),
+    )::Float64
+    charted = on_chart_points(points, chart)
+    return trace_step([view(x, 1:trace_vars) for x in charted])
+end
+
 """
     PencilTranslate = @NamedTuple{step::Float64, points::Vector{Vector{ComplexF64}},
                                   errors::Vector{Float64}}
@@ -303,11 +311,12 @@ end
 
 """
     pencil_points(F, L, points, chart, direction, steps, rng, run; tracker_options,
-                  endgame_options) -> Vector{PencilTranslate}
+                  endgame_options, trace_vars, step_scale) -> Vector{PencilTranslate}
 
 The `points` of `V(F) ∩ L` moved along a pencil of parallel translates of `L`, one
-translate `L + t·s·direction` for each `t` in `steps`, where `s` is the median norm of the
-points on `chart` (empty for affine points), the step of [`slice_traces`](@ref). Entry `k`
+translate `L + t·s·direction` for each `t` in `steps`, where `s` is `step_scale` when
+given (positive and finite) or [`trace_step`](@ref) of the points on `chart` (empty for
+affine points), the step of [`slice_traces`](@ref). Entry `k`
 holds `steps[k]`, the points on its translate in the order of `points` and on `chart`, and
 at each the norm of one Newton step, which bounds its error to first order, or `Inf` where
 that step is not finite. Each move starts at `L`, in the order of `steps`, on a seed drawn
@@ -323,6 +332,7 @@ function pencil_points(
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(),
         trace_vars::Int = nvariables(F),
+        step_scale::Float64 = NaN,
     )::Vector{PencilTranslate}
     isempty(points) && throw(ArgumentError("a pencil needs at least one point."))
     codim(L₀) > 0 || throw(ArgumentError("a slice of codimension zero has no translates."))
@@ -331,29 +341,22 @@ function pencil_points(
     )
     all(isfinite, steps) || throw(ArgumentError("the steps $steps are not all finite."))
     check_option(1 <= trace_vars <= nvariables(F), :trace_vars, trace_vars, "in 1:$(nvariables(F))")
-    # On a single full-space chart `c·x = 1`, a translate `A x = b` is the linear
-    # `(A - b cᵀ) x = 0`, which a projective move tracks between linear subspaces.
-    full_projective = length(chart) == 1 && length(chart.groups[1]) == nvariables(F)
-    on_chart_subspace(L::AffineSubspace{ComplexF64}) = !full_projective ? L :
-        AffineSubspace(
-            extrinsic(L).A - extrinsic(L).b * transpose(chart.normals[1]),
-            zeros(ComplexF64, codim(L)),
-        )
+    isnan(step_scale) || check_option(0 < step_scale < Inf, :step_scale, step_scale, "positive and finite")
     charted_points = on_chart_points(points, chart)
-    s = trace_step([view(x, 1:trace_vars) for x in charted_points])
+    s = isnan(step_scale) ? trace_step([view(x, 1:trace_vars) for x in charted_points]) : step_scale
 
     nsteps = length(steps)
     m = length(points)
     step_subspaces = Vector{AffineSubspace{ComplexF64}}(undef, nsteps)
     targets = AffineSubspace{ComplexF64}[]
     target_index = zeros(Int, nsteps)
-    L₀_charted = !full_projective || is_linear(L₀) ? L₀ : on_chart_subspace(L₀)
+    L₀_charted = homogenize_subspace(L₀, chart)
     for k in 1:nsteps
         t = steps[k]
         if iszero(t)
             step_subspaces[k] = L₀_charted
         else
-            L_k = on_chart_subspace(translate(L₀, (t * s) * direction))
+            L_k = homogenize_subspace(translate(L₀, (t * s) * direction), chart)
             step_subspaces[k] = L_k
             push!(targets, L_k)
             target_index[k] = length(targets)
@@ -507,7 +510,7 @@ function trace_test(
     )::TraceTestResult
     s = seed(run)
     inconclusive = trace_test_result(NaN, opts.trace_tol, Inf, s)
-    show_progress = run.show_progress
+    progress_flag = show_progress(run)
     tracker_options = opts.tracker_options
     endgame_options = opts.endgame_options
     n = nvariables(F)
@@ -518,7 +521,7 @@ function trace_test(
     )
 
     # t = 0 and λ ≠ 0 keep the monodromy run on a different irreducible component.
-    show_progress && @info "Compute additional witnesses for completeness check..."
+    progress_flag && @info "Compute additional witnesses for completeness check..."
 
     rng = Random.MersenneTwister(s)
     qq = randn(rng, ComplexF64, m)
@@ -527,10 +530,10 @@ function trace_test(
     k = min(n, length(pool_sols))
     qq_res = solve(
         F, Continuation(pool_sols[1:k], q0 => qq; tracker_options, endgame_options),
-        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress = progress_flag),
     )
     if nsolutions(qq_res) != k
-        show_progress && @warn "Lost solution during parameter homotopy. Abort."
+        progress_flag && @warn "Lost solution during parameter homotopy. Abort."
         return inconclusive
     end
     chosen = Vector{ComplexF64}[]
@@ -575,11 +578,11 @@ function trace_test(
     return_code(additional_mres) in (
         MonodromyCode.SUCCESS, MonodromyCode.HEURISTIC_STOP, MonodromyCode.MAX_LOOPS_NO_PROGRESS,
     ) || begin
-        show_progress && @warn "The auxiliary monodromy run failed. Abort."
+        progress_flag && @warn "The auxiliary monodromy run failed. Abort."
         return inconclusive
     end
     additional_sols = solutions(additional_mres)
-    if show_progress
+    if progress_flag
         @info additional_mres
         @info "Computed $(length(additional_sols)) additional witnesses"
         @info "Compute trace using two parameter homotopies..."
@@ -590,27 +593,27 @@ function trace_test(
     res1 = solve(
         verify_system,
         Continuation(S, [0.0; base_params] => [0.5 * γ; base_params]; tracker_options, endgame_options),
-        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress = progress_flag),
     )
     S1 = solutions(res1)
     if length(S1) != length(S)
-        show_progress && @warn "Lost solution during parameter homotopy. Abort."
+        progress_flag && @warn "Lost solution during parameter homotopy. Abort."
         return inconclusive
     end
 
     res2 = solve(
         verify_system,
         Continuation(S1, [0.5 * γ; base_params] => [1.0 * γ; base_params]; tracker_options, endgame_options),
-        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress),
+        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress = progress_flag),
     )
     S2 = solutions(res2)
     if length(S2) != length(S)
-        show_progress && @warn "Lost solution during parameter homotopy. Abort."
+        progress_flag && @warn "Lost solution during parameter homotopy. Abort."
         return inconclusive
     end
 
     scale = sum(LA.norm, S) + sum(LA.norm, S1) + sum(LA.norm, S2)
     residual = trace_residual([sum(S) sum(S1) sum(S2)], scale)
-    show_progress && @info "Norm of trace: $residual"
+    progress_flag && @info "Norm of trace: $residual"
     return trace_test_result(residual, opts.trace_tol, Inf, s)
 end

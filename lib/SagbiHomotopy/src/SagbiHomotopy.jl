@@ -33,7 +33,8 @@ using StraightLinePrograms: StraightLinePrograms,
 import MultivariatePolynomials: coefficients
 import StraightLinePrograms: variables, evaluate!, evaluate_and_jacobian!, taylor!
 import HomotopyContinuationCore: System, solve, solutions, nsolutions, return_code,
-    nvariables, algorithm_tracker_options, algorithm_endgame_options, clone_homotopy
+    nvariables, algorithm_tracker_options, algorithm_endgame_options,
+    clone_homotopy, residual_in_double_double
 
 include("integer_linalg.jl")
 include("weights.jl")
