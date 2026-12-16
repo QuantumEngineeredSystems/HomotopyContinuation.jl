@@ -627,6 +627,7 @@ mutable struct ExtendedLinearWorkspace
     const correction::FSVec{ComplexDF64}
     const pivots::Vector{Int}
     all_inv_valid::Bool
+    factorized::Bool
 end
 
 function ExtendedLinearWorkspace(n::Int)::ExtendedLinearWorkspace
@@ -649,6 +650,7 @@ function ExtendedLinearWorkspace(n::Int)::ExtendedLinearWorkspace
         FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
         FSVec{ComplexDF64}(zeros(ComplexDF64, n)),
         zeros(Int, n),
+        false,
         false,
     )
 end
@@ -674,10 +676,17 @@ function extended_factorize!(W::ExtendedLinearWorkspace)::Bool
         W.inv_re_hi, W.inv_re_lo, W.inv_im_hi, W.inv_im_lo, n,
     )
     W.all_inv_valid = all_valid
+    W.factorized = ok
     return ok
 end
 
+function updated!(W::ExtendedLinearWorkspace)::ExtendedLinearWorkspace
+    W.factorized = false
+    return W
+end
+
 function extended_ldiv!(W::ExtendedLinearWorkspace)::Bool
+    W.factorized || return false
     n = length(W.correction)
     rmem = W.residual.mem
     cmem = W.correction.mem

@@ -234,6 +234,7 @@ function extended_predictor!(
         base_mem[i] = z
         tx3_mem[4 * i - 3] = z
     end
+    updated!(L)
     evaluate_and_jacobian!(L.residual, L.A, H, W.base, t)
     extended_factorize!(L) || return false
 
@@ -322,7 +323,6 @@ function update!(
     xtemp_mem = xtemp.mem
     u_mem = u.mem
     tx3_mem = pred.tx3.data.mem
-    tv2_mem = pred.tv2.data.mem
     prev_mem = pred.prev_tx1.data.mem
 
     pred.used_extended_precision = false
@@ -402,12 +402,10 @@ function update!(
     pred.method = PredictionMethod.PADE21
 
     if !extended
+        # `pred.tv2` aliases `pred.tx3.data`, which already holds `[x0, x1, ?, ?]`;
+        # zero row 3 before `Val(2)` so the order-2 coefficient starts at zero.
         @inbounds for i in 1:n
-            v_base = 3 * (i - 1)
-            t_base = 4 * (i - 1)
-            tv2_mem[v_base + 1] = tx3_mem[t_base + 1]
-            tv2_mem[v_base + 2] = tx3_mem[t_base + 2]
-            tv2_mem[v_base + 3] = zero(ComplexF64)
+            tx3_mem[4 * i - 1] = zero(ComplexF64)
         end
         taylor!(u, Val(2), H, pred.tv2, t)
         @inbounds @simd for i in 1:m_u
@@ -686,6 +684,7 @@ function init!(
     opts = tracker.options
 
     tracker.corrector.full_extended_precision = false
+    updated!(tracker.corrector.extended)
     extended_precision &= opts.extended_precision
     reinit!(state.segment, t₁, t₀)
     copyto!(state.x, x₀)
@@ -720,8 +719,9 @@ function init!(
 
     # Either value alone may be given, so that a caller preserves a toric-phase μ while
     # ω is still derived at the handoff.
+    jacobian_fresh = false
     if isnan(ω) || isnan(μ)
-        valid, ω_init, μ_init = start_newton!(tracker, t₁)
+        valid, ω_init, μ_init, jacobian_fresh = start_newton!(tracker, t₁)
 
         if !valid
             evaluate_and_jacobian!(
@@ -749,21 +749,21 @@ function init!(
         state.accuracy = max(μ, eps())
     end
 
-    return start_segment!(tracker, t₁, max_initial_step_size)
+    return start_segment!(tracker, t₁, max_initial_step_size, jacobian_fresh)
 end
 
 # Newton's contraction ω and accuracy μ at the tracker's point at `t₁`, in extended
 # precision if double precision cannot start there.
-function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64, Float64}
+function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64, Float64, Bool}
     state = tracker.state
     was_full = tracker.corrector.full_extended_precision
     use_ext = state.extended_prec && tracker.options.extended_precision
-    valid, ω, μ = init_newton!(
+    valid, ω, μ, jacobian_fresh = init_newton!(
         state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
         state.jacobian, state.norm, use_ext,
     )
     if !valid && !use_ext && tracker.options.extended_precision
-        valid, ω, μ = init_newton!(
+        valid, ω, μ, jacobian_fresh = init_newton!(
             state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
             state.jacobian, state.norm, true,
         )
@@ -776,7 +776,7 @@ function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64,
             !was_full &&
             extended_supported(tracker.homotopy, length(state.x))
         tracker.corrector.full_extended_precision = true
-        valid, ω, μ = init_newton!(
+        valid, ω, μ, jacobian_fresh = init_newton!(
             state.x̄, tracker.corrector, tracker.homotopy, state.x, t₁,
             state.jacobian, state.norm, true,
         )
@@ -788,16 +788,17 @@ function start_newton!(tracker::Tracker, t₁::ComplexF64)::Tuple{Bool, Float64,
     if !valid
         tracker.corrector.full_extended_precision = was_full
     end
-    return (valid, ω, μ)
+    return (valid, ω, μ, jacobian_fresh)
 end
 
 # Expands the predictor at the tracker's point at `t₁` and proposes the first step.
 function start_segment!(
         tracker::Tracker, t₁::ComplexF64, max_initial_step_size::Float64,
+        jacobian_fresh::Bool = false,
     )::TrackerCode.T
     state = tracker.state
     pred = tracker.predictor
-    if !tracker.corrector.full_extended_precision
+    if !tracker.corrector.full_extended_precision && !jacobian_fresh
         linearize!(tracker.corrector, tracker.homotopy, state.x, t₁, state.jacobian, false)
     end
     update_predictor!(tracker)
@@ -834,7 +835,7 @@ function restart!(
     state.endpoint_refined_stalled = false
     reset_history!(tracker.predictor)
     init!(state.norm, state.x)
-    valid, ω, μ = start_newton!(tracker, t₁)
+    valid, ω, μ, jacobian_fresh = start_newton!(tracker, t₁)
     if !valid
         state.accuracy = NaN
         state.ω = 1.0
@@ -850,7 +851,7 @@ function restart!(
     state.ω_prev = ω
     state.μ = max(μ, eps())
     state.accuracy = state.μ
-    return start_segment!(tracker, t₁, max_initial_step_size)
+    return start_segment!(tracker, t₁, max_initial_step_size, jacobian_fresh)
 end
 
 """

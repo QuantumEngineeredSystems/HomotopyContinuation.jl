@@ -47,14 +47,16 @@ function Predictor(
         ext_linear::ExtendedLinearWorkspace = ExtendedLinearWorkspace(m == n ? n : 0),
     )
     ext_n = size(ext_linear.A, 1)
+    tx3 = TaylorVector{4, ComplexF64}(n)
+    tv2 = TaylorVector{3, ComplexF64}(tx3.data)
     return Predictor(
         PredictionMethod.PADE21,
         4,
         Inf,
         NaN,
         NaN,
-        TaylorVector{4, ComplexF64}(n),
-        TaylorVector{3, ComplexF64}(n),
+        tx3,
+        tv2,
         complex(NaN),
         (NaN, NaN, NaN, NaN),
         FSVec{ComplexF64}(zeros(ComplexF64, n)),

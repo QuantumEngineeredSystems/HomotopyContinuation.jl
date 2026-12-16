@@ -2,6 +2,7 @@ struct ComposedSystem{S} <: AbstractSystem
     g::S
     f::S
     f_scale::FSVec{Float64}
+    has_unit_scale::Bool
     x0::FSVec{ComplexF64}
     p0::FSVec{ComplexF64}
     f_u::FSVec{ComplexF64}
@@ -27,9 +28,11 @@ function ComposedSystem(
         ),
     )
     np = max(nparameters(g), nparameters(f))
+    scale_vec = FSVec{Float64}(collect(Float64, f_scale))
     return ComposedSystem(
         g, f,
-        FSVec{Float64}(collect(Float64, f_scale)),
+        scale_vec,
+        all(isone, scale_vec),
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
         FSVec{ComplexF64}(zeros(ComplexF64, np)),
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
@@ -61,7 +64,7 @@ function evaluate!(
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
     evaluate!(C.f_u, C.f, x, p)
-    unscale_values!(C.f_u, C.f_scale)
+    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
     evaluate!(u, C.g, C.f_u, p)
     return nothing
 end
@@ -73,7 +76,7 @@ function evaluate!(
         x::FSVec{ComplexDF64}, p::Union{FSVec{ComplexF64}, FSVec{ComplexDF64}},
     )::Nothing
     evaluate!(C.f_ū, C.f, x, p)
-    unscale_values!(C.f_ū, C.f_scale)
+    C.has_unit_scale || unscale_values!(C.f_ū, C.f_scale)
     evaluate!(u, C.g, C.f_ū, p)
     return nothing
 end
@@ -83,10 +86,12 @@ function evaluate_and_jacobian!(
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
     evaluate_and_jacobian!(C.f_u, C.f_U, C.f, x, p)
-    unscale_values!(C.f_u, C.f_scale)
-    scale = C.f_scale
-    @inbounds for j in axes(C.f_U, 2), i in axes(C.f_U, 1)
-        C.f_U[i, j] *= scale[i]
+    if !C.has_unit_scale
+        unscale_values!(C.f_u, C.f_scale)
+        scale = C.f_scale
+        @inbounds for j in axes(C.f_U, 2), i in axes(C.f_U, 1)
+            C.f_U[i, j] *= scale[i]
+        end
     end
     evaluate_and_jacobian!(u, C.g_U, C.g, C.f_u, p)
     # A wrapper that appends rows passes a taller `U`; only the first rows are ours.
@@ -144,7 +149,7 @@ end
         x0[i] = d[1, i]
     end
     evaluate!(C.f_u, C.f, x0, order0_parameters(p, C.p0))
-    unscale_values!(C.f_u, C.f_scale)
+    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
     store_taylor_order!(C.tu, 0, C.f_u)
     return nothing
 end
@@ -157,7 +162,7 @@ end
         C.f_u, Val(K), C.f, truncate_series(tx, Val(K + 1)),
         truncated_parameters(p, Val(K + 1)),
     )
-    unscale_values!(C.f_u, C.f_scale)
+    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
     store_taylor_order!(C.tu, K, C.f_u)
     return nothing
 end
@@ -167,10 +172,10 @@ function taylor!(
         x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
     )::Nothing
     evaluate!(C.f_u, C.f, x, order0_parameters(tp, C.p0))
-    unscale_values!(C.f_u, C.f_scale)
+    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
     store_taylor_order!(C.tu, 0, C.f_u)
     taylor!(C.f_u, v, C.f, x, tp)
-    unscale_values!(C.f_u, C.f_scale)
+    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
     store_taylor_order!(C.tu, 1, C.f_u)
     taylor!(u, v, C.g, truncate_series(C.tu, Val(2)), tp)
     return nothing
