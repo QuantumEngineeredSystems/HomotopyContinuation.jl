@@ -35,6 +35,10 @@ Outcome recorded per path by the device kernels of [`GPUExecutor`](@ref):
   endpoint verification.
 * `HANDOFF`: paused at `t > 0` for CPU `EndgameTracker` continuation via `track!`.
 * `RETRY_CPU`: track from the start solution on the CPU fallback executor.
+* `AT_INFINITY`: diverging path confirmed on device by stabilized negative valuation and
+  coordinate growth in the endgame.
+* `SINGULAR_CONVERGED`: singular endpoint converged on device via Cauchy circle endgame
+  and corank-1 deflation.
 """
 @enumx GPUPathStatus::Int8 begin
     TRACKING
@@ -42,6 +46,8 @@ Outcome recorded per path by the device kernels of [`GPUExecutor`](@ref):
     NEEDS_POLISH
     HANDOFF
     RETRY_CPU
+    AT_INFINITY
+    SINGULAR_CONVERGED
 end
 
 """
@@ -633,11 +639,88 @@ function gpu_converged_path_result(
     return with_projective_groups(pr, proj)
 end
 
+function gpu_at_infinity_path_result(
+        x::Vector{ComplexF64},
+        x₀::Vector{ComplexF64},
+        t::Float64,
+        ω::Float64,
+        μ::Float64,
+        cond_est::Float64,
+        acc::Int,
+        rej::Int,
+        path_num::Int,
+        proj::Vector{Vector{Int}},
+    )::PathResult
+    pr = PathResult(
+        PathCode.AT_INFINITY,
+        x,
+        t,
+        μ,
+        ω,
+        μ,
+        NaN,
+        cond_est,
+        0,
+        false,
+        acc,
+        rej,
+        1,
+        false,
+        copy(x),
+        t,
+        path_num,
+        copy(x₀),
+        Float64[],
+        1,
+        Vector{Int}[],
+    )
+    return with_projective_groups(pr, proj)
+end
+
+function gpu_singular_path_result(
+        x::Vector{ComplexF64},
+        x₀::Vector{ComplexF64},
+        ω::Float64,
+        μ::Float64,
+        res::Float64,
+        cond_est::Float64,
+        winding::Int,
+        acc::Int,
+        rej::Int,
+        path_num::Int,
+        proj::Vector{Vector{Int}},
+    )::PathResult
+    pr = PathResult(
+        PathCode.SUCCESS,
+        x,
+        0.0,
+        μ,
+        ω,
+        μ,
+        res,
+        cond_est,
+        winding,
+        true,
+        acc,
+        rej,
+        1,
+        false,
+        copy(x),
+        0.0,
+        path_num,
+        copy(x₀),
+        Float64[],
+        1,
+        Vector{Int}[],
+    )
+    return with_projective_groups(pr, proj)
+end
+
 function finish_one_gpu_path(
         worker, work::PathWork{PathResult}, item::Int,
         x::Vector{ComplexF64}, t::Float64, ω::Float64, μ::Float64,
         res::Float64, cond_est::Float64, acc::Int, rej::Int,
-        status::GPUPathStatus.T,
+        status::GPUPathStatus.T, winding::Int = 1,
     )::PathResult
     x₀ = work_start_solution(work, item)
     pnum = work_path_number(work, item)
@@ -645,6 +728,12 @@ function finish_one_gpu_path(
 
     if status == GPUPathStatus.CONVERGED && all(isfinite, x)
         return gpu_converged_path_result(x, x₀, ω, μ, res, cond_est, acc, rej, pnum, proj)
+    elseif status == GPUPathStatus.AT_INFINITY
+        return gpu_at_infinity_path_result(x, x₀, t, ω, μ, cond_est, acc, rej, pnum, proj)
+    elseif status == GPUPathStatus.SINGULAR_CONVERGED && all(isfinite, x)
+        return gpu_singular_path_result(
+            x, x₀, ω, μ, res, cond_est, max(winding, 2), acc, rej, pnum, proj,
+        )
     end
 
     prepare_worker_for_item!(worker, work, item)
@@ -715,6 +804,7 @@ struct GPUFinishWork{W <: PathWork{PathResult}} <: PathWork{PathResult}
     accs::Vector{Int32}
     rejs::Vector{Int32}
     statuses::Vector{Int32}
+    windings::Vector{Int32}
 end
 
 path_worker(fw::GPUFinishWork) = path_worker(fw.work)
@@ -728,20 +818,29 @@ function (fw::GPUFinishWork)(worker, item::Int)::PathResult
         x[i] = fw.xs[k, i]
     end
     st = GPUPathStatus.T(fw.statuses[k])
+    w = isempty(fw.windings) ? 1 : Int(fw.windings[k])
     return finish_one_gpu_path(
         worker, fw.work, item, x,
         fw.ts[k], fw.ωs[k], fw.μs[k], fw.residuals[k], fw.conds[k],
-        Int(fw.accs[k]), Int(fw.rejs[k]), st,
+        Int(fw.accs[k]), Int(fw.rejs[k]), st, w,
     )
 end
 
 function all_gpu_finished(xs::Matrix{ComplexF64}, statuses::Vector{Int32})::Bool
     N, n = size(xs)
     st_conv = Int32(GPUPathStatus.CONVERGED)
+    st_inf = Int32(GPUPathStatus.AT_INFINITY)
+    st_sing = Int32(GPUPathStatus.SINGULAR_CONVERGED)
     @inbounds for k in 1:N
-        statuses[k] == st_conv || return false
-        for i in 1:n
-            isfinite(xs[k, i]) || return false
+        st = statuses[k]
+        if st == st_inf
+            continue
+        elseif st == st_conv || st == st_sing
+            for i in 1:n
+                isfinite(xs[k, i]) || return false
+            end
+        else
+            return false
         end
     end
     return true
@@ -751,12 +850,15 @@ function finish_gpu_batch_fast!(
         work::PathWork{PathResult},
         items::UnitRange{Int},
         xs::Matrix{ComplexF64},
+        ts::Vector{Float64},
         ωs::Vector{Float64},
         μs::Vector{Float64},
         residuals::Vector{Float64},
         conds::Vector{Float64},
         accs::Vector{Int32},
         rejs::Vector{Int32},
+        statuses::Vector{Int32},
+        windings::Vector{Int32},
         report::P,
         stop::S,
     )::Vector{PathResult} where {P, S}
@@ -766,6 +868,9 @@ function finish_gpu_batch_fast!(
     out = Vector{PathResult}(undef, N)
     first_item = first(items)
     count_done = 0
+    st_inf = Int32(GPUPathStatus.AT_INFINITY)
+    st_sing = Int32(GPUPathStatus.SINGULAR_CONVERGED)
+    has_w = !isempty(windings)
     @inbounds for k in 1:N
         item = first_item + k - 1
         x = Vector{ComplexF64}(undef, n)
@@ -774,10 +879,23 @@ function finish_gpu_batch_fast!(
         end
         x₀ = work_start_solution(work, item)
         pnum = work_path_number(work, item)
-        pr = gpu_converged_path_result(
-            x, x₀, ωs[k], μs[k], residuals[k], conds[k],
-            Int(accs[k]), Int(rejs[k]), pnum, proj,
-        )
+        st = statuses[k]
+        pr = if st == st_inf
+            gpu_at_infinity_path_result(
+                x, x₀, ts[k], ωs[k], μs[k], conds[k], Int(accs[k]), Int(rejs[k]), pnum, proj,
+            )
+        elseif st == st_sing
+            w = has_w ? max(Int(windings[k]), 2) : 2
+            gpu_singular_path_result(
+                x, x₀, ωs[k], μs[k], residuals[k], conds[k], w,
+                Int(accs[k]), Int(rejs[k]), pnum, proj,
+            )
+        else
+            gpu_converged_path_result(
+                x, x₀, ωs[k], μs[k], residuals[k], conds[k],
+                Int(accs[k]), Int(rejs[k]), pnum, proj,
+            )
+        end
         count_done = k
         out[k] = pr
         report(item, pr)
@@ -787,9 +905,11 @@ function finish_gpu_batch_fast!(
     return out
 end
 
+const EMPTY_INT32_VEC = Int32[]
+
 """
     finish_gpu_batch!(fallback, pool, work, items, xs, ts, ωs, μs, residuals, conds,
-                      accs, rejs, statuses, report, stop) -> Vector{PathResult}
+                      accs, rejs, statuses, report, stop[, windings]) -> Vector{PathResult}
 
 Convert a batch of device path outcomes back into ordered [`PathResult`](@ref)s using
 `fallback` and `pool`, preserving position-ordered `report` and `stop` semantics.
@@ -811,17 +931,27 @@ function finish_gpu_batch!(
         statuses::Vector{Int32},
         report::P,
         stop::S,
+        windings::Vector{Int32} = EMPTY_INT32_VEC,
     )::Vector{PathResult} where {W <: PathWork{PathResult}, P, S}
     if all_gpu_finished(xs, statuses)
         return finish_gpu_batch_fast!(
-            work, items, xs, ωs, μs, residuals, conds, accs, rejs, report, stop,
+            work, items, xs, ts, ωs, μs, residuals, conds, accs, rejs,
+            statuses, windings, report, stop,
         )
     end
     fw = GPUFinishWork(
-        work, first(items), xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
+        work, first(items), xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings,
     )
     return map_paths(local_ntasks(fallback), pool, fw, items, report, stop)
 end
+
+"""
+    gpu_monodromy_wave_target(trackers) -> Int
+
+Target wave size (in paths) for speculative multi-loop monodromy generation on `trackers`.
+Returns `0` for CPU trackers, which queue one loop per generation.
+"""
+gpu_monodromy_wave_target(::Any)::Int = 0
 
 """
     pack_monodromy_wave(jobs, rng::UnitRange{Int}, spec::GPUHomotopySpec)
@@ -835,11 +965,14 @@ function pack_monodromy_wave end
 
 """
     finish_gpu_monodromy_wave!(fallback, pool, work, spec, jobs, rng, admit,
-                               xs, ωs, μs, accs, rejs, statuses) -> Bool
+                               xs, ωs, μs, residuals, conds, accs, rejs, statuses,
+                               dup_of) -> Bool
 
 Convert a wave of device monodromy loop outcomes into monodromy results, re-tracking any
 non-converged jobs on `fallback`, and feed all jobs in `rng` to `admit` in exact job order.
-Returns `true` when `admit` requests termination. Implemented by `MonodromyHomotopy`.
+Entries of `dup_of` with `owner > 0` indicate intra-wave duplicates already verified on
+device. Returns `true` when `admit` requests termination. Implemented by
+`MonodromyHomotopy`.
 """
 function finish_gpu_monodromy_wave! end
 

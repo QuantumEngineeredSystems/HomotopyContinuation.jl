@@ -12,6 +12,7 @@ include("KernelAbstractionsExt/types.jl")
 include("KernelAbstractionsExt/linalg.jl")
 include("KernelAbstractionsExt/eval.jl")
 include("KernelAbstractionsExt/kernels.jl")
+include("KernelAbstractionsExt/monodromy_endgame.jl")
 include("KernelAbstractionsExt/driver.jl")
 
 end

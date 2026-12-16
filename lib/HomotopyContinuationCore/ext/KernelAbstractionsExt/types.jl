@@ -379,6 +379,45 @@ function with_batch_params(
     )
 end
 
+struct DeviceMonodromyLoop{T <: AbstractFloat, SLPJ, SLPE, MC, LR1, LR2} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    p0s::MC
+    p1s::MC
+    p2s::MC
+    target_rows::LR1
+    homotopy_rows::LR2
+    n::Int32
+end
+
+function DeviceMonodromyLoop(
+        target_jac::DeviceSLP{T}, target_eval, p0s, p1s, p2s,
+        target_rows, homotopy_rows, n::Int32,
+    ) where {T <: AbstractFloat}
+    return DeviceMonodromyLoop{
+        T, typeof(target_jac), typeof(target_eval), typeof(p0s),
+        typeof(target_rows), typeof(homotopy_rows),
+    }(target_jac, target_eval, p0s, p1s, p2s, target_rows, homotopy_rows, n)
+end
+
+Adapt.@adapt_structure DeviceMonodromyLoop
+
+function with_loop_params(
+        H::DeviceMonodromyHomotopy{T}, p0s, p1s, p2s,
+    ) where {T <: AbstractFloat}
+    return DeviceMonodromyLoop(
+        H.target_jac,
+        H.target_eval,
+        p0s,
+        p1s,
+        p2s,
+        H.target_rows,
+        H.homotopy_rows,
+        H.n,
+    )
+end
+
 struct DeviceTrackerParams{T <: AbstractFloat}
     a::T
     h_a::T
@@ -449,10 +488,15 @@ struct PathBatchBuffers{M2C, M3C, M2R, M2I, V1R, V1I}
     μ::V1R
     residual::V1R
     cond_est::V1R
+    val_prev::V1R
+    val_x0::V1R
     acc::V1I
     rej::V1I
     consec_rej::V1I
     has_prev::V1I
+    val_coord::V1I
+    val_streak::V1I
+    winding::V1I
     status::V1I
 end
 
@@ -490,6 +534,11 @@ function allocate_batch_buffers(
         allocate(backend, T, N),
         allocate(backend, T, N),
         allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, T, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
         allocate(backend, Int32, N),
         allocate(backend, Int32, N),
         allocate(backend, Int32, N),
@@ -551,6 +600,7 @@ struct PathOutcome{T <: AbstractFloat}
     acc::Int32
     rej::Int32
     status::Int32
+    winding::Int32
 end
 
 mutable struct ReusableBatchWorkspace{T <: AbstractFloat, BUF <: PathBatchBuffers, VI, VO}
@@ -604,7 +654,7 @@ function ensure_workspace_capacity!(
         need_dual::Bool,
     )::Nothing where {T <: AbstractFloat}
     N <= ws.cap && return nothing
-    new_cap = N
+    new_cap = max(N, 2 * ws.cap)
     ws.buf = allocate_batch_buffers(
         backend, T, new_cap, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
     )
@@ -758,6 +808,90 @@ function allocate_extended_polish_buffers(
         allocate(backend, Float64, N),
         allocate(backend, Float64, N),
         allocate(backend, Float64, N),
+        allocate(backend, Int32, N),
+    )
+end
+
+# Compacted on-device Cauchy endgame + LVZ corank-1 deflation workspace.
+const MAX_LVZ_VARS = 16
+
+struct EndgameBuffers{M2C, M3C, M2R, M2I, V1R, V1I}
+    x::M2C
+    x_start::M2C
+    x_hat::M2C
+    x_mean::M2C
+    x_est1::M2C
+    dx::M2C
+    r::M2C
+    ht::M2C
+    Δx::M2C
+    u_work::M2C
+    w::M2R
+    row_scale::M2R
+    J::M3C
+    J_work::M3C
+    ipiv::M2I
+    tape::M2C
+    tape_d::M2C
+    tape_res::M2C
+    v_null::M2C
+    c_norm::M2C
+    H_v::M3C
+    H_work::M3C
+    dg::M3C
+    g_rhs::M2C
+    dz::M2C
+    t_start::V1R
+    accuracy::V1R
+    residual::V1R
+    cond_est::V1R
+    winding::V1I
+    status::V1I
+end
+
+Adapt.@adapt_structure EndgameBuffers
+
+function allocate_endgame_buffers(
+        backend::Backend, N::Int, n::Int, m_work::Int,
+        tape_jac_len::Int, tape_res_len::Int, need_work::Bool,
+    )
+    mw = need_work ? m_work : 1
+    nw = need_work ? n : 1
+    tlen = max(tape_jac_len, tape_res_len, 1)
+    can_lvz = n <= MAX_LVZ_VARS
+    n_qr = can_lvz ? 2 * n : 1
+    m_qr = can_lvz ? 2 * n + 1 : 1
+    return EndgameBuffers(
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, mw),
+        allocate(backend, Float64, N, n),
+        allocate(backend, Float64, N, n),
+        allocate(backend, ComplexF64, N, n, n),
+        allocate(backend, ComplexF64, N, mw, nw),
+        allocate(backend, Int32, N, n),
+        allocate(backend, ComplexF64, N, tlen),
+        allocate(backend, ComplexF64, N, tlen),
+        allocate(backend, ComplexF64, N, tlen),
+        allocate(backend, ComplexF64, N, can_lvz ? n : 1),
+        allocate(backend, ComplexF64, N, can_lvz ? n : 1),
+        allocate(backend, ComplexF64, N, can_lvz ? n : 1, can_lvz ? n : 1),
+        allocate(backend, ComplexF64, N, can_lvz ? mw : 1, can_lvz ? nw : 1),
+        allocate(backend, ComplexF64, N, m_qr, n_qr),
+        allocate(backend, ComplexF64, N, m_qr),
+        allocate(backend, ComplexF64, N, n_qr),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Int32, N),
         allocate(backend, Int32, N),
     )
 end

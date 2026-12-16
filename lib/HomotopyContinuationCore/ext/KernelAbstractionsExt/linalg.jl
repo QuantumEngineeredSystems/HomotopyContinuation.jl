@@ -357,3 +357,67 @@ end
     end
     return nothing
 end
+
+# Complex Householder QR least-squares solve for tall `(m, n)` matrix `A[p, :, :]`
+# and right-hand side `rhs[p, :]` (used by corank-1 LVZ deflation with `m = 2n + 1`).
+@inline function qr_solve_lvz_soa!(
+        x_out, A, rhs, p::Int32, m::Int32, n::Int32,
+    )::Bool
+    @inbounds begin
+        max_diag = 0.0
+        for j in Int32(1):n
+            norm2 = 0.0
+            for i in j:m
+                norm2 += abs2(A[p, i, j])
+            end
+            σ = sqrt(norm2)
+            (!isfinite(σ) || σ <= 1.0e-15) && return false
+            ajj = A[p, j, j]
+            a_abs = sqrt(abs2(ajj))
+            phase = a_abs > 0.0 ? ajj / a_abs : one(ComplexF64)
+            α = -σ * phase
+            v0 = ajj - α
+            v_norm2 = abs2(v0)
+            for i in (j + Int32(1)):m
+                v_norm2 += abs2(A[p, i, j])
+            end
+            if v_norm2 > 0.0
+                A[p, j, j] = v0
+                inv_vn2 = 2.0 / v_norm2
+                for k in (j + Int32(1)):n
+                    dot = zero(ComplexF64)
+                    for i in j:m
+                        dot += conj(A[p, i, j]) * A[p, i, k]
+                    end
+                    s = inv_vn2 * dot
+                    for i in j:m
+                        A[p, i, k] = A[p, i, k] - s * A[p, i, j]
+                    end
+                end
+                dot_r = zero(ComplexF64)
+                for i in j:m
+                    dot_r += conj(A[p, i, j]) * rhs[p, i]
+                end
+                s_r = inv_vn2 * dot_r
+                for i in j:m
+                    rhs[p, i] = rhs[p, i] - s_r * A[p, i, j]
+                end
+            end
+            A[p, j, j] = α
+            max_diag = max(max_diag, σ)
+        end
+        tol_diag = 1.0e-12 * max(max_diag, 1.0)
+        for j in n:Int32(-1):Int32(1)
+            rjj = A[p, j, j]
+            abs(rjj) <= tol_diag && return false
+            acc = rhs[p, j]
+            for k in (j + Int32(1)):n
+                acc -= A[p, j, k] * x_out[p, k]
+            end
+            xj = acc * op_inv(rjj)
+            isfinite(real(xj)) && isfinite(imag(xj)) || return false
+            x_out[p, j] = xj
+        end
+    end
+    return true
+end

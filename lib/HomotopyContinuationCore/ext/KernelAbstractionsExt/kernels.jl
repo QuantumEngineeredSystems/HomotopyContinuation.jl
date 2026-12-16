@@ -3,6 +3,8 @@ const ST_CONVERGED = Int32(HCN.GPUPathStatus.CONVERGED)
 const ST_NEEDS_POLISH = Int32(HCN.GPUPathStatus.NEEDS_POLISH)
 const ST_HANDOFF = Int32(HCN.GPUPathStatus.HANDOFF)
 const ST_RETRY_CPU = Int32(HCN.GPUPathStatus.RETRY_CPU)
+const ST_AT_INFINITY = Int32(HCN.GPUPathStatus.AT_INFINITY)
+const ST_SINGULAR_CONVERGED = Int32(HCN.GPUPathStatus.SINGULAR_CONVERGED)
 
 struct StandardPhase end
 struct ToricPhase end
@@ -39,6 +41,11 @@ struct ToricPhase end
         end
         buf.consec_rej[p] = Int32(0)
         buf.has_prev[p] = Int32(0)
+        buf.val_prev[p] = zero(T)
+        buf.val_x0[p] = zero(T)
+        buf.val_coord[p] = Int32(0)
+        buf.val_streak[p] = Int32(0)
+        buf.winding[p] = Int32(1)
         if ok
             if has_param_ht(H)
                 eval_homotopy_param_ht_soa!(
@@ -111,6 +118,11 @@ end
         buf64.rej[k] = buf32.rej[p]
         buf64.consec_rej[k] = Int32(0)
         buf64.has_prev[k] = Int32(0)
+        buf64.val_prev[k] = 0.0
+        buf64.val_x0[k] = 0.0
+        buf64.val_coord[k] = Int32(0)
+        buf64.val_streak[k] = Int32(0)
+        buf64.winding[k] = Int32(1)
     end
 
     preload_homotopy_tapes!(buf64.tape, buf64.tape_res, buf64.tape_d, k, H64)
@@ -364,6 +376,56 @@ end
     return min(max(dt_new, min_dt), dt_cap)
 end
 
+# Power-series valuation detector for diverging paths in the endgame (Float64 only).
+# Tracks `ν_i = t * Re(conj(x_i) * dx_i) / |x_i|^2` across consecutive endgame steps and
+# declares `AT_INFINITY` only after 4 stabilized negative-valuation steps with >= 20x
+# coordinate growth past `1e4` at `t < 1e-3`, matching CPU `check_at_infinity!`.
+@inline function check_valuation_at_infinity_soa!(
+        buf::PathBatchBuffers, p::Int32, n::Int32, t::Float64,
+    )::Bool
+    @inbounds begin
+        i_best = Int32(0)
+        ν_min = 0.0
+        x_best = 0.0
+        for i in Int32(1):n
+            xi = buf.x[p, i]
+            r2 = abs2(xi)
+            r2 > 1.0 || continue
+            dxi = buf.dx[p, i]
+            νi = t * (real(xi) * real(dxi) + imag(xi) * imag(dxi)) / r2
+            if isfinite(νi) && νi < ν_min
+                ν_min = νi
+                i_best = i
+                x_best = sqrt(r2)
+            end
+        end
+        if i_best > Int32(0) && ν_min < -0.2
+            prev_c = buf.val_coord[p]
+            prev_ν = buf.val_prev[p]
+            if prev_c == i_best && abs(ν_min - prev_ν) < 0.015
+                streak = buf.val_streak[p] + Int32(1)
+                buf.val_streak[p] = streak
+                buf.val_prev[p] = ν_min
+                growth = x_best / max(buf.val_x0[p], 1.0)
+                min_growth = min(max(0.25^(4.0 * ν_min), 20.0), 1.0e5)
+                if streak >= Int32(4) && ν_min <= -0.25 && growth > min_growth &&
+                        x_best > 1.0e4 && t < 1.0e-3
+                    return true
+                end
+            else
+                buf.val_coord[p] = i_best
+                buf.val_prev[p] = ν_min
+                buf.val_x0[p] = x_best
+                buf.val_streak[p] = Int32(1)
+            end
+        else
+            buf.val_coord[p] = Int32(0)
+            buf.val_streak[p] = Int32(0)
+        end
+    end
+    return false
+end
+
 @kernel function gpu_track_chunk_kernel!(
         @Const(active_ids),
         @Const(item_ids),
@@ -470,9 +532,9 @@ end
                 break
             end
 
-            # Hand off large-norm paths in the endgame so CPU EndgameTracker can apply
-            # its full valuation, condition-growth, and finite-scale checks.
-            if t <= eg_start && x_inf > T(1.0e5)
+            # Allow diverging Float64 endgame paths to confirm negative valuation before
+            # handing off; still hand off extreme norms or non-Float64 paths to CPU.
+            if t <= eg_start && x_inf > (T === Float64 ? T(1.0e12) : T(1.0e5))
                 st = ST_HANDOFF
                 break
             end
@@ -484,15 +546,26 @@ end
             end
             lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
 
+            if T === Float64 && eg_start > zero(T) && t <= eg_start && t > zero(T)
+                if check_valuation_at_infinity_soa!(buf, p, n, t)
+                    st = ST_AT_INFINITY
+                    break
+                end
+            end
+
+            eff_min_dt = (T === Float64 && t <= eg_start && buf.val_streak[p] >= Int32(1)) ?
+                min(min_dt, T(1.0e-11)) : min_dt
             dt = compute_next_dt(
-                step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt,
+                step_dt, norm_dx0, ω, h_a_step, β_ω, eff_min_dt, max_dt,
                 prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
             )
         else
             rej += Int32(1)
             consec_rej += Int32(1)
             dt = step_dt * T(0.5)
-            if singular_lu || dt < min_dt || consec_rej >= Int32(3) ||
+            eff_min_dt = (T === Float64 && t <= eg_start && buf.val_streak[p] >= Int32(1)) ?
+                min(min_dt, T(1.0e-11)) : min_dt
+            if singular_lu || dt < eff_min_dt || consec_rej >= Int32(3) ||
                     (t <= eg_start && consec_rej >= Int32(2))
                 st = ST_HANDOFF
                 break
@@ -544,6 +617,11 @@ end
         buf.rej[p] = Int32(0)
         buf.consec_rej[p] = Int32(0)
         buf.has_prev[p] = Int32(0)
+        buf.val_prev[p] = zero(T)
+        buf.val_x0[p] = zero(T)
+        buf.val_coord[p] = Int32(0)
+        buf.val_streak[p] = Int32(0)
+        buf.winding[p] = Int32(1)
     end
     if τ0 <= zero(T)
         @inbounds begin
@@ -842,6 +920,7 @@ end
         buf.acc[p],
         buf.rej[p],
         buf.status[p],
+        buf.winding[p],
     )
 end
 
@@ -1080,7 +1159,7 @@ end
                     μ = μ_next
                     if t <= zero(T)
                         st = ST_NEEDS_POLISH
-                    elseif t <= eg_start && x_inf > T(1.0e5)
+                    elseif t <= eg_start && x_inf > (T === Float64 ? T(1.0e12) : T(1.0e5))
                         st = ST_HANDOFF
                     else
                         if has_param_ht(H)
@@ -1095,7 +1174,9 @@ end
                 rej += Int32(1)
                 consec_rej += Int32(1)
                 dt = step_dt * T(0.5)
-                if singular_lu || dt < min_dt || consec_rej >= Int32(3) ||
+                eff_min_dt = (T === Float64 && t <= eg_start && buf.val_streak[p] >= Int32(1)) ?
+                    min(min_dt, T(1.0e-11)) : min_dt
+                if singular_lu || dt < eff_min_dt || consec_rej >= Int32(3) ||
                         (t <= eg_start && consec_rej >= Int32(2))
                     st = ST_HANDOFF
                 end
@@ -1110,10 +1191,17 @@ end
         )
 
         if lane == Int32(1) && nd
-            dt = compute_next_dt(
-                step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt,
-                prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
-            )
+            if T === Float64 && eg_start > zero(T) && t <= eg_start && t > zero(T) &&
+                    check_valuation_at_infinity_soa!(buf, p, n, t)
+                st = ST_AT_INFINITY
+            else
+                eff_min_dt = (T === Float64 && t <= eg_start && buf.val_streak[p] >= Int32(1)) ?
+                    min(min_dt, T(1.0e-11)) : min_dt
+                dt = compute_next_dt(
+                    step_dt, norm_dx0, ω, h_a_step, β_ω, eff_min_dt, max_dt,
+                    prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
+                )
+            end
         end
         @synchronize()
     end
@@ -1585,6 +1673,7 @@ end
         buf.acc[p],
         buf.rej[p],
         buf.status[p],
+        Int32(1),
     )
 end
 

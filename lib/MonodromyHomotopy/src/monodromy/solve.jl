@@ -150,20 +150,22 @@ function admit!(
         MS::MonodromySolver{P}, ws::MonodromyWorker{P}, results::Vector{PathResult},
         jobs::Vector{MonodromyJob{P}}, r::MonodromyJobResult,
         rng::Random.MersenneTwister,
-    )::Nothing where {P}
-    record_loop_outcome!(MS, r) || return nothing
-    admit_endpoint!(MS, ws, results, r) || return nothing
-    return enqueue_new_solution!(MS, results, jobs, r, rng)
+    )::Int where {P}
+    record_loop_outcome!(MS, r) || return 0
+    slot, added = admit_endpoint!(MS, ws, results, r)
+    added && enqueue_new_solution!(MS, results, jobs, r, rng)
+    return slot
 end
 
 function admit!(
         MS::MonodromySolver{P}, ws::MonodromyWorker{P}, results::Vector{PathResult},
         jobs::Vector{MonodromyJob{P}}, r::MonodromyJobResult,
         prepared::Vector{Cand}, rng::Random.MersenneTwister,
-    )::Nothing where {P, Cand}
-    record_loop_outcome!(MS, r) || return nothing
-    admit_endpoint!(MS, ws, results, r, prepared) || return nothing
-    return enqueue_new_solution!(MS, results, jobs, r, rng)
+    )::Int where {P, Cand}
+    record_loop_outcome!(MS, r) || return 0
+    slot, added = admit_endpoint!(MS, ws, results, r, prepared)
+    added && enqueue_new_solution!(MS, results, jobs, r, rng)
+    return slot
 end
 
 # Two chains run side by side from generation 1. A subspace run keeps one loop per
@@ -219,6 +221,7 @@ mutable struct LoopAdmission{P, S <: MonodromySolver{P}, PR}
     const t₀::Float64
     const progress::PR
     code::MonodromyCode.T
+    last_slot::Int
 end
 
 function finish_admission!(a::LoopAdmission, k::Int)::Bool
@@ -240,15 +243,59 @@ end
 function (a::LoopAdmission{P})(
         ws::MonodromyWorker{P}, k::Int, r::MonodromyJobResult,
     )::Bool where {P}
-    admit!(a.MS, ws, a.results, a.jobs, r, a.rng)
+    a.last_slot = admit!(a.MS, ws, a.results, a.jobs, r, a.rng)
     return finish_admission!(a, k)
 end
 
 function (a::LoopAdmission{P})(
         pws::PreparedWorker, k::Int, pr::PreparedLoopResult{Cand},
     )::Bool where {P, Cand}
-    admit!(a.MS, pws.state, a.results, a.jobs, pr.job_result, pr.candidates, a.rng)
+    a.last_slot = admit!(
+        a.MS, pws.state, a.results, a.jobs, pr.job_result, pr.candidates, a.rng,
+    )
     return finish_admission!(a, k)
+end
+
+function admit_known_duplicate!(
+        a::LoopAdmission{P}, k::Int, job::MonodromyJob{P}, slot::Int,
+    )::Bool where {P}
+    MS = a.MS
+    opts = MS.options
+    stats = MS.statistics
+    loop_tracked!(stats)
+    disable_sigint() do
+        opts.record_permutations && add_permutation!(stats, job.loop_id, job.id, slot)
+        count_track!(stats, job.loop_id, job.id, slot)
+    end
+    a.last_slot = slot
+    update_monodromy_progress!(
+        a.progress, stats, length(a.jobs) - k, length(a.results), false,
+    )
+    if time() - a.t₀ > opts.monodromy_options.timeout
+        a.code = MonodromyCode.TIMEOUT
+    end
+    return a.code != MonodromyCode.IN_PROGRESS
+end
+
+function speculative_loop_count(
+        MS::MonodromySolver, n_known::Int, target_wave::Int,
+    )::Int
+    target_wave > 0 || return 1
+    opts = MS.options
+    (opts.single_loop_per_start_solution || opts.record_permutations) && return 1
+    collects_trace(MS, nloops(MS) + 1) && return 1
+    # Only speculate while the solver is discovering new roots; drop back to one loop
+    # per generation once progress stalls so fruitless stopping bounds stay exact.
+    if nloops(MS) > 0 && loops_no_change(MS.statistics, n_known) > 0
+        return 1
+    end
+    desired = cld(target_wave, max(n_known, 1))
+    cap = if opts.monodromy_options.reuse_loops == ReuseLoops.ALL
+        max(1, 4 - nloops(MS))
+    else
+        32
+    end
+    return clamp(desired, 1, cap)
 end
 
 function generation_max_jobs(MS::MonodromySolver, initial_jobs::Int)::Int
@@ -270,19 +317,26 @@ function run_generations!(
     jobs = MonodromyJob{P}[]
     t₀ = time()
     retcode = MonodromyCode.IN_PROGRESS
+    target_wave = gpu_monodromy_wave_target(trackers)
     while retcode == MonodromyCode.IN_PROGRESS
         loop_finished!(MS.statistics, length(results))
         retcode = generation_stop(MS, results)
         retcode == MonodromyCode.IN_PROGRESS || break
 
-        add_loop!(MS, rng, results)
+        n_add = speculative_loop_count(MS, length(results), target_wave)
+        first_loop = nloops(MS) + 1
+        for _ in 1:n_add
+            add_loop!(MS, rng, results)
+        end
         reset_trace!(MS)
         empty!(jobs)
-        for i in eachindex(results)
-            push!(jobs, monodromy_job(MS, i, nloops(MS), results))
+        for loop_id in first_loop:nloops(MS)
+            for i in eachindex(results)
+                push!(jobs, monodromy_job(MS, i, loop_id, results))
+            end
         end
         admission = LoopAdmission(
-            MS, results, jobs, rng, t₀, progress, MonodromyCode.IN_PROGRESS,
+            MS, results, jobs, rng, t₀, progress, MonodromyCode.IN_PROGRESS, 0,
         )
         max_jobs = generation_max_jobs(MS, length(jobs))
         map_queue!(trackers, pool, work, jobs, admission, max_jobs)
