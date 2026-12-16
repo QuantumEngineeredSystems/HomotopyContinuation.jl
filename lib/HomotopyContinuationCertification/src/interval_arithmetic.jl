@@ -555,17 +555,60 @@ Base.intersect(a::IComplex, b::IComplex) =
     IComplex(intersect(real(a), real(b)), intersect(imag(a), imag(b)))
 Base.in(x::Number, a::IComplex) = in(real(x), real(a)) && in(imag(x), imag(a))
 
-function inf_norm_bound(A::AbstractMatrix{IComplex{T}}) where {T}
+function inf_norm_bound!(
+        row_sums::Vector{T}, A::AbstractMatrix{IComplex{T}},
+    )::T where {T <: AbstractFloat}
     # ||A|| = maxᵢ ∑ⱼ|Aᵢⱼ| ≤ √2 * maxᵢ ∑ⱼ max(|real(Aᵢⱼ)|,|imag(Aᵢⱼ)|)
+    m, n = size(A)
+    m == 0 && return zero(T)
+    fill!(row_sums, zero(T))
+    @inbounds for j in 1:n
+        for i in 1:m
+            s = row_sums[i] + mag(A[i, j])
+            row_sums[i] = isfinite(s) ? nextfloat(s) : s
+        end
+    end
     bound = zero(T)
-    for i in 1:size(A, 1)
-        # use again an interval to account for accumulation error
+    @inbounds for i in 1:m
+        si = row_sums[i]
+        if isnan(si)
+            return si
+        elseif si > bound
+            bound = si
+        end
+    end
+    # Upper bound √2 by 1.41422; `nextfloat` guarantees strict upward rounding even for `Float16`.
+    prod = T(1.41422) * bound
+    return isfinite(prod) ? nextfloat(prod) : prod
+end
+
+function inf_norm_bound(A::AbstractMatrix{IComplex{T}}) where {T}
+    m, n = size(A)
+    m == 0 && return zero(T)
+    if T <: AbstractFloat
+        bound = zero(T)
+        @inbounds for i in 1:m
+            s = zero(T)
+            for j in 1:n
+                s = s + mag(A[i, j])
+                s = isfinite(s) ? nextfloat(s) : s
+            end
+            if isnan(s)
+                return s
+            elseif s > bound
+                bound = s
+            end
+        end
+        prod = T(1.41422) * bound
+        return isfinite(prod) ? nextfloat(prod) : prod
+    end
+    bound = zero(T)
+    for i in 1:m
         bᵢ = Interval(zero(T))
-        for j in 1:size(A, 2)
+        for j in 1:n
             bᵢ += mag(A[i, j])
         end
         bound = max(bound, mag(bᵢ))
     end
-    # Upper bound √2 by 1.41422, this also accounts for the multiplication error in √2 * bound
     return 1.41422 * bound
 end

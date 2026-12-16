@@ -4,6 +4,7 @@ function arb_ε_inflation_krawczyk(
         arb::AcbCertCache,
         p::CertificationParameters;
         prec::Int,
+        refine::Bool = true,
     )
     C = arb.C
     r₀ = arb.r₀
@@ -21,14 +22,37 @@ function arb_ε_inflation_krawczyk(
 
     acc = Inf
     max_iters = 10
+    tol = exp2(-prec + 8)
+    refreshed = false
     for i in 1:max_iters
         acb_execute!(r₀, arb.eval_interpreter, x̃₀, ip)
         Arblib.mul!(Δx₀, C, r₀)
         acc_new = Arblib.get(Arblib.bound_inf_norm!(m, Δx₀))
-        (acc_new > acc || i == max_iters) && break
+        norm_x = Arblib.get(Arblib.bound_inf_norm!(m, x̃₀))
+        scale_x = max(1.0, norm_x)
+        if acc_new > acc
+            if refine && !refreshed && acc <= 1.0e-4 * scale_x
+                acb_execute_jacobian!(J_x₀, arb.jac_interpreter, x̃₀, ip)
+                Arblib.approx_inv!(C, J_x₀)
+                refreshed = true
+                Arblib.mul!(Δx₀, C, r₀)
+                acc_new = Arblib.get(Arblib.bound_inf_norm!(m, Δx₀))
+                acc_new > acc && break
+            else
+                break
+            end
+        end
+        # Break BEFORE updating `x̃₀` so `Δx₀ == C * F(x̃₀)` stays consistent for Krawczyk.
+        (acc_new <= tol * scale_x || i == max_iters) && break
         acc = acc_new
         Arblib.sub!(x̃₀, x̃₀, Δx₀)
         Arblib.get_mid!(x̃₀, x̃₀)
+        if refine && !refreshed && i >= 2 && acc <= 1.0e-4 * scale_x
+            # Refresh Float64 preconditioner C once inside the root's local basin.
+            acb_execute_jacobian!(J_x₀, arb.jac_interpreter, x̃₀, ip)
+            Arblib.approx_inv!(C, J_x₀)
+            refreshed = true
+        end
     end
 
     # ε-inflation around mid(x̃₀). The radius increase 2^(prec/4) is dynamic to
@@ -85,12 +109,11 @@ function extended_prec_certify_solution(
         ::Type{CertT},
         max_precision::Int,
         start_precision::Int,
+        refine::Bool = true,
     ) where {CertT <: AbstractSolutionCertificate}
-    arb = arb_cert_cache(cert_cache)
     n = size(C, 1)
-
     prec = start_precision
-    set_arb_precision!(arb, prec)
+    arb = arb_cert_cache(cert_cache, prec)
 
     @inbounds for j in 1:n, i in 1:n
         Arblib.set!(arb.C[i, j], C[i, j])
@@ -101,9 +124,10 @@ function extended_prec_certify_solution(
 
     # Precision is raised only while the next step fits `max_precision`, so a failed
     # certificate reports the precision last attempted and the cache never overshoots.
+    retried_at_prec = false
     while true
         certified, is_real =
-            arb_ε_inflation_krawczyk(arb, cert_params; prec = prec)
+            arb_ε_inflation_krawczyk(arb, cert_params; prec = prec, refine = refine)
         is_real_system || (is_real = false)
 
         if certified
@@ -121,9 +145,25 @@ function extended_prec_certify_solution(
             )
         end
 
+        if refine && !retried_at_prec
+            # `arb_ε_inflation_krawczyk` just refreshed `arb.C = inv(J(x₀))` at full `prec`;
+            # retry once at this precision before escalating.
+            retried_at_prec = true
+            continue
+        end
+
         prec + 64 > max_precision && break
-        prec += 64
-        set_arb_precision!(arb, prec)
+        next_prec = prec + 64
+        next_arb = arb_cert_cache(cert_cache, next_prec)
+        @inbounds for j in 1:n, i in 1:n
+            Arblib.set!(next_arb.C[i, j], arb.C[i, j])
+        end
+        @inbounds for i in 1:n
+            Arblib.set!(next_arb.x̃₀[i], arb.x̃₀[i])
+        end
+        prec = next_prec
+        arb = next_arb
+        retried_at_prec = false
     end
 
     return uncertified_certificate(CertT, solution_candidate, index, prec)

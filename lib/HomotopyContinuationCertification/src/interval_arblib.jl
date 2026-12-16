@@ -11,17 +11,32 @@ function IComplexF64(
     return IComplexF64(re, im)
 end
 
+function acb_matrix(x::AbstractVector{IComplexF64})::AcbMatrix
+    n = length(x)
+    y = AcbMatrix(n, 1; prec = 53)
+    @inbounds for i in 1:n
+        Arblib.ref(y, i, 1)[] = x[i]
+    end
+    return y
+end
+
 function Base.convert(
         ::Type{T},
         x::AbstractVector{IComplexF64},
     ) where {
         T <: Union{Arblib.AcbVector, Arblib.AcbRefVector, Arblib.AcbMatrix, Arblib.AcbRefMatrix},
     }
-    y = T(mid.(x); prec = 53)
-    m = Arblib.Mag()
-    for (i, xᵢ) in enumerate(x)
-        m[] = rad(xᵢ)
-        Arblib.add_error!(y[i], m)
+    n = length(x)
+    if T <: Union{Arblib.AcbMatrix, Arblib.AcbRefMatrix}
+        y = T(n, 1; prec = 53)
+        @inbounds for i in 1:n
+            Arblib.ref(y, i, 1)[] = x[i]
+        end
+        return y
+    end
+    y = T(n; prec = 53)
+    @inbounds for i in 1:n
+        y[i] = x[i]
     end
     return y
 end
