@@ -5,7 +5,6 @@ import HomotopyContinuationCore as HC
 using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles, ComplexDF64
-using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms, FSVec, FSMat
 using HomotopyContinuationCore: System, StraightLineHomotopy, HomotopyEvaluator,
     Tracker, TrackerCode, TrackerOptions,
@@ -26,7 +25,7 @@ include(joinpath(@__DIR__, "exemptions.jl"))
 const REPOSITORY = dirname(dirname(@__DIR__))
 const PACKAGE = (
     HomotopyContinuation, HC, PolyhedralHomotopy, MonodromyHomotopy,
-    StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+    StraightLinePrograms, DoubleDoubles,
 )
 const FUNCTION_WRAPPERS_DIR = dirname(pathof(parentmodule(HC.FunctionWrapper)))
 

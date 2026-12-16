@@ -5,7 +5,6 @@ using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using DoubleDoubles: DoubleDoubles
-using DenseNumericKernels: DenseNumericKernels
 using StraightLinePrograms: StraightLinePrograms
 using StrictMode: StrictMode
 using StrictModeTest
@@ -18,7 +17,7 @@ include(joinpath(@__DIR__, "..", "exemptions.jl"))
 const HC = HomotopyContinuationCore
 const PACKAGE = (
     HomotopyContinuation, HC, PolyhedralHomotopy, MonodromyHomotopy,
-    StraightLinePrograms, DenseNumericKernels, DoubleDoubles,
+    StraightLinePrograms, DoubleDoubles,
 )
 
 test_strict_mode_workloads(
@@ -39,18 +38,16 @@ const STATIC_CORE = Set(
         "interpreter.jl",
         "taylor.jl",
         "double_f64.jl",
-        "DenseNumericKernels.jl",
-        "linear_algebra/workspace.jl",
-        "linear_algebra/factorize.jl",
-        "linear_algebra/solve.jl",
-        "linear_algebra/scaling.jl",
-        "linear_algebra/refinement.jl",
-        "linear_algebra/condition.jl",
-        "linear_algebra/jacobian.jl",
-        "linear_algebra/extended.jl",
-        "norms.jl",
+        "primitives/norms.jl",
+        "primitives/linear_algebra/workspace.jl",
+        "primitives/linear_algebra/factorize.jl",
+        "primitives/linear_algebra/solve.jl",
+        "primitives/linear_algebra/scaling.jl",
+        "primitives/linear_algebra/refinement.jl",
+        "primitives/linear_algebra/condition.jl",
+        "primitives/linear_algebra/jacobian.jl",
+        "primitives/linear_algebra/extended.jl",
         "tracking/endgame_tracker/numerics.jl",
-        "tracking/endgame_tracker/precision_linalg.jl",
         "tracking/endgame_tracker/prediction.jl",
         "tracking/predictor.jl",
         "tracking/tracker_stepsize.jl",
@@ -87,7 +84,7 @@ const MIXED_STATIC_SIGNATURES = [
 # Outside the log call: an exception raised while a log record is built is caught
 # by the logger and would not fail the gate.
 const STATIC_CORE_PROOFS = vcat(
-    mapreduce(vcat, (HC, StraightLinePrograms, DenseNumericKernels, DoubleDoubles)) do mod
+    mapreduce(vcat, (HC, StraightLinePrograms, DoubleDoubles)) do mod
         StrictModeTest.test_compiled(
             mod;
             guarantees = (:noalloc, :noboxing, :trim_compatible),

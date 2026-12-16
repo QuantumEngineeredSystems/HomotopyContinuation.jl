@@ -15,8 +15,6 @@ using Test
 const REPO_ROOT = dirname(dirname(@__DIR__))
 const REPO_SRC = joinpath(REPO_ROOT, "src", "")
 const REPO_EXT = joinpath(REPO_ROOT, "ext", "")
-const DNK_ROOT = joinpath(REPO_ROOT, "lib", "DenseNumericKernels")
-const DNK_SRC = joinpath(DNK_ROOT, "src", "")
 const CORE_ROOT = joinpath(REPO_ROOT, "lib", "HomotopyContinuationCore")
 const CORE_SRC = joinpath(CORE_ROOT, "src", "")
 const CORE_EXT = joinpath(CORE_ROOT, "ext", "")
@@ -38,7 +36,6 @@ function is_package_owned(m::Method)::Bool
     isabspath(raw) || return false
     file = normpath(raw)
     return startswith(file, REPO_SRC) || startswith(file, REPO_EXT) ||
-        startswith(file, DNK_SRC) ||
         startswith(file, CORE_SRC) || startswith(file, CORE_EXT) ||
         startswith(file, POLY_SRC) || startswith(file, MONO_SRC)
 end
@@ -99,7 +96,6 @@ end
 
 function capture_load_invalidations()::Vector{Any}
     proj = Base.parsed_toml(joinpath(REPO_ROOT, "Project.toml"))
-    dnk_proj = Base.parsed_toml(joinpath(DNK_ROOT, "Project.toml"))
     core_proj = Base.parsed_toml(joinpath(CORE_ROOT, "Project.toml"))
     poly_proj = Base.parsed_toml(joinpath(POLY_ROOT, "Project.toml"))
     mono_proj = Base.parsed_toml(joinpath(MONO_ROOT, "Project.toml"))
@@ -109,11 +105,10 @@ function capture_load_invalidations()::Vector{Any}
     )
     skip = Set(
         [
-            "DenseNumericKernels", "HomotopyContinuationCore",
+            "HomotopyContinuationCore",
             "PolyhedralHomotopy", "MonodromyHomotopy",
         ]
     )
-    preload_dependencies(dnk_proj; skip)
     preload_dependencies(core_proj; skip)
     preload_dependencies(poly_proj; skip)
     preload_dependencies(mono_proj; skip)

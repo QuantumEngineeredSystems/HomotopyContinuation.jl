@@ -1,5 +1,5 @@
 using Test
-using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
+using HomotopyContinuationCore: InfNorm, EuclideanNorm, WeightedNorm,
     satisfies_triangle_inequality
 
 @testset "norms of finite vectors" begin

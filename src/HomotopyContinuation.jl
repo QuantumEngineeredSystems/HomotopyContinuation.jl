@@ -11,9 +11,6 @@ using CommonSolve: init, solve!
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: coefficients, degree, differentiate, monomials
 using PrecompileTools: @compile_workload
-using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
-    satisfies_triangle_inequality, MatrixWorkspace, updated!, factorize!,
-    iterative_refinement!, skeel_row_scaling!, apply_row_scaling!
 using StraightLinePrograms: @var, Expression, subs, to_number, expand,
     dense_poly, rand_poly, coeffs_as_dense_poly, TaylorVector, CompileMode,
     evaluate, variables, evaluate!, evaluate_and_jacobian!, taylor!,
@@ -75,7 +72,10 @@ using HomotopyContinuationCore:
     map_queue!, with_loop_trackers, path_worker, NoReport, StepReport, NoStop,
     random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm,
     algorithm_tracker_options, algorithm_endgame_options,
-    FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS
+    FAST_TRACKER_OPTIONS, CONSERVATIVE_TRACKER_OPTIONS,
+    InfNorm, EuclideanNorm, WeightedNorm, satisfies_triangle_inequality,
+    MatrixWorkspace, updated!, factorize!, iterative_refinement!,
+    skeel_row_scaling!, apply_row_scaling!
 
 """
     @polyvar x y z[1:3]

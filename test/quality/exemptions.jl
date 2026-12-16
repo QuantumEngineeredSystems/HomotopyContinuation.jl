@@ -87,8 +87,6 @@ const NOT_KERNELS = Dict(
         :ExtendedPredictorWorkspace => CONSTRUCTION,
         :Predictor => CONSTRUCTION,
         :Valuation => CONSTRUCTION,
-    ),
-    :DenseNumericKernels => Dict(
         :MatrixWorkspace => CONSTRUCTION,
         :make_matrix_workspace => CONSTRUCTION,
         :Jacobian => CONSTRUCTION,

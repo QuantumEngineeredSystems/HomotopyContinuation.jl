@@ -1,18 +1,5 @@
-"""
-    dd_abs(z::ComplexDF64) -> Float64
-
-Fast `Float64` modulus of a `ComplexDF64` value, used for pivot selection and
-scaling estimates.
-"""
 dd_abs(z::ComplexDF64)::Float64 = abs(ComplexF64(z))
 
-"""
-    dd_lu_factor!(J::FSMat{ComplexDF64}, piv::Vector{Int}) -> Bool
-
-Compute an in-place partial-pivoting LU factorization of the square
-`ComplexDF64` matrix `J`, recording row swaps in `piv`. Returns `false` on an
-exact zero pivot.
-"""
 function dd_lu_factor!(J::FSMat{ComplexDF64}, piv::Vector{Int})::Bool
     n = size(J, 1)
     (size(J, 2) == n && length(piv) >= n) || throw_linalg_dim_mismatch()
@@ -47,12 +34,6 @@ function dd_lu_factor!(J::FSMat{ComplexDF64}, piv::Vector{Int})::Bool
     return true
 end
 
-"""
-    dd_lu_solve!(b::FSVec{ComplexDF64}, J::FSMat{ComplexDF64}, piv::Vector{Int}) -> Nothing
-
-Solve a linear system in place on `b` using the LU factors `J` and pivot vector
-`piv` produced by [`dd_lu_factor!`](@ref).
-"""
 function dd_lu_solve!(
         b::FSVec{ComplexDF64}, J::FSMat{ComplexDF64}, piv::Vector{Int},
     )::Nothing
@@ -80,12 +61,101 @@ function dd_lu_solve!(
     return nothing
 end
 
-"""
-    ExtendedLinearWorkspace(n::Int)
+# ‖J⁻¹‖∞ with the inverse formed column by column from the LU of `dd_lu_factor!`.
+function dd_inverse_inf_norm!(
+        J::FSMat{ComplexDF64},
+        piv::Vector{Int},
+        col::FSVec{ComplexDF64},
+        row_sums::FSVec{Float64},
+    )::Float64
+    n = size(J, 1)
+    (size(J, 2) == n && length(piv) >= n && length(col) >= n && length(row_sums) >= n) ||
+        throw_linalg_dim_mismatch()
+    fill!(row_sums, 0.0)
+    @inbounds for k in 1:n
+        fill!(col, zero(ComplexDF64))
+        col[k] = one(ComplexDF64)
+        dd_lu_solve!(col, J, piv)
+        for i in 1:n
+            row_sums[i] += dd_abs(col[i])
+        end
+    end
+    norm_inv = 0.0
+    @inbounds for i in 1:n
+        norm_inv = max(norm_inv, row_sums[i])
+    end
+    return norm_inv
+end
 
-Dense `ComplexDF64` storage for one `n × n` linear solve `A * c = r`. `A` is
-kept intact for the termwise backward-error check in [`extended_ldiv!`](@ref).
-"""
+# Householder QR of `J` in place: the reflectors below and on the diagonal, the
+# diagonal of R in `rdiag`, `false` on an exactly zero column.
+function dd_qr_factor!(
+        J::FSMat{ComplexDF64},
+        rdiag::FSVec{ComplexDF64},
+        β::FSVec{DoubleF64},
+    )::Bool
+    m, n = size(J)
+    (m >= n && length(rdiag) >= n && length(β) >= n) || throw_linalg_dim_mismatch()
+    @inbounds for k in 1:n
+        α = zero(DoubleF64)
+        for i in k:m
+            α += abs2(J[i, k])
+        end
+        α = sqrt(α)
+        iszero(α) && return false
+        phase = iszero(J[k, k]) ? one(ComplexDF64) : J[k, k] / sqrt(abs2(J[k, k]))
+        J[k, k] += phase * α
+        rdiag[k] = -phase * α
+        vnorm2 = zero(DoubleF64)
+        for i in k:m
+            vnorm2 += abs2(J[i, k])
+        end
+        β[k] = 2 / vnorm2
+        for j in (k + 1):n
+            s = zero(ComplexDF64)
+            for i in k:m
+                s += conj(J[i, k]) * J[i, j]
+            end
+            s *= β[k]
+            for i in k:m
+                J[i, j] -= s * J[i, k]
+            end
+        end
+    end
+    return true
+end
+
+# Least-squares solve with the QR of `dd_qr_factor!`, from `col[1:m]` into `col[1:n]`.
+function dd_qr_solve!(
+        col::FSVec{ComplexDF64},
+        J::FSMat{ComplexDF64},
+        rdiag::FSVec{ComplexDF64},
+        β::FSVec{DoubleF64},
+    )::Nothing
+    m, n = size(J)
+    (m >= n && length(col) >= m && length(rdiag) >= n && length(β) >= n) ||
+        throw_linalg_dim_mismatch()
+    @inbounds begin
+        for k in 1:n
+            s = zero(ComplexDF64)
+            for i in k:m
+                s += conj(J[i, k]) * col[i]
+            end
+            s *= β[k]
+            for i in k:m
+                col[i] -= s * J[i, k]
+            end
+        end
+        for i in n:-1:1
+            for j in (i + 1):n
+                col[i] -= J[i, j] * col[j]
+            end
+            col[i] /= rdiag[i]
+        end
+    end
+    return nothing
+end
+
 struct ExtendedLinearWorkspace
     A::FSMat{ComplexDF64}
     factors::FSMat{ComplexDF64}
@@ -104,24 +174,11 @@ function ExtendedLinearWorkspace(n::Int)::ExtendedLinearWorkspace
     )
 end
 
-"""
-    extended_factorize!(W::ExtendedLinearWorkspace) -> Bool
-
-Copy `W.A` into `W.factors` and compute an in-place partial-pivoting LU
-factorization in `ComplexDF64` precision. Returns `false` on an exact zero pivot.
-"""
 function extended_factorize!(W::ExtendedLinearWorkspace)::Bool
     copyto!(W.factors, W.A)
     return dd_lu_factor!(W.factors, W.pivots)
 end
 
-"""
-    extended_ldiv!(W::ExtendedLinearWorkspace) -> Bool
-
-Solve `W.A * c = W.residual` into `W.correction` using the factors from
-[`extended_factorize!`](@ref). Returns `false` if the solution is non-finite or
-fails the termwise backward-error check `|A * c - r|_i <= 1e-25 * (|r|_i + sum_j |A_ij c_j|)`.
-"""
 function extended_ldiv!(W::ExtendedLinearWorkspace)::Bool
     n = length(W.correction)
     copyto!(W.correction, W.residual)

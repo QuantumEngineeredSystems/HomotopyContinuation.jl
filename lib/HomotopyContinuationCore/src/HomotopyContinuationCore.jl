@@ -78,7 +78,7 @@ public skeel_row_scaling!, apply_row_scaling!
 public WeightedNorm, satisfies_triangle_inequality
 public NoProgress, next_progress!, make_progress, make_progress_spinner
 public instruction_sequences
-public init, solve!, foreach_path, replay_ntasks
+public init, init!, solve!, foreach_path, replay_ntasks
 public TrackerCode, EndgameCode, start_parameters!, target_parameters!
 public AbstractSolutionResult, AbstractResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
@@ -115,17 +115,6 @@ const MP = MultivariatePolynomials
 const LA = LinearAlgebra
 
 using DoubleDoubles: DoubleF64, ComplexDF64
-using DenseNumericKernels: InfNorm, EuclideanNorm, WeightedNorm,
-    satisfies_triangle_inequality,
-    MatrixWorkspace, Jacobian, updated!, factorize!, iterative_refinement!,
-    skeel_row_scaling!, apply_row_scaling!,
-    fast_abs, nanmin,
-    copy_df64!, residual!, refinement_step_with_norm!,
-    reflector!, reflectorApply!, ldiv_adj_upper!,
-    frobenius_ldiv_diff_norm2!, inf_norm_matrix, scaled_inverse_inf_norm_est!,
-    ExtendedLinearWorkspace, extended_factorize!, extended_ldiv!,
-    dd_abs, dd_lu_factor!, dd_lu_solve!
-import DenseNumericKernels: init!, update!
 using StraightLinePrograms: @var, Expression, subs, to_number,
     expand, is_polynomial,
     dense_poly, rand_poly, coeffs_as_dense_poly,
@@ -137,7 +126,7 @@ using StraightLinePrograms: @var, Expression, subs, to_number,
     divide_coefficients, expression_scale, has_real_coefficients,
     expression_degrees, weighted_degrees, variable_group_degrees, default_variables,
     rational_variables, effective_variables_excluding,
-    vectors, taylor_op_pow_int, op_inv,
+    vectors, taylor_op_pow_int, op_inv, in_fast_window,
     SystemSpec, EvaluatorKernels, Evaluator, lower, EMPTY_PARAMS
 # The systems and homotopies of the core add their own methods.
 import StraightLinePrograms: evaluate, variables, evaluate!, evaluate_and_jacobian!,
@@ -146,6 +135,16 @@ import StraightLinePrograms: evaluate, variables, evaluate!, evaluate_and_jacobi
     evaluate_once!, evaluate_and_jacobian_once!, support_coefficients
 
 include("utils.jl")
+
+include("primitives/norms.jl")
+include("primitives/linear_algebra/workspace.jl")
+include("primitives/linear_algebra/factorize.jl")
+include("primitives/linear_algebra/solve.jl")
+include("primitives/linear_algebra/scaling.jl")
+include("primitives/linear_algebra/refinement.jl")
+include("primitives/linear_algebra/condition.jl")
+include("primitives/linear_algebra/jacobian.jl")
+include("primitives/linear_algebra/extended.jl")
 
 include("core/abstract_types.jl")
 include("core/affine_subspace.jl")

@@ -14,7 +14,6 @@ using PrecompileTools: @compile_workload
 using ProgressMeter: ProgressMeter
 using Random: Random
 
-using DenseNumericKernels: InfNorm
 using StraightLinePrograms: @var, Expression, FSMat, FSVec, TaylorVector,
     evaluate!, exponents_coefficients, is_polynomial, map_subscripts, nparameters,
     stable_sort!, subs, taylor!, unique_variable
@@ -24,7 +23,7 @@ using HomotopyContinuationCore:
     CertifiedEndpoint, CloneableSystem, CommonOptions, CompositionSystem, Continuation,
     DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, DEFAULT_MAX_ORBIT_SIZE,
     EndgameCode, EndgameOptions, EndgameTracker,
-    ExtrinsicSubspaceHomotopy, FixedParameterSystem, GroupActions,
+    ExtrinsicSubspaceHomotopy, FixedParameterSystem, GroupActions, InfNorm,
     IntrinsicSubspaceHomotopy, LinearRowsSystem, NewtonCache, NewtonCode, NoProgress,
     NoReport, ParameterHomotopy, PathCode, PathResult, PathWork, ProgressSpinner,
     Result, ResultIterator, RunSettings, SerialExecutor, Singularity, SlicedSystem,

@@ -130,10 +130,10 @@ function jacobian_cond!(
             end
             norm_J = max(norm_J, s)
         end
-        lu_factor!(B) || return Inf
-        n == 1 ? inv(dd_abs(J[1, 1])) : norm_J * inverse_inf_norm!(B)
+        dd_lu_factor!(J, B.piv) || return Inf
+        n == 1 ? inv(dd_abs(J[1, 1])) : norm_J * dd_inverse_inf_norm!(J, B.piv, B.col, B.row_sums)
     else
-        qr_factor!(B) || return Inf
+        dd_qr_factor!(J, B.rdiag, B.β) || return Inf
         rmax, rmin = 0.0, Inf
         @inbounds for k in 1:n
             r = dd_abs(B.rdiag[k])
@@ -154,7 +154,7 @@ function newton_step!(
     @inbounds for i in 1:m
         B.col[i] = B.u[i]
     end
-    m == n ? lu_solve!(B) : qr_solve!(B)
+    m == n ? dd_lu_solve!(B.col, B.J, B.piv) : dd_qr_solve!(B.col, B.J, B.rdiag, B.β)
     @inbounds for j in 1:n
         δ = col_scaling[j] * B.col[j]
         B.x[j] -= δ

@@ -1,9 +1,3 @@
-"""
-    Jacobian(workspace::MatrixWorkspace)
-
-Wrapper around a [`MatrixWorkspace`](@ref) that tracks factorization and linear-solve
-counts across Newton and tracker steps.
-"""
 mutable struct Jacobian
     const workspace::MatrixWorkspace
     factorizations::Int
