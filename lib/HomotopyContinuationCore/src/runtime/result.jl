@@ -92,7 +92,7 @@ end
 
 function Result(path_results::Vector{PathResult}, tracked_paths::Int, seed::UInt32)
     clusters, multiplicity, coincident_paths = cluster_solutions(
-        path_results, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, no_group_actions(),
+        path_results, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, GroupActions(),
     )
     prs = PathResult[with_multiplicity(pr, multiplicity[i]) for (i, pr) in enumerate(path_results)]
     return Result(prs, tracked_paths, seed, clusters, multiplicity, coincident_paths)
@@ -144,7 +144,7 @@ function recluster(
         rtol::Float64 = DEFAULT_CLUSTER_RTOL,
     )::Result
     clusters, multiplicity, coincident_paths = cluster_solutions(
-        r.path_results, atol, rtol, as_group_actions(group_actions, max_orbit_size),
+        r.path_results, atol, rtol, GroupActions(group_actions, max_orbit_size),
     )
     prs = PathResult[
         with_multiplicity(pr, multiplicity[i]) for (i, pr) in enumerate(r.path_results)

@@ -78,7 +78,7 @@ function add_tracked_result!(
     iszero(existing) || return (existing, false)
 
     validated = track_start!(ws, x)
-    if !is_success(validated) || validated.singular
+    if !is_success(validated) || is_singular(validated)
         return (0, false)
     end
     found, added, accepted = add_endpoint!(MS, validated, length(results) + 1, NoCandidate())

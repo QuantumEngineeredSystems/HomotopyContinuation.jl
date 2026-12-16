@@ -144,30 +144,26 @@ seed(run::RunSettings)::UInt32 = run.seed
 
 # Wrapped so the algorithm stays one concrete type whatever the callback is.
 """
-    EarlyStop
+    EarlyStop()
+    EarlyStop(f)
 
-Type-erased predicate `FunctionWrapper{Bool, Tuple{PathResult}}` tested after each
-completed path to stop a run early.
+Type-erased predicate tested after each completed path to stop a run early.
+`EarlyStop()` never stops; `EarlyStop(f)` wraps a callable `f(::PathResult) -> Bool`.
 """
-const EarlyStop = FunctionWrapper{Bool, Tuple{PathResult}}
+struct EarlyStop
+    f::FunctionWrapper{Bool, Tuple{PathResult}}
+    EarlyStop(f::FunctionWrapper{Bool, Tuple{PathResult}}) = new(f)
+end
 
-"""
-    never_stop(::PathResult) -> Bool
-
-Default early-stop predicate returning `false` for every path result.
-"""
 never_stop(::PathResult)::Bool = false
 
-const NEVER_STOP = EarlyStop(never_stop)
+const NEVER_STOP = EarlyStop(FunctionWrapper{Bool, Tuple{PathResult}}(never_stop))
 
-"""
-    to_early_stop(f) -> EarlyStop
-
-Wrap a path-stopping callback `f` in an [`EarlyStop`](@ref) `FunctionWrapper`.
-"""
-to_early_stop(f::EarlyStop)::EarlyStop = f
-to_early_stop(::typeof(never_stop))::EarlyStop = NEVER_STOP
-to_early_stop(f)::EarlyStop = EarlyStop(f)
+EarlyStop()::EarlyStop = NEVER_STOP
+EarlyStop(f::EarlyStop)::EarlyStop = f
+EarlyStop(::typeof(never_stop))::EarlyStop = NEVER_STOP
+EarlyStop(f)::EarlyStop = EarlyStop(FunctionWrapper{Bool, Tuple{PathResult}}(f))
+(s::EarlyStop)(r::PathResult)::Bool = s.f(r)
 
 function Base.show(io::IO, alg::AbstractAlgorithm)
     print(io, nameof(typeof(alg)), "()")
@@ -328,14 +324,14 @@ Continuation(starts; options...)::Continuation =
 function continuation(
         starts, ends::E;
         coords::SubspaceCoords.T = SubspaceCoords.AUTO,
-        early_stop_callback = never_stop,
+        early_stop_callback = EarlyStop(),
         tracker_options::TrackerOptions = TrackerOptions(),
         endgame_options::EndgameOptions = EndgameOptions(),
     )::Continuation{E} where {E <: PathEnds}
     check_subspace_coords(coords, ends)
     return Continuation{E}(
         start_vectors(starts), ends, CommonOptions(tracker_options, endgame_options),
-        coords, to_early_stop(early_stop_callback),
+        coords, EarlyStop(early_stop_callback),
     )
 end
 

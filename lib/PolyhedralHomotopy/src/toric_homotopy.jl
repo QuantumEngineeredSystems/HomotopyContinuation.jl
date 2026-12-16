@@ -1,12 +1,6 @@
 # H(x,t) = F(x; p(t)) with p_j(t) = c_j t^{w_j}; at t = 0 only w = 0 monomials survive.
-"""
-    ToricHomotopy(system::SystemEvaluator, system_coeffs)
-
-Homotopy `H(x, t) = F(x; c_j t^{w_j})` with per-monomial weights `w_j`, used to track
-binomial start solutions from `t = 0` to `t = 1` in polyhedral homotopy continuation.
-"""
 mutable struct ToricHomotopy <: AbstractHomotopy
-    const system::SystemEvaluator
+    const system::Evaluator
     const system_coeffs::FSVec{ComplexF64}
     const weights::FSVec{Float64}
     const d2_weights::FSVec{Float64}
@@ -23,7 +17,7 @@ mutable struct ToricHomotopy <: AbstractHomotopy
 end
 
 function ToricHomotopy(
-        system::SystemEvaluator,
+        system::Evaluator,
         system_coeffs::AbstractVector{<:AbstractVector{ComplexF64}},
     )
     nparams = sum(length, system_coeffs)
@@ -65,13 +59,8 @@ function ToricHomotopy(
 end
 
 Base.size(H::ToricHomotopy) = size(H.system)
+residual_in_double_double(::ToricHomotopy)::Bool = true
 
-"""
-    update_weights!(H::ToricHomotopy, support, lifting, normal, β, indices, min_weight, max_weight) -> (s_min, s_max)
-
-Recompute the toric homotopy exponents and nonzero-weight index table on `H` for a
-mixed cell given by `(normal, β, indices)` and return the resulting weight range.
-"""
 function update_weights!(
         H::ToricHomotopy,
         support::Vector{Matrix{Int32}},
@@ -90,7 +79,11 @@ function update_weights!(
     for (i, Ai) in enumerate(support)
         wi = lifting[i]
         betai = β[i]
-        size(Ai, 1) == n || throw_linalg_dim_mismatch()
+        size(Ai, 1) == n || throw(
+            DimensionMismatch(
+                "support matrix row count $(size(Ai, 1)) does not match normal length $n",
+            ),
+        )
         mi = size(Ai, 2)
         ai, bi = indices[i]
         for j in 1:mi

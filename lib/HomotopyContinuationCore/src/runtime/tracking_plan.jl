@@ -61,8 +61,20 @@ function track_path!(
     return PathResult(eg; path_number = k, start_solution = copy(x₀))
 end
 
-(plan::TrackingPlan{<:PathRoute, Vector{ComplexF64}})(worker, i::Int)::PathResult =
-    with_projective_groups(track_path!(worker, plan.starts[i], i), plan.projective_groups)
+"""
+    track_route!(route::PathRoute, worker, start, i::Int) -> PathResult
+
+Track the `i`-th path of `route` from `start` using the task-local `worker` built by
+[`path_worker`](@ref). [`TrackingPlan`](@ref) calls `track_route!` and attaches its
+projective groups to the returned [`PathResult`](@ref).
+"""
+track_route!(::PathRoute, worker, x₀::Vector{ComplexF64}, k::Int)::PathResult =
+    track_path!(worker, x₀, k)
+
+(plan::TrackingPlan)(worker, i::Int)::PathResult =
+    with_projective_groups(
+    track_route!(plan.route, worker, plan.starts[i], i), plan.projective_groups,
+)
 
 """
     SolveCache

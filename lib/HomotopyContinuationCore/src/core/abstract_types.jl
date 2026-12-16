@@ -140,6 +140,15 @@ function clone_homotopy end
 clone_homotopy(H::AbstractHomotopy) = deepcopy(H)
 
 """
+    residual_in_double_double(H::AbstractHomotopy) -> Bool
+
+Return `true` if `H` supports double-double residual output via
+`evaluate!(u::AbstractVector{ComplexDF64}, H, x::AbstractVector{ComplexDF64}, t::ComplexF64)`
+for high-precision endpoint classification. Defaults to `false`.
+"""
+residual_in_double_double(::AbstractHomotopy)::Bool = false
+
+"""
     start_parameters!(H, p) -> nothing
 
 Move the start (`t = 1`) end of `H` to `p`, keeping its target: parameter values

@@ -580,13 +580,6 @@ function refine!(
     return μ
 end
 
-"""
-    step!(tracker::Tracker, skip_done_predictor::Bool = false) -> Bool
-    step!(eg::EndgameTracker)
-
-Advance `tracker` (or `eg`) by a single adaptive predictor-corrector step along the
-active path segment.
-"""
 function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
     state = tracker.state
     pred = tracker.predictor
@@ -854,40 +847,89 @@ function restart!(
 end
 
 """
+    TrackSeed(; ω = NaN, μ = NaN, extended_precision = false,
+                max_initial_step_size = Inf, keep_steps = false)
+
+Step-size and precision state carried across segments by [`track!`](@ref). A `NaN`
+`ω` or `μ` estimates that value anew at the segment start.
+"""
+struct TrackSeed
+    ω::Float64
+    μ::Float64
+    extended_precision::Bool
+    max_initial_step_size::Float64
+    keep_steps::Bool
+end
+
+TrackSeed(;
+    ω::Real = NaN,
+    μ::Real = NaN,
+    extended_precision::Bool = false,
+    max_initial_step_size::Real = Inf,
+    keep_steps::Bool = false,
+)::TrackSeed = TrackSeed(
+    Float64(ω), Float64(μ), extended_precision, Float64(max_initial_step_size), keep_steps,
+)
+
+"""
+    track_seed(source; ω, μ, extended_precision, max_initial_step_size = Inf,
+               keep_steps = false) -> TrackSeed
+
+Extract a [`TrackSeed`](@ref) from a [`Tracker`](@ref), [`EndgameTracker`](@ref), or
+[`PathResult`](@ref) for seeding a subsequent segment in [`track!`](@ref). Keyword
+arguments override individual fields.
+"""
+track_seed(
+    tr::Tracker;
+    ω::Real = tr.state.ω,
+    μ::Real = tr.state.μ,
+    extended_precision::Bool = tr.state.extended_prec,
+    max_initial_step_size::Real = Inf,
+    keep_steps::Bool = false,
+)::TrackSeed = TrackSeed(
+    Float64(ω), Float64(μ), extended_precision, Float64(max_initial_step_size), keep_steps,
+)
+
+"""
+    current_point(tr::Tracker) -> AbstractVector{ComplexF64}
+
+Read-only view of the current point buffer held by `tr`. Copy it before running `tr` again.
+"""
+current_point(tr::Tracker)::FSVec{ComplexF64} = tr.state.x
+
+accepted_steps(tr::Tracker)::Int = tr.state.accepted_steps
+rejected_steps(tr::Tracker)::Int = tr.state.rejected_steps
+
+"""
     track!(tracker::Tracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> TrackerCode.T
+    track!(tracker::Tracker, x₀, t₁ => t₀, seed::TrackSeed) -> TrackerCode.T
     track!(tracker::EndgameTracker, x₀, t₁ => t₀ = 1.0 => 0.0) -> EndgameCode.T
+    track!(tracker::EndgameTracker, x₀, t₁ => t₀, seed::TrackSeed) -> EndgameCode.T
 
 Track the path of the tracker's homotopy that starts at `x₀` for `t = t₁` until
 `t₀` or until it fails, leaving the endpoint and its diagnostics in `tracker`,
 and return how it stopped. `TrackerCode.SUCCESS` or
-`EndgameCode.SUCCESS` means the path reached its target. [`track`](@ref) reads
-the outcome into a [`PathResult`](@ref).
+`EndgameCode.SUCCESS` means the path reached its target. Pass a [`TrackSeed`](@ref)
+to continue across multi-segment paths without re-estimating step-size state.
+[`track`](@ref) reads the outcome into a [`PathResult`](@ref).
 """
 track!(
     tracker::Tracker, x₀::AbstractVector{<:Number},
     interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
-)::TrackerCode.T = resume_track!(
-    tracker, x₀, ComplexF64(first(interval)), ComplexF64(last(interval)), NaN, NaN, false,
-)
+)::TrackerCode.T = track!(tracker, x₀, interval, TrackSeed())
 
-# Starts from the step-size state `ω`, `μ`, `extended_precision` of a previous
-# path, as the monodromy loop does across its segments; `NaN` estimates it anew.
-"""
-    resume_track!(tracker::Tracker, x₀, t₁, t₀, ω, μ, extended_precision) -> TrackerCode.T
-
-Track from `x₀` along `t₁ => t₀` seeded with step-size state `(ω, μ, extended_precision)`
-from a prior segment (`NaN` estimates `ω` or `μ` anew).
-"""
-function resume_track!(
+function track!(
         tracker::Tracker,
         x₀::AbstractVector{<:Number},
-        t₁::ComplexF64,
-        t₀::ComplexF64,
-        ω::Float64,
-        μ::Float64,
-        extended_precision::Bool,
+        interval::Pair{<:Number, <:Number},
+        seed::TrackSeed,
     )::TrackerCode.T
-    code = init!(tracker, x₀, t₁, t₀, ω, μ, extended_precision)
+    t₁ = ComplexF64(first(interval))
+    t₀ = ComplexF64(last(interval))
+    code = init!(
+        tracker, x₀, t₁, t₀, seed.ω, seed.μ, seed.extended_precision,
+        seed.max_initial_step_size, seed.keep_steps,
+    )
     if code != TrackerCode.TRACKING
         return code
     end

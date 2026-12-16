@@ -1,8 +1,3 @@
-"""
-    check_square_or_overdetermined(F::CloneableSystem)
-
-Throw an `ArgumentError` if `F` has fewer equations than variables.
-"""
 function check_square_or_overdetermined(F::CloneableSystem)::Nothing
     m, n = size(F)
     m < n || return nothing
@@ -15,12 +10,6 @@ function check_square_or_overdetermined(F::CloneableSystem)::Nothing
     )
 end
 
-"""
-    check_projective_determined(F::CloneableSystem, ncharts::Int, route::String)
-
-Throw an `ArgumentError` if `F` together with `ncharts` affine charts has fewer
-equations than variables.
-"""
 function check_projective_determined(
         F::CloneableSystem, ncharts::Int, route::String,
     )::Nothing
@@ -52,12 +41,42 @@ projective_groups(H::HomotopyEvaluator)::Vector{Vector{Int}} = @match H begin
     _ => Vector{Int}[]
 end
 
+function slice_projective_system(
+        F::CloneableSystem, seed::UInt32, route::String,
+    )::SlicedSystem
+    check_projective_determined(F, length(projective_groups(F)), route)
+    return slice(F, full_subspace(nvariables(F)); seed = seed)
+end
+
+"""
+    chart_polynomial_system(F::CloneableSystem, seed::UInt32, route::String) -> Tuple{System, Vector{Vector{Int}}}
+
+Validate that `F` is parameter-free, polynomial, and square or overdetermined, placing
+any projective variable groups on a deterministic affine chart drawn from `seed`. Return
+the charted affine [`System`](@ref) and the projective variable groups recorded for its
+solutions.
+"""
+function chart_polynomial_system(
+        F::CloneableSystem, seed::UInt32, route::String,
+    )::Tuple{System, Vector{Vector{Int}}}
+    check_parameter_free(F, route)
+    check_polynomial(F, route)
+    S = as_system(F)
+    proj = projective_groups(S)
+    if !isempty(proj)
+        sliced = slice_projective_system(S, seed, route)
+        charted = as_system(sliced)
+        check_square_or_overdetermined(charted)
+        return charted, projective_groups(sliced, AffineChart())
+    end
+    check_square_or_overdetermined(S)
+    return S, projective_groups(F, AffineChart())
+end
+
 function init_projective(
         F::CloneableSystem, alg::TotalDegree, run::RunSettings{E}, route::String,
     )::SolveCache{E} where {E <: AbstractExecutor}
-    check_projective_determined(F, length(projective_groups(F)), route)
-    L = full_subspace(nvariables(F))
-    return solve_cache(slice(F, L; seed = run.seed), alg, run)
+    return solve_cache(slice_projective_system(F, run.seed, route), alg, run)
 end
 
 """
@@ -79,11 +98,6 @@ function check_parameter_free(F::CloneableSystem, route::String)::Nothing
 end
 
 # `System` records a non-polynomial equation with degree `-1`.
-"""
-    check_polynomial(F, route::String)
-
-Throw an `ArgumentError` if any equation of `F` is not polynomial in its variables.
-"""
 function check_polynomial(F::System, route::String)::Nothing
     any(<(0), F.degrees) || return nothing
     throw(
@@ -137,11 +151,6 @@ function solve_cache(
     return init_total_degree_overdetermined(F, alg, run, rng, γ)
 end
 
-"""
-    is_overdetermined(F::CloneableSystem) -> Bool
-
-Return `true` when `F` has strictly more equations than variables.
-"""
 function is_overdetermined(F::CloneableSystem)::Bool
     m, n = size(F)
     return m > n
@@ -288,6 +297,12 @@ npaths(System([x * y - 2, x^2 - 4]; variable_groups = [[x], [y]]))  # 2
 function npaths(
         problem::CloneableSystem, alg::AbstractPathsAlgorithm = TotalDegree();
         seed::Integer = random_seed(),
+    )::Int
+    return npaths(problem, alg, checked_seed(seed))
+end
+
+function npaths(
+        problem::CloneableSystem, alg::AbstractPathsAlgorithm, seed::UInt32,
     )::Int
     run = RunSettings(; executor = SerialExecutor(), seed, show_progress = false)
     return length(solve_cache(problem, alg, run).plan.starts)

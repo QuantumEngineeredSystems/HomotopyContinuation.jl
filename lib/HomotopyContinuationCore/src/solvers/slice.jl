@@ -143,12 +143,6 @@ function conditioned_chart(
     return AffineChart([copy(g) for g in groups], normals, n)
 end
 
-"""
-    seeded_chart(F::CloneableSystem, L::AffineSubspace, seed::UInt32) -> AffineChart
-
-Draw a deterministic [`AffineChart`](@ref) from `seed` for the projective variable
-groups of `F` that are compatible with `L`, or an empty chart when none apply.
-"""
 function seeded_chart(
         F::CloneableSystem, L::AffineSubspace, seed::UInt32,
     )::AffineChart

@@ -61,26 +61,77 @@ struct PathResult
     projective_groups::Vector{Vector{Int}}
 end
 
-"""
-    add_steps(r::PathResult, accepted::Int, rejected::Int) -> PathResult
+function PathResult(
+        code::PathCode.T,
+        solution::Vector{ComplexF64};
+        t::Float64 = 0.0,
+        accuracy::Float64 = NaN,
+        ω::Float64 = NaN,
+        μ::Float64 = NaN,
+        residual::Float64 = NaN,
+        condition_jacobian::Float64 = NaN,
+        winding_number::Int = 0,
+        singular::Bool = false,
+        accepted_steps::Int = 0,
+        rejected_steps::Int = 0,
+        endgame_steps::Int = 0,
+        extended_precision_used::Bool = false,
+        last_path_point::Vector{ComplexF64} = copy(solution),
+        last_path_t::Float64 = t,
+        path_number::Int = 0,
+        start_solution::Vector{ComplexF64} = ComplexF64[],
+        valuation::Vector{Float64} = Float64[],
+        multiplicity::Int = 0,
+        projective_groups::Vector{Vector{Int}} = Vector{Int}[],
+    )::PathResult
+    return PathResult(
+        code, solution, t, accuracy, ω, μ, residual, condition_jacobian,
+        winding_number, singular, accepted_steps, rejected_steps, endgame_steps,
+        extended_precision_used, last_path_point, last_path_t, path_number,
+        start_solution, valuation, multiplicity, projective_groups,
+    )
+end
 
-Return a copy of `r` with `accepted` and `rejected` added to its step counts.
 """
-add_steps(r::PathResult, accepted::Int, rejected::Int)::PathResult = with_fields(
-    r,
-    (
-        accepted_steps = r.accepted_steps + accepted,
-        rejected_steps = r.rejected_steps + rejected,
-    ),
+    update_path_result(r::PathResult; return_code, solution, accuracy, residual,
+                       condition_jacobian, singular, accepted_steps, rejected_steps,
+                       last_path_point, multiplicity, projective_groups) -> PathResult
+
+Return a copy of `r` with any supplied keyword fields replaced.
+"""
+function update_path_result(
+        r::PathResult;
+        return_code::PathCode.T = r.return_code,
+        solution::Vector{ComplexF64} = r.solution,
+        accuracy::Float64 = r.accuracy,
+        residual::Float64 = r.residual,
+        condition_jacobian::Float64 = r.condition_jacobian,
+        singular::Bool = r.singular,
+        accepted_steps::Int = r.accepted_steps,
+        rejected_steps::Int = r.rejected_steps,
+        last_path_point::Vector{ComplexF64} = r.last_path_point,
+        multiplicity::Int = r.multiplicity,
+        projective_groups::Vector{Vector{Int}} = r.projective_groups,
+    )::PathResult
+    return PathResult(
+        return_code, solution, r.t, accuracy, r.ω, r.μ, residual,
+        condition_jacobian, r.winding_number, singular, accepted_steps,
+        rejected_steps, r.steps_eg, r.extended_precision_used, last_path_point,
+        r.last_path_t, r.path_number, r.start_solution, r.valuation,
+        multiplicity, projective_groups,
+    )
+end
+
+track_seed(
+    r::PathResult;
+    ω::Real = r.ω,
+    μ::Real = r.μ,
+    extended_precision::Bool = r.extended_precision_used,
+    max_initial_step_size::Real = Inf,
+    keep_steps::Bool = false,
+)::TrackSeed = TrackSeed(
+    Float64(ω), Float64(μ), extended_precision, Float64(max_initial_step_size), keep_steps,
 )
-
-"""
-    with_solution(r::PathResult, sol::Vector{ComplexF64}) -> PathResult
-
-Return a copy of `r` with its solution vector replaced by `sol`.
-"""
-with_solution(r::PathResult, sol::Vector{ComplexF64})::PathResult =
-    with_fields(r, (solution = sol,))
 
 """
     CertifiedEndpoint
@@ -311,11 +362,6 @@ function to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy)::PathResult
     return with_fields(r, (solution = solution, last_path_point = last_point))
 end
 
-"""
-    with_projective_groups(r::PathResult, groups::Vector{Vector{Int}}) -> PathResult
-
-Return a copy of `r` recording the projective coordinate groups `groups`.
-"""
 with_projective_groups(r::PathResult, groups::Vector{Vector{Int}})::PathResult =
     with_fields(r, (projective_groups = groups,))
 

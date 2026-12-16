@@ -83,27 +83,94 @@ end
     return pair
 end
 
+function joint_newton!(
+        x::Vector{ComplexF64},
+        p::Vector{ComplexF64},
+        ev::SystemEvaluator,
+        x_fs::FSVec{ComplexF64},
+        p_fs::FSVec{ComplexF64},
+        u::FSVec{ComplexF64},
+        du::FSVec{ComplexF64},
+        Jx::FSMat{ComplexF64},
+        J::Matrix{ComplexF64},
+        tp::TaylorVector{2, ComplexF64};
+        atol::Float64 = 1.0e-8,
+        max_iters::Int = 20,
+    )::Bool
+    m, n = size(ev)
+    np = nparameters(ev)
+    dp = tp.data
+    u_vec = Vector{ComplexF64}(undef, m)
+    norm_Δ_prev = Inf
+    for iter in 1:max_iters
+        copyto!(x_fs, x)
+        copyto!(p_fs, p)
+        evaluate_and_jacobian!(u, Jx, ev, x_fs, p_fs)
+        @inbounds for j in 1:n, i in 1:m
+            J[i, j] = Jx[i, j]
+        end
+        @inbounds for j in 1:np
+            dp[1, j] = p[j]
+            dp[2, j] = zero(ComplexF64)
+        end
+        @inbounds for j in 1:np
+            dp[2, j] = one(ComplexF64)
+            taylor!(du, Val(1), ev, x_fs, tp)
+            dp[2, j] = zero(ComplexF64)
+            for i in 1:m
+                J[i, n + j] = du[i]
+            end
+        end
+        (all(isfinite, u) && all(isfinite, J)) || return false
+        norm_J = LA.opnorm(J, Inf)
+        copyto!(u_vec, u)
+        Δ = m < n + np ? (LA.svd!(J) \ u_vec) : (LA.qr!(J, LA.ColumnNorm()) \ u_vec)
+        all(isfinite, Δ) || return false
+        @inbounds for i in 1:n
+            x[i] -= Δ[i]
+        end
+        @inbounds for j in 1:np
+            p[j] -= Δ[n + j]
+        end
+        norm_Δ = LA.norm(Δ, Inf)
+        norm_xp = max(LA.norm(x, Inf), LA.norm(p, Inf))
+        tol = atol * max(1.0, norm_xp)
+        if norm_Δ <= tol
+            copyto!(x_fs, x)
+            copyto!(p_fs, p)
+            evaluate!(u, ev, x_fs, p_fs)
+            all(isfinite, u) || return false
+            res_tol = max(atol, 1.0e-6) * max(1.0, norm_J * max(1.0, norm_xp))
+            LA.norm(u, Inf) <= res_tol && return true
+        end
+        iter > 1 && norm_Δ >= norm_Δ_prev && return false
+        norm_Δ_prev = norm_Δ
+    end
+    return false
+end
+
 @noinline function composition_start_pair(
         C::CompositionSystem, rng::Random.AbstractRNG, max_tries::Int,
         refine_atol::Float64, rtol::Float64,
     )::StartPair
-    n = nvariables(C)
+    m, n = size(C)
     np = nparameters(C)
-    joint_cache = newton_cache(
-        SystemEvaluator(StartPairSystem(system_evaluator(C))),
-    )
+    ev = system_evaluator(C)
+    x_fs = FSVec{ComplexF64}(zeros(ComplexF64, n))
+    p_fs = FSVec{ComplexF64}(zeros(ComplexF64, np))
+    u = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    du = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    Jx = FSMat{ComplexF64}(zeros(ComplexF64, m, n))
+    J = Matrix{ComplexF64}(undef, m, n + np)
+    tp = TaylorVector{2, ComplexF64}(np)
     cache = NewtonCache(C)
     for _ in 1:max_tries
-        xp₀ = randn(rng, ComplexF64, n + np)
-        res = newton(joint_cache, xp₀)
-        if res.return_code == NewtonCode.SUCCESS
-            x = res.x[1:n]
-            p = res.x[(n + 1):end]
-            refined = newton(
-                cache, x, p; atol = refine_atol, rtol = rtol,
-            )
-            if refined.return_code == NewtonCode.SUCCESS
-                return StartPair(refined.x, p)
+        x = randn(rng, ComplexF64, n)
+        p = randn(rng, ComplexF64, np)
+        if joint_newton!(x, p, ev, x_fs, p_fs, u, du, Jx, J, tp)
+            refined = newton(cache, x, p; atol = refine_atol, rtol = rtol)
+            if is_success(refined)
+                return StartPair(solution(refined), p)
             end
         end
     end
@@ -119,12 +186,12 @@ end
     for _ in 1:max_tries
         x₀ = randn(rng, ComplexF64, nvars)
         res = newton(cache, x₀; atol = 1.0e-8)
-        if res.return_code == NewtonCode.SUCCESS
+        if is_success(res)
             refined = newton(
-                cache, res.x; atol = refine_atol, rtol = rtol,
+                cache, solution(res); atol = refine_atol, rtol = rtol,
             )
-            if refined.return_code == NewtonCode.SUCCESS
-                return StartPair(refined.x)
+            if is_success(refined)
+                return StartPair(solution(refined))
             end
         end
     end
@@ -132,9 +199,10 @@ end
 end
 
 function is_linear_in_parameters(F::System)::Bool
-    length(F.polys) <= nparameters(F) || return false
-    params = collect(F.parameters)
-    for f in F.polys
+    exprs = expressions(F)
+    length(exprs) <= nparameters(F) || return false
+    params = collect(parameters(F))
+    for f in exprs
         is_polynomial(f, params) && degree(f, params) == 1 || return false
     end
     return true
@@ -164,22 +232,23 @@ end
     nvars = nvariables(F)
     np = nparameters(F)
     G = System(
-        collect(F.polys);
-        variables = [collect(F.variables); collect(F.parameters)],
+        collect(expressions(F));
+        variables = [collect(variables(F)); collect(parameters(F))],
     )
     cache = NewtonCache(G)
     F_cache = NewtonCache(F)
     for _ in 1:max_tries
         xp₀ = randn(rng, ComplexF64, nvars + np)
         res = newton(cache, xp₀; atol = 1.0e-8)
-        if res.return_code == NewtonCode.SUCCESS
-            x = res.x[1:nvars]
-            p = res.x[(nvars + 1):end]
+        if is_success(res)
+            xp = solution(res)
+            x = xp[1:nvars]
+            p = xp[(nvars + 1):end]
             refined = newton(
                 F_cache, x, p; atol = refine_atol, rtol = rtol,
             )
-            if refined.return_code == NewtonCode.SUCCESS
-                return StartPair(refined.x, p)
+            if is_success(refined)
+                return StartPair(solution(refined), p)
             end
         end
     end
@@ -218,7 +287,8 @@ function linear_in_params_start_pair(
     )::StartPair
     nvars = nvariables(F)
     np = nparameters(F)
-    m = length(F.polys)
+    exprs = expressions(F)
+    m = length(exprs)
 
     x₀ = randn(rng, ComplexF64, nvars)
     x_fs = FSVec{ComplexF64}(copy(x₀))
@@ -261,10 +331,10 @@ function linear_in_params_start_pair(
     end
 
     if nonfinite
-        vars = collect(F.variables)
-        params = collect(F.parameters)
+        vars = collect(variables(F))
+        params = collect(parameters(F))
         for i in 1:m
-            symbolic_linear_row!(A, b, i, F.polys[i], vars, params, x₀) || return StartPair()
+            symbolic_linear_row!(A, b, i, exprs[i], vars, params, x₀) || return StartPair()
         end
     end
 
