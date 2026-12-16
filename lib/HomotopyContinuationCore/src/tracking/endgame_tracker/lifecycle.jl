@@ -28,36 +28,49 @@ function init!(
     return eg.state.code
 end
 
-function verify_endpoint_residual!(eg::EndgameTracker)::Float64
+function verify_endpoint_residual_and_norm!(eg::EndgameTracker)::Tuple{Float64, Float64}
     state = eg.state
     tracker = eg.tracker
     was_linearized = state.endpoint_linearized
     state.endpoint_linearized = false
-    isfinite(InfNorm()(state.solution)) || return NaN
+    isfinite(InfNorm()(state.solution)) || return (NaN, NaN)
     ensure_endgame_scaling!(state, tracker)
     ws = tracker.state.jacobian.workspace
+    m, n = size(ws)
+    row_sums = m == n ? ws.inf_norm_est_rwork.mem : ws.b_re
     if was_linearized
-        return max_relative_residual(eg.alpha.rounded_residual, ws.A, state.col_scaling)
+        return max_relative_residual_and_norm!(
+            row_sums, eg.alpha.rounded_residual, ws.A, state.col_scaling,
+        )
     end
     evaluate_and_jacobian!(
         tracker.corrector.r, ws.A, tracker.homotopy,
         state.solution, state.target,
     )
     updated!(ws)
-    return max_relative_residual(tracker.corrector.r, ws.A, state.col_scaling)
+    return max_relative_residual_and_norm!(
+        row_sums, tracker.corrector.r, ws.A, state.col_scaling,
+    )
+end
+
+function verify_endpoint_residual!(eg::EndgameTracker)::Float64
+    res, _ = verify_endpoint_residual_and_norm!(eg)
+    return res
 end
 
 # The tracker's Jacobian is at its last t > 0; classification needs it at t = 0.
 function verify_endpoint!(eg::EndgameTracker)::EndgameCode.T
     state = eg.state
     opts = eg.options
-    res = verify_endpoint_residual!(eg)
+    res, norm_A = verify_endpoint_residual_and_norm!(eg)
     (isfinite(state.accuracy) && isfinite(res)) || return EndgameCode.TERMINATED_ACCURACY_LIMIT
     if res > opts.max_residual
         return opts.at_infinity_check ? EndgameCode.AT_INFINITY :
             EndgameCode.TERMINATED_ACCURACY_LIMIT
     end
-    state.cond = scaled_cond(eg.tracker.state.jacobian.workspace, state.col_scaling)
+    state.cond = scaled_cond_with_norm(
+        eg.tracker.state.jacobian.workspace, state.col_scaling, norm_A,
+    )
     isnan(state.cond) && return EndgameCode.TERMINATED_ACCURACY_LIMIT
     return EndgameCode.SUCCESS
 end
@@ -73,11 +86,15 @@ function tracking_stopped!(eg::EndgameTracker)::Nothing
     end
 
     regular_accuracy = ts.accuracy
-    if regular_accuracy > 1.0e-14
-        state.endpoint_linearized = false
-        regular_accuracy = refine!(
-            eg.tracker, ts.x, ts.segment.t, regular_accuracy, 1.0e-14, opts.refine_steps,
-        )
+    if regular_accuracy > 1.0e-14 && !ts.endpoint_refined_stalled
+        remaining_steps = opts.refine_steps - ts.endpoint_refined_steps
+        if remaining_steps > 0 || ts.endpoint_refined_steps == 0
+            state.endpoint_linearized = false
+            regular_accuracy = refine!(
+                eg.tracker, ts.x, ts.segment.t, regular_accuracy, 1.0e-14,
+                max(remaining_steps, 0),
+            )
+        end
     end
     state.accuracy = regular_accuracy
     copyto!(state.solution, ts.x)

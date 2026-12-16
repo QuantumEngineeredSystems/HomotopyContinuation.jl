@@ -1,6 +1,7 @@
 # Rank-2 elimination halves trailing-submatrix traffic and wins for both even and
-# odd sizes from n = 16 upward.
+# odd sizes from n = 16 upward; blocked LAPACK `zgetrf!` wins from n = 160 upward.
 const SPLIT_LU_RANK2_MIN = 16
+const LAPACK_LU_MIN = 160
 
 # A cached reciprocal is usable by multiplication only when finite and normal;
 # subnormal or non-finite reciprocals mark `inv_re` with NaN to trigger exact division.
@@ -190,15 +191,10 @@ function split_lu_rank2_mem!(
                 col_j = (j - 1) * n
                 br = R[col_j + k]
                 bi = I[col_j + k]
-                R[col_j + k + 1] = muladd(-lr1, br, muladd(li1, bi, R[col_j + k + 1]))
-                I[col_j + k + 1] = muladd(-lr1, bi, muladd(-li1, br, I[col_j + k + 1]))
-            end
-            for j in (k + 2):n
-                col_j = (j - 1) * n
-                br = R[col_j + k]
-                bi = I[col_j + k]
-                cr = R[col_j + k + 1]
-                ci = I[col_j + k + 1]
+                cr = muladd(-lr1, br, muladd(li1, bi, R[col_j + k + 1]))
+                ci = muladd(-lr1, bi, muladd(-li1, br, I[col_j + k + 1]))
+                R[col_j + k + 1] = cr
+                I[col_j + k + 1] = ci
                 @simd ivdep for i in (k + 2):n
                     lr = R[col_k + i]
                     li = I[col_k + i]
@@ -392,7 +388,35 @@ end
     return split_lu_small_mem!(Val(8), R, I, Amem, ipiv, inv_re, inv_im, d, sc)
 end
 
+function lapack_lu_mem!(WS::MatrixWorkspace, n::Int)
+    Amem = WS.A.mem
+    Fmem = WS.lu.factors.mem
+    if WS.scaled
+        d = WS.row_scaling.mem
+        @inbounds for j in 1:n
+            col = (j - 1) * n
+            @simd ivdep for i in 1:n
+                Fmem[col + i] = Amem[col + i] * d[i]
+            end
+        end
+    else
+        nn = n * n
+        @inbounds @simd ivdep for idx in 1:nn
+            Fmem[idx] = Amem[idx]
+        end
+    end
+    LA.LAPACK.getrf!(WS.lu.factors, WS.lu.ipiv; check = false)
+    WS.all_inv_valid = false
+    WS.lu_synced = true
+    WS.lapack_lu = true
+    return WS
+end
+
 function split_lu_mem!(WS::MatrixWorkspace, n::Int)
+    if n >= LAPACK_LU_MIN && HAS_INT64_BLASINT
+        return lapack_lu_mem!(WS, n)
+    end
+    WS.lapack_lu = false
     if 2 <= n <= 8 && try_split_lu_small_mem!(WS, n)
         WS.all_inv_valid = true
         WS.lu_synced = false

@@ -149,6 +149,8 @@ mutable struct TrackerState
     last_steps_failed::Int
     stall_steps::Int
     stall_dist::Float64
+    endpoint_refined_steps::Int
+    endpoint_refined_stalled::Bool
 end
 
 function TrackerState(m::Int, n::Int, segment::SegmentStepper)
@@ -164,6 +166,7 @@ function TrackerState(m::Int, n::Int, segment::SegmentStepper)
         NaN,
         TrackerCode.TRACKING,
         0, 0, 0, 0, 0, 0, Inf,
+        0, false,
     )
 end
 
@@ -525,16 +528,15 @@ function update_precision!(tracker::Tracker, μ_low::Float64)::Bool
     return state.extended_prec
 end
 
-# Newton at `t` on `x`, which `μ` bounds the error of, keeping each step that lowers
-# that bound; returns the bound.
-function refine!(
+function refine_with_status!(
         tracker::Tracker, x::FSVec{ComplexF64}, t::ComplexF64, μ::Float64,
         min_tol::Float64, nsteps::Int,
-    )::Float64
+    )::Tuple{Float64, Int, Bool}
     state = tracker.state
-    tracker.options.extended_precision || return μ
+    tracker.options.extended_precision || return (μ, 0, false)
     state.used_extended_prec = true
 
+    stalled = false
     μ̄ = extended_prec_refinement_step!(
         state.x̄, tracker.corrector, tracker.homotopy, x, t, state.jacobian, state.norm,
         false,
@@ -545,19 +547,34 @@ function refine!(
     end
 
     k = 1
+    steps_done = 0
     while μ > min_tol && k <= nsteps
         μ̄ = extended_prec_refinement_step!(
             state.x̄, tracker.corrector, tracker.homotopy, x, t, state.jacobian,
             state.norm, true,
         )
-        (μ̄ < μ && isfinite(InfNorm()(state.x̄))) || break
+        if !(μ̄ < μ && isfinite(InfNorm()(state.x̄)))
+            stalled = true
+            break
+        end
         copyto!(x, state.x̄)
         μ = μ̄
+        steps_done = k
         k += 1
     end
 
     state.extended_prec |= tracker.corrector.full_extended_precision
-    return μ
+    return (μ, steps_done, stalled)
+end
+
+# Newton at `t` on `x`, which `μ` bounds the error of, keeping each step that lowers
+# that bound; returns the bound.
+function refine!(
+        tracker::Tracker, x::FSVec{ComplexF64}, t::ComplexF64, μ::Float64,
+        min_tol::Float64, nsteps::Int,
+    )::Float64
+    μ_out, _, _ = refine_with_status!(tracker, x, t, μ, min_tol, nsteps)
+    return μ_out
 end
 
 function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
@@ -594,10 +611,16 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
         state.cond_J_ẋ = pred.cond_H_x
 
         if is_done(state.segment) && opts.extended_precision && state.accuracy > 1.0e-14
-            state.accuracy = refine!(
+            acc, rsteps, rstalled = refine_with_status!(
                 tracker, state.x, state.segment.t, state.accuracy, 1.0e-14, 3,
             )
+            state.accuracy = acc
+            state.endpoint_refined_steps = rsteps
+            state.endpoint_refined_stalled = rstalled
             state.μ = max(state.accuracy, eps())
+        else
+            state.endpoint_refined_steps = 0
+            state.endpoint_refined_stalled = false
         end
 
         if !(skip_done_predictor && is_done(state.segment))
@@ -687,6 +710,8 @@ function init!(
     state.last_steps_failed = 0
     state.stall_steps = 0
     state.stall_dist = Inf
+    state.endpoint_refined_steps = 0
+    state.endpoint_refined_stalled = false
 
     reset_history!(pred)
 
@@ -805,6 +830,8 @@ function restart!(
     state.last_steps_failed = 0
     state.stall_steps = 0
     state.stall_dist = Inf
+    state.endpoint_refined_steps = 0
+    state.endpoint_refined_stalled = false
     reset_history!(tracker.predictor)
     init!(state.norm, state.x)
     valid, ω, μ = start_newton!(tracker, t₁)

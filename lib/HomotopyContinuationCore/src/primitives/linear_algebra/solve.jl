@@ -567,11 +567,27 @@ function LA.ldiv!(
     end
     WS.factorized || factorize!(WS)
     if m == n
-        split_lu_ldiv_mem!(
-            x.mem, WS.lu_re, WS.lu_im, WS.lu.ipiv, WS.inv_re, WS.inv_im,
-            WS.all_inv_valid, WS.x_re, WS.x_im, b.mem, WS.row_scaling.mem,
-            WS.scaled, n,
-        )
+        if WS.lapack_lu
+            xmem = x.mem
+            bmem = b.mem
+            if WS.scaled
+                d = WS.row_scaling.mem
+                @inbounds @simd ivdep for i in 1:n
+                    xmem[i] = bmem[i] * d[i]
+                end
+            elseif xmem !== bmem
+                @inbounds @simd ivdep for i in 1:n
+                    xmem[i] = bmem[i]
+                end
+            end
+            LA.ldiv!(WS.lu, x)
+        else
+            split_lu_ldiv_mem!(
+                x.mem, WS.lu_re, WS.lu_im, WS.lu.ipiv, WS.inv_re, WS.inv_im,
+                WS.all_inv_valid, WS.x_re, WS.x_im, b.mem, WS.row_scaling.mem,
+                WS.scaled, n,
+            )
+        end
     else
         split_qr_ldiv_mem!(x.mem, WS, b.mem, m, n)
     end
@@ -589,7 +605,34 @@ function LA.ldiv!(
     end
     WS.factorized || factorize!(WS)
     if m == n
-        split_lu_ldiv!(x, WS, b)
+        if WS.lapack_lu
+            buf = WS.δx
+            bmem = buf.mem
+            @inbounds if WS.scaled
+                d = WS.row_scaling.mem
+                k = 0
+                for bk in b
+                    k += 1
+                    bmem[k] = bk * d[k]
+                end
+            else
+                k = 0
+                for bk in b
+                    k += 1
+                    bmem[k] = bk
+                end
+            end
+            LA.ldiv!(WS.lu, buf)
+            @inbounds begin
+                k = 0
+                for idx in eachindex(x)
+                    k += 1
+                    x[idx] = bmem[k]
+                end
+            end
+        else
+            split_lu_ldiv!(x, WS, b)
+        end
     else
         split_qr_ldiv!(x, WS, b)
     end
@@ -645,9 +688,10 @@ function split_lu_ldiv_adj_core!(
         inv_re::Memory{Float64},
         inv_im::Memory{Float64},
         n::Int,
+        start_j::Int = 1,
     )
     @inbounds begin
-        j = 1
+        j = start_j
         while j < n
             col_j = (j - 1) * n
             col_j1 = j * n
@@ -655,7 +699,7 @@ function split_lu_ldiv_adj_core!(
             zi1 = xi[j]
             zr2 = xr[j + 1]
             zi2 = xi[j + 1]
-            @simd for i in 1:(j - 1)
+            @simd for i in start_j:(j - 1)
                 xri = xr[i]
                 xii = xi[i]
                 ur1 = R[col_j + i]
@@ -688,7 +732,7 @@ function split_lu_ldiv_adj_core!(
             col_n = (n - 1) * n
             zr = xr[n]
             zi = xi[n]
-            @simd for i in 1:(n - 1)
+            @simd for i in start_j:(n - 1)
                 xri = xr[i]
                 xii = xi[i]
                 ur = R[col_n + i]
@@ -758,8 +802,13 @@ function split_lu_ldiv_adj_core!(
     return nothing
 end
 
-# Squared Frobenius norm of `ws \ ((shifted_A - ws.A) * inv_h)`, solving two
-# right-hand columns per pass over the split LU factors on square in-window workspaces.
+# Above this square size, solving all `n` right-hand columns in place with BLAS-3
+# `ldiv!(lu, shifted_A)` (`zgetrs!`) beats 2-column split LU solves.
+const LAPACK_FROB_MIN = 24
+
+# Squared Frobenius norm of `ws \ ((shifted_A - ws.A) * inv_h)`, solving all `n` columns
+# in place via BLAS-3 `zgetrs!` for `n >= LAPACK_FROB_MIN` and two columns per pass over
+# the split LU factors on smaller square in-window workspaces.
 function frobenius_ldiv_diff_norm2!(
         ws::MatrixWorkspace,
         shifted_A::FSMat{ComplexF64},
@@ -776,6 +825,33 @@ function frobenius_ldiv_diff_norm2!(
         @inbounds return abs2(d / ws.A.mem[1])
     end
     ws.factorized || factorize!(ws)
+    if m == n && (ws.lapack_lu || (n >= LAPACK_FROB_MIN && HAS_INT64_BLASINT))
+        Amem = ws.A.mem
+        Smem = shifted_A.mem
+        if ws.scaled
+            d_row = ws.row_scaling.mem
+            @inbounds for j in 1:n
+                off = (j - 1) * n
+                @simd ivdep for i in 1:n
+                    Smem[off + i] = (Smem[off + i] - Amem[off + i]) * (inv_h * d_row[i])
+                end
+            end
+        else
+            nn = n * n
+            @inbounds @simd ivdep for idx in 1:nn
+                Smem[idx] = (Smem[idx] - Amem[idx]) * inv_h
+            end
+        end
+        lu = synced_lu!(ws)
+        LA.ldiv!(lu, shifted_A)
+        γ² = 0.0
+        nn = n * n
+        @inbounds @simd for idx in 1:nn
+            z = Smem[idx]
+            γ² = muladd(real(z), real(z), muladd(imag(z), imag(z), γ²))
+        end
+        return γ²
+    end
     if m == n && ws.all_inv_valid
         R = ws.lu_re
         I = ws.lu_im

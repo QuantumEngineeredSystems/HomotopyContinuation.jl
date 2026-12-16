@@ -20,6 +20,7 @@ const QUALIFIED_ACCESS_IGNORE = (
     :Condition, :filter,
     :PkgId, :root_module_exists, :serialize_type,
     :ProgressCore,
+    :getrf!,
 )
 
 const ALLOW_UNANALYZABLE = (

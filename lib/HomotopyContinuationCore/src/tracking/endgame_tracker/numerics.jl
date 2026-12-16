@@ -9,7 +9,28 @@
     Amem = A.mem
     cmem = col_scaling.mem
     worst = 0.0
-    @inbounds for i in 1:m
+    i = 1
+    @inbounds while i + 3 <= m
+        s0 = 0.0
+        s1 = 0.0
+        s2 = 0.0
+        s3 = 0.0
+        for j in 1:n
+            cj = cmem[j]
+            col = (j - 1) * m + i
+            s0 += fast_abs(Amem[col]) * cj
+            s1 += fast_abs(Amem[col + 1]) * cj
+            s2 += fast_abs(Amem[col + 2]) * cj
+            s3 += fast_abs(Amem[col + 3]) * cj
+        end
+        r0 = isfinite(s0) ? fast_abs(rmem[i]) / max(s0, 1.0) : NaN
+        r1 = isfinite(s1) ? fast_abs(rmem[i + 1]) / max(s1, 1.0) : NaN
+        r2 = isfinite(s2) ? fast_abs(rmem[i + 2]) / max(s2, 1.0) : NaN
+        r3 = isfinite(s3) ? fast_abs(rmem[i + 3]) / max(s3, 1.0) : NaN
+        worst = max(worst, max(max(r0, r1), max(r2, r3)))
+        i += 4
+    end
+    @inbounds while i <= m
         scale = 0.0
         for j in 1:n
             scale += fast_abs(Amem[(j - 1) * m + i]) * cmem[j]
@@ -17,10 +38,56 @@
         rᵢ = fast_abs(rmem[i])
         row_res = isfinite(scale) ? rᵢ / max(scale, 1.0) : NaN
         worst = max(worst, row_res)
+        i += 1
     end
     return worst
 end
 
+# Column-major accumulation of scaled row sums into `row_sums`, returning both
+# `max_relative_residual` and `‖A * diag(col_scaling)‖_∞` in a single pass.
+@inline function max_relative_residual_and_norm!(
+        row_sums::Memory{Float64},
+        r::FSVec{ComplexF64},
+        A::FSMat{ComplexF64},
+        col_scaling::FSVec{Float64},
+    )::Tuple{Float64, Float64}
+    m, n = size(A)
+    (length(r) == m && length(col_scaling) == n && length(row_sums) >= m) ||
+        throw_linalg_dim_mismatch()
+    m == 0 && return (0.0, -Inf)
+    rmem = r.mem
+    Amem = A.mem
+    cmem = col_scaling.mem
+    @inbounds begin
+        if n == 0
+            @simd ivdep for i in 1:m
+                row_sums[i] = 0.0
+            end
+        else
+            c1 = cmem[1]
+            @simd ivdep for i in 1:m
+                row_sums[i] = fast_abs(Amem[i]) * c1
+            end
+            for j in 2:n
+                cj = cmem[j]
+                col = (j - 1) * m
+                @simd ivdep for i in 1:m
+                    row_sums[i] += fast_abs(Amem[col + i]) * cj
+                end
+            end
+        end
+        worst = 0.0
+        norm_val = -Inf
+        for i in 1:m
+            scale = row_sums[i]
+            norm_val = max(norm_val, scale)
+            rᵢ = fast_abs(rmem[i])
+            row_res = isfinite(scale) ? rᵢ / max(scale, 1.0) : NaN
+            worst = max(worst, row_res)
+        end
+        return (worst, norm_val)
+    end
+end
 @inline function at_infinity_tol(
         val_x::Float64,
         val_tẋ::Float64,
