@@ -60,37 +60,95 @@ early_stop_callback(alg::TotalDegree)::EarlyStop = alg.early_stop
     return sanitize_equation_scale(max(s_top, 1.0e-6 * s_max))
 end
 
+function total_degree_scales_from_supports(
+        degs::Vector{Int}, supports::Vector{Matrix{Int32}}, coeffs::Vector{Vector{ComplexF64}},
+    )::Vector{Float64}
+    scales = Vector{Float64}(undef, length(degs))
+    @inbounds for i in eachindex(degs, supports, coeffs, scales)
+        Ai = supports[i]
+        ci = coeffs[i]
+        di = degs[i]
+        nvars, nterms = size(Ai)
+        s_top = 0.0
+        s_max = 0.0
+        for j in 1:nterms
+            a = fast_abs(ci[j])
+            s_max = max(s_max, a)
+            d = 0
+            for k in 1:nvars
+                d += Int(Ai[k, j])
+            end
+            if d == di
+                s_top = max(s_top, a)
+            end
+        end
+        scales[i] = combine_top_max_scale(s_top, s_max)
+    end
+    return scales
+end
+
+# Estimate per-equation leading degree-`dᵢ` scale and overall magnitude directly via the
+# lowered evaluator without forcing symbolic monomial expansion of factored DAGs.
+function total_degree_scales_from_evaluator(
+        F::System, degs::Vector{Int},
+    )::Vector{Float64}
+    m, n = size(F)
+    scales = Vector{Float64}(undef, m)
+    m == 0 && return scales
+    ev = system_evaluator(F)
+    x = FSVec{ComplexF64}(zeros(ComplexF64, n))
+    p = FSVec{ComplexF64}(ComplexF64[])
+    u = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    s_max = zeros(Float64, m)
+    s_top = zeros(Float64, m)
+    max_deg = maximum(degs; init = 1)
+    log2_R = clamp(200.0 / max(1, max_deg), 1.0e-6, 40.0)
+    R = exp2(log2_R)
+    inv_R_deg = Float64[d > 0 ? exp2(-d * log2_R) : 1.0 for d in degs]
+    nsamples = 4
+    rng = Random.Xoshiro(0x6c8e9cf570932bd5)
+    @inbounds for _ in 1:nsamples
+        for j in 1:n
+            x[j] = cispi(2.0 * rand(rng))
+        end
+        evaluate!(u, ev, x, p)
+        for i in 1:m
+            v = abs(u[i])
+            isfinite(v) && (s_max[i] = max(s_max[i], v))
+        end
+        for j in 1:n
+            x[j] *= R
+        end
+        evaluate!(u, ev, x, p)
+        for i in 1:m
+            v = abs(u[i]) * inv_R_deg[i]
+            isfinite(v) && (s_top[i] = max(s_top[i], v))
+        end
+    end
+    @inbounds for i in 1:m
+        st = s_top[i] > 0.0 ? s_top[i] : s_max[i]
+        sm = s_max[i] > 0.0 ? s_max[i] : st
+        scales[i] = st > 0.0 ? combine_top_max_scale(st, sm) :
+            sanitize_equation_scale(expression_scale(F.polys[i]))
+    end
+    return scales
+end
+
 function total_degree_scales(F::System)::Vector{Float64}
     polys = expressions(F)
     degs = degrees(F)
-    scales = Vector{Float64}(undef, length(polys))
     vars = variables(F)
     if nparameters(F) == 0 && all(p -> is_polynomial(p, vars), polys)
-        supports, coeffs = support_coefficients(F)
-        @inbounds for i in eachindex(degs, supports, coeffs, scales)
-            Ai = supports[i]
-            ci = coeffs[i]
-            di = degs[i]
-            nvars, nterms = size(Ai)
-            s_top = 0.0
-            s_max = 0.0
-            for j in 1:nterms
-                a = fast_abs(ci[j])
-                s_max = max(s_max, a)
-                d = 0
-                for k in 1:nvars
-                    d += Int(Ai[k, j])
-                end
-                if d == di
-                    s_top = max(s_top, a)
-                end
-            end
-            scales[i] = combine_top_max_scale(s_top, s_max)
+        if is_installed(F._support_coefficients) ||
+                (maximum(degs; init = 0) <= 3 && length(vars) <= 20)
+            supports, coeffs = support_coefficients(F)
+            return total_degree_scales_from_supports(degs, supports, coeffs)
         end
-    else
-        @inbounds for i in eachindex(polys, scales)
-            scales[i] = sanitize_equation_scale(expression_scale(polys[i]))
-        end
+        return total_degree_scales_from_evaluator(F, degs)
+    end
+    scales = Vector{Float64}(undef, length(polys))
+    @inbounds for i in eachindex(polys, scales)
+        scales[i] = sanitize_equation_scale(expression_scale(polys[i]))
     end
     return scales
 end
@@ -172,6 +230,55 @@ function bezout_number(degrees::Vector{Int})::Int
     return npaths
 end
 
+function degree_roots_table(degrees::Vector{Int})::Vector{Vector{ComplexF64}}
+    return Vector{ComplexF64}[
+        ComplexF64[cis(2π * k / d) for k in 0:(d - 1)] for d in degrees
+    ]
+end
+
+# Lazy start-solution container for total-degree solves so `HC.init` and early-stopped
+# runs avoid materializing `prod(degrees)` vectors upfront, while wrapping explicit
+# multi-homogeneous starts in the same concrete type so `solve_cache` stays type-stable.
+struct TotalDegreeStarts <: AbstractVector{Vector{ComplexF64}}
+    degrees::Vector{Int}
+    roots::Vector{Vector{ComplexF64}}
+    explicit::Vector{Vector{ComplexF64}}
+    npaths::Int
+end
+
+function TotalDegreeStarts(degrees::Vector{Int})::TotalDegreeStarts
+    degs = copy(degrees)
+    npaths = bezout_number(degs)
+    roots = npaths == 0 ? Vector{ComplexF64}[] : degree_roots_table(degs)
+    return TotalDegreeStarts(degs, roots, Vector{ComplexF64}[], npaths)
+end
+
+TotalDegreeStarts(starts::Vector{Vector{ComplexF64}})::TotalDegreeStarts =
+    TotalDegreeStarts(Int[], Vector{ComplexF64}[], starts, length(starts))
+
+Base.size(s::TotalDegreeStarts)::Tuple{Int} = (s.npaths,)
+Base.length(s::TotalDegreeStarts)::Int = s.npaths
+Base.IndexStyle(::Type{TotalDegreeStarts}) = IndexLinear()
+
+function Base.getindex(s::TotalDegreeStarts, idx::Int)::Vector{ComplexF64}
+    isempty(s.explicit) || return s.explicit[idx]
+    1 <= idx <= s.npaths || throw(BoundsError(s, idx))
+    degs = s.degrees
+    roots = s.roots
+    n = length(degs)
+    solution = Vector{ComplexF64}(undef, n)
+    q = idx - 1
+    @inbounds for v in 1:n
+        d = degs[v]
+        q, r = divrem(q, d)
+        solution[v] = roots[v][r + 1]
+    end
+    return solution
+end
+
+start_points(s::TotalDegreeStarts)::Vector{Vector{ComplexF64}} =
+    isempty(s.explicit) ? total_degree_start_solutions(s.degrees) : copy(s.explicit)
+
 """
     total_degree_start_solutions(degrees) -> Vector{Vector{ComplexF64}}
 
@@ -188,16 +295,28 @@ function total_degree_start_solutions(degrees::Vector{Int})::Vector{Vector{Compl
     n = length(degrees)
     npaths = bezout_number(degrees)
     result = Vector{Vector{ComplexF64}}(undef, npaths)
-    for path_index in 0:(npaths - 1)
-        quotient = path_index
-        solution = Vector{ComplexF64}(undef, n)
-        @inbounds for variable_index in 1:n
-            degree = degrees[variable_index]
-            root_index, quotient = divrem(quotient, degree)
-            solution[variable_index] = cis(2π * quotient / degree)
-            quotient = root_index
+    npaths == 0 && return result
+    if n == 0
+        result[1] = ComplexF64[]
+        return result
+    end
+    roots = degree_roots_table(degrees)
+    idx = ones(Int, n)
+    cur = ComplexF64[roots[v][1] for v in 1:n]
+    @inbounds for p in 1:npaths
+        result[p] = copy(cur)
+        p == npaths && break
+        for v in 1:n
+            nxt = idx[v] + 1
+            if nxt <= degrees[v]
+                idx[v] = nxt
+                cur[v] = roots[v][nxt]
+                break
+            else
+                idx[v] = 1
+                cur[v] = roots[v][1]
+            end
         end
-        result[path_index + 1] = solution
     end
     return result
 end

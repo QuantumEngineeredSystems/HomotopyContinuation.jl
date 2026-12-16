@@ -61,10 +61,11 @@ tagged_rng(seed::UInt32, tag::UInt32)::Random.MersenneTwister =
 function confirm_incomplete!(
         F::System, L::AffineSubspace{ComplexF64}, results::Vector{PathResult},
         chart::AffineChart, trace_tol::Float64, tracker_options::TrackerOptions,
-        stats::MonodromyStatistics, seed::UInt32, trace_vars::Int = nvariables(F),
+        stats::MonodromyStatistics, seed::UInt32, executor::AbstractExecutor,
+        trace_vars::Int = nvariables(F),
     )::MonodromyCode.T
     opts, run = trace_test_settings(;
-        trace_tol, tracker_options, executor = SerialExecutor(), seed, show_progress = false,
+        trace_tol, tracker_options, executor, seed, show_progress = false,
     )
     verdict = trace_test_on_slice(
         F, L, map(solution, results), chart, tagged_rng(seed, 0x0000_0002), opts, run;
@@ -81,7 +82,7 @@ function confirm_incomplete!(
 end
 confirm_incomplete!(
     F, L, results, chart, trace_tol::Float64, tracker_options::TrackerOptions,
-    stats::MonodromyStatistics, seed::UInt32, ::Int = 0,
+    stats::MonodromyStatistics, seed::UInt32, ::AbstractExecutor, ::Int = 0,
 ) = MonodromyCode.MAX_LOOPS_NO_PROGRESS
 
 collects_trace(::MonodromySolver{Vector{ComplexF64}}, ::Int)::Bool = false
@@ -317,7 +318,7 @@ function monodromy_solve_body!(
     if retcode == MonodromyCode.INCOMPLETE
         retcode = confirm_incomplete!(
             MS.work.builder.system, p, results, chart, MS.options.trace_tol,
-            MS.work.builder.tracker_options, stats, seed, size(MS.trace, 1),
+            MS.work.builder.tracker_options, stats, seed, executor, size(MS.trace, 1),
         )
     end
     traced = !isempty(results) && stats.traced_solutions == length(results)

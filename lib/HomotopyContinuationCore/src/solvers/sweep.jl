@@ -64,6 +64,8 @@ end
 
 # `SerialExecutor` transforms each target before the next, so it holds only transformed entries.
 sweep_block(::SerialExecutor, ::Int)::Int = 1
+sweep_block(exec::ThreadedExecutor, n_targets::Int)::Int =
+    min(n_targets, max(4 * local_ntasks(exec), 64))
 sweep_block(::AbstractExecutor, n_targets::Int)::Int = n_targets
 
 function entry_vector(first_entry::T, n::Int)::Vector{T} where {T}
@@ -298,7 +300,7 @@ end
 
 @noinline function sweep_subspace_paths_progress(
         exec::E, pool::WorkerPool{SweepState{SubspaceTracker}},
-        work::SweepWork{TrackingPlan{SubspaceRoute, Vector{ComplexF64}}, AffineSubspace{ComplexF64}},
+        work::SweepWork{<:TrackingPlan{SubspaceRoute, Vector{ComplexF64}}, AffineSubspace{ComplexF64}},
         total::Int, stop::S,
     )::Vector{PathResult} where {E <: AbstractExecutor, S}
     return map_paths(exec, pool, work, 1:total, path_report(make_progress(total)), stop)

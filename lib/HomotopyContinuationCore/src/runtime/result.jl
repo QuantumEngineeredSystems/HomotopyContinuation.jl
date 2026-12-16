@@ -18,22 +18,32 @@ function cluster_solutions(
     norms = Float64[InfNorm()(x) for x in points]
     singular = BitVector(path_results[i].singular for i in success_idx)
     P = LowestIndexPartition(length(points))
-    merge_matching_pairs!(
-        P, (j, l) -> singular[j] || singular[l], points, norms, InfNorm(), atol, rtol,
-    )
-    alone = falses(length(points))
-    for group in partition_groups(P, eachindex(points))
-        length(group) == 1 && (alone[only(group)] = !singular[only(group)])
+    alone = trues(length(points))
+    if any(singular)
+        merge_matching_pairs!(
+            P, (j, l) -> singular[j] || singular[l], points, norms, InfNorm(), atol, rtol,
+        )
+        fill!(alone, false)
+        for group in partition_groups(P, eachindex(points))
+            length(group) == 1 && (alone[only(group)] = !singular[only(group)])
+        end
     end
     accuracy = Float64[path_results[i].accuracy for i in success_idx]
-    function coincide(j, l)
-        (singular[j] || singular[l]) && return false
-        tol = 8 * max(accuracy[j], accuracy[l]) + 2 * eps()
-        return points_match(InfNorm(), points[j], points[l], norms[j], norms[l], tol, tol)
+    # Only regular pairs merge here, so singular accuracies never widen the search.
+    max_reg_acc = 0.0
+    @inbounds for j in eachindex(accuracy)
+        if !singular[j] && isfinite(accuracy[j]) && accuracy[j] > max_reg_acc
+            max_reg_acc = accuracy[j]
+        end
     end
-    # The per-pair tolerance is at most the largest one, so that one bounds the search.
-    max_tol = 8 * maximum((a for a in accuracy if isfinite(a)); init = 0.0) + 2 * eps()
-    merge_matching_pairs!(P, coincide, points, norms, InfNorm(), max_tol, max_tol)
+    max_tol = 8 * max_reg_acc + 2 * eps()
+    foreach_candidate_pair(points, norms, InfNorm(), max_tol, max_tol) do j, l
+        (singular[j] || singular[l]) && return
+        tol = min(8 * max(accuracy[j], accuracy[l]) + 2 * eps(), max_tol)
+        if points_match(InfNorm(), points[j], points[l], norms[j], norms[l], tol, tol)
+            merge_sets!(P, j, l)
+        end
+    end
     # Before the orbit merge, so that the group sizes are the multiplicities.
     groups = partition_groups(P, eachindex(points))
     coincident_paths = 0
@@ -221,8 +231,9 @@ end
 function finalize_result(
         path_results::Vector{PathResult}, tracked_paths::Int, seed::UInt32,
         excess_checkers::ExcessCheckers,
+        executor::AbstractExecutor = SerialExecutor(),
     )::Result
-    check_excess_solutions!(path_results, excess_checkers)
+    check_excess_solutions!(path_results, excess_checkers, executor)
     return Result(path_results, tracked_paths, seed)
 end
 
@@ -281,6 +292,18 @@ function path_position(r::Result, i::Int)::Int
     if isempty(prs) || path_number(first(prs)) == 0
         checkbounds(prs, i)
         return i
+    end
+    lo, hi = firstindex(prs), lastindex(prs)
+    while lo <= hi
+        mid = (lo + hi) >>> 1
+        num = path_number(prs[mid])
+        if num == i
+            return mid
+        elseif num < i
+            lo = mid + 1
+        else
+            hi = mid - 1
+        end
     end
     j = findfirst(pr -> path_number(pr) == i, prs)
     j === nothing && throw(BoundsError(prs, i))

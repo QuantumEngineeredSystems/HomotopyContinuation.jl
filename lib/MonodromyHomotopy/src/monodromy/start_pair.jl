@@ -309,6 +309,52 @@ function linear_in_params_start_pair(
         end
     end
 
+    if !nonfinite && m < np && !iszero(b)
+        # Solve on a random m-dimensional parameter subspace using m directional
+        # derivatives instead of all np parameter partials.
+        V = randn(rng, ComplexF64, np, m)
+        AV = Matrix{ComplexF64}(undef, m, m)
+        tx1 = TaylorVector{2, ComplexF64}(nvars)
+        @inbounds for i in 1:nvars
+            tx1.data[1, i] = x₀[i]
+            tx1.data[2, i] = zero(ComplexF64)
+        end
+        tp1 = TaylorVector{2, ComplexF64}(np)
+        fill!(tp1.data, zero(ComplexF64))
+        sub_ok = true
+        @inbounds for j in 1:m
+            for r in 1:np
+                tp1.data[2, r] = V[r, j]
+            end
+            taylor!(u, Val(1), ev, tx1, tp1)
+            for i in 1:m
+                if isfinite(u[i])
+                    AV[i, j] = u[i]
+                else
+                    sub_ok = false
+                    break
+                end
+            end
+            sub_ok || break
+        end
+        if sub_ok
+            luAV = LA.lu(AV; check = false)
+            if LA.issuccess(luAV)
+                c = luAV \ b
+                if all(isfinite, c)
+                    p_cand = V * c
+                    if all(isfinite, p_cand)
+                        evaluate!(u, ev, x_fs, FSVec{ComplexF64}(p_cand))
+                        tol = 1.0e-10 * (LA.opnorm(AV, Inf) * LA.norm(c, Inf) + LA.norm(b, Inf))
+                        if all(isfinite, u) && LA.norm(u, Inf) <= tol
+                            return StartPair(x₀, p_cand)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
     A = Matrix{ComplexF64}(undef, m, np)
     if !nonfinite
         tx1 = TaylorVector{2, ComplexF64}(nvars)

@@ -114,10 +114,22 @@ function find_match(
         zero_vec::Vector{ComplexF64},
     )::Int
     distance = tree.distance
-    nv = Float64(distance(v, zero_vec))
+    nv = point_norm(distance, v)
     radius = tree.triangle_inequality ? match_radius(nv, atol, rtol) : Inf
     return search_in_radius(
         tree, v, radius, MatchesPoint(distance, v, nv, zero_vec, atol, rtol),
+    )
+end
+
+function foreach_match(
+        f::F, tree::VoronoiTree, v::AbstractVector, atol::Float64, rtol::Float64,
+        zero_vec::Vector{ComplexF64},
+    )::Nothing where {F}
+    distance = tree.distance
+    nv = point_norm(distance, v)
+    radius = tree.triangle_inequality ? match_radius(nv, atol, rtol) : Inf
+    return foreach_in_radius(
+        f, tree, v, radius, MatchesPoint(distance, v, nv, zero_vec, atol, rtol),
     )
 end
 
@@ -167,6 +179,9 @@ end
     d = distance(x, y)
     return isfinite(d) && d <= max(atol, rtol * max(nx, ny))
 end
+
+point_norm(::InfNorm, x::AbstractVector)::Float64 = Float64(InfNorm()(x))
+point_norm(::EuclideanNorm, x::AbstractVector)::Float64 = Float64(EuclideanNorm()(x))
 
 function point_norm(distance::D, x::AbstractVector)::Float64 where {D}
     return Float64(distance(x, zeros(ComplexF64, length(x))))
@@ -237,11 +252,112 @@ function partition_groups(P::LowestIndexPartition, members::AbstractVector{Int})
     return out
 end
 
-# |Δx₁| is at most the distance, so a sort on Re x₁ + Im x₁ bounds the pairs to
-# compare; for a distance without that bound every pair is compared.
-bounds_first_coordinate(::InfNorm)::Bool = true
-bounds_first_coordinate(::EuclideanNorm)::Bool = true
-bounds_first_coordinate(_)::Bool = false
+# Deterministic projection with dual norm <= 1 so |p(x) - p(y)| <= distance(x, y):
+# unit L1 over complex coordinates for `InfNorm`, unit L2 for `EuclideanNorm`.
+bounds_projection(::InfNorm)::Bool = true
+bounds_projection(::EuclideanNorm)::Bool = true
+bounds_projection(_)::Bool = false
+
+function projection_weights(::InfNorm, n::Int)::Tuple{Vector{Float64}, Vector{Float64}}
+    w_re = Vector{Float64}(undef, n)
+    w_im = Vector{Float64}(undef, n)
+    s = 0.0
+    @inbounds for m in 1:n
+        u = cos(1.618033988749895 * m)
+        v = sin(2.718281828459045 * m)
+        w_re[m] = u
+        w_im[m] = v
+        s += hypot(u, v)
+    end
+    scale = inv((1.0 + 4.0 * n * eps()) * s)
+    @inbounds for m in 1:n
+        w_re[m] *= scale
+        w_im[m] *= scale
+    end
+    return w_re, w_im
+end
+
+function projection_weights(::EuclideanNorm, n::Int)::Tuple{Vector{Float64}, Vector{Float64}}
+    w_re = Vector{Float64}(undef, n)
+    w_im = Vector{Float64}(undef, n)
+    s2 = 0.0
+    @inbounds for m in 1:n
+        u = cos(1.618033988749895 * m)
+        v = sin(2.718281828459045 * m)
+        w_re[m] = u
+        w_im[m] = v
+        s2 += u * u + v * v
+    end
+    scale = inv((1.0 + 4.0 * n * eps()) * sqrt(s2))
+    @inbounds for m in 1:n
+        w_re[m] *= scale
+        w_im[m] *= scale
+    end
+    return w_re, w_im
+end
+
+# Calls `on_pair(j, l)` for every unordered pair that can match within `(atol, rtol)`
+# under `distance`, using per-point projected intervals so outliers cannot widen the
+# search window for unit-scale points.
+function foreach_candidate_pair(
+        on_pair::G, points::AbstractVector{<:AbstractVector},
+        norms::Vector{Float64}, distance::D, atol::Float64, rtol::Float64,
+    )::Nothing where {G, D}
+    k = length(points)
+    k <= 1 && return nothing
+    n = length(first(points))
+    if !bounds_projection(distance) || n == 0
+        for a in 1:k, b in (a + 1):k
+            on_pair(a, b)
+        end
+        return nothing
+    end
+    w_re, w_im = projection_weights(distance, n)
+    left = Vector{Float64}(undef, k)
+    right = Vector{Float64}(undef, k)
+    err_scale = (8.0 * n + 8.0) * eps()
+    @inbounds for j in 1:k
+        x = points[j]
+        nj = norms[j]
+        finite = isfinite(nj)
+        p = 0.0
+        if finite
+            for m in 1:n
+                xm = x[m]
+                if !isfinite(xm)
+                    finite = false
+                    break
+                end
+                p += w_re[m] * real(xm) + w_im[m] * imag(xm)
+            end
+        end
+        if finite && isfinite(p)
+            r = max(atol, rtol * nj) + err_scale * nj
+            if isfinite(r)
+                left[j] = prevfloat(p - r)
+                right[j] = nextfloat(p + r)
+            else
+                left[j] = -Inf
+                right[j] = Inf
+            end
+        else
+            left[j] = Inf
+            right[j] = -Inf
+        end
+    end
+    order = stable_sortperm(left, isless)
+    @inbounds for a in 1:k
+        j = order[a]
+        rj = right[j]
+        rj < left[j] && continue
+        for b in (a + 1):k
+            l = order[b]
+            left[l] > rj && break
+            on_pair(j, l)
+        end
+    end
+    return nothing
+end
 
 # Calls `on_match(j, l)` for the pairs of `points` that `may_merge(j, l)` allows and
 # that match.
@@ -249,26 +365,12 @@ function foreach_matching_pair(
         on_match::G, may_merge::F, points::AbstractVector{<:AbstractVector},
         norms::Vector{Float64}, distance::D, atol::Float64, rtol::Float64,
     )::Nothing where {G, F, D}
-    k = length(points)
-    keys = Float64[
-        isempty(x) || !bounds_first_coordinate(distance) ? 0.0 : real(x[1]) + imag(x[1])
-            for x in points
-    ]
-    max_norm = maximum((n for n in norms if isfinite(n)); init = 0.0)
-    window = bounds_first_coordinate(distance) ? 2 * max(atol, rtol * max_norm) : Inf
-    order = stable_sortperm(keys, isless)
-    for a in 1:k
-        j = order[a]
-        for b in (a + 1):k
-            l = order[b]
-            keys[l] - keys[j] > window && break
-            may_merge(j, l) || continue
-            if points_match(distance, points[j], points[l], norms[j], norms[l], atol, rtol)
-                on_match(j, l)
-            end
+    return foreach_candidate_pair(points, norms, distance, atol, rtol) do j, l
+        may_merge(j, l) || return
+        if points_match(distance, points[j], points[l], norms[j], norms[l], atol, rtol)
+            on_match(j, l)
         end
     end
-    return nothing
 end
 
 merge_matching_pairs!(
@@ -278,32 +380,34 @@ merge_matching_pairs!(
     (j, l) -> merge_sets!(P, j, l), may_merge, points, norms, distance, atol, rtol,
 )
 
-# Joins two points when an image of one matches the other, comparing every point with
-# every listed image, so that the groups are the closure however the orbits overlap.
+# Joins two points when an image of one matches another, comparing every finite point
+# with every listed non-trivial orbit image via a Voronoi tree so that the groups are the
+# order-independent transitive closure however the orbits overlap.
 function merge_orbits!(
         P::LowestIndexPartition, points::AbstractVector{<:AbstractVector},
         norms::Vector{Float64}, distance::D, atol::Float64, rtol::Float64,
         actions::GroupActions,
     )::Nothing where {D}
     isempty(actions) && return nothing
-    images = Vector{ComplexF64}[]
-    owner = Int[]
-    is_point = BitVector()
+    isempty(points) && return nothing
+    n = length(first(points))
+    point_tree = VoronoiTree{ComplexF64}(n; distance)
+    for (j, x) in enumerate(points)
+        all(isfinite, x) && insert!(point_tree, x, j)
+    end
+    orbit_tree = VoronoiTree{ComplexF64}(n; distance)
+    zero_vec = zeros(ComplexF64, n)
     orbit = Vector{ComplexF64}[]
     for (j, x) in enumerate(points)
-        list_orbit!(orbit, actions, x, AffineChart(), distance, atol, rtol)
-        for (i, w) in enumerate(orbit)
-            push!(images, w)
-            push!(owner, j)
-            push!(is_point, i == 1)
+        all(isfinite, x) || continue
+        list_orbit!(orbit, actions, x, AffineChart(), orbit_tree, zero_vec, atol, rtol)
+        for idx in 2:length(orbit)
+            w = orbit[idx]
+            foreach_match(point_tree, w, atol, rtol, zero_vec) do target
+                target != j && merge_sets!(P, j, target)
+            end
         end
     end
-    image_norms = Float64[point_norm(distance, w) for w in images]
-    foreach_matching_pair(
-        (a, b) -> merge_sets!(P, owner[a], owner[b]),
-        (a, b) -> is_point[a] != is_point[b] && owner[a] != owner[b],
-        images, image_norms, distance, atol, rtol,
-    )
     return nothing
 end
 

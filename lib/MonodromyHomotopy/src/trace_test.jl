@@ -38,9 +38,7 @@ residual is not finite. NumericalAlgebraicGeometry adds `trace_test(W)` for a wi
   auxiliary run of the parameter forms is a monodromy and has no endgame.
 * `monodromy_options = MonodromyOptions()`: for the auxiliary run of the parameter forms.
 
-The run keywords `executor`, `seed` and `show_progress` apply as in [`solve`](@ref). The
-parameter forms track their two homotopies serially, so `executor` reaches only their
-auxiliary run.
+The run keywords `executor`, `seed` and `show_progress` apply as in [`solve`](@ref).
 
 A [`MonodromyResult`](@ref) over a `CompositionSystem` or a `FixedParameterSystem` is an
 `ArgumentError`: solve `System(F)` to test it.
@@ -530,23 +528,45 @@ function trace_test(
     k = min(n, length(pool_sols))
     qq_res = solve(
         F, Continuation(pool_sols[1:k], q0 => qq; tracker_options, endgame_options),
-        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress = progress_flag),
+        RunSettings(; executor = run.executor, seed = rand(rng, UInt32), show_progress = progress_flag),
     )
     if nsolutions(qq_res) != k
         progress_flag && @warn "Lost solution during parameter homotopy. Abort."
         return inconclusive
     end
     chosen = Vector{ComplexF64}[]
-    M = zeros(ComplexF64, 0, n)
+    Q = Matrix{ComplexF64}(undef, n, k)
+    nq = 0
+    v = Vector{ComplexF64}(undef, n)
     for x in solutions(qq_res)
-        LA.norm(x) > 1.0e-10 || continue
-        M_cand = vcat(M, transpose(x))
-        if LA.rank(M_cand; rtol = 1.0e-8) > size(M, 1)
+        nx = LA.norm(x)
+        nx > 1.0e-10 || continue
+        copyto!(v, x)
+        # Reorthogonalized modified Gram-Schmidt keeps basis orthogonality to machine eps.
+        for _ in 1:2
+            for j in 1:nq
+                c = LA.dot(view(Q, :, j), v)
+                @inbounds for i in 1:n
+                    v[i] -= c * Q[i, j]
+                end
+            end
+        end
+        nv = LA.norm(v)
+        if nv > 1.0e-8 * nx
             push!(chosen, x)
-            M = M_cand
+            nq += 1
+            inv_nv = inv(nv)
+            @inbounds for i in 1:n
+                Q[i, nq] = v[i] * inv_nv
+            end
+            nq == n && break
         end
     end
     isempty(chosen) && return inconclusive
+    M = Matrix{ComplexF64}(undef, length(chosen), n)
+    @inbounds for (row, x) in enumerate(chosen), col in 1:n
+        M[row, col] = x[col]
+    end
     a0 = M \ ones(ComplexF64, size(M, 1))
     # If `a0 ⋅ x = 1` already holds across the `q0` fiber too (as on a projective chart
     # `c ⋅ x = 1` or a fixed linear equation of `F`), `(a0 ⋅ x - 1) λ` vanishes on the
@@ -593,7 +613,7 @@ function trace_test(
     res1 = solve(
         verify_system,
         Continuation(S, [0.0; base_params] => [0.5 * γ; base_params]; tracker_options, endgame_options),
-        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress = progress_flag),
+        RunSettings(; executor = run.executor, seed = rand(rng, UInt32), show_progress = progress_flag),
     )
     S1 = solutions(res1)
     if length(S1) != length(S)
@@ -604,7 +624,7 @@ function trace_test(
     res2 = solve(
         verify_system,
         Continuation(S1, [0.5 * γ; base_params] => [1.0 * γ; base_params]; tracker_options, endgame_options),
-        RunSettings(; executor = SerialExecutor(), seed = rand(rng, UInt32), show_progress = progress_flag),
+        RunSettings(; executor = run.executor, seed = rand(rng, UInt32), show_progress = progress_flag),
     )
     S2 = solutions(res2)
     if length(S2) != length(S)
