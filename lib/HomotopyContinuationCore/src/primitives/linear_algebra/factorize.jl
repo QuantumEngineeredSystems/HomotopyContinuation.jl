@@ -662,12 +662,6 @@ function split_qr_mem!(WS::MatrixWorkspace, m::Int, n::Int)
     return WS
 end
 
-"""
-    factorize!(WS::MatrixWorkspace) -> WS
-
-Factorize `WS` in place: LU if it is square, QR if it is overdetermined. Does
-nothing if `WS` is already factorized and unchanged since.
-"""
 function factorize!(WS::MatrixWorkspace)
     WS.factorized && return WS
     m, n = size(WS)

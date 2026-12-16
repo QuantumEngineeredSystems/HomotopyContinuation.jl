@@ -2,16 +2,6 @@
 # The arithmetic follows IntervalArithmetic.jl
 # (https://github.com/JuliaIntervals/IntervalArithmetic.jl), MIT "Expat" licensed.
 
-"""
-    Interval(lo, hi)
-    Interval(a)
-
-The closed real interval `[lo, hi]`, or the point interval `[a, a]`. Every operation
-encloses the exact result: each endpoint comes from one correctly rounded operation
-followed by outward widening by one unit in the last place, so the result contains
-every value the operation takes on its arguments. An interval with a NaN endpoint is
-empty and contains nothing.
-"""
 struct Interval{T <: Real}
     lo::T
     hi::T
@@ -87,68 +77,22 @@ macro round(a, b)
     return :(Interval(round_down($(esc(a))), round_up($(esc(b)))))
 end
 
-"""
-    mid(a)
-
-The midpoint of the interval `a`, rounded to nearest; for an [`IComplex`](@ref) the
-complex number of the midpoints of its parts.
-"""
 mid(a::Interval) = (a.lo + a.hi) / 2
-
-"""
-    diam(a)
-
-An upper bound on the width `a.hi - a.lo` of the interval `a`; for an
-[`IComplex`](@ref) the larger such bound of its two parts.
-"""
 diam(a::Interval) = round_up(a.hi - a.lo)
 
-"""
-    rad(a)
-
-An upper bound on the distance from [`mid`](@ref)`(a)` to every point of the interval
-`a`; for an [`IComplex`](@ref) the larger such bound of its two parts, so that the
-square of that half-width around the midpoint contains the box.
-"""
 function rad(a::Interval)
     m = mid(a)
     return round_up(max(m - a.lo, a.hi - m))
 end
-"""
-    mag(a)
-
-The magnitude of the interval `a`: the largest absolute value of its points,
-`max |x|` over `x ∈ a`. For an [`IComplex`](@ref) the larger magnitude of its two
-parts, which bounds `|z|` only up to a factor `√2`.
-"""
 mag(a::Interval) = max(abs(a.lo), abs(a.hi))
 
-"""
-    mig(a)
-
-The mignitude of the interval `a`: the smallest absolute value of its points,
-`min |x|` over `x ∈ a`, which is zero when `a` contains zero.
-"""
 function mig(a::Interval{T}) where {T}
     zero(T) ∈ a && return zero(T)
     return min(abs(a.lo), abs(a.hi))
 end
-"""
-    hull(a, b)
-
-The smallest interval that contains both intervals `a` and `b`.
-"""
 hull(a::Interval, b::Interval) = Interval(min(a.lo, b.lo), max(a.hi, b.hi))
 
 Base.issubset(a::Interval, b::Interval) = (a.lo ≥ b.lo) && (a.hi ≤ b.hi)
-"""
-    isinterior(a, b) -> Bool
-
-Whether `a` lies in the interior of `b`, coordinatewise for an [`IComplex`](@ref).
-The Krawczyk test certifies a solution exactly when the Krawczyk image lies in the
-interior of the box it was computed from. A comparison with NaN is false, so an empty
-interval lies in nothing.
-"""
 isinterior(a::Interval, b::Interval) = (a.lo > b.lo) && (a.hi < b.hi)
 Base.isdisjoint(a::Interval, b::Interval) = (b.hi < a.lo) || (a.hi < b.lo)
 function Base.intersect(a::Interval, b::Interval)
@@ -289,11 +233,6 @@ function Base.:/(a::Interval{T}, b::Interval{T}) where {T <: Real}
     end
 end
 
-"""
-    sqr(a::Interval)
-
-An enclosure of `{x² : x ∈ a}`, which is tighter than `a * a` when `a` contains zero.
-"""
 function sqr(a::Interval{T}) where {T <: Real}
     if a.lo ≥ zero(T)
         return @round(a.lo^2, a.hi^2)
@@ -324,13 +263,6 @@ function Base.:^(x::Interval, n::Integer)
     end
 end
 
-"""
-    IComplex(re::Interval, im::Interval)
-    IComplex(z::Complex)
-
-The complex box `re + im·i`, with the enclosure contract of [`Interval`](@ref) on
-both parts.
-"""
 struct IComplex{T} <: Number
     re::Interval{T}
     im::Interval{T}
@@ -351,12 +283,6 @@ Base.complex(x::Real, y::Interval) = IComplex(x, y)
 Base.complex(x::Interval, y::Interval) = IComplex(x, y)
 Base.complex(x::IComplex) = x
 
-"""
-    IComplexF64
-
-[`IComplex`](@ref) with `Float64` endpoints. `IComplexF64(z::Arblib.AcbLike)` encloses
-an Arb ball, rounding outward.
-"""
 const IComplexF64 = IComplex{Float64}
 IComplex{T}(x::Complex{S}) where {T <: Real, S <: Real} =
     IComplex(Interval{T}(real(x)), Interval{T}(imag(x)))
@@ -629,12 +555,6 @@ Base.intersect(a::IComplex, b::IComplex) =
     IComplex(intersect(real(a), real(b)), intersect(imag(a), imag(b)))
 Base.in(x::Number, a::IComplex) = in(real(x), real(a)) && in(imag(x), imag(a))
 
-"""
-    inf_norm_bound(A::AbstractMatrix{<:IComplex})
-
-An upper bound on the operator infinity norm `maxᵢ ∑ⱼ |Aᵢⱼ|` over every complex
-matrix in the box `A`.
-"""
 function inf_norm_bound(A::AbstractMatrix{IComplex{T}}) where {T}
     # ||A|| = maxᵢ ∑ⱼ|Aᵢⱼ| ≤ √2 * maxᵢ ∑ⱼ max(|real(Aᵢⱼ)|,|imag(Aᵢⱼ)|)
     bound = zero(T)

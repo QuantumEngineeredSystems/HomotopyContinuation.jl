@@ -54,7 +54,6 @@ public weighted_degree, initial_form, is_monomial_initial, leading_monomial, wei
 public map_degree, monomial_map_degree
 public SagbiWeightCode, homotopy_result, base_locus_solutions
 public SagbiResult, SagbiWeightResult
-public column_hnf, integer_kernel_basis, lattice_index, toric_ideal_generators
 
 include("precompile.jl")
 

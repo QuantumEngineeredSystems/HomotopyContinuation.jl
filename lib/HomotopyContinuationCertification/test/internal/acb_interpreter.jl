@@ -244,3 +244,40 @@ end
     acb_execute!(u, interp, ComplexF64[0], ComplexF64[])
     @test Float64(Arblib.radius(Arblib.realref(u[1]))) < 1.0e-140
 end
+
+@testset "Principal logarithm Acb tape" begin
+    prec = 256
+
+    @testset "Acb tape value and Jacobian" begin
+        @var x
+        F = System([log(x + 2)]; variables = [x])
+        xv = ComplexF64[0.3 + 0.2im]
+
+        eval_interp = AcbInterpreter(instruction_sequences(F).evaluate; prec = prec)
+        jac_interp = AcbInterpreter(instruction_sequences(F).jacobian; prec = prec)
+
+        u = Arblib.AcbRefMatrix(1, 1; prec = prec)
+        acb_execute!(u, eval_interp, xv, ComplexF64[])
+        @test ComplexF64(u[1]) ≈ log(xv[1] + 2) rtol = 1.0e-12
+
+        U = Arblib.AcbRefMatrix(1, 1; prec = prec)
+        acb_execute_jacobian!(U, jac_interp, xv, ComplexF64[])
+        @test ComplexF64(U[1, 1]) ≈ inv(xv[1] + 2) rtol = 1.0e-12
+    end
+
+    @testset "Acb principal branch cut" begin
+        ball(re, im, err) = (
+            z = Arblib.Acb(re, im; prec = prec);
+            Arblib.add_error!(z, Arblib.Mag(err));
+            z
+        )
+        @var x
+        I = AcbInterpreter(instruction_sequences(System([log(x)]; variables = [x])).evaluate; prec)
+        u = Arblib.AcbRefMatrix(1, 1; prec)
+        value(z) = (acb_execute!(u, I, [z], ComplexF64[]); u[1])
+
+        @test ComplexF64(value(ball(0.7, -1.3, 0.0))) ≈ log(0.7 - 1.3im) rtol = 1.0e-12
+        @test !isfinite(value(ball(-2.0, 0.0, 1.0e-12)))
+        @test isfinite(value(ball(-2.0, 0.2, 1.0e-12)))
+    end
+end

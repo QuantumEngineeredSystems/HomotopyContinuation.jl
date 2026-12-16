@@ -45,6 +45,8 @@ TotalDegree(;
     checked_excess_residual_tol(excess_residual_tol),
 )
 
+algorithm_tracker_options(alg::TotalDegree)::TrackerOptions = alg.common.tracker_options
+algorithm_endgame_options(alg::TotalDegree)::EndgameOptions = alg.common.endgame_options
 early_stop_callback(alg::TotalDegree)::EarlyStop = alg.early_stop
 
 @inline sanitize_equation_scale(s::Float64)::Float64 =

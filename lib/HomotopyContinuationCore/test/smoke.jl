@@ -3,10 +3,11 @@ using HomotopyContinuationCore:
     @var, AffineChart, AffineSubspace, CommonOptions, EndgameCode, EndgameOptions,
     HomotopyContinuationCore, NewtonCache, PathResult, PathRoute, PathWork, RunSettings,
     SerialExecutor, SlicedSystem, StopOnNonRegular, SubspaceCoords, SubspaceTracker,
-    System, TotalDegree, TrackSeed, TrackerCode, TrackerOptions, TrackingPlan, extrinsic,
-    is_real, is_success, newton, nsolutions, set_parameters!, set_subspace!, slice,
-    solution, solve, stops_after, sweep_subspace_paths, track!, track_segment!, translate,
-    work_modules
+    System, TotalDegree, TrackSeed, TrackerCode, TrackerOptions, TrackingPlan,
+    algorithm_endgame_options, algorithm_tracker_options, endgame_options, extrinsic, init,
+    is_real, is_success, newton, npaths, nsolutions, plan_route, set_parameters!,
+    set_subspace!, slice, solution, solutions, solve, solve!, stops_after,
+    sweep_subspace_paths, track!, track_segment!, tracker_options, translate, work_modules
 
 @testset "HomotopyContinuationCore standalone solve" begin
     @var x y
@@ -98,4 +99,59 @@ end
     mods = work_modules(plan)
     @test HomotopyContinuationCore in mods
     @test WorkModulesFixture in mods
+    @test plan_route(plan) === WorkModulesFixture.CustomRoute()
+    @test tracker_options(plan) == TrackerOptions()
+    @test endgame_options(plan) == EndgameOptions()
+end
+
+module CustomStartAlgorithmFixture
+    using Random: MersenneTwister
+    using HomotopyContinuationCore:
+        AbstractStartSystemAlgorithm, CommonOptions, HomotopyRoute, RunSettings,
+        SolveCache, StraightLineHomotopy, System, TrackingPlan,
+        algorithm_endgame_options, algorithm_tracker_options, degrees, random_gamma, seed,
+        total_degree_start_solutions, variables
+    import HomotopyContinuationCore: route_homotopy, solve_cache
+
+    struct MinimalStartAlg <: AbstractStartSystemAlgorithm end
+
+    struct MinimalStartRoute{S <: System} <: HomotopyRoute
+        start::S
+        target::S
+        γ::ComplexF64
+    end
+
+    route_homotopy(r::MinimalStartRoute) = StraightLineHomotopy(r.start => r.target; gamma = r.γ)
+
+    function solve_cache(F::System, alg::MinimalStartAlg, run::RunSettings)
+        vars = collect(variables(F))
+        degs = degrees(F)
+        G = System([vars[i]^degs[i] - 1 for i in eachindex(vars)]; variables = vars)
+        γ = random_gamma(MersenneTwister(seed(run)))
+        route = MinimalStartRoute(G, F, γ)
+        common = CommonOptions(algorithm_tracker_options(alg), algorithm_endgame_options(alg))
+        plan = TrackingPlan(route, total_degree_start_solutions(degs), Vector{Int}[], common, run)
+        return SolveCache(run, plan, alg)
+    end
+end
+
+@testset "custom AbstractStartSystemAlgorithm and HomotopyRoute seam" begin
+    alg = CustomStartAlgorithmFixture.MinimalStartAlg()
+    @test algorithm_tracker_options(alg) == TrackerOptions()
+    @test algorithm_endgame_options(alg) == EndgameOptions()
+
+    @var x y
+    F = System([x^2 + y^2 - 5, x - y + 1])
+    @test npaths(F, alg; seed = UInt32(1)) == 2
+
+    R = solve(F, alg; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
+    @test nsolutions(R) == 2
+    sols = sort(solutions(R); by = s -> real(s[1]))
+    @test sols[1] ≈ [-2.0, -1.0] atol = 1.0e-10
+    @test sols[2] ≈ [1.0, 2.0] atol = 1.0e-10
+
+    ri = init(F, alg; executor = SerialExecutor(), seed = UInt32(1), show_progress = false)
+    @test length(ri) == 2
+    R2 = solve!(ri)
+    @test nsolutions(R2) == 2
 end

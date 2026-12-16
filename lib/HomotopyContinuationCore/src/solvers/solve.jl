@@ -128,11 +128,11 @@ function check_polynomial(C::CompositionSystem, route::String)::Nothing
 end
 
 """
-    solve_cache(problem, alg::AbstractPathsAlgorithm, run::RunSettings) -> SolveCache
+    solve_cache(problem, alg::AbstractStartSystemAlgorithm, run::RunSettings) -> SolveCache
 
 Build the [`SolveCache`](@ref) (start solutions, tracking plan, and worker pool) for
 a path-tracking algorithm `alg`. Companion solver packages extend this method for
-their [`AbstractPathsAlgorithm`](@ref) subtypes.
+their [`AbstractStartSystemAlgorithm`](@ref) subtypes.
 """
 function solve_cache(
         F::CloneableSystem, alg::TotalDegree,
@@ -228,7 +228,7 @@ end
     Base.@nospecialize alg
     throw(
         ArgumentError(
-            "`$verb` takes an `AbstractPathsAlgorithm` (`TotalDegree`, `Polyhedral`, or " *
+            "`$verb` takes a path-tracking algorithm (`TotalDegree`, `Polyhedral`, or " *
                 "`Continuation`), got `$(nameof(typeof(alg)))`; use `solve` for every other algorithm.",
         ),
     )
@@ -239,9 +239,9 @@ end
 
 Set up the run of `solve(problem, alg; executor, seed, show_progress)` without
 tracking any path, and return a [`ResultIterator`](@ref) over its paths. `alg` is
-an [`AbstractPathsAlgorithm`](@ref) (such as [`TotalDegree`](@ref), `Polyhedral`, or
-[`Continuation`](@ref)), and `problem` anything `solve` takes with it; any other
-algorithm is an `ArgumentError`.
+a path-tracking algorithm (an [`AbstractStartSystemAlgorithm`](@ref) such as
+[`TotalDegree`](@ref) or `Polyhedral`, or [`Continuation`](@ref)), and `problem`
+anything `solve` takes with it; any other algorithm is an `ArgumentError`.
 
 Iterating the result tracks one path at a time, serially and without progress;
 `HC.solve!` tracks every selected path with the run's `executor` and
@@ -277,10 +277,10 @@ CommonSolve.init(
     npaths(F, alg = TotalDegree(); seed) -> Int
 
 Number of paths [`solve`](@ref) would track for `F` under `alg`, without tracking
-any of them. `F` and `alg` are what `HC.init` takes: `alg` is an
-[`AbstractPathsAlgorithm`](@ref) (such as [`TotalDegree`](@ref), `Polyhedral`, or
-[`Continuation`](@ref)), and any other algorithm is an `ArgumentError`. Throws
-whatever `solve` would throw for input it cannot handle.
+any of them. `F` and `alg` are what `HC.init` takes: `alg` is a path-tracking
+algorithm (an [`AbstractStartSystemAlgorithm`](@ref) such as [`TotalDegree`](@ref)
+or `Polyhedral`, or [`Continuation`](@ref)), and any other algorithm is an
+`ArgumentError`. Throws whatever `solve` would throw for input it cannot handle.
 `seed` is the run keyword of `solve`: it draws the combination that squares up an
 overdetermined `F` and the chart of a homogeneous one.
 

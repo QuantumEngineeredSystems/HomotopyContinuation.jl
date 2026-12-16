@@ -51,17 +51,6 @@ end
     end
 end
 
-"""
-    skeel_row_scaling!(d, A, c, scaling_threshold = -30.0)
-
-Compute optimal scaling factors `d` for the matrix `A` following Skeel (1979)
-if `c` is approximately of the order of the solution of the linear system
-of interest. The scaling factors are rounded to powers of 2.
-A row whose weighted sum is more than `-scaling_threshold` binary orders below
-the largest one is scaled by that bound rather than by its own sum, so a
-near-zero row is never amplified. The result depends only on the ratios between
-the row sums, not on the overall magnitude of `A`.
-"""
 function skeel_row_scaling!(
         d::FSVec{Float64},
         A::FSMat{ComplexF64},
@@ -151,22 +140,11 @@ function skeel_row_scaling!(
     return d
 end
 
-"""
-    skeel_row_scaling!(W::MatrixWorkspace, c)
-
-Convenience wrapper: compute Skeel row scaling for `W.A` and store in `W.row_scaling`.
-"""
 function skeel_row_scaling!(W::MatrixWorkspace, c::AbstractVector{Float64})
     skeel_row_scaling!(W.row_scaling, W.A, c)
     return W
 end
 
-"""
-    apply_row_scaling!(W::MatrixWorkspace)
-
-Enable the computed row scaling on `W` so the next factorization and solve use
-the scaled rows.
-"""
 function apply_row_scaling!(W::MatrixWorkspace)
     W.scaled = true
     W.factorized = false

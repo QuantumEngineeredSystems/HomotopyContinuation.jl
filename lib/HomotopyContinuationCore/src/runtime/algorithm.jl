@@ -7,20 +7,15 @@ another package subtypes it and implements `solve(problem, alg, run::RunSettings
 """
 abstract type AbstractAlgorithm end
 
-"""
-    AbstractPathsAlgorithm <: AbstractAlgorithm
-
-Abstract supertype for algorithms whose solve is a set of independent paths,
-supporting lazy [`ResultIterator`](@ref) execution via `CommonSolve.init`.
-"""
 abstract type AbstractPathsAlgorithm <: AbstractAlgorithm end
 
 """
-    AbstractStartSystemAlgorithm <: AbstractPathsAlgorithm
+    AbstractStartSystemAlgorithm <: AbstractAlgorithm
 
 Abstract supertype for start-system algorithms (such as [`TotalDegree`](@ref) and
 `Polyhedral`) that solve a parameter-free system from scratch without given start
-solutions.
+solutions. Subtypes implement [`solve_cache`](@ref) and inherit `solve`, `init`,
+and [`npaths`](@ref).
 """
 abstract type AbstractStartSystemAlgorithm <: AbstractPathsAlgorithm end
 
@@ -116,20 +111,18 @@ as_system(F::FixedParameterSystem)::System =
 """
     algorithm_tracker_options(alg::AbstractAlgorithm) -> TrackerOptions
 
-The [`TrackerOptions`](@ref) the algorithm `alg` tracks its paths with, its
-`tracker_options` keyword. An algorithm of another package that tracks paths adds
-a method.
+The [`TrackerOptions`](@ref) the algorithm `alg` tracks its paths with, defaulting
+to `TrackerOptions()`. An algorithm that configures tracker options adds a method.
 """
-algorithm_tracker_options(alg::AbstractAlgorithm)::TrackerOptions = alg.common.tracker_options
+algorithm_tracker_options(::AbstractAlgorithm)::TrackerOptions = TrackerOptions()
 
 """
     algorithm_endgame_options(alg::AbstractAlgorithm) -> EndgameOptions
 
-The [`EndgameOptions`](@ref) of the endgame of the algorithm `alg`, its
-`endgame_options` keyword. An algorithm of another package that runs an endgame
-adds a method.
+The [`EndgameOptions`](@ref) of the endgame of the algorithm `alg`, defaulting
+to `EndgameOptions()`. An algorithm that configures endgame options adds a method.
 """
-algorithm_endgame_options(alg::AbstractAlgorithm)::EndgameOptions = alg.common.endgame_options
+algorithm_endgame_options(::AbstractAlgorithm)::EndgameOptions = EndgameOptions()
 
 """
     seed(run::RunSettings) -> UInt32
@@ -314,6 +307,8 @@ function continuation(
     )
 end
 
+algorithm_tracker_options(alg::Continuation)::TrackerOptions = alg.common.tracker_options
+algorithm_endgame_options(alg::Continuation)::EndgameOptions = alg.common.endgame_options
 early_stop_callback(alg::Continuation)::EarlyStop = alg.early_stop
 
 start_vectors(starts::AbstractVector{<:AbstractVector{<:Number}})::Vector{Vector{ComplexF64}} =
@@ -418,6 +413,9 @@ struct ParameterSweep{X <: Union{Vector{ComplexF64}, AffineSubspace{ComplexF64}}
     coords::SubspaceCoords.T
     transform_result::TR
 end
+
+algorithm_tracker_options(alg::ParameterSweep)::TrackerOptions = alg.common.tracker_options
+algorithm_endgame_options(alg::ParameterSweep)::EndgameOptions = alg.common.endgame_options
 
 function ParameterSweep(
         starts, ends::Pair;

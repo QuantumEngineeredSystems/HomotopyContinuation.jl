@@ -62,7 +62,9 @@ function check_tests_use_public_api(
     for (dir, _, files) in walkdir(test_dir)
         rel_dir = relpath(dir, test_dir)
         parts = splitpath(rel_dir)
-        if !isempty(parts) && parts[1] in ("quality", "helpers", "extensive")
+        # `test/internal/` holds white-box unit tests of internal mathematical kernels so
+        # internal helpers need not be declared `public`.
+        if !isempty(parts) && parts[1] in ("quality", "helpers", "extensive", "internal")
             continue
         end
         for file in sort(files)

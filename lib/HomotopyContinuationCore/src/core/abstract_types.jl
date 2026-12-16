@@ -137,11 +137,4 @@ for high-precision endpoint classification. Defaults to `false`.
 """
 residual_in_double_double(::AbstractHomotopy)::Bool = false
 
-"""
-    target_parameters!(H, q) -> nothing
-
-Move the target (`t = 0`) end of `H` to `q`, keeping its start: parameter values
-for a [`ParameterHomotopy`](@ref), an [`AffineSubspace`](@ref) for a subspace
-homotopy. See [`set_parameters!`](@ref) for both ends at once.
-"""
 target_parameters!(::AbstractHomotopy, ::AbstractVector)::Nothing = nothing

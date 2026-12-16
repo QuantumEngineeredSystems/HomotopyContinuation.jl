@@ -91,15 +91,6 @@ allocate_element(b::AcbBackend)::Arblib.Acb = Arblib.Acb(; prec = b.prec)
 
 check_tape_backend(AcbBackend, AcbRef, Arblib.Acb)
 
-"""
-    AcbInterpreter(sequence::InstructionSequence; prec = 128)
-
-Executes the instruction sequence of a system (as `instruction_sequences(F)` returns
-it) in Arb ball arithmetic at precision `prec` bits, so that every value is an
-enclosure of the exact one. An operation that Arb answers only with a discontinuous
-enclosure, such as a function evaluated on a ball that crosses its branch cut,
-returns a non-finite ball.
-"""
 struct AcbInterpreter
     inner::InPlaceInterpreter{AcbBackend, AcbRefVector, Tuple{Arblib.Acb, Arblib.Acb}}
 end
@@ -116,33 +107,14 @@ function AcbInterpreter(seq::InstructionSequence; prec::Int = 128)
     return AcbInterpreter(InPlaceInterpreter(AcbBackend(prec), seq))
 end
 
-"""
-    setprecision!(I::AcbInterpreter, prec::Int) -> AcbInterpreter
-
-Set the working precision of `I` to `prec` bits.
-"""
 function setprecision!(I::AcbInterpreter, prec::Int)
     reset_tape!(I.inner, AcbBackend(prec))
     return I
 end
 
-"""
-    acb_execute!(u, I::AcbInterpreter, x, p) -> u
-    acb_execute!(u, U, I::AcbInterpreter, x, p) -> u
-
-Enclose the values of the system of `I` at the variables `x` and parameters `p`, each
-a vector of numbers or Arb balls, in `u`; with `U`, also its Jacobian, which needs `I`
-built from the Jacobian sequence.
-"""
 Base.@propagate_inbounds acb_execute!(u::AcbRefMatrix, I::AcbInterpreter, x, p) =
     execute!(u, I.inner, x, p)
 
-"""
-    acb_execute_jacobian!(U, I::AcbInterpreter, x, p) -> U
-
-Enclose the Jacobian of the system of `I`, built from the Jacobian sequence, at the
-variables `x` and parameters `p` in `U`.
-"""
 Base.@propagate_inbounds acb_execute_jacobian!(U::AcbRefMatrix, I::AcbInterpreter, x, p) =
     execute_jacobian!(U, I.inner, x, p)
 

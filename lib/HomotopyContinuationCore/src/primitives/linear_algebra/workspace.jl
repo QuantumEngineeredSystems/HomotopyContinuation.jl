@@ -1,21 +1,5 @@
 const QRFact = LA.QR{ComplexF64, Matrix{ComplexF64}, Vector{ComplexF64}}
 
-"""
-    MatrixWorkspace(m::Integer, n::Integer)
-
-Workspace for repeatedly solving a square (`m == n`) or overdetermined (`m > n`)
-complex linear system `Ax = b`. Set the entries with `WS[i, j] = aᵢⱼ` or
-`copyto!(WS, A)`, call [`updated!`](@ref) after changing them, and solve with
-`LinearAlgebra.ldiv!(x, WS, b)`, which factorizes on first use: LU for square
-systems and least squares by QR otherwise. `LinearAlgebra.cond(WS)` estimates
-the condition number in the infinity norm.
-
-The LU pivoting and triangular solves form squared magnitudes of pivots without
-rescaling, so matrix entries should lie roughly between `1e-150` and `1e150` in
-magnitude (well inside `sqrt(floatmin(Float64))` to `sqrt(floatmax(Float64))`).
-Outside that band, rescale the system or apply [`skeel_row_scaling!`](@ref) and
-[`apply_row_scaling!`](@ref) before factorizing.
-"""
 mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const A::FSMat{ComplexF64}
     factorized::Bool
@@ -113,11 +97,6 @@ Base.@propagate_inbounds Base.setindex!(MW::MatrixWorkspace, x, i::Integer, j::I
     setindex!(MW.A, x, i, j)
 # `copyto!` is not overloaded for MatrixWorkspace to avoid SparseArrays ambiguities.
 
-"""
-    updated!(WS::MatrixWorkspace) -> WS
-
-Mark the entries of `WS` as changed, so the next solve refactorizes.
-"""
 function updated!(MW::MatrixWorkspace)
     MW.factorized = false
     MW.scaled = false

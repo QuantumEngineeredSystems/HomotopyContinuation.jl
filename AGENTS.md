@@ -52,7 +52,7 @@ Assume the package starts today with every real requirement known, decide what t
 - The static contracts live in `test/quality/` (and `<pkg>/test/quality/` for `lib/` packages), one file per kind of check, outside the ordinary suite: `aqua`, `jet`, `explicit_imports`, `concrete_types`, `inference`, `allocations`, `budgets`, `invalidations`, and StraightLinePrograms' `instruction_count`, plus the StrictMode proofs in `test/quality/strict_mode/`. Do not weaken one analyzer because another covers a nearby property.
 - **Continuous integration is the final gate, not the feedback loop.** Locally, run only the affected test files and a quick benchmark of the code that changed, never the complete suites or the gates.
 - **A test or a benchmark exists because an issue or a feature requires it.** Do not add one for its own sake. A fix carries the test that fails before it, a feature the test of its contract, and a benchmark is added only when a performance claim or a budget needs it.
-- Tests can only use public API.
+- Ordinary tests use public API only; white-box unit tests of internal mathematical primitives live in `test/internal/`.
 
 ## Development workflow
 
