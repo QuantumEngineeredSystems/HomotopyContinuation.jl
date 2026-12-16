@@ -270,16 +270,71 @@ Base.:/(a::DoubleF64, b::Integer) = a / float(b)
 Base.inv(a::DoubleF64) = 1.0 / a
 
 # Base's generic complex `inv` divides by `abs2(z)`, which flushes the low limb below
-# about 1e-276. Scaling by a power of two is exact and keeps the divisor in [1, 8).
-function Base.inv(z::ComplexDF64)::ComplexDF64
+# about 1e-276. Inside [2^-450, 2^450], `abs2` stays far from underflow/overflow without
+# `ldexp`; outside, power-of-two scaling is exact and keeps the divisor in [1, 8).
+const COMPLEX_DD_FAST_MIN = ldexp(1.0, -450)
+const COMPLEX_DD_FAST_MAX = ldexp(1.0, 450)
+
+@inline function Base.inv(z::ComplexDF64)::ComplexDF64
     x, y = reim(z)
     m = max(abs(x.hi), abs(y.hi))
-    (iszero(m) || !isfinite(m)) && return invoke(inv, Tuple{Complex}, z)
+    if COMPLEX_DD_FAST_MIN <= m <= COMPLEX_DD_FAST_MAX
+        inv_d = inv(square(x) + square(y))
+        return ComplexDF64(x * inv_d, -y * inv_d)
+    end
+    return complex_df64_inv_slow(x, y, m)
+end
+
+@noinline function complex_df64_inv_slow(
+        x::DoubleF64, y::DoubleF64, m::Float64,
+    )::ComplexDF64
+    (iszero(m) || !isfinite(m)) && return ComplexDF64(inv(ComplexF64(x.hi, y.hi)))
     k = exponent(m)
     xs, ys = ldexp(x, -k), ldexp(y, -k)
-    d = square(xs) + square(ys)
-    inv_d = inv(d)
+    inv_d = inv(square(xs) + square(ys))
     return ComplexDF64(ldexp(xs * inv_d, -k), ldexp(-ys * inv_d, -k))
+end
+
+@inline in_complex_dd_fast(x::Float64)::Bool =
+    x == 0.0 || (COMPLEX_DD_FAST_MIN <= abs(x) <= COMPLEX_DD_FAST_MAX)
+
+@inline function Base.:/(a::ComplexDF64, b::ComplexDF64)::ComplexDF64
+    ar, ai = reim(a)
+    br, bi = reim(b)
+    if in_complex_dd_fast(ar.hi) && in_complex_dd_fast(ai.hi) &&
+            in_complex_dd_fast(br.hi) && in_complex_dd_fast(bi.hi) &&
+            (br.hi != 0.0 || bi.hi != 0.0)
+        inv_d = inv(square(br) + square(bi))
+        return ComplexDF64((ar * br + ai * bi) * inv_d, (ai * br - ar * bi) * inv_d)
+    end
+    return complex_df64_div_slow(
+        ar, ai, br, bi, max(abs(ar.hi), abs(ai.hi)), max(abs(br.hi), abs(bi.hi)),
+    )
+end
+
+@noinline function complex_df64_div_slow(
+        ar::DoubleF64, ai::DoubleF64, br::DoubleF64, bi::DoubleF64,
+        ma::Float64, mb::Float64,
+    )::ComplexDF64
+    if !isfinite(ma) || !isfinite(mb) || iszero(mb)
+        return ComplexDF64(ComplexF64(ar.hi, ai.hi) / ComplexF64(br.hi, bi.hi))
+    end
+    kb = exponent(mb)
+    brs, bis = ldexp(br, -kb), ldexp(bi, -kb)
+    inv_d = inv(square(brs) + square(bis))
+    u = brs * inv_d
+    v = -bis * inv_d
+    if iszero(ma)
+        return ComplexDF64(ar * u - ai * v, ai * u + ar * v)
+    end
+    ka = exponent(ma)
+    sa = min(-kb, 1020 - ka)
+    ars, ais = ldexp(ar, sa), ldexp(ai, sa)
+    shift = -kb - sa
+    return ComplexDF64(
+        ldexp(ars * u - ais * v, shift),
+        ldexp(ais * u + ars * v, shift),
+    )
 end
 
 function Base.divrem(a::DoubleF64, b::DoubleF64)
@@ -334,6 +389,8 @@ Base.rem(a::DoubleF64, b::Union{Float64, DoubleF64}) = rem(a, b, RoundToZero)
     hi, lo = quick_two_sum(p1, p2)
     return DoubleF64(hi, lo)
 end
+
+@inline Base.abs2(z::ComplexDF64) = square(real(z)) + square(imag(z))
 
 square(a::Float64) = wide_square(a)
 

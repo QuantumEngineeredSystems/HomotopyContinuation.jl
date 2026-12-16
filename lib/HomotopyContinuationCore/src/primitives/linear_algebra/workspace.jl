@@ -2,6 +2,8 @@ const QRFact = LA.QR{ComplexF64, Matrix{ComplexF64}, Vector{ComplexF64}}
 
 # Detect whether the active BLAS/LAPACK backend uses 64-bit pivot integers via public `lu!`.
 const HAS_INT64_BLASINT = eltype(LA.lu!(Matrix{ComplexF64}(undef, 0, 0); check = false).ipiv) === Int64
+# Blocked LAPACK `zgetrf!` wins over split rank-2 LU from n = 160 upward.
+const LAPACK_LU_MIN = 160
 mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const A::FSMat{ComplexF64}
     factorized::Bool
@@ -48,11 +50,15 @@ function make_matrix_workspace(
 
     row_scaling = FSVec{Float64}(ones(m))
 
-    ipiv = zeros(Int64, m)
-    lu = LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}(copy(A), ipiv, 0)
-    sq_len = m == n ? n * n : 0
-    vec_len = m == n ? n : 0
-    x_vec_len = m == n ? 2 * n : 0
+    is_square = m == n
+    use_lapack = is_square && n >= LAPACK_LU_MIN && HAS_INT64_BLASINT
+    ipiv = is_square ? zeros(Int64, n) : Int64[]
+    lu_factors = is_square ? copy(A) : FSMat{ComplexF64}(undef, 0, 0)
+    lu = LA.LU{ComplexF64, FSMat{ComplexF64}, Vector{Int64}}(lu_factors, ipiv, 0)
+    need_split_lu = is_square && !use_lapack
+    sq_len = need_split_lu ? n * n : 0
+    vec_len = need_split_lu ? n : 0
+    x_vec_len = need_split_lu ? 2 * n : 0
     lu_re = Memory{Float64}(undef, sq_len)
     lu_im = Memory{Float64}(undef, sq_len)
     x_re = Memory{Float64}(undef, x_vec_len)

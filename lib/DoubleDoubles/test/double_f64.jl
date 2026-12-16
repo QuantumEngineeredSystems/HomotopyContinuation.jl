@@ -534,4 +534,47 @@ end
         z = hypot(DoubleF64(-0.0), DoubleF64(-0.0))
         @test iszero(z) && !signbit(z)
     end
+
+    @testset "ComplexDF64 division across scales and special values" begin
+        vals = (
+            ComplexDF64(DoubleF64(1.3, 1.0e-18), DoubleF64(-2.7, -3.0e-18)),
+            ComplexDF64(DoubleF64(1.0e280), DoubleF64(-2.0e280)),
+            ComplexDF64(DoubleF64(1.0e-280), DoubleF64(3.0e-280)),
+            ComplexDF64(DoubleF64(1.0e-310), DoubleF64(-2.0e-310)),
+            ComplexDF64(DoubleF64(ldexp(1.0, -450)), DoubleF64(ldexp(1.0, -700))),
+            ComplexDF64(DoubleF64(ldexp(1.0, -700)), DoubleF64(ldexp(1.0, -450))),
+            ComplexDF64(DoubleF64(ldexp(1.0, 500)), DoubleF64(ldexp(1.0, -600))),
+            ComplexDF64(DoubleF64(1.0), DoubleF64(0.0)),
+            ComplexDF64(DoubleF64(0.0), DoubleF64(0.0)),
+            ComplexDF64(DoubleF64(-0.0), DoubleF64(-0.0)),
+        )
+        for a in vals, b in vals
+            iszero(b) && continue
+            q = a / b
+            qb = Complex{BigFloat}(BigFloat(real(a)), BigFloat(imag(a))) /
+                Complex{BigFloat}(BigFloat(real(b)), BigFloat(imag(b)))
+            if iszero(a)
+                @test iszero(q)
+            elseif 1.0e-290 < abs(qb) < 1.0e290
+                qc = Complex{BigFloat}(BigFloat(real(q)), BigFloat(imag(q)))
+                @test abs(qc - qb) / abs(qb) < 1.0e-30
+            end
+        end
+        z0 = ComplexDF64(DoubleF64(0.0), DoubleF64(0.0))
+        z1 = ComplexDF64(DoubleF64(1.0), DoubleF64(2.0))
+        zinf = ComplexDF64(DoubleF64(Inf), DoubleF64(0.0))
+        znan = ComplexDF64(DoubleF64(NaN), DoubleF64(1.0))
+        @test isnan(z0 / z0)
+        @test !isfinite(z1 / z0)
+        @test iszero(z1 / zinf)
+        @test isnan(znan / z1)
+        @test isnan(z1 / znan)
+        q_wide = ComplexDF64(DoubleF64(ldexp(1.0, 500)), DoubleF64(ldexp(1.0, -600))) /
+            ComplexDF64(DoubleF64(1.0), DoubleF64(0.0))
+        @test real(q_wide) == DoubleF64(ldexp(1.0, 500))
+        @test imag(q_wide) == DoubleF64(ldexp(1.0, -600))
+        q_asym = ComplexDF64(DoubleF64(ldexp(1.0, -450)), DoubleF64(ldexp(1.0, -700))) /
+            ComplexDF64(DoubleF64(ldexp(1.0, -700)), DoubleF64(ldexp(1.0, -450)))
+        @test abs(BigFloat(real(q_asym)) - ldexp(BigFloat(1.0), -249)) < ldexp(BigFloat(1.0), -349)
+    end
 end

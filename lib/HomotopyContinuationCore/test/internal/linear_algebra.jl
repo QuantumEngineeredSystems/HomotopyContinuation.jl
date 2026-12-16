@@ -1,8 +1,9 @@
 using Test
 using LinearAlgebra: LinearAlgebra, Diagonal, cond, ldiv!, norm, opnorm
 using Random: Random
-using HomotopyContinuationCore: MatrixWorkspace, WeightedNorm,
+using HomotopyContinuationCore: HomotopyContinuationCore, MatrixWorkspace, WeightedNorm,
     updated!, factorize!, iterative_refinement!, skeel_row_scaling!, apply_row_scaling!
+using DoubleDoubles: ComplexDF64, DoubleF64
 
 using FixedSizeArrays: FixedSizeVectorDefault
 const Vec{T} = FixedSizeVectorDefault{T}
@@ -439,4 +440,74 @@ end
     end
 
     @test cond(workspace(randn(rng, ComplexF64, 6, 4))) == Inf
+end
+
+@testset "ExtendedLinearWorkspace SoA LU across sizes and scales" begin
+    rng = Random.MersenneTwister(0x3a91)
+    for n in (1, 2, 3, 5, 16, 32)
+        A = ComplexDF64.(randn(rng, ComplexF64, n, n))
+        b = ComplexDF64.(randn(rng, ComplexF64, n))
+        W = HomotopyContinuationCore.ExtendedLinearWorkspace(n)
+        W.A .= A
+        W.residual .= b
+        @test HomotopyContinuationCore.extended_factorize!(W)
+        @test HomotopyContinuationCore.extended_ldiv!(W)
+        x = Vector(W.correction)
+        r = maximum(abs.(A * x .- b)) / (maximum(abs.(A)) * maximum(abs.(x)))
+        @test Float64(r) < 1.0e-29
+    end
+    for σ in (1.0e-280, 1.0e280, 1.0e305)
+        n = 6
+        A = ComplexDF64.(randn(rng, ComplexF64, n, n) .* σ)
+        b = ComplexDF64.(randn(rng, ComplexF64, n) .* σ)
+        W = HomotopyContinuationCore.ExtendedLinearWorkspace(n)
+        W.A .= A
+        W.residual .= b
+        @test HomotopyContinuationCore.extended_factorize!(W)
+        @test HomotopyContinuationCore.extended_ldiv!(W)
+        x = Vector(W.correction)
+        r = maximum(abs.(A * x .- b)) / (maximum(abs.(A)) * maximum(abs.(x)))
+        @test Float64(r) < 1.0e-29
+    end
+    # Exact-cancellation Schur update `c - a * b` where `real(a * b)` cancels to O(2^-54).
+    let W = HomotopyContinuationCore.ExtendedLinearWorkspace(2)
+        a = ComplexDF64(1.0 + 2.0^-27, 1.0 + 2.0^-26)
+        b = ComplexDF64(1.0 + 2.0^-27, 1.0)
+        c = ComplexDF64(DoubleF64(2.0^-54, 1.0e-34), DoubleF64(0.0))
+        W.A[1, 1] = one(ComplexDF64)
+        W.A[1, 2] = b
+        W.A[2, 1] = a
+        W.A[2, 2] = c
+        W.residual[1] = one(ComplexDF64)
+        W.residual[2] = one(ComplexDF64)
+        @test HomotopyContinuationCore.extended_factorize!(W)
+        @test HomotopyContinuationCore.extended_ldiv!(W)
+        Amat = Matrix(W.A)
+        x = Vector(W.correction)
+        r = maximum(abs.(Amat * x .- Vector(W.residual))) /
+            (maximum(abs.(Amat)) * maximum(abs.(x)))
+        @test Float64(r) < 1.0e-29
+    end
+    W0 = HomotopyContinuationCore.ExtendedLinearWorkspace(4)
+    fill!(W0.A, zero(ComplexDF64))
+    @test !HomotopyContinuationCore.extended_factorize!(W0)
+end
+
+@testset "large MatrixWorkspace LAPACK and overdetermined QR" begin
+    rng = Random.MersenneTwister(0x9f21)
+    A = randn(rng, ComplexF64, 164, 164) + 10.0 * LinearAlgebra.I
+    b = cvec(randn(rng, ComplexF64, 164))
+    WS = workspace(A)
+    x = cvec(164)
+    ldiv!(x, WS, b)
+    @test collect(x) ≈ A \ collect(b) rtol = 1.0e-12
+    c = cond(WS)
+    @test isfinite(c) && c > 1.0
+
+    Aqr = randn(rng, ComplexF64, 60, 41)
+    bqr = cvec(randn(rng, ComplexF64, 60))
+    WSqr = workspace(Aqr)
+    xqr = cvec(41)
+    ldiv!(xqr, WSqr, bqr)
+    @test collect(xqr) ≈ Aqr \ collect(bqr) rtol = 1.0e-12
 end
