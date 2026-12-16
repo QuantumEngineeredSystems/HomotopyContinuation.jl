@@ -15,8 +15,12 @@ using HomotopyContinuation: init, solve!, restrict, select_paths,
     CompileMode, SubspaceCoords, path_info, expand, monomials, coefficients,
     base_point, orbit, is_failed, npaths, start_solution, path_number,
     Projective, Affine, fix_parameters
-using HomotopyContinuationCore: HomotopyContinuationCore
-using MonodromyHomotopy: MonodromyHomotopy
+const HomotopyContinuationCore = Base.loaded_modules[
+    Base.PkgId(Base.UUID("1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"), "HomotopyContinuationCore"),
+]
+const MonodromyHomotopy = Base.loaded_modules[
+    Base.PkgId(Base.UUID("64b1f89b-9cf3-42f8-aaf4-c4a38d604982"), "MonodromyHomotopy"),
+]
 using LinearAlgebra: cond
 using Random: MersenneTwister, Random, randn
 
