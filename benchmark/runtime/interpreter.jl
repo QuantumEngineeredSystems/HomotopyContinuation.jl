@@ -3,9 +3,11 @@
 
 using BenchmarkTools
 using DynamicPolynomials: @polyvar
-using HomotopyContinuation:
-    System, TaylorVector, instruction_sequences
+using HomotopyContinuation: System, TaylorVector
 
+const _HC_CORE_INTERP = Base.loaded_modules[
+    Base.PkgId(Base.UUID("1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"), "HomotopyContinuationCore"),
+]
 const _SLP_INTERP = Base.loaded_modules[
     Base.PkgId(Base.UUID("5231aeee-04f4-4fcd-bc42-195721b33047"), "StraightLinePrograms"),
 ]
@@ -31,30 +33,30 @@ function benchmark_interpreter!(SUITE::BenchmarkGroup)
 
     # --- Eval ---
     sys_katsura = System(F_katsura)
-    I_katsura = _SLP_INTERP.Interpreter(Vector{ComplexF64}, instruction_sequences(sys_katsura).evaluate)
+    I_katsura = _SLP_INTERP.Interpreter(Vector{ComplexF64}, _HC_CORE_INTERP.instruction_sequences(sys_katsura).evaluate)
     u_katsura = zeros(ComplexF64, 4)
     x_katsura = ComplexF64.(randn(4))
     SUITE["interpreter"]["eval_katsura3"] = @benchmarkable _SLP_INTERP.execute!($u_katsura, $I_katsura, $x_katsura)
 
     sys_cyc7 = System(F_cyclic7)
-    I_cyc7 = _SLP_INTERP.Interpreter(Vector{ComplexF64}, instruction_sequences(sys_cyc7).evaluate)
+    I_cyc7 = _SLP_INTERP.Interpreter(Vector{ComplexF64}, _HC_CORE_INTERP.instruction_sequences(sys_cyc7).evaluate)
     u_cyc7 = zeros(ComplexF64, 7)
     x_cyc7 = ComplexF64.(randn(7))
     SUITE["interpreter"]["eval_cyclic7"] = @benchmarkable _SLP_INTERP.execute!($u_cyc7, $I_cyc7, $x_cyc7)
 
     # --- Jacobian ---
-    I_jac = _SLP_INTERP.Interpreter(Vector{ComplexF64}, instruction_sequences(sys_katsura).jacobian)
+    I_jac = _SLP_INTERP.Interpreter(Vector{ComplexF64}, _HC_CORE_INTERP.instruction_sequences(sys_katsura).jacobian)
     U_katsura = zeros(ComplexF64, 4, 4)
     SUITE["interpreter"]["jac_katsura3"] = @benchmarkable _SLP_INTERP.execute!($u_katsura, $U_katsura, $I_jac, $x_katsura)
 
-    I_jac7 = _SLP_INTERP.Interpreter(Vector{ComplexF64}, instruction_sequences(sys_cyc7).jacobian)
+    I_jac7 = _SLP_INTERP.Interpreter(Vector{ComplexF64}, _HC_CORE_INTERP.instruction_sequences(sys_cyc7).jacobian)
     U_cyc7 = zeros(ComplexF64, 7, 7)
     SUITE["interpreter"]["jac_cyclic7"] = @benchmarkable _SLP_INTERP.execute!($u_cyc7, $U_cyc7, $I_jac7, $x_cyc7)
 
     # --- Taylor ---
     I_taylor = _SLP_INTERP.Interpreter(
         Vector{_SLP_INTERP.TruncatedTaylorSeries{4, ComplexF64}},
-        _SLP_INTERP.unaliased_taylor_sequence(instruction_sequences(sys_katsura).evaluate),
+        _SLP_INTERP.unaliased_taylor_sequence(_HC_CORE_INTERP.instruction_sequences(sys_katsura).evaluate),
     )
     tx = TaylorVector{4, ComplexF64}(4)
     for i in 1:4

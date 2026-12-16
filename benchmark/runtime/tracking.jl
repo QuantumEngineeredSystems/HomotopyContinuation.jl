@@ -8,7 +8,6 @@ using HomotopyContinuation:
     HomotopyContinuation,
     System, StraightLineHomotopy,
     Tracker, EndgameTracker, TrackerOptions, TrackerCode, EndgameCode, track!
-using HomotopyContinuationCore: MatrixWorkspace, WeightedNorm
 
 const _HC_CORE_TRACK = get(
     Base.loaded_modules,
@@ -48,8 +47,8 @@ function benchmark_tracking!(SUITE::BenchmarkGroup)
     # ── Newton corrector micro-benchmark ─────────────────────────────────
     m, n = size(heval)
     NC = _HC_CORE_TRACK.NewtonCorrector(0.125, n, m)
-    J = _HC_CORE_TRACK.Jacobian(MatrixWorkspace(m, n))
-    norm = WeightedNorm(n)
+    J = _HC_CORE_TRACK.Jacobian(_HC_CORE_TRACK.MatrixWorkspace(m, n))
+    norm = _HC_CORE_TRACK.WeightedNorm(n)
     x_nc = FSVec{ComplexF64}(ComplexF64[1.01, 0.99, 1.01, 0.99])
     x̄_nc = FSVec{ComplexF64}(zeros(ComplexF64, n))
     _HC_CORE_TRACK.init!(norm, x_nc)

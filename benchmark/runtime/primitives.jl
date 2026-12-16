@@ -4,10 +4,12 @@
 using BenchmarkTools
 using HomotopyContinuation
 using HomotopyContinuation: InfNorm
-using HomotopyContinuationCore: MatrixWorkspace, updated!
 using FixedSizeArrays: FixedSizeArray
 using LinearAlgebra: LinearAlgebra
 
+const _HC_CORE_PRIM = Base.loaded_modules[
+    Base.PkgId(Base.UUID("1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"), "HomotopyContinuationCore"),
+]
 const DoubleF64 = Base.loaded_modules[
     Base.PkgId(Base.UUID("ba749412-85c9-4890-8f46-83602627d9ef"), "DoubleDoubles"),
 ].DoubleF64
@@ -33,15 +35,15 @@ function benchmark_primitives!(SUITE::BenchmarkGroup)
     for n in [4, 8, 16]
         A_data = rand(ComplexF64, n, n) + 5.0 * LinearAlgebra.I
         b_data = rand(ComplexF64, n)
-        WS = MatrixWorkspace(n, n)
+        WS = _HC_CORE_PRIM.MatrixWorkspace(n, n)
         copyto!(WS.A, A_data)
-        updated!(WS)
+        _HC_CORE_PRIM.updated!(WS)
         x = FSVec{ComplexF64}(zeros(ComplexF64, n))
         b = FSVec{ComplexF64}(b_data)
 
         SUITE["linear_algebra"]["lu_ldiv_$n"] = @benchmarkable begin
             copyto!($WS.A, $A_data)
-            updated!($WS)
+            _HC_CORE_PRIM.updated!($WS)
             LinearAlgebra.ldiv!($x, $WS, $b)
         end
     end
