@@ -514,13 +514,14 @@ witness_rand_poly(vars, d; homogeneous = false) =
     end
 
     @testset "affine intersections" begin
+        seed = UInt32(0x5eed)
         hypersurfaces = [
-            solve(System([f]), Witness(; dim = 2); show_progress = false) for f in reducible
+            solve(System([f]), Witness(; dim = 2); seed = seed, show_progress = false) for f in reducible
         ]
-        pairwise = intersect(hypersurfaces[1], hypersurfaces[2])
+        pairwise = intersect(hypersurfaces[1], hypersurfaces[2]; seed = seed, show_progress = false)
         components = vcat(
             [
-                intersect(W, hypersurfaces[3]; show_progress = false)
+                intersect(W, hypersurfaces[3]; seed = seed, show_progress = false)
                     for W in pairwise
             ]...
         )
@@ -528,11 +529,11 @@ witness_rand_poly(vars, d; homogeneous = false) =
 
         threaded_pairwise = intersect(
             hypersurfaces[1],
-            hypersurfaces[2]; executor = ThreadedExecutor(),
+            hypersurfaces[2]; executor = ThreadedExecutor(), seed = seed, show_progress = false,
         )
         threaded_components = vcat(
             [
-                intersect(W, hypersurfaces[3]; executor = ThreadedExecutor(), show_progress = false)
+                intersect(W, hypersurfaces[3]; executor = ThreadedExecutor(), seed = seed, show_progress = false)
                     for W in threaded_pairwise
             ]...
         )
@@ -540,30 +541,31 @@ witness_rand_poly(vars, d; homogeneous = false) =
     end
 
     @testset "projective intersections" begin
+        seed = UInt32(0x5eed)
         @polyvar w[1:4]
         a = w[1]^2 + w[2]^2 + w[3]^2 + w[4]^2
         b = w[1]^3 + w[2]^3 + 2w[3]^3 + 3w[4]^3
         c = w[1]^4 + 2w[2]^4 + 4w[3]^4 - w[4]^4
 
         H = [
-            solve(System([g]; variables = w), Witness(; dim = 2); show_progress = false)
+            solve(System([g]; variables = w), Witness(; dim = 2); seed = seed, show_progress = false)
                 for g in (a * c, b * c)
         ]
-        components = intersect(H[1], H[2]; show_progress = false)
+        components = intersect(H[1], H[2]; seed = seed, show_progress = false)
         @test sort(degree.(components)) == [4, 6]
         @test sort(dim.(components)) == [1, 2]
         @test all(W -> is_linear(subspace(W)), components)
 
-        direct = intersect(H[1], System([b * c]; variables = w); show_progress = false)
+        direct = intersect(H[1], System([b * c]; variables = w); seed = seed, show_progress = false)
         @test sort(degree.(direct)) == [4, 6]
 
         affine = solve(
             System([a * c - 1]; variables = w),
-            Witness(; dim = 3); show_progress = false,
+            Witness(; dim = 3); seed = seed, show_progress = false,
         )
         @test_throws ArgumentError intersect(
             H[1],
-            affine; show_progress = false,
+            affine; seed = seed, show_progress = false,
         )
     end
 
