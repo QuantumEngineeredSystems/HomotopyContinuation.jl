@@ -87,10 +87,13 @@ struct SolutionCertificate <: AbstractSolutionCertificate
     complex::Bool
     index::Int
     prec::Int
-    # `0×0` when uncertified; the public accessors refuse to return it.
-    I::AcbMatrix
-    # A box in which the zero in `I` is the only one; `0×0` when uncertified.
-    U::AcbMatrix
+    # Empty for Float64-certified and uncertified certificates (avoiding C-heap
+    # `AcbMatrix` finalizers on the Float64 fast path); length 2 (`[I, U]`) for
+    # Arb-certified certificates.
+    arb_boxes::Vector{AcbMatrix}
+    # Populated on Float64-certified certificates; empty for Arb or uncertified.
+    I_f64::Vector{IComplexF64}
+    U_f64::Vector{IComplexF64}
     # Empty when uncertified.
     solution::Vector{ComplexF64}
 end
@@ -148,7 +151,15 @@ is_complex(C::AbstractSolutionCertificate)::Bool = C.complex
 
 Return `true` if the certified unique zero is real and positive in every coordinate.
 """
-function is_positive(C::AbstractSolutionCertificate)::Bool
+function is_positive(C::SolutionCertificate)::Bool
+    (C.certified && is_real(C)) || return false
+    if !isempty(C.I_f64)
+        return all(z -> real(z).lo > 0.0, C.I_f64)
+    end
+    I = C.arb_boxes[1]
+    return all(i -> Arblib.is_positive(real(Arblib.ref(I, i, 1))), 1:size(I, 1))
+end
+function is_positive(C::ExtendedSolutionCertificate)::Bool
     (C.certified && is_real(C)) || return false
     I = C.I
     return all(i -> Arblib.is_positive(real(Arblib.ref(I, i, 1))), 1:size(I, 1))
@@ -159,7 +170,14 @@ end
 
 Return `true` if the `i`-th coordinate of the certified unique zero is real and positive.
 """
-function is_positive(C::AbstractSolutionCertificate, i::Integer)::Bool
+function is_positive(C::SolutionCertificate, i::Integer)::Bool
+    (C.certified && is_real(C)) || return false
+    if !isempty(C.I_f64)
+        return real(C.I_f64[i]).lo > 0.0
+    end
+    return Arblib.is_positive(real(Arblib.ref(C.arb_boxes[1], i, 1)))
+end
+function is_positive(C::ExtendedSolutionCertificate, i::Integer)::Bool
     (C.certified && is_real(C)) || return false
     return Arblib.is_positive(real(Arblib.ref(C.I, i, 1)))
 end
@@ -169,7 +187,11 @@ end
 
 Return the `Arblib.AcbMatrix` of complex intervals containing a unique zero.
 """
-function enclosure(C::AbstractSolutionCertificate)::AcbMatrix
+function enclosure(C::SolutionCertificate)::AcbMatrix
+    require_certified(C, "enclosure")
+    return isempty(C.arb_boxes) ? acb_matrix(C.I_f64) : C.arb_boxes[1]
+end
+function enclosure(C::ExtendedSolutionCertificate)::AcbMatrix
     require_certified(C, "enclosure")
     return C.I
 end
@@ -202,13 +224,15 @@ end
 
 # The enclosures are shared, not copied.
 with_index(C::SolutionCertificate, index::Int)::SolutionCertificate = SolutionCertificate(
-    C.solution_candidate, C.certified, C.real, C.complex, index, C.prec, C.I, C.U,
-    C.solution,
+    C.solution_candidate, C.certified, C.real, C.complex, index, C.prec,
+    C.arb_boxes, C.I_f64, C.U_f64, C.solution,
 )
 
 # The Krawczyk image, which contains the zero, and the box it is the only zero in.
-solution_enclosure(C::SolutionCertificate)::AcbMatrix = C.I
-uniqueness_box(C::SolutionCertificate)::AcbMatrix = C.U
+solution_enclosure(C::SolutionCertificate)::AcbMatrix =
+    isempty(C.arb_boxes) ? acb_matrix(C.I_f64) : C.arb_boxes[1]
+uniqueness_box(C::SolutionCertificate)::AcbMatrix =
+    isempty(C.arb_boxes) ? inner_box(C.U_f64) : C.arb_boxes[2]
 solution_enclosure(C::ExtendedSolutionCertificate)::AcbMatrix = C.I′
 uniqueness_box(C::ExtendedSolutionCertificate)::AcbMatrix = C.U
 with_index(C::ExtendedSolutionCertificate, index::Int)::ExtendedSolutionCertificate =
@@ -357,6 +381,18 @@ function squared_distance_interval(
         a::Arblib.Arf = Arblib.Arf(; prec = 53),
         b::Arblib.Arf = Arblib.Arf(; prec = 53),
     )
+    if cert isa SolutionCertificate && !isempty(cert.I_f64)
+        I_f64 = cert.I_f64
+        n = length(reference_point)
+        d = zero(Interval{Float64})
+        @inbounds for i in 1:n
+            yᵢ = I_f64[i]
+            d +=
+                sqr(real(yᵢ) - real(reference_point[i])) +
+                sqr(imag(yᵢ) - imag(reference_point[i]))
+        end
+        return IntervalTrees.Interval(d.lo, d.hi)
+    end
     I = solution_enclosure(cert)
     n = length(reference_point)
     d = zero(Interval{Float64})
@@ -467,10 +503,61 @@ end
 
 @enumx SolutionRelation::Int8 SAME DISTINCT UNRESOLVED
 
+@inline function ic_contains(
+        U::Vector{IComplexF64}, I::Vector{IComplexF64},
+    )::Bool
+    @inbounds for i in eachindex(U, I)
+        ur, ui = real(U[i]), imag(U[i])
+        ir, ii = real(I[i]), imag(I[i])
+        (ur.lo <= ir.lo && ir.hi <= ur.hi && ui.lo <= ii.lo && ii.hi <= ui.hi) ||
+            return false
+    end
+    return true
+end
+
+@inline function ic_overlaps(
+        Ia::Vector{IComplexF64}, Ib::Vector{IComplexF64},
+    )::Bool
+    @inbounds for i in eachindex(Ia, Ib)
+        ar, ai = real(Ia[i]), imag(Ia[i])
+        br, bi = real(Ib[i]), imag(Ib[i])
+        (ar.hi < br.lo || br.hi < ar.lo || ai.hi < bi.lo || bi.hi < ai.lo) &&
+            return false
+    end
+    return true
+end
+
+@inline function ic_contains_point(
+        U::Vector{IComplexF64}, s::AbstractVector{ComplexF64},
+    )::Bool
+    @inbounds for i in eachindex(U, s)
+        ur, ui = real(U[i]), imag(U[i])
+        sr, si = real(s[i]), imag(s[i])
+        (ur.lo <= sr && sr <= ur.hi && ui.lo <= si && si <= ui.hi) || return false
+    end
+    return true
+end
+
 # A zero lies in both enclosures, so the zero of `b` lies in the uniqueness box of `a`
 # when that box contains `b`'s enclosure, and then it is `a`'s. Disjoint enclosures
 # hold different zeros. Overlap alone proves neither: two zeros can each lie in the
 # other's enclosure outside the other's uniqueness box.
+function solution_relation(
+        a::SolutionCertificate, b::SolutionCertificate,
+    )::SolutionRelation.T
+    if !isempty(a.I_f64) && !isempty(b.I_f64)
+        ic_contains(a.U_f64, b.I_f64) && return SolutionRelation.SAME
+        ic_contains(b.U_f64, a.I_f64) && return SolutionRelation.SAME
+        ic_overlaps(a.I_f64, b.I_f64) || return SolutionRelation.DISTINCT
+        return SolutionRelation.UNRESOLVED
+    end
+    Ia = solution_enclosure(a)
+    Ib = solution_enclosure(b)
+    Bool(Arblib.contains(uniqueness_box(a), Ib)) && return SolutionRelation.SAME
+    Bool(Arblib.contains(uniqueness_box(b), Ia)) && return SolutionRelation.SAME
+    Bool(Arblib.overlaps(Ia, Ib)) || return SolutionRelation.DISTINCT
+    return SolutionRelation.UNRESOLVED
+end
 function solution_relation(
         a::AbstractSolutionCertificate, b::AbstractSolutionCertificate,
     )::SolutionRelation.T
@@ -491,15 +578,19 @@ function guaranteed_duplicate_certificate(
     best = first(distinct_sols.stored)
     assigned = false
     for match in intersect(distinct_sols.distinct_tree, d)
-        if !assigned
-            for (i, xᵢ) in enumerate(s)
-                distinct_sols.acb_solution_candidate[i] = xᵢ
-            end
-            assigned = true
-        end
         for certᵢ in IntervalTrees.value(match)
-            Bool(Arblib.contains(uniqueness_box(certᵢ), distinct_sols.acb_solution_candidate)) ||
-                continue
+            contained = if certᵢ isa SolutionCertificate && !isempty(certᵢ.U_f64)
+                ic_contains_point(certᵢ.U_f64, s)
+            else
+                if !assigned
+                    for (i, xᵢ) in enumerate(s)
+                        distinct_sols.acb_solution_candidate[i] = xᵢ
+                    end
+                    assigned = true
+                end
+                Bool(Arblib.contains(uniqueness_box(certᵢ), distinct_sols.acb_solution_candidate))
+            end
+            contained || continue
             if !found || certificate_index(certᵢ) < certificate_index(best)
                 best = certᵢ
                 found = true
@@ -914,7 +1005,7 @@ function float64_certificate(
     sol = ComplexF64[mid(xi) for xi in x₁]
     return SolutionCertificate(
         candidate, true, is_real, is_complex_sol, index, 53,
-        acb_matrix(x₁), inner_box(x₀), sol,
+        AcbMatrix[], copy(x₁), copy(x₀), sol,
     )
 end
 function float64_certificate(
@@ -961,7 +1052,8 @@ function arb_certificate(
         x̃₀_ref::AcbRefMatrix, C_ref::AcbRefMatrix, sol::Vector{ComplexF64},
     )
     return SolutionCertificate(
-        candidate, true, is_real, is_complex_sol, index, prec, x₁, x₀, sol,
+        candidate, true, is_real, is_complex_sol, index, prec,
+        AcbMatrix[x₁, x₀], IComplexF64[], IComplexF64[], sol,
     )
 end
 function arb_certificate(
@@ -978,7 +1070,8 @@ end
 
 uncertified_certificate(::Type{SolutionCertificate}, candidate::Vector{ComplexF64}, index::Int, prec::Int) =
     SolutionCertificate(
-    candidate, false, false, false, index, prec, empty_acb(), empty_acb(), ComplexF64[],
+    candidate, false, false, false, index, prec,
+    AcbMatrix[], IComplexF64[], IComplexF64[], ComplexF64[],
 )
 uncertified_certificate(::Type{ExtendedSolutionCertificate}, candidate::Vector{ComplexF64}, index::Int, prec::Int) =
     ExtendedSolutionCertificate(

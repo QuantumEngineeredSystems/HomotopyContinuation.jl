@@ -177,9 +177,13 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
     n = nvariables(S)
     m = nblocks(S)
 
+    # Deduplicate symbolic `exponents_coefficients` across weight detection,
+    # degree checks, toric start construction, and homotopy deformation.
+    ec_cache = Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}}()
+
     # 1. Resolve weight vector
     w = if isempty(alg.weight)
-        det = detect_sagbi_weight(S.basis; variables = S.variables)
+        det = detect_sagbi_weight_from_cache(S.basis, S.variables, ec_cache, true)
         return_code(det) == SagbiWeightCode.FOUND || throw(
             ArgumentError("no weight vector realizing a SAGBI basis was found for the given basis."),
         )
@@ -196,7 +200,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
     d_mon = -1
     code = SagbiCode.SUCCESS
     if alg.check_degree
-        d_mon = monomial_map_degree(S.basis, w; variables = S.variables)
+        d_mon = monomial_map_degree_from_cache(S.basis, w, S.variables, ec_cache)
         d_map = map_degree_run(S.basis, S.variables, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true))
         if d_mon < d_map
             code = SagbiCode.DEGREE_DROP
@@ -236,7 +240,10 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
         A_r = S.coefficients[r]
         init_r = Expression[
             get!(lead_cache, p) do
-                leading_monomial(p, S.variables, w)
+                E, C = get!(ec_cache, p) do
+                    exponents_coefficients(p, S.variables)
+                end
+                leading_monomial_from_ec(E, C, S.variables, w, p)
             end for p in B_r
         ]
         if alg.vary_linear_part
@@ -277,7 +284,10 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
             B_r = S.basis[r]
             B_def_r = Expression[
                 get!(deformed_cache, p) do
-                    weight_deformation(p, S.variables, w, u_arc)
+                    E, C = get!(ec_cache, p) do
+                        exponents_coefficients(p, S.variables)
+                    end
+                    weight_deformation_from_ec(E, C, S.variables, w, u_arc)
                 end for p in B_r
             ]
             if alg.vary_linear_part
@@ -301,7 +311,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
             RunSettings(run; seed = track_seed),
         )
     else
-        kernels, block_basis_indices = build_shared_basis(S, w, u_var, alg.compile)
+        kernels, block_basis_indices = build_shared_basis(S, w, u_var, alg.compile, ec_cache)
         k_uniq = size(kernels)[1]
         blocks = Vector{LinearBlock}(undef, m)
         row_off = 0

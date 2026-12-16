@@ -7,31 +7,21 @@
 # - `map_degree` is computed numerically by solving a generic fiber
 #   phi^{-1}(phi(x_0)) using HomotopyContinuationCore (zero symbolic algebra deps).
 
-"""
-    monomial_map_degree(basis, weight; variables = Expression[]) -> Int
-
-Compute the degree `deg(phi_0)` of the monomial parameterization map
-`phi_0 : C^n --> P^{k_1} x ... x P^{k_m}` induced by the `weight`-leading
-monomials of `basis`. Returns `0` if `phi_0` is not generically finite
-(positive-dimensional fibers).
-"""
-function monomial_map_degree(
-        basis::AbstractVector,
-        weight::AbstractVector{<:Integer};
-        variables::AbstractVector = Expression[],
+function monomial_map_degree_from_cache(
+        groups::Vector{Vector{Expression}},
+        w::Vector{Int},
+        vars::Vector{Expression},
+        ec_cache::Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}},
     )::Int
-    groups = normalize_basis(basis)
-    vars = infer_basis_variables(groups, variables)
-    check_weight_length(vars, weight)
-    w = Int[Int(wi) for wi in weight]
     n = length(vars)
-
     diff_cols = Vector{Int}[]
     for grp in groups
         length(grp) <= 1 && continue
         alphas = Vector{Vector{Int}}(undef, length(grp))
         for (j, p) in enumerate(grp)
-            E, _ = exponents_coefficients(p, vars)
+            E, _ = get!(ec_cache, p) do
+                exponents_coefficients(p, vars)
+            end
             nterms = size(E, 2)
             nterms == 0 && throw(ArgumentError("zero polynomial in basis has no leading monomial."))
             min_w = typemax(Int)
@@ -68,6 +58,27 @@ function monomial_map_degree(
         end
     end
     return lattice_index(M)
+end
+
+"""
+    monomial_map_degree(basis, weight; variables = Expression[]) -> Int
+
+Compute the degree `deg(phi_0)` of the monomial parameterization map
+`phi_0 : C^n --> P^{k_1} x ... x P^{k_m}` induced by the `weight`-leading
+monomials of `basis`. Returns `0` if `phi_0` is not generically finite
+(positive-dimensional fibers).
+"""
+function monomial_map_degree(
+        basis::AbstractVector,
+        weight::AbstractVector{<:Integer};
+        variables::AbstractVector = Expression[],
+    )::Int
+    groups = normalize_basis(basis)
+    vars = infer_basis_variables(groups, variables)
+    check_weight_length(vars, weight)
+    w = Int[Int(wi) for wi in weight]
+    ec_cache = Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}}()
+    return monomial_map_degree_from_cache(groups, w, vars, ec_cache)
 end
 
 function expr_complexity(p::Expression, vars::Vector{Expression})::Tuple{Int, Int}

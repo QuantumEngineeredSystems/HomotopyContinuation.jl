@@ -135,24 +135,13 @@ function is_monomial_initial(
     return count == 1
 end
 
-"""
-    leading_monomial(poly, vars, weight) -> Expression
-
-Return the unique `weight`-leading term of `poly` (minimizing `<weight, alpha>`).
-Throws an `ArgumentError` if `poly` is zero or has multiple terms achieving the
-minimum weight.
-"""
-function leading_monomial(
-        poly, vars::AbstractVector, weight::AbstractVector{<:Integer},
+function leading_monomial_from_ec(
+        E::Matrix{Int32}, C::Vector{ComplexF64}, v::Vector{Expression},
+        w::Vector{Int}, p::Expression,
     )::Expression
-    v = collect(Expression, as_variables(vars))
-    check_weight_length(v, weight)
-    p = convert(Expression, poly)
-    E, C = exponents_coefficients(p, v)
     nterms = size(E, 2)
     nterms == 0 && throw(ArgumentError("zero polynomial has no leading monomial."))
 
-    w = Int[Int(wi) for wi in weight]
     min_w = typemax(Int)
     min_idx = 0
     count = 0
@@ -175,24 +164,30 @@ function leading_monomial(
 end
 
 """
-    weight_deformation(poly, vars, weight, t) -> Expression
+    leading_monomial(poly, vars, weight) -> Expression
 
-Return the weight homogenization `poly_t^w` with parameter expression `t`:
-`sum_alpha c_alpha * t^(<weight, alpha> - min_beta <weight, beta>) * x^alpha`.
-Evaluating at `t = 0` yields `initial_form(poly, vars, weight)` and evaluating
-at `t = 1` recovers `poly`.
+Return the unique `weight`-leading term of `poly` (minimizing `<weight, alpha>`).
+Throws an `ArgumentError` if `poly` is zero or has multiple terms achieving the
+minimum weight.
 """
-function weight_deformation(
-        poly, vars::AbstractVector, weight::AbstractVector{<:Integer}, t::Expression,
+function leading_monomial(
+        poly, vars::AbstractVector, weight::AbstractVector{<:Integer},
     )::Expression
     v = collect(Expression, as_variables(vars))
     check_weight_length(v, weight)
     p = convert(Expression, poly)
     E, C = exponents_coefficients(p, v)
+    w = Int[Int(wi) for wi in weight]
+    return leading_monomial_from_ec(E, C, v, w, p)
+end
+
+function weight_deformation_from_ec(
+        E::Matrix{Int32}, C::Vector{ComplexF64}, v::Vector{Expression},
+        w::Vector{Int}, t::Expression,
+    )::Expression
     nterms = size(E, 2)
     nterms == 0 && return Expression(0)
 
-    w = Int[Int(wi) for wi in weight]
     degs = Vector{Int}(undef, nterms)
     min_w = typemax(Int)
     @inbounds for j in 1:nterms
@@ -223,4 +218,23 @@ function weight_deformation(
         end
     end
     return acc
+end
+
+"""
+    weight_deformation(poly, vars, weight, t) -> Expression
+
+Return the weight homogenization `poly_t^w` with parameter expression `t`:
+`sum_alpha c_alpha * t^(<weight, alpha> - min_beta <weight, beta>) * x^alpha`.
+Evaluating at `t = 0` yields `initial_form(poly, vars, weight)` and evaluating
+at `t = 1` recovers `poly`.
+"""
+function weight_deformation(
+        poly, vars::AbstractVector, weight::AbstractVector{<:Integer}, t::Expression,
+    )::Expression
+    v = collect(Expression, as_variables(vars))
+    check_weight_length(v, weight)
+    p = convert(Expression, poly)
+    E, C = exponents_coefficients(p, v)
+    w = Int[Int(wi) for wi in weight]
+    return weight_deformation_from_ec(E, C, v, w, t)
 end

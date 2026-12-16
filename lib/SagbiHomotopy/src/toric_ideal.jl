@@ -11,49 +11,113 @@
 #   3. Homogeneous grevlex saturation (Sturmfels Lemma 12.1) with immediate gcd
 #      cancellation.
 
-struct Binomial
+struct NoMask end
+
+const BitMask = Union{UInt64, UInt128, NTuple{4, UInt64}, NTuple{8, UInt64}, NoMask}
+
+@inline mask_zero(::Type{UInt64})::UInt64 = UInt64(0)
+@inline mask_zero(::Type{UInt128})::UInt128 = UInt128(0)
+@inline mask_zero(::Type{NTuple{4, UInt64}})::NTuple{4, UInt64} =
+    (UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+@inline mask_zero(::Type{NTuple{8, UInt64}})::NTuple{8, UInt64} =
+    (UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0), UInt64(0))
+@inline mask_zero(::Type{NoMask})::NoMask = NoMask()
+
+@inline mask_set_bit(m::UInt64, i::Int)::UInt64 = m | (UInt64(1) << (i - 1))
+@inline mask_set_bit(m::UInt128, i::Int)::UInt128 = m | (UInt128(1) << (i - 1))
+@inline function mask_set_bit(m::NTuple{W, UInt64}, i::Int)::NTuple{W, UInt64} where {W}
+    w = ((i - 1) >> 6) + 1
+    b = UInt64(1) << ((i - 1) & 63)
+    return ntuple(j -> j == w ? (m[j] | b) : m[j], Val(W))
+end
+@inline mask_set_bit(::NoMask, ::Int)::NoMask = NoMask()
+
+@inline mask_clear_bit(m::UInt64, i::Int)::UInt64 = m & ~(UInt64(1) << (i - 1))
+@inline mask_clear_bit(m::UInt128, i::Int)::UInt128 = m & ~(UInt128(1) << (i - 1))
+@inline function mask_clear_bit(m::NTuple{W, UInt64}, i::Int)::NTuple{W, UInt64} where {W}
+    w = ((i - 1) >> 6) + 1
+    b = ~(UInt64(1) << ((i - 1) & 63))
+    return ntuple(j -> j == w ? (m[j] & b) : m[j], Val(W))
+end
+@inline mask_clear_bit(::NoMask, ::Int)::NoMask = NoMask()
+
+@inline mask_union(a::UInt64, b::UInt64)::UInt64 = a | b
+@inline mask_union(a::UInt128, b::UInt128)::UInt128 = a | b
+@inline mask_union(a::NTuple{W, UInt64}, b::NTuple{W, UInt64}) where {W} =
+    ntuple(j -> a[j] | b[j], Val(W))
+@inline mask_union(::NoMask, ::NoMask)::NoMask = NoMask()
+
+@inline mask_is_subset(a::UInt64, b::UInt64)::Bool = (a & ~b) == UInt64(0)
+@inline mask_is_subset(a::UInt128, b::UInt128)::Bool = (a & ~b) == UInt128(0)
+@inline function mask_is_subset(a::NTuple{W, UInt64}, b::NTuple{W, UInt64})::Bool where {W}
+    @inbounds for j in 1:W
+        (a[j] & ~b[j]) != UInt64(0) && return false
+    end
+    return true
+end
+@inline mask_is_subset(::NoMask, ::NoMask)::Bool = true
+
+@inline mask_is_disjoint(a::UInt64, b::UInt64)::Bool = (a & b) == UInt64(0)
+@inline mask_is_disjoint(a::UInt128, b::UInt128)::Bool = (a & b) == UInt128(0)
+@inline function mask_is_disjoint(a::NTuple{W, UInt64}, b::NTuple{W, UInt64})::Bool where {W}
+    @inbounds for j in 1:W
+        (a[j] & b[j]) != UInt64(0) && return false
+    end
+    return true
+end
+
+@inline mask_has_bit(m::UInt64, i::Int)::Bool = !iszero(m & (UInt64(1) << (i - 1)))
+@inline mask_has_bit(m::UInt128, i::Int)::Bool = !iszero(m & (UInt128(1) << (i - 1)))
+@inline function mask_has_bit(m::NTuple{W, UInt64}, i::Int)::Bool where {W}
+    w = ((i - 1) >> 6) + 1
+    return !iszero(@inbounds(m[w]) & (UInt64(1) << ((i - 1) & 63)))
+end
+
+struct Binomial{M <: BitMask}
     lead::Vector{Int}
     tail::Vector{Int}
     lead_idx::Vector{Int}
     lead_exp::Vector{Int}
     tail_idx::Vector{Int}
     tail_exp::Vector{Int}
-    mask::UInt128
-    tail_mask::UInt128
+    mask::M
+    tail_mask::M
     deg::Int
 end
 
-function build_binomial(lead::Vector{Int}, tail::Vector{Int}, deg::Int)::Binomial
+function build_binomial(
+        lead::Vector{Int}, tail::Vector{Int}, deg::Int, ::Type{M},
+    )::Binomial{M} where {M <: BitMask}
     K = length(lead)
     l_idx = Int[]
     l_exp = Int[]
     t_idx = Int[]
     t_exp = Int[]
-    l_mask = UInt128(0)
-    t_mask = UInt128(0)
+    l_mask = mask_zero(M)
+    t_mask = mask_zero(M)
     @inbounds for i in 1:K
         lv = lead[i]
         if lv > 0
             push!(l_idx, i)
             push!(l_exp, lv)
-            i <= 128 && (l_mask |= UInt128(1) << (i - 1))
+            l_mask = mask_set_bit(l_mask, i)
         end
         tv = tail[i]
         if tv > 0
             push!(t_idx, i)
             push!(t_exp, tv)
-            i <= 128 && (t_mask |= UInt128(1) << (i - 1))
+            t_mask = mask_set_bit(t_mask, i)
         end
     end
-    return Binomial(lead, tail, l_idx, l_exp, t_idx, t_exp, l_mask, t_mask, deg)
+    return Binomial{M}(lead, tail, l_idx, l_exp, t_idx, t_exp, l_mask, t_mask, deg)
 end
 
-@inline function support_mask(v::Vector{Int})::UInt128
-    m = UInt128(0)
-    lim = min(length(v), 128)
-    @inbounds for i in 1:lim
+@inline function support_mask(v::Vector{Int}, ::Type{M})::M where {M <: BitMask}
+    m = mask_zero(M)
+    M === NoMask && return m
+    @inbounds for i in eachindex(v)
         if v[i] > 0
-            m |= UInt128(1) << (i - 1)
+            m = mask_set_bit(m, i)
         end
     end
     return m
@@ -99,22 +163,22 @@ function make_binomial!(
     return true, u_leads, u_leads ? su : sv
 end
 
-function make_binomial(u::Vector{Int}, v::Vector{Int}, last_var::Int)::Tuple{Bool, Binomial}
+function make_binomial(
+        u::Vector{Int}, v::Vector{Int}, last_var::Int, ::Type{M},
+    )::Tuple{Bool, Binomial{M}} where {M <: BitMask}
     uu = copy(u)
     vv = copy(v)
     nz, u_leads, deg = make_binomial!(uu, vv, last_var)
-    nz || return false, Binomial(uu, vv, Int[], Int[], Int[], Int[], UInt128(0), UInt128(0), 0)
+    nz || return false, Binomial{M}(uu, vv, Int[], Int[], Int[], Int[], mask_zero(M), mask_zero(M), 0)
     if u_leads
-        return true, build_binomial(uu, vv, deg)
+        return true, build_binomial(uu, vv, deg, M)
     else
-        return true, build_binomial(vv, uu, deg)
+        return true, build_binomial(vv, uu, deg, M)
     end
 end
 
-@inline function divides_lead(g::Binomial, m::Vector{Int}, m_mask::UInt128, K::Int)::Bool
-    if K <= 128 && (g.mask & ~m_mask) != UInt128(0)
-        return false
-    end
+@inline function divides_lead(g::Binomial{M}, m::Vector{Int}, m_mask::M)::Bool where {M <: BitMask}
+    mask_is_subset(g.mask, m_mask) || return false
     l_idx = g.lead_idx
     l_exp = g.lead_exp
     @inbounds for p in eachindex(l_idx, l_exp)
@@ -123,10 +187,10 @@ end
     return true
 end
 
-@inline function are_coprime_lead(g1::Binomial, g2::Binomial, K::Int)::Bool
-    if K <= 128
-        return (g1.mask & g2.mask) == UInt128(0)
-    end
+@inline are_coprime_lead(g1::Binomial{M}, g2::Binomial{M}) where {M <: BitMask} =
+    mask_is_disjoint(g1.mask, g2.mask)
+
+@inline function are_coprime_lead(g1::Binomial{NoMask}, g2::Binomial{NoMask})::Bool
     l1 = g1.lead_idx
     l2 = g2.lead
     @inbounds for p in eachindex(l1)
@@ -146,11 +210,9 @@ end
 end
 
 @inline function divides_lcm(
-        gk::Binomial, gi::Binomial, gj::Binomial, lcm_mask::UInt128, K::Int,
-    )::Bool
-    if K <= 128 && (gk.mask & ~lcm_mask) != UInt128(0)
-        return false
-    end
+        gk::Binomial{M}, gi::Binomial{M}, gj::Binomial{M}, lcm_mask::M,
+    )::Bool where {M <: BitMask}
+    mask_is_subset(gk.mask, lcm_mask) || return false
     l_idx = gk.lead_idx
     l_exp = gk.lead_exp
     li = gi.lead
@@ -163,88 +225,117 @@ end
     return true
 end
 
-# Zero-allocation Buchberger 2nd (chain) criterion over the active generator list.
-function is_chain_redundant(
-        i::Int, j::Int, p_deg::Int,
-        G::Vector{Binomial}, active_idxs::Vector{Int}, K::Int,
-    )::Bool
-    gi = G[i]
-    gj = G[j]
-    lcm_mask = K <= 128 ? (gi.mask | gj.mask) : UInt128(0)
-    @inbounds for k in active_idxs
-        (k == i || k == j) && continue
-        gk = G[k]
-        gk.deg <= p_deg || continue
-        divides_lcm(gk, gi, gj, lcm_mask, K) || continue
-        dik = lcm_deg(gi.lead, gk.lead, K)
-        djk = lcm_deg(gj.lead, gk.lead, K)
-        if (dik < p_deg || (dik == p_deg && k < j)) &&
-                (djk < p_deg || (djk == p_deg && k < i))
-            return true
-        end
-    end
-    return false
-end
-
-@inline function apply_binomial_step!(m::Vector{Int}, m_mask::UInt128, g::Binomial, K::Int)::UInt128
+@inline function apply_binomial_step!(
+        m::Vector{Int}, m_mask::M, g::Binomial{M},
+    )::M where {M <: BitMask}
     l_idx = g.lead_idx
     l_exp = g.lead_exp
     t_idx = g.tail_idx
     t_exp = g.tail_exp
-    if K <= 128
-        @inbounds for p in eachindex(l_idx, l_exp)
-            i = l_idx[p]
-            nv = m[i] - l_exp[p]
-            m[i] = nv
-            nv == 0 && (m_mask &= ~(UInt128(1) << (i - 1)))
-        end
-        @inbounds for p in eachindex(t_idx, t_exp)
-            i = t_idx[p]
-            m[i] += t_exp[p]
-        end
-        m_mask |= g.tail_mask
-    else
+    if M === NoMask
         @inbounds for p in eachindex(l_idx, l_exp)
             m[l_idx[p]] -= l_exp[p]
         end
         @inbounds for p in eachindex(t_idx, t_exp)
             m[t_idx[p]] += t_exp[p]
         end
+        return m_mask
     end
-    return m_mask
+    @inbounds for p in eachindex(l_idx, l_exp)
+        i = l_idx[p]
+        nv = m[i] - l_exp[p]
+        m[i] = nv
+        nv == 0 && (m_mask = mask_clear_bit(m_mask, i))
+    end
+    @inbounds for p in eachindex(t_idx, t_exp)
+        i = t_idx[p]
+        m[i] += t_exp[p]
+    end
+    return mask_union(m_mask, g.tail_mask)
 end
 
-function reduce_monomial!(
-        m::Vector{Int}, G::Vector{Binomial}, active_idxs::Vector{Int}, K::Int,
-    )::Nothing
-    m_mask = K <= 128 ? support_mask(m) : UInt128(0)
-    changed = true
-    while changed
-        changed = false
-        @inbounds for idx in active_idxs
-            g = G[idx]
-            if divides_lead(g, m, m_mask, K)
-                m_mask = apply_binomial_step!(m, m_mask, g, K)
-                changed = true
-                break
-            end
+@inline function find_divisor_in_word(
+        word::UInt64, base::Int, m::Vector{Int}, m_mask::M,
+        G::Vector{Binomial{M}}, by_var::Vector{Vector{Int}},
+    )::Int where {M <: BitMask}
+    w = word
+    @inbounds while w != UInt64(0)
+        tz = trailing_zeros(w)
+        v = base + tz
+        w &= w - UInt64(1)
+        for idx in by_var[v]
+            divides_lead(G[idx], m, m_mask) && return idx
         end
     end
-    return nothing
+    return 0
+end
+
+@inline function find_divisor_indexed(
+        m::Vector{Int}, m_mask::UInt64,
+        G::Vector{Binomial{UInt64}}, by_var::Vector{Vector{Int}}, ::Int,
+    )::Int
+    return find_divisor_in_word(m_mask, 1, m, m_mask, G, by_var)
+end
+
+@inline function find_divisor_indexed(
+        m::Vector{Int}, m_mask::UInt128,
+        G::Vector{Binomial{UInt128}}, by_var::Vector{Vector{Int}}, ::Int,
+    )::Int
+    lo = UInt64(m_mask & UInt128(0xffff_ffff_ffff_ffff))
+    idx = find_divisor_in_word(lo, 1, m, m_mask, G, by_var)
+    idx != 0 && return idx
+    hi = UInt64(m_mask >> 64)
+    return find_divisor_in_word(hi, 65, m, m_mask, G, by_var)
+end
+
+@inline function find_divisor_indexed(
+        m::Vector{Int}, m_mask::NTuple{W, UInt64},
+        G::Vector{Binomial{NTuple{W, UInt64}}}, by_var::Vector{Vector{Int}}, ::Int,
+    )::Int where {W}
+    @inbounds for j in 1:W
+        idx = find_divisor_in_word(m_mask[j], (j - 1) * 64 + 1, m, m_mask, G, by_var)
+        idx != 0 && return idx
+    end
+    return 0
+end
+
+@inline function find_divisor_indexed(
+        m::Vector{Int}, m_mask::NoMask,
+        G::Vector{Binomial{NoMask}}, by_var::Vector{Vector{Int}}, K::Int,
+    )::Int
+    @inbounds for v in 1:K
+        m[v] > 0 || continue
+        for idx in by_var[v]
+            divides_lead(G[idx], m, m_mask) && return idx
+        end
+    end
+    return 0
+end
+
+function reduce_monomial_indexed!(
+        m::Vector{Int}, G::Vector{Binomial{M}}, by_var::Vector{Vector{Int}}, K::Int,
+    )::Nothing where {M <: BitMask}
+    m_mask = support_mask(m, M)
+    while true
+        idx = find_divisor_indexed(m, m_mask, G, by_var, K)
+        idx == 0 && return nothing
+        m_mask = apply_binomial_step!(m, m_mask, @inbounds(G[idx]))
+    end
+    return
 end
 
 function reduce_monomial!(
-        m::Vector{Int}, G::Vector{Binomial}, K::Int, skip_idx::Int = 0,
-    )::Nothing
-    m_mask = K <= 128 ? support_mask(m) : UInt128(0)
+        m::Vector{Int}, G::Vector{Binomial{M}}, K::Int, skip_idx::Int = 0,
+    )::Nothing where {M <: BitMask}
+    m_mask = support_mask(m, M)
     changed = true
     while changed
         changed = false
         @inbounds for idx in eachindex(G)
             idx == skip_idx && continue
             g = G[idx]
-            if divides_lead(g, m, m_mask, K)
-                m_mask = apply_binomial_step!(m, m_mask, g, K)
+            if divides_lead(g, m, m_mask)
+                m_mask = apply_binomial_step!(m, m_mask, g)
                 changed = true
                 break
             end
@@ -253,7 +344,9 @@ function reduce_monomial!(
     return nothing
 end
 
-function s_pair!(uu::Vector{Int}, vv::Vector{Int}, g1::Binomial, g2::Binomial, K::Int)::Nothing
+function s_pair!(
+        uu::Vector{Int}, vv::Vector{Int}, g1::Binomial{M}, g2::Binomial{M}, K::Int,
+    )::Nothing where {M <: BitMask}
     @inbounds for i in 1:K
         a = g1.lead[i]
         b = g2.lead[i]
@@ -264,11 +357,13 @@ function s_pair!(uu::Vector{Int}, vv::Vector{Int}, g1::Binomial, g2::Binomial, K
     return nothing
 end
 
-function interreduce!(G::Vector{Binomial}, last_var::Int, K::Int)::Vector{Binomial}
-    oriented = Binomial[]
+function interreduce!(
+        G::Vector{Binomial{M}}, last_var::Int, K::Int,
+    )::Vector{Binomial{M}} where {M <: BitMask}
+    oriented = Binomial{M}[]
     sizehint!(oriented, length(G))
     for g in G
-        nz, b = make_binomial(g.lead, g.tail, last_var)
+        nz, b = make_binomial(g.lead, g.tail, last_var, M)
         nz && push!(oriented, b)
     end
 
@@ -280,7 +375,7 @@ function interreduce!(G::Vector{Binomial}, last_var::Int, K::Int)::Vector{Binomi
             (i == j || !keep[j]) && continue
             gj = oriented[j]
             gj.deg <= gi.deg || continue
-            if divides_lead(gj, gi.lead, gi.mask, K)
+            if divides_lead(gj, gi.lead, gi.mask)
                 if gj.deg == gi.deg && j > i && gj.lead == gi.lead
                     continue
                 end
@@ -291,13 +386,13 @@ function interreduce!(G::Vector{Binomial}, last_var::Int, K::Int)::Vector{Binomi
     end
     res = oriented[keep]
 
-    out = Binomial[]
+    out = Binomial{M}[]
     sizehint!(out, length(res))
     for i in eachindex(res)
         g = res[i]
         tail = copy(g.tail)
         reduce_monomial!(tail, res, K, i)
-        nz, b = make_binomial(g.lead, tail, last_var)
+        nz, b = make_binomial(g.lead, tail, last_var, M)
         nz && push!(out, b)
     end
     return out
@@ -311,21 +406,119 @@ end
     return nothing
 end
 
-function binomial_buchberger!(G::Vector{Binomial}, last_var::Int, K::Int)::Vector{Binomial}
-    G = interreduce!(G, last_var, K)
+@inline function register_watch!(
+        by_var::Vector{Vector{Int}}, g::Binomial, idx::Int,
+    )::Nothing
+    best_v = @inbounds g.lead_idx[1]
+    best_len = length(@inbounds by_var[best_v])
+    @inbounds for p in 2:length(g.lead_idx)
+        v = g.lead_idx[p]
+        lv = length(by_var[v])
+        if lv < best_len
+            best_v = v
+            best_len = lv
+        end
+    end
+    push!(@inbounds(by_var[best_v]), idx)
+    return nothing
+end
+
+# Exact Gebauer-Moeller criteria M, F, and product criterion on new pairs `(k, new_i)`.
+function add_pairs_gm!(
+        buckets::Vector{Vector{Tuple{Int, Int}}},
+        min_d::Int,
+        G::Vector{Binomial{M}},
+        new_i::Int,
+        K::Int,
+        cands::Vector{Tuple{Int, Bool, Int}},
+        kept_ks::Vector{Int},
+        kept_masks::Vector{M},
+    )::Int where {M <: BitMask}
+    r = @inbounds G[new_i]
+    empty!(cands)
+    @inbounds for k in 1:(new_i - 1)
+        gk = G[k]
+        cop = are_coprime_lead(gk, r)
+        d = cop ? (gk.deg + r.deg) : lcm_deg(gk.lead, r.lead, K)
+        push!(cands, (d, !cop, k))
+    end
+    sort!(cands)
+    empty!(kept_ks)
+    empty!(kept_masks)
+    @inbounds for (d, not_cop, k) in cands
+        gk = G[k]
+        mk = mask_union(gk.mask, r.mask)
+        redundant = false
+        for t in eachindex(kept_ks)
+            mask_is_subset(kept_masks[t], mk) || continue
+            if divides_lcm(G[kept_ks[t]], gk, r, mk)
+                redundant = true
+                break
+            end
+        end
+        redundant && continue
+        push!(kept_ks, k)
+        push!(kept_masks, mk)
+        if not_cop
+            push_bucket!(buckets, d, (k, new_i))
+            d < min_d && (min_d = d)
+        end
+    end
+    return min_d
+end
+
+function is_chain_redundant(
+        i::Int, j::Int, p_deg::Int,
+        G::Vector{Binomial{M}}, K::Int,
+    )::Bool where {M <: BitMask}
+    gi = G[i]
+    gj = G[j]
+    lcm_mask = mask_union(gi.mask, gj.mask)
+    @inbounds for k in eachindex(G)
+        (k == i || k == j) && continue
+        gk = G[k]
+        gk.deg <= p_deg || continue
+        divides_lcm(gk, gi, gj, lcm_mask) || continue
+        dik = lcm_deg(gi.lead, gk.lead, K)
+        dik < p_deg || continue
+        djk = lcm_deg(gj.lead, gk.lead, K)
+        djk < p_deg && return true
+    end
+    return false
+end
+
+function binomial_buchberger!(
+        G_in::Vector{Binomial{M}}, last_var::Int, K::Int,
+    )::Vector{Binomial{M}} where {M <: BitMask}
+    # Re-orient without dropping generators whose lead is divisible by another:
+    # dropping before a Groebner basis is reached would discard S-polynomial remainders.
+    G = Binomial{M}[]
+    sizehint!(G, length(G_in))
+    seen = Set{Tuple{Vector{Int}, Vector{Int}}}()
+    for g in G_in
+        nz, b = make_binomial(g.lead, g.tail, last_var, M)
+        if nz && !((b.lead, b.tail) in seen)
+            push!(seen, (b.lead, b.tail))
+            push!(G, b)
+        end
+    end
     sort!(G; by = g -> g.deg)
     nG = length(G)
-    active = trues(nG)
-    active_idxs = collect(1:nG)
+    by_var = [Int[] for _ in 1:K]
 
-    # Degree-bucketed critical pairs: O(1) push, O(1) pop of minimum-degree pair.
+    # Degree-bucketed critical pairs with Gebauer-Moeller filtering.
     buckets = Vector{Vector{Tuple{Int, Int}}}()
     min_d = typemax(Int)
-    for i in 1:nG, j in (i + 1):nG
-        are_coprime_lead(G[i], G[j], K) && continue
-        d = lcm_deg(G[i].lead, G[j].lead, K)
-        push_bucket!(buckets, d, (i, j))
-        d < min_d && (min_d = d)
+    cands = Tuple{Int, Bool, Int}[]
+    kept_ks = Int[]
+    kept_masks = M[]
+    for i in 1:nG
+        register_watch!(by_var, G[i], i)
+        if i > 1
+            min_d = add_pairs_gm!(
+                buckets, min_d, G, i, K, cands, kept_ks, kept_masks,
+            )
+        end
     end
 
     uu = Vector{Int}(undef, K)
@@ -340,47 +533,30 @@ function binomial_buchberger!(G::Vector{Binomial}, last_var::Int, K::Int)::Vecto
         i, j = pop!(bkt)
         p_deg = min_d
 
-        (active[i] && active[j]) || continue
-        is_chain_redundant(i, j, p_deg, G, active_idxs, K) && continue
+        is_chain_redundant(i, j, p_deg, G, K) && continue
 
         s_pair!(uu, vv, G[i], G[j], K)
-        reduce_monomial!(uu, G, active_idxs, K)
-        reduce_monomial!(vv, G, active_idxs, K)
+        reduce_monomial_indexed!(uu, G, by_var, K)
+        reduce_monomial_indexed!(vv, G, by_var, K)
         nz, u_leads, deg = make_binomial!(uu, vv, last_var)
         if nz
             r = if u_leads
-                build_binomial(copy(uu), copy(vv), deg)
+                build_binomial(copy(uu), copy(vv), deg, M)
             else
-                build_binomial(copy(vv), copy(uu), deg)
+                build_binomial(copy(vv), copy(uu), deg, M)
             end
-            # Retire any existing active generator whose leading term is divisible by r.lead
-            write_pos = 0
-            @inbounds for pos in eachindex(active_idxs)
-                k = active_idxs[pos]
-                if r.deg <= G[k].deg && divides_lead(r, G[k].lead, G[k].mask, K)
-                    active[k] = false
-                else
-                    write_pos += 1
-                    active_idxs[write_pos] = k
-                end
-            end
-            resize!(active_idxs, write_pos)
             push!(G, r)
-            push!(active, true)
             new_i = length(G)
-            @inbounds for k in active_idxs
-                are_coprime_lead(G[k], r, K) && continue
-                d = lcm_deg(G[k].lead, r.lead, K)
-                push_bucket!(buckets, d, (k, new_i))
-                d < min_d && (min_d = d)
-            end
-            push!(active_idxs, new_i)
+            register_watch!(by_var, r, new_i)
+            min_d = add_pairs_gm!(
+                buckets, min_d, G, new_i, K, cands, kept_ks, kept_masks,
+            )
         end
     end
-    return interreduce!(G[active], last_var, K)
+    return interreduce!(G, last_var, K)
 end
 
-function var_appears_in(G::Vector{Binomial}, j::Int)::Bool
+function var_appears_in(G::Vector{Binomial{M}}, j::Int)::Bool where {M <: BitMask}
     for g in G
         if g.lead[j] > 0 || g.tail[j] > 0
             return true
@@ -544,29 +720,31 @@ function reduced_kernel_binomials(A::AbstractMatrix{<:Integer})::Vector{Tuple{Ve
     return out
 end
 
-function propagate_saturated!(saturated::BitVector, G::Vector{Binomial}, K::Int)::Nothing
-    if K <= 128
-        sat_mask = UInt128(0)
+function propagate_saturated!(
+        saturated::BitVector, G::Vector{Binomial{M}}, K::Int,
+    )::Nothing where {M <: BitMask}
+    if M !== NoMask
+        sat_mask = mask_zero(M)
         @inbounds for i in 1:K
-            saturated[i] && (sat_mask |= UInt128(1) << (i - 1))
+            saturated[i] && (sat_mask = mask_set_bit(sat_mask, i))
         end
         changed = true
         while changed
             changed = false
             for g in G
-                lead_sat = (g.mask & ~sat_mask) == UInt128(0)
-                tail_sat = (g.tail_mask & ~sat_mask) == UInt128(0)
+                lead_sat = mask_is_subset(g.mask, sat_mask)
+                tail_sat = mask_is_subset(g.tail_mask, sat_mask)
                 if lead_sat && !tail_sat
-                    sat_mask |= g.tail_mask
+                    sat_mask = mask_union(sat_mask, g.tail_mask)
                     changed = true
                 elseif tail_sat && !lead_sat
-                    sat_mask |= g.mask
+                    sat_mask = mask_union(sat_mask, g.mask)
                     changed = true
                 end
             end
         end
         @inbounds for i in 1:K
-            saturated[i] = !iszero(sat_mask & (UInt128(1) << (i - 1)))
+            saturated[i] = mask_has_bit(sat_mask, i)
         end
         return nothing
     end
@@ -604,15 +782,13 @@ function propagate_saturated!(saturated::BitVector, G::Vector{Binomial}, K::Int)
     return nothing
 end
 
-function toric_ideal_generators_from_binomials(
-        lat_bins::Vector{Tuple{Vector{Int}, Vector{Int}}}, K::Int,
-    )::Vector{Tuple{Vector{Int}, Vector{Int}}}
-    isempty(lat_bins) && return Tuple{Vector{Int}, Vector{Int}}[]
-
-    G = Binomial[]
+function toric_ideal_generators_typed(
+        lat_bins::Vector{Tuple{Vector{Int}, Vector{Int}}}, K::Int, ::Type{M},
+    )::Vector{Tuple{Vector{Int}, Vector{Int}}} where {M <: BitMask}
+    G = Binomial{M}[]
     sizehint!(G, length(lat_bins))
     for (u, v) in lat_bins
-        nz, b = make_binomial(u, v, K)
+        nz, b = make_binomial(u, v, K, M)
         nz && push!(G, b)
     end
     isempty(G) && return Tuple{Vector{Int}, Vector{Int}}[]
@@ -651,6 +827,16 @@ function toric_ideal_generators_from_binomials(
     return Tuple{Vector{Int}, Vector{Int}}[(g.lead, g.tail) for g in G]
 end
 
+function toric_ideal_generators_from_binomials(
+        lat_bins::Vector{Tuple{Vector{Int}, Vector{Int}}}, K::Int,
+    )::Vector{Tuple{Vector{Int}, Vector{Int}}}
+    isempty(lat_bins) && return Tuple{Vector{Int}, Vector{Int}}[]
+    K <= 64 && return toric_ideal_generators_typed(lat_bins, K, UInt64)
+    K <= 128 && return toric_ideal_generators_typed(lat_bins, K, UInt128)
+    K <= 256 && return toric_ideal_generators_typed(lat_bins, K, NTuple{4, UInt64})
+    K <= 512 && return toric_ideal_generators_typed(lat_bins, K, NTuple{8, UInt64})
+    return toric_ideal_generators_typed(lat_bins, K, NoMask)
+end
 function toric_ideal_generators(A::AbstractMatrix{<:Integer})::Vector{Tuple{Vector{Int}, Vector{Int}}}
     return toric_ideal_generators_from_binomials(reduced_kernel_binomials(A), size(A, 2))
 end
