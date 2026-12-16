@@ -4,6 +4,7 @@
 @enumx SystemEvaluatorTag::UInt8 begin
     KERNELS
     TOTAL_DEGREE
+    MULTI_HOMOGENEOUS
     AFFINE_CHART
     SLICED
     RANDOMIZED
@@ -22,6 +23,15 @@ function Serialization.serialize(s::Serialization.AbstractSerializer, ev::System
             Serialization.serialize(s, SystemEvaluatorTag.TOTAL_DEGREE)
             Serialization.serialize(s, sys.degrees)
             Serialization.serialize(s, Vector{Float64}(sys.scales))
+        end
+        SystemBackend.MultiHomogeneousStart(sys) => begin
+            Serialization.serialize(s, SystemEvaluatorTag.MULTI_HOMOGENEOUS)
+            Serialization.serialize(s, sys.D)
+            Serialization.serialize(s, sys.k)
+            Serialization.serialize(s, sys.groups)
+            Serialization.serialize(s, sys.C)
+            Serialization.serialize(s, sys.is_proj)
+            Serialization.serialize(s, sys.n)
         end
         SystemBackend.AffineChart(sys) => begin
             Serialization.serialize(s, SystemEvaluatorTag.AFFINE_CHART)
@@ -66,6 +76,14 @@ function Serialization.deserialize(
         degrees = Serialization.deserialize(s)::Vector{Int}
         scales = Serialization.deserialize(s)::Vector{Float64}
         return SystemEvaluator(TotalDegreeStartSystem(degrees, scales))
+    elseif tag == SystemEvaluatorTag.MULTI_HOMOGENEOUS
+        D = Serialization.deserialize(s)::Matrix{Int}
+        k = Serialization.deserialize(s)::Vector{Int}
+        groups = Serialization.deserialize(s)::Vector{Vector{Int}}
+        C = Serialization.deserialize(s)::Vector{Matrix{ComplexF64}}
+        is_proj = Serialization.deserialize(s)::Vector{Bool}
+        n = Serialization.deserialize(s)::Int
+        return SystemEvaluator(MultiHomogeneousStartSystem(D, k, groups, C, is_proj, n))
     elseif tag == SystemEvaluatorTag.AFFINE_CHART
         inner = Serialization.deserialize(s)::SystemEvaluator
         chart = Serialization.deserialize(s)::AffineChart

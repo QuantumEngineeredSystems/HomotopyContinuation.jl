@@ -105,16 +105,16 @@ function track!(
 end
 
 function PathResult(T::SubspaceTracker)::PathResult
-    pr = PathResult(T.tracker)
+    pr = PathResult(T.tracker; projective_groups = T.projective_groups)
     if T.coords == SubspaceCoords.INTRINSIC
-        return with_projective_groups(to_ambient(pr, T.intrinsic), T.projective_groups)
+        return to_ambient(pr, T.intrinsic)
     end
     if !isempty(T.chart) && is_success(pr) && !is_singular(pr)
         sol = copy(pr.solution)
         on_chart!(sol, T.chart)
         pr = update_path_result(pr; solution = sol)
     end
-    return with_projective_groups(pr, T.projective_groups)
+    return pr
 end
 
 accuracy(T::SubspaceTracker)::Float64 = accuracy(T.tracker)
@@ -139,23 +139,32 @@ end
 # Copied: the caller's `starts` outlives the result and a sweep reuses it per target.
 function track_path!(
         ws::AmbientWorkerState, x₀::Vector{ComplexF64}, k::Int,
+        groups::Vector{Vector{Int}} = Vector{Int}[],
     )::PathResult
     track!(ws.tracker, x₀)
-    return PathResult(ws.tracker; path_number = k, start_solution = copy(x₀))
+    return PathResult(
+        ws.tracker; path_number = k, start_solution = copy(x₀), projective_groups = groups,
+    )
 end
 
 function track_path!(
         ws::SubspaceTracker, x₀::Vector{ComplexF64}, k::Int,
+        groups::Vector{Vector{Int}} = ws.projective_groups,
     )::PathResult
     if ws.coords == SubspaceCoords.EXTRINSIC
         track!(ws.tracker, x₀)
-        pr = PathResult(ws.tracker; path_number = k, start_solution = copy(x₀))
-        return with_projective_groups(pr, ws.projective_groups)
+        return PathResult(
+            ws.tracker; path_number = k, start_solution = copy(x₀),
+            projective_groups = groups,
+        )
     end
     intrinsic_coordinates!(ws.u, ws.intrinsic, x₀, complex(1.0))
     track!(ws.tracker, ws.u)
-    pr = PathResult(ws.tracker; path_number = k, start_solution = copy(x₀))
-    return with_projective_groups(to_ambient(pr, ws.intrinsic), ws.projective_groups)
+    pr = PathResult(
+        ws.tracker; path_number = k, start_solution = copy(x₀),
+        projective_groups = groups,
+    )
+    return to_ambient(pr, ws.intrinsic)
 end
 
 function check_subspace_pair(

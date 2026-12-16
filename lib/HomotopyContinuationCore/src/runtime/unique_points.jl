@@ -85,9 +85,15 @@ Otherwise `v` is inserted and `(id, true)` is returned.
 function add_point!(UP::UniquePoints, v::AbstractVector, id::Int, tol::Real)
     check_unique_point(UP, v)
     check_option(0 <= tol < Inf, :tol, tol, "non-negative and finite")
-    found_id = search_in_radius(UP, v, tol)
+    ftol = Float64(tol)
+    if isempty(UP.group_actions)
+        found_id, added = find_or_insert!(UP.tree, v, id, nextfloat(ftol), accept_any)
+        added && (UP.npoints += 1)
+        return (found_id, added)
+    end
+    found_id = search_in_radius(UP, v, ftol)
     iszero(found_id) || return (found_id, false)
-    return insert_new_point!(UP, v, id, Float64(tol), 0.0)
+    return insert_new_point!(UP, v, id, ftol, 0.0)
 end
 
 function insert_new_point!(
@@ -150,6 +156,17 @@ function add_point!(
     check_unique_point(UP, v)
     check_option(0 <= atol < Inf, :atol, atol, "non-negative and finite")
     check_option(0 <= rtol < Inf, :rtol, rtol, "non-negative and finite")
+    if isempty(UP.group_actions)
+        tree = UP.tree
+        distance = tree.distance
+        nv = point_norm(distance, v)
+        radius = tree.triangle_inequality ? match_radius(nv, atol, rtol) : Inf
+        found_id, added = find_or_insert!(
+            tree, v, id, radius, MatchesPoint(distance, v, nv, UP.zero_vec, atol, rtol),
+        )
+        added && (UP.npoints += 1)
+        return (found_id, added)
+    end
     found_id = find_match(UP, v, atol, rtol)
     iszero(found_id) || return (found_id, false)
     return insert_new_point!(UP, v, id, atol, rtol)

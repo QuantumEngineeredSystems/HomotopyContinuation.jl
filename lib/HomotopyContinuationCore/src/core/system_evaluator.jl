@@ -5,6 +5,9 @@
     struct TotalDegreeStart
         sys::TotalDegreeStartSystem
     end
+    struct MultiHomogeneousStart
+        sys::MultiHomogeneousStartSystem
+    end
     struct AffineChart
         sys::AffineChartSystem{SystemBackend}
     end
@@ -35,6 +38,8 @@ SystemEvaluator(kernels::EvaluatorKernels)::SystemEvaluator =
     SystemEvaluator(Evaluator(kernels))
 SystemEvaluator(F::TotalDegreeStartSystem)::SystemEvaluator =
     SystemBackend.TotalDegreeStart(F)
+SystemEvaluator(F::MultiHomogeneousStartSystem)::SystemEvaluator =
+    SystemBackend.MultiHomogeneousStart(F)
 SystemEvaluator(F::AffineChartSystem{SystemEvaluator})::SystemEvaluator =
     SystemBackend.AffineChart(F)
 SystemEvaluator(F::LinearRowsSystem{SystemEvaluator})::SystemEvaluator =
@@ -68,6 +73,7 @@ function system_evaluator(S::SystemEvaluator)::SystemEvaluator
     return @match S begin
         SystemBackend.Kernels(sys) => SystemEvaluator(EvaluatorKernels(sys))
         SystemBackend.TotalDegreeStart(sys) => SystemEvaluator(clone_system(sys))
+        SystemBackend.MultiHomogeneousStart(sys) => SystemEvaluator(clone_system(sys))
         SystemBackend.AffineChart(sys) => SystemEvaluator(clone_system(sys))
         SystemBackend.Sliced(sys) => SystemEvaluator(clone_system(sys))
         SystemBackend.Randomized(sys) => SystemEvaluator(clone_system(sys))
@@ -84,6 +90,7 @@ function Base.size(S::SystemEvaluator)::Tuple{Int, Int}
     return @match S begin
         SystemBackend.Kernels(sys) => size(sys)
         SystemBackend.TotalDegreeStart(sys) => size(sys)
+        SystemBackend.MultiHomogeneousStart(sys) => size(sys)
         SystemBackend.AffineChart(sys) => size(sys)
         SystemBackend.Sliced(sys) => size(sys)
         SystemBackend.Randomized(sys) => size(sys)
@@ -96,6 +103,7 @@ function nparameters(S::SystemEvaluator)::Int
     return @match S begin
         SystemBackend.Kernels(sys) => nparameters(sys)
         SystemBackend.TotalDegreeStart(sys) => nparameters(sys)
+        SystemBackend.MultiHomogeneousStart(sys) => nparameters(sys)
         SystemBackend.AffineChart(sys) => nparameters(sys)
         SystemBackend.Sliced(sys) => nparameters(sys)
         SystemBackend.Randomized(sys) => nparameters(sys)
@@ -118,6 +126,7 @@ function extended_jacobian_supported(S::SystemEvaluator)::Bool
     return @match S begin
         SystemBackend.Kernels(_) => true
         SystemBackend.TotalDegreeStart(_) => true
+        SystemBackend.MultiHomogeneousStart(_) => true
         SystemBackend.AffineChart(sys) => extended_jacobian_supported(sys.system)
         SystemBackend.Sliced(sys) => extended_jacobian_supported(sys.system)
         SystemBackend.Randomized(sys) => extended_jacobian_supported(sys.system)
@@ -142,6 +151,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate!(u, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate!(u, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate!(u, sys, x, p)
         SystemBackend.AffineChart(sys) => evaluate!(u, sys, x, p)
         SystemBackend.Sliced(sys) => evaluate!(u, sys, x, p)
         SystemBackend.Randomized(sys) => evaluate!(u, sys, x, p)
@@ -158,6 +168,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate!(u, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate!(u, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate!(u, sys, x, p)
         _ => evaluate_wrapped!(u, S, x, p)
     end
     return nothing
@@ -170,6 +181,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate!(u, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate!(u, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate!(u, sys, x, p)
         _ => evaluate_wrapped!(u, S, x, p)
     end
     return nothing
@@ -182,6 +194,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate!(u, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate!(u, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate!(u, sys, x, p)
         _ => evaluate_wrapped!(u, S, x, p)
     end
     return nothing
@@ -194,6 +207,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.AffineChart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.Sliced(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.Randomized(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
@@ -210,6 +224,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         _ => evaluate_and_jacobian_wrapped!(u, U, S, x, p)
     end
     return nothing
@@ -222,6 +237,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, x, tp)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.AffineChart(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.Sliced(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.Randomized(sys) => taylor!(u, v, sys, x, tp)
@@ -238,6 +254,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, x, tp)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, x, tp)
         _ => taylor_wrapped!(u, v, S, x, tp)
     end
     return nothing
@@ -252,6 +269,7 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
                 SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, p)
                 SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, p)
                 SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, p)
                 SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, p)
@@ -268,6 +286,7 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, tp)
@@ -284,6 +303,7 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
                 SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, p)
                 _ => taylor_wrapped!(u, v, S, tx, p)
             end
             return nothing
@@ -296,6 +316,7 @@ for (K, N) in ((1, 2), (2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, tp)
                 _ => taylor_wrapped!(u, v, S, tx, tp)
             end
             return nothing
@@ -312,6 +333,7 @@ for (K, N) in ((2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, tp)
@@ -328,6 +350,7 @@ for (K, N) in ((2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, tp)
                 SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, tp)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, tp)
                 _ => taylor_wrapped!(u, v, S, tx, tp)
             end
             return nothing
@@ -342,6 +365,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.AffineChart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.Sliced(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.Randomized(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
@@ -360,6 +384,7 @@ for (K, N) in ((2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
                 SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
                 _ => taylor_pair_wrapped!(u_prev, u_curr, v, S, tx, p)
             end
             return nothing
@@ -373,6 +398,7 @@ for (K, N) in ((2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, tp)
                 SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, EMPTY_PARAMS)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, EMPTY_PARAMS)
                 SystemBackend.AffineChart(sys) => begin
                     taylor_pair!(u_prev, u_curr, v, sys.system, tx, tp)
                     m = size(sys.system)[1]
@@ -407,6 +433,7 @@ for (K, N) in ((2, 3), (3, 4))
             @match S begin
                 SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, tp)
                 SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, EMPTY_PARAMS)
+                SystemBackend.MultiHomogeneousStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, EMPTY_PARAMS)
                 _ => taylor_pair_param_wrapped!(u_prev, u_curr, v, S, tx, tp)
             end
             return nothing
@@ -421,6 +448,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.AffineChart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.Sliced(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.Randomized(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
@@ -437,6 +465,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         SystemBackend.TotalDegreeStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
+        SystemBackend.MultiHomogeneousStart(sys) => evaluate_and_jacobian!(u, U, sys, x, p)
         _ => evaluate_and_jacobian_df64_wrapped!(u, U, S, x, p)
     end
     return nothing
@@ -449,6 +478,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, x, tp)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.AffineChart(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.Sliced(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.Randomized(sys) => taylor!(u, v, sys, x, tp)
@@ -465,6 +495,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor!(u, v, sys, x, tp)
         SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, x, tp)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, x, tp)
         _ => taylor_df64_wrapped!(u, v, S, x, tp)
     end
     return nothing
@@ -483,6 +514,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
         SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, p)
         SystemBackend.AffineChart(sys) => taylor!(u, v, sys, tx, p)
         SystemBackend.Sliced(sys) => taylor!(u, v, sys, tx, p)
         SystemBackend.Randomized(sys) => taylor!(u, v, sys, tx, p)
@@ -505,6 +537,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor!(u, v, sys, tx, p)
         SystemBackend.TotalDegreeStart(sys) => taylor!(u, v, sys, tx, p)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor!(u, v, sys, tx, p)
         _ => taylor_df64_wrapped!(u, v, S, tx, p)
     end
     return nothing
@@ -518,6 +551,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.AffineChart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.Sliced(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.Randomized(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
@@ -535,6 +569,7 @@ end
     @match S begin
         SystemBackend.Kernels(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         SystemBackend.TotalDegreeStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
+        SystemBackend.MultiHomogeneousStart(sys) => taylor_pair!(u_prev, u_curr, v, sys, tx, p)
         _ => taylor_pair_df64_wrapped!(u_prev, u_curr, v, S, tx, p)
     end
     return nothing

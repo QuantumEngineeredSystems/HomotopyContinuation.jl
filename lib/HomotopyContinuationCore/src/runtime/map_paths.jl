@@ -125,9 +125,37 @@ mutable struct PathReport{P}
     const progress::P
     const stats::ProgressStats
     tracked::Int
+    const atomic_tracked::Threads.Atomic{Int}
+    const atomic_nonsingular::Threads.Atomic{Int}
+    const atomic_singular::Threads.Atomic{Int}
+    const atomic_nonsingular_real::Threads.Atomic{Int}
+    const atomic_singular_real::Threads.Atomic{Int}
+    const next_draw_ns::Threads.Atomic{UInt64}
+    const dt_ns::UInt64
+    const draw_lock::ReentrantLock
 end
 
-PathReport(progress::P) where {P} = PathReport{P}(progress, ProgressStats(), 0)
+function progress_dt_ns(progress::ProgressBar)::UInt64
+    return round(UInt64, clamp(progress.core.dt, 0.0, 1.0e9) * 1.0e9)
+end
+progress_dt_ns(::Any)::UInt64 = UInt64(200_000_000)
+
+function PathReport(progress::P) where {P}
+    dt_ns = progress_dt_ns(progress)
+    return PathReport{P}(
+        progress,
+        ProgressStats(),
+        0,
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{UInt64}(time_ns() + dt_ns + UInt64(300_000_000)),
+        dt_ns,
+        ReentrantLock(),
+    )
+end
 
 function (r::PathReport)(::Int, pr::PathResult)::Nothing
     r.tracked += 1
@@ -137,12 +165,133 @@ end
 
 struct StepReport{P}
     progress::P
+    base::Int
+    count::Threads.Atomic{Int}
+    next_draw_ns::Threads.Atomic{UInt64}
+    dt_ns::UInt64
+    draw_lock::ReentrantLock
 end
 
-(r::StepReport)(::Int, _)::Nothing = next_progress!(r.progress)
+function StepReport(progress::P) where {P}
+    dt_ns = progress_dt_ns(progress)
+    base = progress isa ProgressBar ? progress.counter : 0
+    return StepReport{P}(
+        progress,
+        base,
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{UInt64}(time_ns() + dt_ns + UInt64(300_000_000)),
+        dt_ns,
+        ReentrantLock(),
+    )
+end
+
+(r::StepReport{NoProgress})(::Int, _)::Nothing = nothing
+function (r::StepReport)(::Int, _)::Nothing
+    Threads.atomic_add!(r.count, 1)
+    next_progress!(r.progress)
+    return nothing
+end
 
 path_report(::NoProgress)::NoReport = NoReport()
 path_report(progress::ProgressBar)::PathReport{ProgressBar} = PathReport(progress)
+
+struct NoStop end
+
+(::NoStop)(_)::Bool = false
+
+"""
+    stops_after(stop, r) -> Bool
+
+Whether the result `r` ends a [`map_paths`](@ref) call under the criterion `stop`:
+the results at the positions before and at `r` are returned and none after.
+"""
+stops_after(::NoStop, _)::Bool = false
+stops_after(::NoStop, ::PathResult)::Bool = false
+stops_after(stop::EarlyStop, r::PathResult)::Bool = is_success(r) && stop.f(r)
+stops_after(stop::S, r::PathResult) where {S} = is_success(r) && stop(r)::Bool
+
+# Unordered atomic progress reporting is used only when `stop === NoStop()` (every
+# path is guaranteed to belong to the returned vector unless an error occurs) and
+# `report` is one of the internal display reporters. Custom callbacks or early-stop
+# runs keep the strict-order `PathLedger`.
+is_unordered_report(::NoReport, ::NoStop)::Bool = true
+is_unordered_report(::StepReport{NoProgress}, ::NoStop)::Bool = true
+is_unordered_report(::PathReport{ProgressBar}, ::NoStop)::Bool = true
+is_unordered_report(::StepReport{ProgressBar}, ::NoStop)::Bool = true
+is_unordered_report(_, _)::Bool = false
+
+report_unordered!(::NoReport, ::Int, _)::Nothing = nothing
+report_unordered!(::StepReport{NoProgress}, ::Int, _)::Nothing = nothing
+
+function draw_atomic_path_progress!(
+        r::PathReport{ProgressBar}, count::Int = r.atomic_tracked[],
+    )::Nothing
+    update_progress!(
+        r.progress, count,
+        r.atomic_nonsingular[],
+        r.atomic_singular[],
+        r.atomic_nonsingular_real[],
+        r.atomic_singular_real[],
+    )
+    return nothing
+end
+
+function report_unordered!(r::PathReport{ProgressBar}, ::Int, pr::PathResult)::Nothing
+    if is_success(pr)
+        rl = is_real(pr)
+        if counts_as_singular(pr)
+            Threads.atomic_add!(r.atomic_singular, 1)
+            rl && Threads.atomic_add!(r.atomic_singular_real, 1)
+        else
+            Threads.atomic_add!(r.atomic_nonsingular, 1)
+            rl && Threads.atomic_add!(r.atomic_nonsingular_real, 1)
+        end
+    end
+    Threads.atomic_add!(r.atomic_tracked, 1)
+    if time_ns() >= r.next_draw_ns[]
+        if trylock(r.draw_lock)
+            try
+                # Cap in-loop draws below `r.progress.n` so `flush_report!` performs the
+                # single authoritative final draw after all worker atomics have settled.
+                c = min(r.atomic_tracked[], r.progress.n - 1)
+                c > r.progress.counter && draw_atomic_path_progress!(r, c)
+                r.next_draw_ns[] = time_ns() + r.dt_ns
+            finally
+                unlock(r.draw_lock)
+            end
+        end
+    end
+    return nothing
+end
+
+function report_unordered!(r::StepReport{ProgressBar}, ::Int, _)::Nothing
+    Threads.atomic_add!(r.count, 1)
+    if time_ns() >= r.next_draw_ns[]
+        if trylock(r.draw_lock)
+            try
+                c = min(r.base + r.count[], r.progress.n - 1)
+                c > r.progress.counter && update_progress!(r.progress, c)
+                r.next_draw_ns[] = time_ns() + r.dt_ns
+            finally
+                unlock(r.draw_lock)
+            end
+        end
+    end
+    return nothing
+end
+
+flush_report!(_)::Nothing = nothing
+function flush_report!(r::PathReport{ProgressBar})::Nothing
+    ntracked = r.atomic_tracked[]
+    ntracked > 0 && r.progress.counter < ntracked && draw_atomic_path_progress!(r)
+    return nothing
+end
+function flush_report!(r::StepReport{ProgressBar})::Nothing
+    c = r.count[]
+    target = r.base + c
+    c > 0 && r.progress.counter < target && update_progress!(r.progress, target)
+    return nothing
+end
 
 # Results are reported in position order, so a path above the final stop is never
 # reported.
@@ -154,16 +303,16 @@ mutable struct PathLedger
     const failed::Vector{Task}
 end
 
-PathLedger(n::Int) = PathLedger(ReentrantLock(), falses(n), 0, n + 1, Task[])
+PathLedger(n::Int, done_len::Int = n) = PathLedger(ReentrantLock(), falses(done_len), 0, n + 1, Task[])
 
-report_done!(
-    ::Union{NoReport, StepReport{NoProgress}}, ::PathLedger, ::Vector{R}, ::UnitRange{Int},
-    ::Int, ::Threads.Atomic{Int},
-) where {R} = nothing
 function report_done!(
         report::P, ledger::PathLedger, results::Vector{R}, idxs::UnitRange{Int}, k::Int,
-        stop_at::Threads.Atomic{Int},
-    )::Nothing where {P, R}
+        stop_at::Threads.Atomic{Int}, stop::S,
+    )::Nothing where {P, R, S}
+    if is_unordered_report(report, stop)
+        report_unordered!(report, idxs[k], results[k])
+        return nothing
+    end
     @lock ledger.lock begin
         ledger.done[k] = true
         while ledger.reported < min(stop_at[], length(results)) &&
@@ -192,21 +341,6 @@ function record_failure!(ledger::PathLedger, k::Int)::Nothing
     end
     return nothing
 end
-
-struct NoStop end
-
-(::NoStop)(_)::Bool = false
-
-"""
-    stops_after(stop, r) -> Bool
-
-Whether the result `r` ends a [`map_paths`](@ref) call under the criterion `stop`:
-the results at the positions before and at `r` are returned and none after.
-"""
-stops_after(::NoStop, _)::Bool = false
-stops_after(::NoStop, ::PathResult)::Bool = false
-stops_after(stop::EarlyStop, r::PathResult)::Bool = is_success(r) && stop.f(r)
-stops_after(stop::S, r::PathResult) where {S} = is_success(r) && stop(r)::Bool
 
 """
     map_paths(exec::AbstractExecutor, pool::WorkerPool, work::PathWork{R}, idxs::UnitRange{Int};
@@ -323,7 +457,8 @@ function map_locked!(
         have < nt && resize!(pool.states, nt)
         counter = Threads.Atomic{Int}(0)
         stop_at = Threads.Atomic{Int}(n + 1)
-        ledger = PathLedger(n)
+        unordered = is_unordered_report(report, stop)
+        ledger = PathLedger(n, unordered ? 0 : n)
         tasks = Task[
             Threads.@spawn(
                 claim_paths!(
@@ -339,6 +474,7 @@ function map_locked!(
         end
         # A failure above the stop position is one the inline loop never reaches.
         ledger.failed_at <= min(stop_at[], n) && throw(TaskFailedException(only(ledger.failed)))
+        unordered && flush_report!(report)
         return resize!(results, min(stop_at[], n))
     finally
         release_single_threaded_blas()
@@ -380,7 +516,7 @@ function claim_paths!(
             r = work(state, idxs[k])
             results[k] = r
             stops_after(stop, r) && Threads.atomic_min!(stop_at, k)
-            report_done!(report, ledger, results, idxs, k, stop_at)
+            report_done!(report, ledger, results, idxs, k, stop_at, stop)
         end
     catch
         record_failure!(ledger, k)

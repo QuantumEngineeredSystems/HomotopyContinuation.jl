@@ -106,7 +106,7 @@ using StraightLinePrograms: @var, Expression, subs,
     TaylorVector, InstructionSequence, CompileMode,
     FSVec, FSMat,
     stable_sortperm, isgreater_than, insertion_sort!,
-    is_variable, variable_array,
+    is_variable,
     as_variables, as_expressions,
     divide_coefficients, expression_scale, has_real_coefficients,
     expression_degrees, weighted_degrees, variable_group_degrees, default_variables,
@@ -133,6 +133,7 @@ include("primitives/linear_algebra/extended.jl")
 include("core/abstract_types.jl")
 include("core/affine_subspace.jl")
 include("core/total_degree_start_system.jl")
+include("core/multi_homogeneous_start_system.jl")
 include("core/affine_chart_system.jl")
 include("core/linear_rows_system.jl")
 include("core/randomized_system.jl")

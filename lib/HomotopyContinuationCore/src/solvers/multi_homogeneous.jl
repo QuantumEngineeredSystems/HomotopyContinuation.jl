@@ -118,30 +118,56 @@ end
 
 function bezout_assignments(D::Matrix{Int}, k::Vector{Int})::Vector{Vector{Int}}
     out = Vector{Vector{Int}}()
-    collect_assignments!(out, Vector{Int}(undef, size(D, 2)), copy(k), D, 1)
+    M, N = size(D)
+    sum(k) == N || return out
+    suffix_has = Matrix{Int}(undef, M, N + 1)
+    @inbounds for j in 1:M
+        suffix_has[j, N + 1] = 0
+        for i in N:-1:1
+            suffix_has[j, i] = suffix_has[j, i + 1] + (D[j, i] > 0 ? 1 : 0)
+        end
+        suffix_has[j, 1] < k[j] && return out
+    end
+    collect_assignments!(out, Vector{Int}(undef, N), copy(k), D, suffix_has, 1)
     return out
 end
 
 function collect_assignments!(
         out::Vector{Vector{Int}}, assignment::Vector{Int},
-        remaining::Vector{Int}, D::Matrix{Int}, i::Int,
+        remaining::Vector{Int}, D::Matrix{Int}, suffix_has::Matrix{Int}, i::Int,
     )::Nothing
     if i > length(assignment)
         push!(out, copy(assignment))
         return nothing
     end
-    for j in eachindex(remaining)
+    M = length(remaining)
+    @inbounds for j in 1:M
         (remaining[j] > 0 && D[j, i] > 0) || continue
+        feasible = true
+        for m in 1:M
+            rem = remaining[m] - (m == j ? 1 : 0)
+            if rem > suffix_has[m, i + 1]
+                feasible = false
+                break
+            end
+        end
+        feasible || continue
         remaining[j] -= 1
         assignment[i] = j
-        collect_assignments!(out, assignment, remaining, D, i + 1)
+        collect_assignments!(out, assignment, remaining, D, suffix_has, i + 1)
         remaining[j] += 1
     end
     return nothing
 end
 
-assignment_paths(D::Matrix{Int}, assignment::Vector{Int})::Int =
-    prod(i -> D[assignment[i], i], eachindex(assignment); init = 1)
+function assignment_paths(D::Matrix{Int}, assignment::Vector{Int})::Int
+    p = 1
+    @inbounds for i in eachindex(assignment)
+        p, ovf = Base.Checked.mul_with_overflow(p, D[assignment[i], i])
+        ovf && multi_bezout_overflow_error()
+    end
+    return p
+end
 
 # The leading identity block makes a single group reproduce xᵢ^dᵢ - 1.
 function multi_start_coefficients(
@@ -156,45 +182,12 @@ function multi_start_coefficients(
     end
 end
 
-function multi_linear_form(
-        C::Matrix{ComplexF64}, i::Int, group::Vector{Int},
-        kⱼ::Int, z::Vector{Expression},
-    )::Expression
-    b = zero(Expression)
-    for l in 1:kⱼ
-        c = C[l, i]
-        iszero(c) && continue
-        b += isone(c) ? z[group[l]] : c * z[group[l]]
-    end
-    return b
-end
-
 # Each projective group gets one row `wⱼ - 1`, matching the target's chart rows.
 function multi_start_system(
         D::Matrix{Int}, k::Vector{Int}, groups::Vector{Vector{Int}},
         C::Vector{Matrix{ComplexF64}}, is_proj::Vector{Bool}, n::Int,
-    )::System
-    z = variable_array(:z, 1:n)
-    N = size(D, 2)
-    ncharts = count(is_proj)
-    eqs = Vector{Expression}(undef, N + ncharts)
-    for i in 1:N
-        gᵢ = one(Expression)
-        for j in eachindex(groups)
-            d = D[j, i]
-            d == 0 && continue
-            b = multi_linear_form(C[j], i, groups[j], k[j], z)
-            gᵢ *= is_proj[j] ? b^d - z[last(groups[j])]^d : b^d - 1
-        end
-        eqs[i] = gᵢ
-    end
-    row = N
-    for j in eachindex(groups)
-        is_proj[j] || continue
-        row += 1
-        eqs[row] = z[last(groups[j])] - 1
-    end
-    return System(eqs; variables = z)
+    )::MultiHomogeneousStartSystem
+    return MultiHomogeneousStartSystem(D, k, groups, C, is_proj, n)
 end
 
 function solve_group_block(
@@ -206,7 +199,8 @@ function solve_group_block(
     kj = length(group_rows)
     P = 1
     for d in group_degs
-        P *= d
+        P, ovf = Base.Checked.mul_with_overflow(P, d)
+        ovf && multi_bezout_overflow_error()
     end
     A = Matrix{ComplexF64}(undef, kj, kj)
     @inbounds for s in 1:kj
@@ -413,12 +407,13 @@ function init_multi_homogeneous(
         D = folded_group_degrees(D, perm_equations, N)
     end
 
+    multi_bezout_number(D, k)
     C = multi_start_coefficients(rng, k, N)
     start = multi_start_system(D, k, groups, C, is_proj, n)
     starts = multi_start_solutions(
         D, k, groups, C, is_proj, n, bezout_assignments(D, k),
     )
-    route = TotalDegreeRoute(system_evaluator(start), F, γ; A, perm, chart)
+    route = TotalDegreeRoute(SystemEvaluator(start), F, γ; A, perm, chart)
     plan = TrackingPlan(route, TotalDegreeStarts(starts), proj_groups, alg.common, run, checkers)
     return SolveCache(run, plan, alg)
 end

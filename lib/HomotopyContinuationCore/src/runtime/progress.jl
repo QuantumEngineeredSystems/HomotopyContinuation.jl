@@ -21,16 +21,23 @@ function record!(stats::ProgressStats, r::PathResult)::Nothing
     return nothing
 end
 
-function progress_showvalues(stats::ProgressStats, ntracked::Int)
-    total = stats.nonsingular + stats.singular
-    total_real = stats.nonsingular_real + stats.singular_real
+function progress_showvalues(
+        nonsingular::Int, singular::Int, nonsingular_real::Int, singular_real::Int,
+        ntracked::Int,
+    )
+    total = nonsingular + singular
+    total_real = nonsingular_real + singular_real
     return (
         ("# paths tracked", ntracked),
-        ("# non-singular solutions (real)", string(stats.nonsingular, " (", stats.nonsingular_real, ")")),
-        ("# singular endpoints (real)", string(stats.singular, " (", stats.singular_real, ")")),
+        ("# non-singular solutions (real)", string(nonsingular, " (", nonsingular_real, ")")),
+        ("# singular endpoints (real)", string(singular, " (", singular_real, ")")),
         ("# total solutions (real)", string(total, " (", total_real, ")")),
     )
 end
+
+progress_showvalues(stats::ProgressStats, ntracked::Int) = progress_showvalues(
+    stats.nonsingular, stats.singular, stats.nonsingular_real, stats.singular_real, ntracked,
+)
 
 # `stdout` has abstract type `IO`, so storing the stream behind `IO` keeps the meter
 # one concrete type.
@@ -69,11 +76,11 @@ The progress meter of a quiet run: every update is a no-op and takes no lock.
 """
 struct NoProgress end
 
-@inline update_many_progress!(::NoProgress, ::Int, ::Int)::Nothing = nothing
+@inline update_many_progress!(::NoProgress, ::Int, ::Int, ::Bool = false)::Nothing = nothing
 function update_many_progress!(
-        progress::ProgressBar, nsolved::Int, ntracked::Int,
+        progress::ProgressBar, nsolved::Int, ntracked::Int, force::Bool = false,
     )::Nothing
-    if nsolved >= progress.n || time() >= progress.core.tlast + progress.core.dt
+    if force || nsolved >= progress.n || time() >= progress.core.tlast + progress.core.dt
         ProgressMeter.update!(
             progress, nsolved;
             showvalues = (("# targets solved", nsolved), ("# paths tracked", ntracked)),
@@ -90,6 +97,24 @@ function update_progress!(
     if ntracked >= progress.n || time() >= progress.core.tlast + progress.core.dt
         ProgressMeter.update!(progress, ntracked; showvalues = progress_showvalues(stats, ntracked))
     end
+    return nothing
+end
+
+function update_progress!(progress::ProgressBar, count::Int)::Nothing
+    ProgressMeter.update!(progress, count)
+    return nothing
+end
+
+function update_progress!(
+        progress::ProgressBar, count::Int,
+        nonsingular::Int, singular::Int, nonsingular_real::Int, singular_real::Int,
+    )::Nothing
+    ProgressMeter.update!(
+        progress, count;
+        showvalues = progress_showvalues(
+            nonsingular, singular, nonsingular_real, singular_real, count,
+        ),
+    )
     return nothing
 end
 

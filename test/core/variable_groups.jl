@@ -529,8 +529,20 @@ end
             result = solve(F, alg; executor = SerialExecutor(), seed = UInt32(0x51), show_progress = false)
             @test npaths(result) == expected
             @test nsolutions(result) == expected
-            @test nsolutions(result) == expected
             @test all(s -> maximum(abs, evaluate(F, s)) < 1.0e-8, solutions(result))
         end
+    end
+
+    @testset "multi-homogeneous solve with solutions on coordinate hyperplanes" begin
+        @polyvar x1 x2 y1 y2
+        F = System(
+            [x1 * (y1 - 3), (x2 - 2) * (y2 - 5), x1 + y1 - 1, x2 + y2 - 2];
+            variable_groups = [[x1, x2], [y1, y2]],
+        )
+        res = solve(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(0x17), show_progress = false)
+        sols = solutions(res)
+        @test !isempty(sols)
+        @test any(s -> maximum(abs, s .- ComplexF64[0, 2, 1, 0]) < 1.0e-8, sols)
+        @test all(s -> maximum(abs, evaluate(F, s)) < 1.0e-8, sols)
     end
 end

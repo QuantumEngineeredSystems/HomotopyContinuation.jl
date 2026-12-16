@@ -93,6 +93,20 @@ struct Result <: AbstractSolutionResult
     coincident_paths::Int
 end
 
+function build_result!(
+        path_results::Vector{PathResult}, tracked_paths::Int, seed::UInt32,
+    )::Result
+    clusters, multiplicity, coincident_paths = cluster_solutions(
+        path_results, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, GroupActions(),
+    )
+    @inbounds for i in eachindex(path_results, multiplicity)
+        m = multiplicity[i]
+        pr = path_results[i]
+        m != pr.multiplicity && (path_results[i] = with_multiplicity(pr, m))
+    end
+    return Result(path_results, tracked_paths, seed, clusters, multiplicity, coincident_paths)
+end
+
 function Result(path_results::Vector{PathResult}, tracked_paths::Int, seed::UInt32)
     clusters, multiplicity, coincident_paths = cluster_solutions(
         path_results, DEFAULT_CLUSTER_ATOL, DEFAULT_CLUSTER_RTOL, GroupActions(),
@@ -234,7 +248,7 @@ function finalize_result(
         executor::AbstractExecutor = SerialExecutor(),
     )::Result
     check_excess_solutions!(path_results, excess_checkers, executor)
-    return Result(path_results, tracked_paths, seed)
+    return build_result!(path_results, tracked_paths, seed)
 end
 
 function Base.show(io::IO, r::Result)
