@@ -464,34 +464,29 @@ function plan_assignment_slots!(
     end
 
     assignments_start = input_block_size + nscratch + 1
-    scratch_assignments_range =
-        assignments_start:(assignments_start + length(scratch_assignment_indices) - 1)
-    identity_instructions = Instruction[]
-    claimed_slots = zeros(Int32, len)
+    claimed_pos = zeros(Int32, len)
+    scratch_assignment_pairs = Vector{Tuple{Int, Int}}(undef, length(scratch_assignment_indices))
+    unique_scratch_count = 0
 
-    @inbounds for (scratch_assign_k, output_k) in enumerate(scratch_assignment_indices)
+    @inbounds for (idx, output_k) in enumerate(scratch_assignment_indices)
         raw_slot = result_slots[output_k]
         ridx = slot_index(remap, raw_slot)
-        seen = claimed_slots[ridx]
-        claimed_slots[ridx] = seen + Int32(1)
-        target_slot = Int32(assignments_start + scratch_assign_k - 1)
-
-        if seen == Int32(0)
-            remap[raw_slot] = target_slot
-        else
-            src = remap_get(remap, raw_slot)
-            push!(
-                identity_instructions,
-                make_instruction((src, src, src, src), OpType.OP_IDENTITY, target_slot),
-            )
+        pos = claimed_pos[ridx]
+        if pos == Int32(0)
+            unique_scratch_count += 1
+            pos = Int32(unique_scratch_count)
+            claimed_pos[ridx] = pos
+            remap[raw_slot] = Int32(assignments_start + unique_scratch_count - 1)
         end
+        scratch_assignment_pairs[idx] = (output_k, Int(pos))
     end
+    scratch_assignments_range =
+        assignments_start:(assignments_start + unique_scratch_count - 1)
 
     return (
         direct_assignments = direct_assignments,
-        scratch_assignment_indices = scratch_assignment_indices,
+        scratch_assignment_pairs = scratch_assignment_pairs,
         scratch_assignments_range = scratch_assignments_range,
-        identity_instructions = identity_instructions,
         nassignments = length(result_slots),
     )
 end
@@ -499,30 +494,27 @@ end
 function remap_instructions(
         instructions::Vector{Instruction},
         remap::SlotRemap,
-        identity_instructions::Vector{Instruction},
     )::Vector{Instruction}
     remapped = Vector{Instruction}(undef, length(instructions))
     @inbounds for i in eachindex(instructions)
         remapped[i] = remap_instruction(instructions[i], remap)
     end
-    append!(remapped, identity_instructions)
     return remapped
 end
 
 function build_assignments(
         nassignments::Int,
         updated_scratch_range,
-        scratch_assignment_indices::Vector{Int},
+        scratch_assignment_pairs::Vector{Tuple{Int, Int}},
         direct_assignments::Vector{Tuple{Int, Int32}},
     )::Vector{Tuple{Int, Int}}
     updated_assignments = Vector{Tuple{Int, Int}}(undef, nassignments)
 
-    for (j, tape_idx) in enumerate(updated_scratch_range)
-        output_k = scratch_assignment_indices[j]
-        updated_assignments[output_k] = (output_k, Int(tape_idx))
+    @inbounds for (output_k, pos) in scratch_assignment_pairs
+        updated_assignments[output_k] = (output_k, Int(updated_scratch_range[pos]))
     end
 
-    for (output_k, tape_slot) in direct_assignments
+    @inbounds for (output_k, tape_slot) in direct_assignments
         updated_assignments[output_k] = (output_k, Int(tape_slot))
     end
 
@@ -549,11 +541,7 @@ function finalize_compiler(
     assignment_plan = plan_assignment_slots!(
         remap, result_slots, compiler.instructions, layout.input_block_size, nscratch,
     )
-    core_instructions = remap_instructions(
-        compiler.instructions,
-        remap,
-        assignment_plan.identity_instructions,
-    )
+    core_instructions = remap_instructions(compiler.instructions, remap)
 
     instructions_opt = if order == InstructionOrder.OPTIMIZED
         schedule_instructions(core_instructions)
@@ -571,16 +559,25 @@ function finalize_compiler(
     updated_assignments = build_assignments(
         assignment_plan.nassignments,
         updated_scratch_range,
-        assignment_plan.scratch_assignment_indices,
+        assignment_plan.scratch_assignment_pairs,
         updated_direct,
     )
 
     n = Int32(space_needed)
     push!(instructions_final, make_instruction((n, n, n, n), OpType.OP_STOP, n))
 
+    zero_const_slot = 0
+    @inbounds for (idx, v) in enumerate(compiler.exact_constants)
+        if iszero(v)
+            zero_const_slot = idx
+            break
+        end
+    end
+
     u_assignments = Tuple{Int, Int}[]
     U_assignments = JacobianAssignment[]
     for (i, k) in updated_assignments
+        k == zero_const_slot && continue
         if i <= output_dim
             push!(u_assignments, (i, k))
         else
@@ -594,7 +591,7 @@ function finalize_compiler(
     return InstructionSequence(
         instructions_final,
         copy(compiler.constants),
-        BigExactConstant[to_big_exact(v) for v in compiler.exact_constants],
+        copy(compiler.exact_constants),
         layout.constants_range,
         layout.parameters_range,
         layout.variables_range,

@@ -6,7 +6,8 @@ Base.Experimental.@compiler_options compile = min optimize = 0
 
 using ..StraightLinePrograms: OpType, op_call, arity, should_use_index_not_reference,
     Instruction, InstructionSequence, JacobianAssignment,
-    instruction_op, instruction_input, instruction_output
+    instruction_op, instruction_input, instruction_output,
+    CODEGEN_MAX_INSTRUCTIONS
 
 function op_globalref(op::OpType.T)::GlobalRef
     return GlobalRef(parentmodule(OpType), op_call(op))
@@ -1884,6 +1885,13 @@ function instruction_sequence_to_jac_expr(seq::InstructionSequence)::Expr
             $(body...)
         end
     )
+end
+
+function within_codegen_limit(seq::InstructionSequence, include_jac::Bool)::Bool
+    active_instruction_count(seq.instructions) <= CODEGEN_MAX_INSTRUCTIONS || return false
+    length(seq.u_assignments) > CODEGEN_MAX_INSTRUCTIONS && return false
+    include_jac && length(seq.U_assignments) > CODEGEN_MAX_INSTRUCTIONS && return false
+    return true
 end
 
 end # module Codegen

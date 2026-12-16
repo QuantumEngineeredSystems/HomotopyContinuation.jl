@@ -67,14 +67,25 @@ whose values are enclosures adds a method that encloses `exact`.
 """
 tape_constant(::Type{T}, rounded::ComplexF64, ::BigExactConstant) where {T} = convert(T, rounded)
 
+const FastTapeScalar = Union{
+    ComplexF64, ComplexDF64,
+    TruncatedTaylorSeries{4, ComplexF64}, TruncatedTaylorSeries{4, ComplexDF64},
+}
+
 function create_tape(::Type{V}, seq::InstructionSequence) where {V <: AbstractVector}
     T = eltype(V)
     tape = V(undef, seq.tape_space_needed)
     @inbounds for j in eachindex(tape)
         tape[j] = zero(T)
     end
-    @inbounds for (i, k) in enumerate(seq.constants_range)
-        tape[k] = tape_constant(T, seq.constants[i], seq.exact_constants[i])
+    if T <: FastTapeScalar
+        @inbounds for (i, k) in enumerate(seq.constants_range)
+            tape[k] = convert(T, seq.constants[i])
+        end
+    else
+        @inbounds for (i, k) in enumerate(seq.constants_range)
+            tape[k] = tape_constant(T, seq.constants[i], constant_exact(seq, i))
+        end
     end
     return tape
 end
@@ -91,11 +102,39 @@ Interpreter(
 @inline memref_set!(r::GenericMemoryRef{<:Any, T}, val, i::Integer) where {T} =
     Core.memoryrefset!(Core.memoryrefnew(r, Int(i), false), convert(T, val), :not_atomic, false)
 
+# Put the highest-frequency polynomial opcodes at the front of the `if/elseif` chain
+# so `run_dispatch` hits them in 1-5 comparisons instead of scanning rare unary/transcendental ops.
+const DISPATCH_HOT_OPS = (
+    OpType.OP_MULMULADD,
+    OpType.OP_MULADD,
+    OpType.OP_MUL,
+    OpType.OP_ADD,
+    OpType.OP_MULMULSUB,
+    OpType.OP_MULSUB,
+    OpType.OP_SUBMUL,
+    OpType.OP_SUB,
+    OpType.OP_ADD4,
+    OpType.OP_ADD3,
+    OpType.OP_SQR,
+    OpType.OP_MUL3,
+    OpType.OP_MUL4,
+    OpType.OP_NEG,
+    OpType.OP_CB,
+    OpType.OP_POW_INT,
+    OpType.OP_INV,
+    OpType.OP_STOP,
+)
+
+const DISPATCH_OP_ORDER = (
+    DISPATCH_HOT_OPS...,
+    (op for op in instances(OpType.T) if !(op in DISPATCH_HOT_OPS))...,
+)
+
 function run_dispatch(
         arm_body::Function; use_memref::Bool = false, use_ptr::Bool = false,
     )::Expr
     branches = Tuple{Expr, Expr}[]
-    for op in instances(OpType.T)
+    for op in DISPATCH_OP_ORDER
         variant = Expr(:., :ExecRun, QuoteNode(Symbol(op)))
         cond = :(isa_variant(run, $variant))
         if op == OpType.OP_STOP
@@ -267,8 +306,13 @@ Base.@propagate_inbounds function load_inputs!(
         I::Interpreter{Vector{T}}, x::AbstractVector,
     )::Nothing where {T}
     vr = I.sequence.variables_range
-    voff = first(vr) - 1
     nv = length(vr)
+    nv == 0 && return nothing
+    if isbitstype(T) && (x isa Vector{T} || x isa FSVec{T})
+        copyto!(I.tape, first(vr), x, 1, nv)
+        return nothing
+    end
+    voff = first(vr) - 1
     if isbitstype(T)
         tape = I.tape
         GC.@preserve tape begin
@@ -306,11 +350,16 @@ Base.@propagate_inbounds function load_inputs!(
         I::Interpreter{Vector{T}}, x::AbstractVector, p::AbstractVector,
     )::Nothing where {T}
     pr = I.sequence.parameters_range
-    poff = first(pr) - 1
     np = length(pr)
     vr = I.sequence.variables_range
-    voff = first(vr) - 1
     nv = length(vr)
+    if isbitstype(T) && (x isa Vector{T} || x isa FSVec{T}) && (p isa Vector{T} || p isa FSVec{T})
+        np > 0 && copyto!(I.tape, first(pr), p, 1, np)
+        nv > 0 && copyto!(I.tape, first(vr), x, 1, nv)
+        return nothing
+    end
+    poff = first(pr) - 1
+    voff = first(vr) - 1
     if isbitstype(T)
         tape = I.tape
         GC.@preserve tape begin
@@ -334,8 +383,32 @@ Base.@propagate_inbounds function load_inputs!(
     return nothing
 end
 
+@inline function zero_output_vec!(u::AbstractVector, m::Int)::Nothing
+    z = zero(eltype(u))
+    if length(u) == m
+        fill!(u, z)
+    else
+        @inbounds for i in 1:m
+            u[i] = z
+        end
+    end
+    return nothing
+end
+
+@inline function zero_output_mat!(U::AbstractMatrix, m::Int, n::Int)::Nothing
+    z = zero(eltype(U))
+    if size(U, 1) == m && size(U, 2) == n
+        fill!(U, z)
+    else
+        @inbounds for c in 1:n, r in 1:m
+            U[r, c] = z
+        end
+    end
+    return nothing
+end
+
 Base.@propagate_inbounds function extract_u!(u::AbstractVector, I::Interpreter)::Nothing
-    I.sequence.all_u_assigned || fill!(u, zero(eltype(u)))
+    I.sequence.all_u_assigned || zero_output_vec!(u, I.sequence.output_dim)
     @inbounds for (i, k) in I.sequence.u_assignments
         u[i] = I.tape[k]
     end
@@ -346,7 +419,7 @@ Base.@propagate_inbounds function extract_u!(
         u::AbstractVector, I::Interpreter{Vector{T}},
     )::Nothing where {T}
     seq = I.sequence
-    seq.all_u_assigned || fill!(u, zero(eltype(u)))
+    seq.all_u_assigned || zero_output_vec!(u, seq.output_dim)
     ua = seq.u_assignments
     nua = length(ua)
     if isbitstype(T)
@@ -372,7 +445,7 @@ end
 
 Base.@propagate_inbounds function extract_U!(U::AbstractMatrix, I::Interpreter)::Nothing
     seq = I.sequence
-    seq.all_U_assigned || fill!(U, zero(eltype(U)))
+    seq.all_U_assigned || zero_output_mat!(U, seq.output_dim, length(seq.variables_range))
     if IndexStyle(U) === IndexLinear() && size(U, 1) == seq.output_dim
         @inbounds for a in seq.U_assignments
             U[a.linear] = I.tape[a.slot]
@@ -389,7 +462,7 @@ Base.@propagate_inbounds function extract_U!(
         U::AbstractMatrix, I::Interpreter{Vector{T}},
     )::Nothing where {T}
     seq = I.sequence
-    seq.all_U_assigned || fill!(U, zero(eltype(U)))
+    seq.all_U_assigned || zero_output_mat!(U, seq.output_dim, length(seq.variables_range))
     Ua = seq.U_assignments
     nUa = length(Ua)
     if isbitstype(T)
@@ -798,7 +871,7 @@ end
     tape = I.tape
     max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, x, tp)
     run_incremental_taylor!(vK, max_match, I)
-    seq.all_u_assigned || fill!(u, zero(T))
+    seq.all_u_assigned || zero_output_vec!(u, seq.output_dim)
     umem = u.mem
     ua = seq.u_assignments
     nua = length(ua)
@@ -826,7 +899,7 @@ end
     tape = I.tape
     max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
-    seq.all_u_assigned || fill!(u, zero(T))
+    seq.all_u_assigned || zero_output_vec!(u, seq.output_dim)
     umem = u.mem
     ua = seq.u_assignments
     nua = length(ua)
@@ -856,8 +929,8 @@ end
     max_match = load_taylor_inputs!(vK, tape, seq, prev_order, affine_params, tx, p)
     run_incremental_taylor!(vK, max_match, I)
     if !seq.all_u_assigned
-        fill!(u_prev, zero(T))
-        fill!(u_curr, zero(T))
+        zero_output_vec!(u_prev, seq.output_dim)
+        zero_output_vec!(u_curr, seq.output_dim)
     end
     upmem = u_prev.mem
     ucmem = u_curr.mem

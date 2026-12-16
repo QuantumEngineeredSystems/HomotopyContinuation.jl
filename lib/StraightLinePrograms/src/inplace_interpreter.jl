@@ -41,13 +41,6 @@ exact complex rational value. Defaults to `tape_set!(backend, dst, rounded)`.
 tape_constant!(b::AbstractTapeBackend, dst, rounded::ComplexF64, ::BigExactConstant) =
     tape_set!(b, dst, rounded)
 
-function tape_zero!(b::AbstractTapeBackend, dst)
-    @inbounds for i in eachindex(dst)
-        tape_set!(b, dst[i], zero(ComplexF64))
-    end
-    return dst
-end
-
 """
     tape_apply!(backend::AbstractTapeBackend, f, dst, x)
     tape_apply!(backend::AbstractTapeBackend, f, dst, x, y)
@@ -258,7 +251,7 @@ function load_inplace_constants!(
         backend::AbstractTapeBackend, t::AbstractVector, seq::InstructionSequence,
     )::Nothing
     @inbounds for (i, k) in enumerate(seq.constants_range)
-        tape_constant!(backend, t[k], seq.constants[i], seq.exact_constants[i])
+        tape_constant!(backend, t[k], seq.constants[i], constant_exact(seq, i))
     end
     return nothing
 end
@@ -355,7 +348,11 @@ Base.@propagate_inbounds function extract_inplace_u!(
     seq = I.sequence
     b = I.backend
     t = I.tape
-    seq.all_u_assigned || tape_zero!(b, u)
+    if !seq.all_u_assigned
+        @inbounds for i in 1:seq.output_dim
+            tape_set!(b, u[i], zero(ComplexF64))
+        end
+    end
     @inbounds for (i, k) in seq.u_assignments
         tape_set!(b, u[i], t[k])
     end
@@ -368,7 +365,13 @@ Base.@propagate_inbounds function extract_inplace_U!(
     seq = I.sequence
     b = I.backend
     t = I.tape
-    seq.all_U_assigned || tape_zero!(b, U)
+    if !seq.all_U_assigned
+        m = seq.output_dim
+        n = length(seq.variables_range)
+        @inbounds for c in 1:n, r in 1:m
+            tape_set!(b, U[r, c], zero(ComplexF64))
+        end
+    end
     @inbounds for a in seq.U_assignments
         tape_set!(b, U[a.row, a.col], t[a.slot])
     end

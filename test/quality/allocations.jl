@@ -229,6 +229,27 @@ end
                 )
             )
         end
+        @test isempty(
+            check_allocs(
+                StraightLinePrograms.execute_batch!,
+                (
+                    Matrix{ComplexF64}, StraightLinePrograms.BatchInterpreter,
+                    Matrix{ComplexF64},
+                );
+                ignore_throw = true,
+            )
+        )
+        @test isempty(
+            check_allocs(
+                StraightLinePrograms.execute_batch!,
+                (
+                    Matrix{ComplexF64}, Array{ComplexF64, 3},
+                    StraightLinePrograms.BatchInterpreter,
+                    Matrix{ComplexF64}, Matrix{ComplexF64},
+                );
+                ignore_throw = true,
+            )
+        )
     end
 
     @testset "Predictor pure kernels" begin
