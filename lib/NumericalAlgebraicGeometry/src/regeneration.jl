@@ -163,8 +163,6 @@ end
 function regeneration_sortperm(H, equation_sorting::EquationSorting.T)::Vector{Int}
     if equation_sorting === EquationSorting.BY_DEGREE
         return stable_sortperm(Int[degree(h) for h in H], isless)
-    elseif equation_sorting === EquationSorting.RANDOMIZED
-        return stable_sortperm(Int[degree(h) for h in H], isgreater_than)
     else
         return collect(eachindex(H))
     end
@@ -300,26 +298,25 @@ function solve(
 
     out = initialize_witness_sets(codim, n, rng, geometry)
 
-    H = initialize_hypersurfaces(
-        F, vars, subspace(out[1]), rng, run,
-        tracker_options, endgame_options,
-    )
-
     eqs = regeneration_equations(F)
-    if equation_sorting !== EquationSorting.UNSORTED
-        σ = regeneration_sortperm(H, equation_sorting)
-        eqs = eqs[σ]
-        H = H[σ]
-    end
     if equation_sorting === EquationSorting.RANDOMIZED
-        eqs = randomize_equations(eqs, rng)
-        # The upper triangular combination keeps `V(eqs[i:end])` and the sorted
-        # degrees, but not the hypersurface witness sets.
+        σ = stable_sortperm(Int[u_degree(f, xvars) for f in eqs], isgreater_than)
+        eqs = randomize_equations(eqs[σ], rng)
         H = initialize_hypersurfaces(
             System(eqs; parameters = empty(vars), variables = vars),
             vars, subspace(out[1]), rng, run,
             tracker_options, endgame_options,
         )
+    else
+        H = initialize_hypersurfaces(
+            F, vars, subspace(out[1]), rng, run,
+            tracker_options, endgame_options,
+        )
+        if equation_sorting === EquationSorting.BY_DEGREE
+            σ = regeneration_sortperm(H, equation_sorting)
+            eqs = eqs[σ]
+            H = H[σ]
+        end
     end
 
     # A generic linear form `ℓ` keeps `u^d - ℓ^d` homogeneous.

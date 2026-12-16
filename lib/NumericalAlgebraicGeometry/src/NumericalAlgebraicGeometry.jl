@@ -22,17 +22,20 @@ using MonodromyHomotopy: Monodromy, MonodromyCode, MonodromyOptions,
 import MonodromyHomotopy: trace_test, trace_tol, incomplete_tol
 using HomotopyContinuationCore: HomotopyContinuationCore,
     System, CompositionSystem, FixedParameterSystem, SlicedSystem, variable_groups,
-    expressions, nvariables, jacobian, newton,
-    AffineSubspace, SubspaceCoords, ExtrinsicDescription, IntrinsicDescription, extrinsic, is_linear,
+    expressions, nvariables, jacobian, newton, NewtonCache,
+    AffineSubspace, SubspaceCoords, ExtrinsicDescription, IntrinsicDescription,
+    extrinsic, intrinsic, is_linear,
     ambient_dim, rand_subspace, set_parameters!, slice,
     TotalDegree, Continuation,
     Result, PathResult, Singularity, results, nsolutions,
     is_failed, is_singular, path_results,
     last_path_point, accuracy, UniquePoints, add_point!, clusters, recluster,
     TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track, track!,
-    AbstractHomotopy, AffineChart, AffineChartHomotopy, StraightLineHomotopy, SubspaceTracker, TrackerCode,
-    RunSettings, SerialExecutor, executor, seed, show_progress, is_nested,
-    AbstractAlgorithm, AbstractStartSystemAlgorithm,
+    AbstractHomotopy, AffineChart, AffineChartHomotopy, ParameterHomotopy, SubspaceTracker, TrackerCode,
+    SystemEvaluator, system_evaluator, evaluate!, evaluate_and_jacobian!,
+    RunSettings, SerialExecutor, ThreadedExecutor, executor, ntasks,
+    seed, show_progress, is_nested,
+    AbstractAlgorithm, AbstractStartSystemAlgorithm, EarlyStop, early_stop_callback,
     PathWork, WorkerPool, map_paths,
     make_progress, NoProgress, next_progress!, random_gamma, on_chart!, is_homogeneous,
     chart, InfNorm, EuclideanNorm,
@@ -40,10 +43,10 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     rebuild_sliced
 using StraightLinePrograms: CompileMode, Expression, evaluate, variables, nparameters,
     is_polynomial, num_den, stable_sort!, stable_sortperm, isgreater_than, variable,
-    unique_variable, subs
+    unique_variable, subs, FSVec, FSMat, EMPTY_PARAMS
 import HomotopyContinuationCore: solve, system, subspace, solutions, solution,
     dim, codim, return_code, statistics, is_success, path_worker, algorithm_tracker_options,
-    algorithm_endgame_options
+    algorithm_endgame_options, stops_after
 using MultivariatePolynomials: differentiate
 import MultivariatePolynomials: degree
 

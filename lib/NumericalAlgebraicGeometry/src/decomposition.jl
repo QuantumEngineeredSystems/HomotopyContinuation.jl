@@ -275,24 +275,23 @@ function PointTraces(
     )
 end
 
-function update_point_traces!(
+function update_point_traces_range!(
         pt::PointTraces,
         G::System,
         L::AffineSubspace{ComplexF64},
-        master::Vector{Vector{ComplexF64}},
+        pts::Vector{Vector{ComplexF64}},
+        lo::Int,
+        hi::Int,
         chart::AffineChart,
         rng::Random.MersenneTwister,
         run::RunSettings,
         tracker_options::TrackerOptions,
         trace_vars::Int,
     )::Nothing
-    n_old = length(pt.valid)
-    n_new = length(master)
-    n_new <= n_old && return nothing
-    new_pts = master[(n_old + 1):n_new]
-    m = length(new_pts)
+    batch = pts[lo:hi]
+    m = length(batch)
     P = pencil_points(
-        G, L, new_pts, chart, pt.direction, Float64[1.0, -1.0, 0.0], rng, run;
+        G, L, batch, chart, pt.direction, Float64[1.0, -1.0, 0.0], rng, run;
         tracker_options, trace_vars, step_scale = pt.step_unit,
     )
     if !isempty(P)
@@ -314,41 +313,41 @@ function update_point_traces!(
         end
         return nothing
     end
-    if m > 1
-        for i in 1:m
-            single = Vector{ComplexF64}[new_pts[i]]
-            Pi = pencil_points(
-                G, L, single, chart, pt.direction, Float64[1.0, -1.0, 0.0], rng, run;
-                tracker_options, trace_vars, step_scale = pt.step_unit,
-            )
-            if isempty(Pi)
-                push!(pt.traces, zeros(ComplexF64, trace_vars, 3))
-                push!(pt.norms, 0.0)
-                push!(pt.errors, Inf)
-                push!(pt.valid, false)
-            else
-                c₁, c₋₁, c₀ = Pi[1].points[1], Pi[2].points[1], Pi[3].points[1]
-                tr = hcat(
-                    view(c₋₁, 1:trace_vars),
-                    view(c₀, 1:trace_vars),
-                    view(c₁, 1:trace_vars),
-                )
-                ν = LA.norm(view(c₋₁, 1:trace_vars)) +
-                    LA.norm(view(c₀, 1:trace_vars)) +
-                    LA.norm(view(c₁, 1:trace_vars))
-                err = Pi[2].errors[1] + 2 * Pi[3].errors[1] + Pi[1].errors[1]
-                push!(pt.traces, tr)
-                push!(pt.norms, ν)
-                push!(pt.errors, err)
-                push!(pt.valid, true)
-            end
-        end
-    else
+    if m == 1
         push!(pt.traces, zeros(ComplexF64, trace_vars, 3))
         push!(pt.norms, 0.0)
         push!(pt.errors, Inf)
         push!(pt.valid, false)
+        return nothing
     end
+    mid = (lo + hi) >>> 1
+    update_point_traces_range!(
+        pt, G, L, pts, lo, mid, chart, rng, run, tracker_options, trace_vars,
+    )
+    update_point_traces_range!(
+        pt, G, L, pts, mid + 1, hi, chart, rng, run, tracker_options, trace_vars,
+    )
+    return nothing
+end
+
+function update_point_traces!(
+        pt::PointTraces,
+        G::System,
+        L::AffineSubspace{ComplexF64},
+        master::Vector{Vector{ComplexF64}},
+        chart::AffineChart,
+        rng::Random.MersenneTwister,
+        run::RunSettings,
+        tracker_options::TrackerOptions,
+        trace_vars::Int,
+    )::Nothing
+    n_old = length(pt.valid)
+    n_new = length(master)
+    n_new <= n_old && return nothing
+    new_pts = master[(n_old + 1):n_new]
+    update_point_traces_range!(
+        pt, G, L, new_pts, 1, length(new_pts), chart, rng, run, tracker_options, trace_vars,
+    )
     return nothing
 end
 
@@ -641,17 +640,47 @@ function irreducible_pieces(
     # the sums, the residual of a set that misses points from curvature as well, which
     # on a nearly flat component stays below `trace_tol`. A point of unknown error
     # leaves the residual unexplained.
-    sums = zeros(ComplexF64, size(first(first(tests).traces)))
-    passes(S) = all(tests) do test
-        scale = sum(i -> test.norms[i], S)
-        bound = 100 * (sum(i -> test.errors[i], S) / scale + eps())
-        fill!(sums, 0)
-        for i in S
-            sums .+= test.traces[i]
+    # Precompute trace defect vectors `d_i = T_i[:, 1] - 2*T_i[:, 2] + T_i[:, 3]` for
+    # each test so `passes(S)` and meet-in-the-middle avoid summing 3-column matrices.
+    first_test = first(tests)
+    n_pts = length(first_test.traces)
+    n_vars = size(first_test.traces[1], 1)
+    defects_per_test = Vector{Matrix{ComplexF64}}(undef, length(tests))
+    @inbounds for (ti, test) in enumerate(tests)
+        M = Matrix{ComplexF64}(undef, n_vars, n_pts)
+        for i in 1:n_pts
+            tr = test.traces[i]
+            for r in 1:n_vars
+                M[r, i] = tr[r, 1] - 2.0 * tr[r, 2] + tr[r, 3]
+            end
         end
-        return isfinite(bound) && trace_residual(sums, scale) < min(trace_tol, bound)
+        defects_per_test[ti] = M
     end
-    points = collect(eachindex(first(tests).traces))
+    defect_sum = Vector{ComplexF64}(undef, n_vars)
+    function passes(S::AbstractVector{Int})::Bool
+        isempty(S) && return false
+        @inbounds for ti in eachindex(tests)
+            test = tests[ti]
+            M = defects_per_test[ti]
+            scale = 0.0
+            err = 0.0
+            fill!(defect_sum, zero(ComplexF64))
+            for i in S
+                scale += test.norms[i]
+                err += test.errors[i]
+                for r in 1:n_vars
+                    defect_sum[r] += M[r, i]
+                end
+            end
+            (isfinite(scale) && scale > 0.0) || return false
+            bound = 100.0 * (err / scale + eps())
+            isfinite(bound) || return false
+            res = LA.norm(defect_sum) / scale
+            (isfinite(res) && res < min(trace_tol, bound)) || return false
+        end
+        return true
+    end
+    points = collect(1:n_pts)
     passes(points) || return Vector{Int}[]
     proven = Vector{Int}[]
     translates = eachindex(pencil.translates)
@@ -660,20 +689,26 @@ function irreducible_pieces(
             pencil.translates[setdiff(translates, dropped)], pencil.forms, length(points),
             pencil.trace_vars,
         )
-        pieces = trace_null_space_groups(D)
+        pieces, full_rank = trace_null_space_groups(D)
         if length(pieces) > length(proven) &&
-                all(S -> passes(S) && trace_rank(D[:, S]) == length(S) - 1, pieces)
+                all(
+                S -> passes(S) &&
+                    (length(pieces) == 1 ? full_rank : trace_rank(D[:, S])) == length(S) - 1,
+                pieces,
+            )
             proven = pieces
         end
     end
+    first_defects = defects_per_test[1]
     if isempty(proven)
         length(points) > MAX_SPLIT_POINTS && return Vector{Int}[]
-        return passing_parts(passes, points)
+        return passing_parts(passes, points, first_defects, first_test.norms, first_test.errors, trace_tol)
     end
     # A passing proper subset of a piece the pencil proves irreducible contradicts it,
     # and then neither proof is trusted.
     for piece in proven
-        length(piece) <= MAX_SPLIT_POINTS && !isempty(smallest_passing_subset(passes, piece)) &&
+        length(piece) <= MAX_SPLIT_POINTS &&
+            !isempty(smallest_passing_subset(passes, piece, first_defects, first_test.norms, first_test.errors, trace_tol)) &&
             return Vector{Int}[]
     end
     return proven
@@ -681,37 +716,210 @@ end
 
 # The parts of `rest` into which the smallest passing subsets split it, none when what is
 # left of it fails.
-function passing_parts(passes::F, rest::Vector{Int})::Vector{Vector{Int}} where {F}
+function passing_parts(
+        passes::F, rest::Vector{Int},
+        defects::Matrix{ComplexF64}, norms::Vector{Float64},
+        errors::Vector{Float64}, trace_tol::Float64,
+    )::Vector{Vector{Int}} where {F}
     parts = Vector{Int}[]
-    S = smallest_passing_subset(passes, rest)
+    S = smallest_passing_subset(passes, rest, defects, norms, errors, trace_tol)
     while !isempty(S)
         push!(parts, S)
         rest = setdiff(rest, S)
         passes(rest) || return Vector{Int}[]
-        S = smallest_passing_subset(passes, rest)
+        S = smallest_passing_subset(passes, rest, defects, norms, errors, trace_tol)
     end
     push!(parts, rest)
     return parts
 end
 
+# Deterministic unit-L2 complex vector for Cauchy-Schwarz 1D projection of trace defects.
+function mitm_projection_vector(n_vars::Int)::Vector{ComplexF64}
+    w = Vector{ComplexF64}(undef, n_vars)
+    s2 = 0.0
+    @inbounds for r in 1:n_vars
+        wr = complex(cos(1.618033988749895 * r), sin(2.718281828459045 * r))
+        w[r] = wr
+        s2 += abs2(wr)
+    end
+    inv_norm = inv((1.0 + 4.0 * n_vars * eps()) * sqrt(s2))
+    @inbounds for r in 1:n_vars
+        w[r] *= inv_norm
+    end
+    return w
+end
+
+# Lexicographic comparison between two subsets of equal cardinality encoded as bitmasks
+# over `1:n` (bit `b - 1` corresponds to element `b`), returning `true` when `a` precedes `b`.
+@inline function mask_lex_less(a::UInt32, b::UInt32)::Bool
+    diff = a ⊻ b
+    iszero(diff) && return false
+    lowest = diff & (~diff + UInt32(1))
+    return !iszero(a & lowest)
+end
+
 # The first proper subset of `idx`, by increasing size, on which `passes` holds. Where
 # a set passes, the rest of a passing superset passes too, so half the sizes suffice.
-function smallest_passing_subset(passes::F, idx::Vector{Int})::Vector{Int} where {F}
+# Uses a Cauchy-Schwarz 1D projection and meet-in-the-middle over the two halves so
+# `|Re(w' * ∑ d_i)| <= ||∑ d_i||_2` prunes non-matching subsets without missing any match.
+function smallest_passing_subset(
+        passes::F, idx::Vector{Int},
+        defects::Matrix{ComplexF64}, norms::Vector{Float64},
+        errors::Vector{Float64}, trace_tol::Float64,
+    )::Vector{Int} where {F}
     n = length(idx)
-    for k in 1:(n ÷ 2)
-        c = collect(1:k)
-        while true
-            S = idx[c]
-            passes(S) && return S
-            i = k
-            while i > 0 && c[i] == n - k + i
-                i -= 1
+    max_k = n ÷ 2
+    max_k == 0 && return Int[]
+    n_vars = size(defects, 1)
+    w = mitm_projection_vector(n_vars)
+    proj = Vector{Float64}(undef, n)
+    total_norm = 0.0
+    total_err = 0.0
+    sum_d_norm = 0.0
+    @inbounds for pos in 1:n
+        pt_i = idx[pos]
+        total_norm += norms[pt_i]
+        total_err += errors[pt_i]
+        acc = 0.0
+        d2 = 0.0
+        for r in 1:n_vars
+            d = defects[r, pt_i]
+            wr = w[r]
+            acc += real(wr) * real(d) + imag(wr) * imag(d)
+            d2 += abs2(d)
+        end
+        proj[pos] = acc
+        sum_d_norm += sqrt(d2)
+    end
+    eps_bound = min(trace_tol * total_norm, 100.0 * (total_err + eps() * total_norm)) +
+        (16.0 * n + 2.0 * n_vars + 8.0) * eps() * max(sum_d_norm, total_norm)
+    if !isfinite(eps_bound) || !all(isfinite, proj)
+        # Fallback to direct subset scan if any projection or bound is non-finite.
+        S_buf = Vector{Int}(undef, max_k)
+        for k in 1:max_k
+            c = collect(1:k)
+            Sk = view(S_buf, 1:k)
+            while true
+                @inbounds for j in 1:k
+                    Sk[j] = idx[c[j]]
+                end
+                passes(Sk) && return collect(Sk)
+                i = k
+                while i > 0 && c[i] == n - k + i
+                    i -= 1
+                end
+                i == 0 && break
+                c[i] += 1
+                for j in (i + 1):k
+                    c[j] = c[j - 1] + 1
+                end
             end
-            i == 0 && break
-            c[i] += 1
-            for j in (i + 1):k
-                c[j] = c[j - 1] + 1
+        end
+        return Int[]
+    end
+
+    nL = n ÷ 2
+    nR = n - nL
+    # Build left-half states grouped by cardinality `0:min(nL, max_k)`.
+    left_vals = [Float64[] for _ in 0:nL]
+    left_masks = [UInt32[] for _ in 0:nL]
+    n_left = 1 << nL
+    l_sums = Vector{Float64}(undef, n_left)
+    l_sums[1] = 0.0
+    push!(left_vals[1], 0.0)
+    push!(left_masks[1], UInt32(0))
+    @inbounds for mask in 1:(n_left - 1)
+        bit = trailing_zeros(mask)
+        prev = mask & (mask - 1)
+        s = l_sums[prev + 1] + proj[bit + 1]
+        l_sums[mask + 1] = s
+        pc = count_ones(mask)
+        if pc <= max_k
+            push!(left_vals[pc + 1], s)
+            push!(left_masks[pc + 1], UInt32(mask))
+        end
+    end
+
+    # Build right-half states grouped by cardinality `0:min(nR, max_k)` and sort by value.
+    right_vals = [Float64[] for _ in 0:min(nR, max_k)]
+    right_masks = [UInt32[] for _ in 0:min(nR, max_k)]
+    n_right = 1 << nR
+    r_sums = Vector{Float64}(undef, n_right)
+    r_sums[1] = 0.0
+    push!(right_vals[1], 0.0)
+    push!(right_masks[1], UInt32(0))
+    @inbounds for mask in 1:(n_right - 1)
+        bit = trailing_zeros(mask)
+        prev = mask & (mask - 1)
+        s = r_sums[prev + 1] + proj[nL + bit + 1]
+        r_sums[mask + 1] = s
+        pc = count_ones(mask)
+        if pc <= max_k
+            push!(right_vals[pc + 1], s)
+            push!(right_masks[pc + 1], UInt32(mask))
+        end
+    end
+    for b in eachindex(right_vals)
+        vals = right_vals[b]
+        masks = right_masks[b]
+        length(vals) <= 1 && continue
+        perm = stable_sortperm(vals, isless)
+        right_vals[b] = vals[perm]
+        right_masks[b] = masks[perm]
+    end
+
+    S_buf = Vector{Int}(undef, max_k)
+    @inbounds for k in 1:max_k
+        best_mask = UInt32(0)
+        found = false
+        Sk = view(S_buf, 1:k)
+        kL_lo = max(0, k - min(nR, max_k))
+        kL_hi = min(k, nL)
+        for kL in kL_lo:kL_hi
+            kR = k - kL
+            lvals = left_vals[kL + 1]
+            lmasks = left_masks[kL + 1]
+            rvals = right_vals[kR + 1]
+            rmasks = right_masks[kR + 1]
+            nr = length(rvals)
+            nr == 0 && continue
+            for li in eachindex(lvals)
+                pL = lvals[li]
+                mL = lmasks[li]
+                lo_val = -pL - eps_bound
+                hi_val = -pL + eps_bound
+                ri = searchsortedfirst(rvals, lo_val)
+                while ri <= nr && rvals[ri] <= hi_val
+                    full_mask = mL | (rmasks[ri] << nL)
+                    if !found || mask_lex_less(full_mask, best_mask)
+                        pos = 0
+                        m = full_mask
+                        while !iszero(m)
+                            bit = trailing_zeros(m)
+                            pos += 1
+                            Sk[pos] = idx[bit + 1]
+                            m &= m - UInt32(1)
+                        end
+                        if passes(Sk)
+                            best_mask = full_mask
+                            found = true
+                        end
+                    end
+                    ri += 1
+                end
             end
+        end
+        if found
+            out = Vector{Int}(undef, k)
+            pos = 0
+            m = best_mask
+            while !iszero(m)
+                bit = trailing_zeros(m)
+                pos += 1
+                out[pos] = idx[bit + 1]
+                m &= m - UInt32(1)
+            end
+            return out
         end
     end
     return Int[]
@@ -731,50 +939,159 @@ function power_sum_differences(
         forms::Vector{Vector{ComplexF64}}, n::Int,
         trace_vars::Int = isempty(forms) ? 0 : length(first(forms)),
     )::Matrix{ComplexF64}
-    length(translates) < 3 && return zeros(ComplexF64, 0, n)
-    sorted = translates[sortperm([T.step for T in translates])]
-    t = [T.step for T in sorted]
-    scale = sum(p -> LA.norm(view(p, 1:trace_vars)), first(translates).points) / n
-    rows = Vector{ComplexF64}[]
-    for a in forms, j in 1:(length(t) - 2), k in 1:(length(t) - j - 1)
-        window = k:(k + j + 1)
-        w = [inv(prod(t[m] - t[l] for l in window if l != m)) for m in window]
-        u = [sum(a .* sorted[m].points[i]) / scale for m in window, i in 1:n]
-        δu = [
-            LA.norm(a) * (sorted[m].errors[i] + eps() * LA.norm(view(sorted[m].points[i], 1:trace_vars))) / scale
-                for m in window, i in 1:n
-        ]
-        noise = sum(1:n) do i
-            sum(eachindex(window)) do q
-                abs(w[q]) * (j * abs(u[q, i])^(j - 1) * δu[q, i] + (j + 2) * eps() * abs(u[q, i])^j)
+    T = length(translates)
+    (T < 3 || n == 0 || isempty(forms)) && return zeros(ComplexF64, 0, n)
+    steps = Float64[tr.step for tr in translates]
+    perm = stable_sortperm(steps, isless)
+    sorted = translates[perm]
+    t = steps[perm]
+
+    # Precompute point norms once across all forms, degrees, and windows.
+    pt_norms = Matrix{Float64}(undef, T, n)
+    @inbounds for m in 1:T
+        pts_m = sorted[m].points
+        for i in 1:n
+            pt_norms[m, i] = LA.norm(view(pts_m[i], 1:trace_vars))
+        end
+    end
+    first_pos = findfirst(==(1), perm)::Int
+    scale = sum(view(pt_norms, first_pos, :)) / n
+    inv_scale = inv(scale)
+
+    max_rows = length(forms) * (((T - 2) * (T - 1)) ÷ 2)
+    out_cols = Matrix{ComplexF64}(undef, n, max_rows)
+    row_count = 0
+
+    U = Matrix{ComplexF64}(undef, T, n)
+    absU = Matrix{Float64}(undef, T, n)
+    Upow = Matrix{ComplexF64}(undef, T, n)
+    absUpow = Matrix{Float64}(undef, T, n)
+    absUprev = Matrix{Float64}(undef, T, n)
+    dU = Matrix{Float64}(undef, T, n)
+    w = Vector{Float64}(undef, T)
+
+    @inbounds for a in forms
+        norm_a = LA.norm(a)
+        len_a = length(a)
+        for m in 1:T
+            pts_m = sorted[m].points
+            errs_m = sorted[m].errors
+            for i in 1:n
+                p = pts_m[i]
+                s = zero(ComplexF64)
+                for c in 1:len_a
+                    s += a[c] * p[c]
+                end
+                umi = s * inv_scale
+                U[m, i] = umi
+                absU[m, i] = abs(umi)
+                dU[m, i] = norm_a * (errs_m[i] + eps() * pt_norms[m, i]) * inv_scale
             end
         end
-        (isfinite(noise) && noise > 0) || continue
-        push!(rows, [sum(w[q] * u[q, i]^j for q in eachindex(window)) for i in 1:n] ./ (100 * noise))
+        copyto!(Upow, U)
+        copyto!(absUpow, absU)
+        fill!(absUprev, 1.0)
+
+        for j in 1:(T - 2)
+            len_w = j + 2
+            for k in 1:(T - j - 1)
+                w_end = k + j + 1
+                for q in 1:len_w
+                    m = k + q - 1
+                    tm = t[m]
+                    prod_val = 1.0
+                    for l in k:w_end
+                        l == m && continue
+                        prod_val *= tm - t[l]
+                    end
+                    w[q] = inv(prod_val)
+                end
+                noise = 0.0
+                for i in 1:n
+                    s_i = 0.0
+                    for q in 1:len_w
+                        m = k + q - 1
+                        s_i += abs(w[q]) * (
+                            j * absUprev[m, i] * dU[m, i] +
+                                (j + 2) * eps() * absUpow[m, i]
+                        )
+                    end
+                    noise += s_i
+                end
+                (isfinite(noise) && noise > 0.0) || continue
+                inv_denom = inv(100.0 * noise)
+                row_count += 1
+                for i in 1:n
+                    acc = zero(ComplexF64)
+                    for q in 1:len_w
+                        acc += w[q] * Upow[k + q - 1, i]
+                    end
+                    out_cols[i, row_count] = acc * inv_denom
+                end
+            end
+            if j < T - 2
+                for idx in eachindex(Upow)
+                    absUprev[idx] = absUpow[idx]
+                    Upow[idx] *= U[idx]
+                    absUpow[idx] *= absU[idx]
+                end
+            end
+        end
     end
-    isempty(rows) && return zeros(ComplexF64, 0, n)
-    return permutedims(reduce(hcat, rows)) ./ sqrt(length(rows))
+    row_count == 0 && return zeros(ComplexF64, 0, n)
+    D = Matrix{ComplexF64}(undef, row_count, n)
+    inv_sqrt = inv(sqrt(Float64(row_count)))
+    @inbounds for j in 1:n, i in 1:row_count
+        D[i, j] = out_cols[j, i] * inv_sqrt
+    end
+    return D
 end
 
-trace_rank(D::AbstractMatrix{ComplexF64})::Int = count(>(1.0), LA.svdvals(D))
+function trace_rank(D::AbstractMatrix{ComplexF64})::Int
+    m, n = size(D)
+    (m == 0 || n == 0) && return 0
+    if m > n
+        # Tall matrix: QR reduction avoids computing an `m × m` left-singular space.
+        return count(>(1.0), LA.svdvals(LA.qr(D).R))
+    end
+    return count(>(1.0), LA.svdvals(D))
+end
 
 # The indicator of every union of components lies in the null space of the power-sum
 # differences. Once they have rows enough, that null space holds nothing else, so the
 # points of one component share their row of an orthonormal basis of it, and the rows
 # of two components lie at least `√(2/n)` apart.
-function trace_null_space_groups(D::Matrix{ComplexF64})::Vector{Vector{Int}}
-    n = size(D, 2)
-    F = LA.svd(D; full = true)
-    N = view(F.V, :, (count(>(1.0), F.S) + 1):n)
+function trace_null_space_groups(D::Matrix{ComplexF64})::Tuple{Vector{Vector{Int}}, Int}
+    m, n = size(D)
+    F = if m >= n && n > 0
+        # Thin QR + square `n × n` SVD gives exact `S` and `V` without O(m^3) / 16*m^2 `F.U`.
+        LA.svd(LA.qr(D).R; full = false)
+    else
+        LA.svd(D; full = true)
+    end
+    rank = count(>(1.0), F.S)
+    N = view(F.V, :, (rank + 1):n)
     grouped = falses(n)
     groups = Vector{Int}[]
+    thresh = inv(sqrt(2n))
     for i in 1:n
         grouped[i] && continue
-        group = [j for j in i:n if !grouped[j] && LA.norm(view(N, i, :) - view(N, j, :)) < inv(sqrt(2n))]
+        group = [j for j in i:n if !grouped[j] && LA.norm(view(N, i, :) - view(N, j, :)) < thresh]
         grouped[group] .= true
         push!(groups, group)
     end
-    return groups
+    return groups, rank
+end
+
+function random_trace_form(
+        rng::Random.MersenneTwister, trace_vars::Int, N::Int,
+    )::Vector{ComplexF64}
+    form = zeros(ComplexF64, N)
+    inv_sqrt = inv(sqrt(Float64(trace_vars)))
+    @inbounds for i in 1:trace_vars
+        form[i] = randn(rng, ComplexF64) * inv_sqrt
+    end
+    return form
 end
 
 # The pencil of an orbit's points at the steps `0, 1/2, -1/2, 1, -1, …` of a random
@@ -791,13 +1108,12 @@ function trace_pencil(
     )::TracePencil
     n = length(points)
     N = length(first(points))
-    forms = [
-        vcat(randn(rng, ComplexF64, trace_vars) ./ sqrt(trace_vars), zeros(ComplexF64, N - trace_vars))
-            for _ in 1:2
-    ]
+    base_forms = [random_trace_form(rng, trace_vars, N) for _ in 1:2]
+    max_forms = min(n, max(2, 2 * trace_vars + 4))
     step(m) = (isodd(m) ? (m + 1) / 2 : -m / 2) / 2
     for _ in 1:3
         direction = LA.normalize!(randn(rng, ComplexF64, codim(L)))
+        forms = copy(base_forms)
         pencil = TracePencil(PencilTranslate[], forms, trace_vars)
         function extend!(t)
             for shift in (0.0, 1 / 6, 1 / 3)
@@ -833,6 +1149,23 @@ function trace_pencil(
                 rank = r3
                 m = 3
                 append!(pencil.translates, P_init)
+                # Before tracking extra translates, adaptively add random linear forms on
+                # the already-tracked translates while rank grows.
+                while rank < n - 1 && length(forms) < max_forms
+                    prev_len = length(forms)
+                    add_n = min(max_forms - prev_len, max(2, min(4, cld(n - 1 - rank, 3))))
+                    for _ in 1:add_n
+                        push!(forms, random_trace_form(rng, trace_vars, N))
+                    end
+                    grown = trace_rank(power_sum_differences(pencil.translates, forms, n, trace_vars))
+                    if grown > rank
+                        rank = grown
+                        stalls = 0
+                    else
+                        resize!(forms, prev_len)
+                        break
+                    end
+                end
             end
         end
         if isempty(pencil.translates)
@@ -850,7 +1183,7 @@ function trace_pencil(
         n > 1 && extend!(step(m + 1))
         return pencil
     end
-    return TracePencil(PencilTranslate[], forms, trace_vars)
+    return TracePencil(PencilTranslate[], base_forms, trace_vars)
 end
 
 function decompose_with_monodromy(
@@ -905,6 +1238,7 @@ function decompose_with_monodromy(
     iter = 0
     inconclusive = 0
     unproven = 0
+    prev_orbits = length(master) + 1
     while any(!, done)
         iter += 1
         iter > max_iters && break
@@ -1014,11 +1348,14 @@ function decompose_with_monodromy(
         if sum(degree, decomposition; init = 0) == running_degree
             break
         end
-        # Refresh the cached pencil when an iteration certifies nothing, so a
-        # path swap on one pencil direction cannot stall subsequent iterations.
-        if length(decomposition) == certified_before && !isempty(master)
+        # Refresh the cached pencil only when an iteration neither certifies any component
+        # nor merges any orbits, so a path swap on one pencil direction cannot stall
+        # subsequent iterations while normal orbit merging keeps its cached traces.
+        cur_orbits = length(orbit_of)
+        if length(decomposition) == certified_before && cur_orbits >= prev_orbits && !isempty(master)
             pt = PointTraces(L, master, identity.chart, rng, amb)
         end
+        prev_orbits = cur_orbits
     end
 
     unresolved = Dict{Int, Vector{Int}}()

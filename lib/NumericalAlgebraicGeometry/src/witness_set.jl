@@ -376,6 +376,184 @@ function checked_dimension(k::Integer, name::Symbol)::Int
     return Int(k)
 end
 
+const MAX_HYPERSURFACE_LINE_DEGREE = 64
+
+# Direct 1D parameterization for intersecting a single polynomial hypersurface `f(x) = 0`
+# with a 1D affine line (or projective line when `f` is homogeneous): recovers univariate
+# coefficients by `(d + 1)`-point IDFT, solves via companion eigenvalues (closed form for
+# `d == 1`), polishes with scalar Newton, and returns `(false, ...)` to fall back to
+# `TotalDegree` on any singular, ill-conditioned, or degree-dropped slice.
+function hypersurface_line_roots(
+        F::System, L::AffineSubspace,
+    )::Tuple{Bool, Vector{Vector{ComplexF64}}}
+    m, n = size(F)
+    (m == 1 && nparameters(F) == 0 && length(variable_groups(F)) <= 1) ||
+        return (false, Vector{ComplexF64}[])
+    vars = variables(F)
+    f = only(expressions(F))
+    is_polynomial(f, vars) || return (false, Vector{ComplexF64}[])
+    d = degree(f, vars)
+    (0 <= d <= MAX_HYPERSURFACE_LINE_DEGREE) || return (false, Vector{ComplexF64}[])
+
+    L_c = convert(AffineSubspace{ComplexF64}, L)
+    if dim(L_c) == 1 && !(is_homogeneous(F) && is_linear(L_c))
+        I = intrinsic(L_c)
+        p0 = I.b
+        v = vec(I.A)
+    elseif dim(L_c) == 2 && is_linear(L_c) && is_homogeneous(F)
+        I = intrinsic(L_c)
+        p0 = Vector{ComplexF64}(@view I.A[:, 1])
+        v = Vector{ComplexF64}(@view I.A[:, 2])
+    else
+        return (false, Vector{ComplexF64}[])
+    end
+
+    ev = system_evaluator(F)
+    x_buf = FSVec{ComplexF64}(zeros(ComplexF64, n))
+    u_buf = FSVec{ComplexF64}(zeros(ComplexF64, 1))
+    J_buf = FSMat{ComplexF64}(zeros(ComplexF64, 1, n))
+
+    if d == 0
+        copyto!(x_buf, p0)
+        evaluate!(u_buf, ev, x_buf, EMPTY_PARAMS)
+        val = u_buf[1]
+        (isfinite(val) && !iszero(val)) && return (true, Vector{ComplexF64}[])
+        return (false, Vector{ComplexF64}[])
+    end
+
+    if d == 1
+        copyto!(x_buf, p0)
+        evaluate!(u_buf, ev, x_buf, EMPTY_PARAMS)
+        c0 = u_buf[1]
+        @inbounds for j in 1:n
+            x_buf[j] = p0[j] + v[j]
+        end
+        evaluate!(u_buf, ev, x_buf, EMPTY_PARAMS)
+        c1 = u_buf[1] - c0
+        (isfinite(c0) && isfinite(c1) && abs(c1) > 1.0e-12 * max(1.0, abs(c0))) ||
+            return (false, Vector{ComplexF64}[])
+        t = -c0 / c1
+        isfinite(t) || return (false, Vector{ComplexF64}[])
+        @inbounds for j in 1:n
+            x_buf[j] = p0[j] + t * v[j]
+        end
+        evaluate_and_jacobian!(u_buf, J_buf, ev, x_buf, EMPTY_PARAMS)
+        df = zero(ComplexF64)
+        @inbounds for j in 1:n
+            df += J_buf[1, j] * v[j]
+        end
+        (isfinite(u_buf[1]) && isfinite(df) && abs(df) > 1.0e-12 * max(1.0, abs(c1))) ||
+            return (false, Vector{ComplexF64}[])
+        t -= u_buf[1] / df
+        @inbounds for j in 1:n
+            x_buf[j] = p0[j] + t * v[j]
+        end
+        evaluate!(u_buf, ev, x_buf, EMPTY_PARAMS)
+        (isfinite(u_buf[1]) && abs(u_buf[1]) <= 1.0e-11 * max(1.0, abs(c0), abs(c1) * abs(t))) ||
+            return (false, Vector{ComplexF64}[])
+        return (true, Vector{ComplexF64}[Vector{ComplexF64}(x_buf)])
+    end
+
+    Npts = d + 1
+    vals = Vector{ComplexF64}(undef, Npts)
+    @inbounds for k in 0:d
+        ζ = cispi(2.0 * k / Npts)
+        for j in 1:n
+            x_buf[j] = p0[j] + ζ * v[j]
+        end
+        evaluate!(u_buf, ev, x_buf, EMPTY_PARAMS)
+        vk = u_buf[1]
+        isfinite(vk) || return (false, Vector{ComplexF64}[])
+        vals[k + 1] = vk
+    end
+
+    coeffs = Vector{ComplexF64}(undef, Npts)
+    inv_N = inv(Float64(Npts))
+    c_max = 0.0
+    @inbounds for m_idx in 0:d
+        s = zero(ComplexF64)
+        for k in 0:d
+            s += vals[k + 1] * cispi(-2.0 * mod(m_idx * k, Npts) / Npts)
+        end
+        cm = s * inv_N
+        isfinite(cm) || return (false, Vector{ComplexF64}[])
+        coeffs[m_idx + 1] = cm
+        c_max = max(c_max, abs(cm))
+    end
+    lead = coeffs[Npts]
+    (c_max > 0.0 && abs(lead) > 1.0e-10 * c_max) || return (false, Vector{ComplexF64}[])
+
+    C = zeros(ComplexF64, d, d)
+    inv_lead = -inv(lead)
+    @inbounds for i in 1:(d - 1)
+        C[i + 1, i] = one(ComplexF64)
+    end
+    @inbounds for i in 1:d
+        C[i, d] = coeffs[i] * inv_lead
+    end
+    ts = try
+        LA.eigvals!(C)
+    catch
+        return (false, Vector{ComplexF64}[])
+    end
+    length(ts) == d || return (false, Vector{ComplexF64}[])
+
+    pts = Vector{Vector{ComplexF64}}(undef, d)
+    @inbounds for r_idx in 1:d
+        t = ComplexF64(ts[r_idx])
+        isfinite(t) || return (false, Vector{ComplexF64}[])
+        converged = false
+        for _ in 1:8
+            for j in 1:n
+                x_buf[j] = p0[j] + t * v[j]
+            end
+            evaluate_and_jacobian!(u_buf, J_buf, ev, x_buf, EMPTY_PARAMS)
+            val = u_buf[1]
+            df = zero(ComplexF64)
+            for j in 1:n
+                df += J_buf[1, j] * v[j]
+            end
+            (isfinite(val) && isfinite(df)) || break
+            scale_t = max(1.0, abs(t))
+            val_scale = c_max * scale_t^d
+            df_scale = c_max * scale_t^(d - 1)
+            if abs(df) <= 1.0e-10 * max(1.0, df_scale)
+                break
+            end
+            step = val / df
+            t -= step
+            if abs(step) <= 1.0e-13 * scale_t && abs(val) <= 1.0e-11 * max(1.0, val_scale)
+                converged = true
+                break
+            end
+        end
+        converged || return (false, Vector{ComplexF64}[])
+        # Final residual and non-singularity check at polished root.
+        for j in 1:n
+            x_buf[j] = p0[j] + t * v[j]
+        end
+        evaluate_and_jacobian!(u_buf, J_buf, ev, x_buf, EMPTY_PARAMS)
+        val = u_buf[1]
+        df = zero(ComplexF64)
+        for j in 1:n
+            df += J_buf[1, j] * v[j]
+        end
+        scale_t = max(1.0, abs(t))
+        (
+            isfinite(val) && isfinite(df) &&
+                abs(val) <= 1.0e-11 * max(1.0, c_max * scale_t^d) &&
+                abs(df) > 1.0e-10 * max(1.0, c_max * scale_t^(d - 1))
+        ) || return (false, Vector{ComplexF64}[])
+        ts[r_idx] = t
+        pts[r_idx] = Vector{ComplexF64}(x_buf)
+    end
+    @inbounds for a in 1:d, b in (a + 1):d
+        abs(ts[a] - ts[b]) <= 1.0e-7 * max(1.0, abs(ts[a]), abs(ts[b])) &&
+            return (false, Vector{ComplexF64}[])
+    end
+    return (true, pts)
+end
+
 # The slice draws its chart off `rng` and the solve its seed after it, so one seed
 # reproduces subspace and solve. The witness points are the nonsingular endpoints; a
 # path that failed or ended singular, as on a non-reduced component, may have been
@@ -387,6 +565,16 @@ function witness_init(
         alg::Witness{<:AbstractStartSystemAlgorithm},
         run::RunSettings,
     )::Tuple{Vector{Vector{ComplexF64}}, Int}
+    if alg.solver isa TotalDegree &&
+            algorithm_tracker_options(alg.solver) == TrackerOptions() &&
+            (
+            algorithm_endgame_options(alg.solver) == EndgameOptions() ||
+                algorithm_endgame_options(alg.solver) == WITNESS_ENDGAME
+        ) &&
+            early_stop_callback(alg.solver) === EarlyStop()
+        ok, line_pts = hypersurface_line_roots(F, L)
+        ok && return line_pts, 0
+    end
     S = slice(F, L; seed = rand(rng, UInt32))
     res = solve(S, alg.solver, RunSettings(run; seed = rand(rng, UInt32)))
     points = [solution(pr) for pr in results(res; singularity = Singularity.NONSINGULAR)]
