@@ -4,7 +4,8 @@ using DoubleDoubles: ComplexDF64
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using MultivariatePolynomials: differentiate as mp_diff
-using HomotopyContinuation: TaylorVector, evaluate!, taylor!, equation_scales
+using HomotopyContinuation: CompileMode, TaylorVector, coefficients, equation_scales,
+    evaluate!, nparameters, nvariables, taylor!
 using FixedSizeArrays: FixedSizeVectorDefault
 
 const MODES = (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPILED_ALL)

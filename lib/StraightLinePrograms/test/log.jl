@@ -1,8 +1,7 @@
 using Test
 using MultivariatePolynomials: degree, differentiate
-using StraightLinePrograms
-using StraightLinePrograms: CompileMode, EMPTY_PARAMS, Evaluator, FSMat, FSVec, SystemSpec,
-    evaluate_and_jacobian!, lower
+using StraightLinePrograms: @var, Expression, CompileMode, EMPTY_PARAMS, Evaluator, FSMat,
+    FSVec, SystemSpec, evaluate, evaluate_and_jacobian!, is_polynomial, lower, subs
 
 @testset "Principal logarithm" begin
     @var x

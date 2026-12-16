@@ -2,7 +2,10 @@ using Test
 using Random: MersenneTwister
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore
+using HomotopyContinuationCore: npaths, nvariables
 using SagbiHomotopy
+using SagbiHomotopy: SagbiWeightCode, base_locus_solutions, basis, grassmannian_sagbi,
+    homotopy_result, map_degree, monomial_map_degree, nblocks, weight
 
 const TEST_SEED = UInt32(20260210)
 

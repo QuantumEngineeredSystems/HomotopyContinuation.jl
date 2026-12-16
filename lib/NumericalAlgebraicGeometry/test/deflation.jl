@@ -1,6 +1,9 @@
 using Test
 using LinearAlgebra: norm, svdvals
 using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry
+using HomotopyContinuationCore: nvariables
+using MonodromyHomotopy: trace_residual
+using NumericalAlgebraicGeometry: DecompositionCode, WitnessSetCode, deflations
 using DynamicPolynomials: @polyvar
 
 @testset "Deflation" begin
@@ -10,7 +13,7 @@ using DynamicPolynomials: @polyvar
         # Already regular point needs zero deflation stages.
         F_reg = System([x^2 - 1]; variables = [x])
         d_reg = deflate(F_reg, [1.0 + 1.0e-4]; seed = 1)
-        @test is_regular(d_reg)
+        @test is_success(d_reg)
         @test deflations(d_reg) == 0
         @test dim(d_reg) == 0
         @test abs(solution(d_reg)[1] - 1.0) < 1.0e-12
@@ -19,7 +22,7 @@ using DynamicPolynomials: @polyvar
         # Double root: 1 deflation stage recovers full machine precision.
         F_dbl = System([(x - 1)^2]; variables = [x])
         d_dbl = deflate(F_dbl, [1.0 + 1.0e-4im]; seed = 2)
-        @test is_regular(d_dbl)
+        @test is_success(d_dbl)
         @test deflations(d_dbl) == 1
         @test abs(solution(d_dbl)[1] - 1.0) < 1.0e-12
         @test norm(evaluate(system(d_dbl), solution(d_dbl))) < 1.0e-12
@@ -28,26 +31,26 @@ using DynamicPolynomials: @polyvar
         # Triple root: 2 deflation stages.
         F_tri = System([(x - 1)^3]; variables = [x])
         d_tri = deflate(F_tri, [1.0 + 1.0e-3]; seed = 3)
-        @test is_regular(d_tri)
+        @test is_success(d_tri)
         @test deflations(d_tri) == 2
         @test abs(solution(d_tri)[1] - 1.0) < 1.0e-12
 
         # Fat point: ideal (x - 1, y - 2)^2 in C^2.
         F_fat = System([(x - 1)^2, (x - 1) * (y - 2), (y - 2)^2]; variables = [x, y])
         d_fat = deflate(F_fat, [1.0 + 1.0e-4, 2.0 - 1.0e-4]; seed = 4)
-        @test is_regular(d_fat)
+        @test is_success(d_fat)
         @test deflations(d_fat) == 1
         @test norm(solution(d_fat)[1:2] - ComplexF64[1.0, 2.0]) < 1.0e-12
 
-        # Budget exhaustion returns is_regular == false.
+        # Budget exhaustion returns is_success == false.
         d_cap = deflate(F_tri, [1.0 + 1.0e-3]; max_deflations = 1, seed = 5)
-        @test !is_regular(d_cap)
+        @test !is_success(d_cap)
         @test deflations(d_cap) == 1
         @test occursin("singular", sprint(show, d_cap))
 
         # max_deflations = 0 performs no deflation stages.
         d_zero = deflate(F_dbl, [1.0]; max_deflations = 0, seed = 6)
-        @test !is_regular(d_zero)
+        @test !is_success(d_zero)
         @test deflations(d_zero) == 0
 
         # Deterministic under a fixed seed.
@@ -60,14 +63,12 @@ using DynamicPolynomials: @polyvar
 
         # Non-root critical point is rejected immediately without exhausting budget.
         d_nonroot = deflate(System([x^2 - 1]; variables = [x]), [0.0]; seed = 43)
-        @test !is_regular(d_nonroot)
         @test !is_success(d_nonroot)
         @test deflations(d_nonroot) == 1
 
         # Ojika1 system (multiplicity 3 at [1, 2]) from a 1e-2 perturbed starting point.
         F_ojika1 = System([x^2 + y - 3, x + 0.125 * y^2 - 1.5]; variables = [x, y])
         d_ojika1 = deflate(F_ojika1, [1.01, 1.99]; seed = 44)
-        @test is_regular(d_ojika1)
         @test is_success(d_ojika1)
         @test deflations(d_ojika1) == 2
         @test norm(solution(d_ojika1)[1:2] - ComplexF64[1.0, 2.0]) < 1.0e-10
@@ -83,7 +84,7 @@ using DynamicPolynomials: @polyvar
         x0 = 0.2 - 0.3 * y0
 
         d_circ = deflate(F_circ, [x0 + 1.0e-5, y0 - 1.0e-5]; dim = 1, seed = 10)
-        @test is_regular(d_circ)
+        @test is_success(d_circ)
         @test deflations(d_circ) == 1
         @test dim(d_circ) == 1
         @test abs(solution(d_circ)[1]^2 + solution(d_circ)[2]^2 - 1) < 1.0e-12

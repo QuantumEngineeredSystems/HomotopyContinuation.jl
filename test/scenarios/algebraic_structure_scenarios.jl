@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: npaths
 
 @testset "algebraic structure scenarios" begin
     @testset "sparse binomial system realizes its BKK count" begin

@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: AbstractHomotopy, rejected_steps
+using HomotopyContinuation: AbstractHomotopy, is_failed, rejected_steps
 using LinearAlgebra: cond
 import HomotopyContinuation: evaluate!, evaluate_and_jacobian!, taylor!
 

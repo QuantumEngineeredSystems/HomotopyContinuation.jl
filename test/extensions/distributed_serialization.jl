@@ -1,7 +1,8 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: FixedParameterSystem, winding_number,
-    accepted_steps, rejected_steps, last_path_point, valuation
+using HomotopyContinuation: CompileMode, FixedParameterSystem, accepted_steps, degrees,
+    is_excess_solution, last_path_point, nparameters, npaths, path_number, rejected_steps,
+    start_solution, valuation, winding_number
 using LinearAlgebra: cond
 using DynamicPolynomials: @polyvar
 using Distributed: Distributed, addprocs, rmprocs, workers, remotecall_eval

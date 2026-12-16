@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: AbstractHomotopy, AffineChartHomotopy,
-    StraightLineHomotopy, TrackerCode, winding_number
+using HomotopyContinuation: AbstractHomotopy, AffineChartHomotopy, CompileMode,
+    StraightLineHomotopy, TrackerCode, is_failed, path_info, winding_number
 import HomotopyContinuation: evaluate!, evaluate_and_jacobian!, taylor!
 
 # Custom homotopy that implements only Float64 Jacobian/Taylor (and generic

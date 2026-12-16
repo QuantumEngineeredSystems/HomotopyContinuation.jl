@@ -1,7 +1,8 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: winding_number, accepted_steps, rejected_steps,
-    last_path_point, valuation, dense_poly
+using HomotopyContinuation: SubspaceCoords, accepted_steps, dense_poly, fix_parameters,
+    is_excess_solution, last_path_point, monodromy_permutations, npaths, path_number,
+    rejected_steps, start_solution, trace_residual, valuation, winding_number
 using HomotopyContinuationCore: HomotopyContinuationCore
 using LinearAlgebra: cond
 using DynamicPolynomials: @polyvar

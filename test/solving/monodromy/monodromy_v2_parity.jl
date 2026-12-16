@@ -1,8 +1,9 @@
 using Test, Random
 using LinearAlgebra
 using HomotopyContinuation
-using HomotopyContinuation: monodromy_permutations, InfNorm,
-    MonodromyResult, independent_normal, weighted_normal, UniquePoints, add_point!
+using HomotopyContinuation: InfNorm, MonodromyResult, ReuseLoops, UniquePoints,
+    add_point!, base_point, independent_normal, monodromy_permutations, nparameters,
+    weighted_normal
 using MonodromyHomotopy: find_start_pair
 using DynamicPolynomials: @polyvar, subs, differentiate, monomials, coefficient
 

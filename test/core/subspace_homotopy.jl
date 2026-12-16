@@ -1,7 +1,8 @@
 using Test, Random
 using LinearAlgebra: I, norm
 using HomotopyContinuation
-using HomotopyContinuation: TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!,
+using HomotopyContinuation: SubspaceCoords, TaylorVector, evaluate!,
+    evaluate_and_jacobian!, taylor!,
     ExtrinsicSubspaceHomotopy, IntrinsicSubspaceHomotopy,
     extrinsic, geodesic_distance, intrinsic, set_parameters!
 using DynamicPolynomials: @polyvar, differentiate

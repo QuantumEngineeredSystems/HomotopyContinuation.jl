@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: is_excess_solution, npaths
 
 include("../helpers/minors_polys.jl")
 

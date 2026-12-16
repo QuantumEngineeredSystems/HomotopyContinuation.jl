@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: npaths, start_solution
 
 include("../helpers/test_systems.jl")
 

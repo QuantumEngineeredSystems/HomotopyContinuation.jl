@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: TaylorVector, taylor!, equation_scales
+using HomotopyContinuation: CompileMode, TaylorVector, taylor!, equation_scales
 
 include("../helpers/cauchy_oracle.jl")
 

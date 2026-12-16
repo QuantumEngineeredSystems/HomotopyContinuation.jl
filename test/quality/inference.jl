@@ -1,6 +1,7 @@
 using Test, Random
 using CommonSolve: CommonSolve
 using HomotopyContinuation
+using HomotopyContinuation: SubspaceCoords
 using DynamicPolynomials: @polyvar
 
 @testset "public constructors infer" begin

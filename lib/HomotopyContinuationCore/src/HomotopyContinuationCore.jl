@@ -25,39 +25,34 @@ using CommonSolve: CommonSolve, init, solve!
 using PrecompileTools: @compile_workload
 
 export solve, System
-export fix_parameters
 export @var, Expression, differentiate, subs
-export expand, monomials
-export coefficients
 export evaluate, jacobian
-export CompileMode
 export solutions, real_solutions, nsolutions
 export results, multiplicity, Singularity
-export is_success, is_singular, is_at_infinity, is_real, is_excess_solution
+export is_success, is_singular, is_at_infinity, is_real
 export return_code, PathCode
-export is_failed
 export TotalDegree, Result, PathResult
 export Continuation, ParameterSweep
-export path_results, npaths
+export path_results
 export recluster, clusters
 export statistics
 export solution, accuracy, residual
-export path_number, start_solution
 export TrackerOptions, EndgameOptions, Tracker, EndgameTracker, track
-export path_info
 export ParameterHomotopy, Homotopy, expressions
-export nvariables, nparameters, variables, parameters, variable_groups
-export Projective, Affine
-export orbit
-export InfNorm, EuclideanNorm
+export variables, parameters, variable_groups
 export AffineSubspace
-export dim, codim, SubspaceCoords
+export dim, codim
 export rand_subspace
 export slice
-export system, subspace, degree, degrees
-export newton, NewtonCode
+export system, subspace, degree
+export newton
 export SerialExecutor, ThreadedExecutor, DistributedExecutor
 
+public fix_parameters, CompileMode, NewtonCode
+public path_number, start_solution, path_info
+public is_excess_solution, is_failed
+public expand, monomials, coefficients, degrees, nvariables, nparameters, npaths
+public Projective, Affine, orbit, InfNorm, EuclideanNorm, SubspaceCoords
 public CompositionSystem, FixedParameterSystem, FixedParameterHomotopy
 public equation_scales, VariableGroup, projective_groups
 public dense_poly, rand_poly, coeffs_as_dense_poly

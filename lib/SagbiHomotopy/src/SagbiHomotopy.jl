@@ -23,7 +23,7 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     AbstractAlgorithm, AbstractExecutor, SerialExecutor,
     AbstractHomotopy, UniquePoints, add_point!, results, solution,
     random_gamma, seed,
-    expressions, jacobian
+    jacobian
 using DoubleDoubles: ComplexDF64
 using StraightLinePrograms: StraightLinePrograms,
     @var, @unique_var, Expression, evaluate, expand,
@@ -32,7 +32,7 @@ using StraightLinePrograms: StraightLinePrograms,
     SystemSpec, EvaluatorKernels, Evaluator, lower, taylor_pair!
 import MultivariatePolynomials: coefficients
 import StraightLinePrograms: variables, evaluate!, evaluate_and_jacobian!, taylor!
-import HomotopyContinuationCore: System, solve, solutions, nsolutions, return_code,
+import HomotopyContinuationCore: System, expressions, solve, solutions, nsolutions, return_code,
     nvariables, algorithm_tracker_options, algorithm_endgame_options,
     clone_homotopy, residual_in_double_double
 
@@ -47,13 +47,12 @@ include("homotopy.jl")
 include("grassmannian.jl")
 
 export SagbiSystem, Sagbi, SagbiCode
-export SagbiWeightCode
-export basis, nblocks, equations, homotopy_result, base_locus_solutions, weight
-export weighted_degree, initial_form, is_monomial_initial, leading_monomial, weight_deformation
-export is_sagbi_basis, detect_sagbi_weight
-export map_degree, monomial_map_degree
-export detect_horizontal_structure, grassmannian_sagbi
+export detect_sagbi_weight, is_sagbi_basis, detect_horizontal_structure
 
+public grassmannian_sagbi, basis, weight, nblocks
+public weighted_degree, initial_form, is_monomial_initial, leading_monomial, weight_deformation
+public map_degree, monomial_map_degree
+public SagbiWeightCode, homotopy_result, base_locus_solutions
 public SagbiResult, SagbiWeightResult
 public column_hnf, integer_kernel_basis, lattice_index, toric_ideal_generators
 

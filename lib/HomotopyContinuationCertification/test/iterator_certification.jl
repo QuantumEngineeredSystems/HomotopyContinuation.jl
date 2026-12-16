@@ -4,12 +4,13 @@ using Arblib: Arblib
 using PolyhedralHomotopy: Polyhedral
 using HomotopyContinuationCore:
     @var, System, SerialExecutor, ThreadedExecutor, fix_parameters, init,
-    restrict, selection, is_success, solve, solutions, slice, rand_subspace,
+    restrict, selection, is_success, solve, solutions, real_solutions, nsolutions,
+    clusters, statistics, slice, rand_subspace,
     ParameterHomotopy, select_paths, Continuation, solution, is_singular
 using HomotopyContinuationCertification:
     IteratorCertification, IteratorCertificationResult, BSPPartition,
-    Certification, IComplexF64, certify, bsp, nsolutions, real_solutions, statistics,
-    certificates, clusters, certificate_index, enclosure
+    Certification, IComplexF64, certify, bsp,
+    certificates, certificate_index, enclosure
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Certification of a `ResultIterator`: the solutions are filed into a binary

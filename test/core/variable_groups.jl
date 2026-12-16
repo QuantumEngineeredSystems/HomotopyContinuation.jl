@@ -2,7 +2,8 @@ using Test
 using Random: MersenneTwister
 using Serialization: Serialization
 using HomotopyContinuation
-using HomotopyContinuation: VariableGroup
+using HomotopyContinuation: Affine, CompileMode, Projective, VariableGroup, degrees,
+    fix_parameters, npaths
 using HomotopyContinuationCore: projective_groups
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP

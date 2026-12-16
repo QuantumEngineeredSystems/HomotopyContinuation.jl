@@ -1,6 +1,9 @@
 using Test
 using HomotopyContinuationCore
+using HomotopyContinuationCore: expand
 using SagbiHomotopy
+using SagbiHomotopy: SagbiWeightCode, grassmannian_sagbi, initial_form, is_monomial_initial,
+    leading_monomial, weight, weight_deformation, weighted_degree
 
 @testset "Weights and SAGBI detection" begin
     @testset "Initial forms and weight deformation" begin

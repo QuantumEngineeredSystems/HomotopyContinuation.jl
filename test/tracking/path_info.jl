@@ -1,7 +1,7 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: path_iterator, PathInfo, PathStep,
-    accepted_steps, rejected_steps
+using HomotopyContinuation: PathInfo, PathStep, accepted_steps, path_info, path_iterator,
+    rejected_steps
 using DynamicPolynomials: @polyvar
 
 function parameter_homotopy()

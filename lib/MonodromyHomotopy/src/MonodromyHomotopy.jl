@@ -54,11 +54,10 @@ include("monodromy.jl")
 include("trace_test.jl")
 include("precompile.jl")
 
-export Monodromy, MonodromyCode, monodromy_permutations
-export trace_residual, base_point, trace_tol, incomplete_tol
-export ReuseLoops, MonodromyOptions
+export Monodromy, MonodromyOptions, MonodromyCode
 export trace_test, TraceTestCode
 
+public monodromy_permutations, trace_residual, base_point, trace_tol, incomplete_tol, ReuseLoops
 public MonodromyResult, HeuristicDuplicates, independent_normal, weighted_normal
 public TraceTestResult, trace_test_settings, trace_test_on_slice, slice_traces
 public pencil_points, PencilTranslate, trace_step

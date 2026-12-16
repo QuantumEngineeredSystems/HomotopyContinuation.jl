@@ -1,7 +1,8 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: accepted_steps, rejected_steps, last_path_point,
-    valuation, winding_number
+using HomotopyContinuation: accepted_steps, is_excess_solution, is_failed,
+    last_path_point, npaths, path_number, rejected_steps, start_solution, valuation,
+    winding_number
 using LinearAlgebra: cond
 
 @testset "path diagnostics on a two-solution problem" begin

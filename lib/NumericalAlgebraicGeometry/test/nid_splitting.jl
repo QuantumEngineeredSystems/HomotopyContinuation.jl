@@ -1,6 +1,8 @@
 using Test, Random
 using HomotopyContinuationCore, MonodromyHomotopy, NumericalAlgebraicGeometry
-using NumericalAlgebraicGeometry: NumericalIrreducibleDecomposition
+using MonodromyHomotopy: incomplete_tol, trace_tol
+using NumericalAlgebraicGeometry: DecompositionCode, NumericalIrreducibleDecomposition,
+    WitnessSetCode, unresolved_witness_sets
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 

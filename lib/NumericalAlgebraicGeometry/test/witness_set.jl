@@ -1,10 +1,12 @@
 using Test, Random
 using LinearAlgebra: norm
 using HomotopyContinuationCore
-using HomotopyContinuationCore: is_linear
+using HomotopyContinuationCore: fix_parameters, is_linear, nparameters
 using PolyhedralHomotopy: Polyhedral
 using MonodromyHomotopy
+using MonodromyHomotopy: incomplete_tol, trace_residual, trace_tol
 using NumericalAlgebraicGeometry
+using NumericalAlgebraicGeometry: EquationSorting, WitnessSetCode, inconclusive_points
 using DynamicPolynomials: @polyvar
 import MultivariatePolynomials as MP
 

@@ -1,6 +1,6 @@
 using Test
 using HomotopyContinuation
-using HomotopyContinuation: accepted_steps, rejected_steps, track!
+using HomotopyContinuation: accepted_steps, is_failed, rejected_steps, start_solution, track!
 using DynamicPolynomials: @polyvar
 
 @testset "Path tracking through public solve" begin

@@ -1,8 +1,9 @@
 using Test, Random
 using HomotopyContinuation
 using DoubleDoubles: ComplexDF64
-using HomotopyContinuation: FixedParameterSystem, TaylorVector, evaluate!, taylor!,
-    equation_scales, accepted_steps, rejected_steps
+using HomotopyContinuation: CompileMode, FixedParameterSystem, TaylorVector,
+    accepted_steps, degrees, equation_scales, evaluate!, fix_parameters, nparameters,
+    nvariables, rejected_steps, taylor!
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using FixedSizeArrays: FixedSizeVectorDefault

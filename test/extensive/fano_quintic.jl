@@ -1,5 +1,6 @@
 using Test
 using HomotopyContinuation
+using HomotopyContinuation: fix_parameters, npaths
 using HomotopyContinuationCertification: certify
 using Random: MersenneTwister
 

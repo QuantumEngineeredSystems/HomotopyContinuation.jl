@@ -5,6 +5,7 @@ module DistributedWorkloads
 
 using Distributed: Distributed
 using HomotopyContinuation
+using HomotopyContinuation: CompileMode
 
 const SEED = UInt32(0x1234)
 

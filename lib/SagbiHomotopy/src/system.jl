@@ -45,11 +45,11 @@ Return the number of multiprojective blocks in `S`.
 nblocks(S::SagbiSystem)::Int = length(S.basis)
 
 """
-    equations(S::SagbiSystem) -> Vector{Expression}
+    expressions(S::SagbiSystem) -> Vector{Expression}
 
 Expand `S` into its `n` polynomial equations `coefficients[r] * basis[r]`.
 """
-function equations(S::SagbiSystem)::Vector{Expression}
+function expressions(S::SagbiSystem)::Vector{Expression}
     eqs = Expression[]
     for r in 1:nblocks(S)
         A = S.coefficients[r]
@@ -76,7 +76,7 @@ function equations(S::SagbiSystem)::Vector{Expression}
 end
 
 function System(S::SagbiSystem)::System
-    return System(equations(S); variables = S.variables)
+    return System(expressions(S); variables = S.variables)
 end
 
 function validate_sagbi_system(
