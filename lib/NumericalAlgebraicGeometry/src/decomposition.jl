@@ -392,25 +392,39 @@ function slice_traces_view(pt::PointTraces, idx::Vector{Int})
     )
 end
 
-function conservative_certify_tracker_options(opts::TrackerOptions)::TrackerOptions
-    defaults = TrackerOptions()
-    a = min(opts.a, defaults.a)
-    β_τ = min(opts.β_τ, defaults.β_τ)
-    strict_β_τ = min(opts.strict_β_τ, defaults.strict_β_τ)
-    return TrackerOptions(;
-        opts.max_steps,
-        opts.max_step_size,
-        opts.max_initial_step_size,
-        opts.extended_precision,
-        opts.extended_precision_stall_steps,
-        opts.extended_precision_stall_progress,
-        opts.min_step_size,
-        a,
-        opts.β_a,
-        opts.β_ω,
-        β_τ,
-        strict_β_τ,
-    )
+function certify_with_long_step(
+        T,
+        T_long,
+        pencil,
+        G::System,
+        L::AffineSubspace{ComplexF64},
+        P_grown::Vector{Vector{ComplexF64}},
+        chart::AffineChart,
+        alg::IrreducibleDecomposition,
+        rng::Random.MersenneTwister,
+        filing_run::RunSettings,
+        amb::Int,
+    )::Vector{Vector{Int}}
+    tests = [T]
+    isempty(T_long.traces) || push!(tests, T_long)
+    pieces = irreducible_pieces(tests, pencil, alg.trace_tol)
+    if !isempty(pieces) || isempty(T_long.traces)
+        return pieces
+    end
+    # Only retry `T_long` on fresh random directions when `T` and `pencil` already
+    # agree, to distinguish a single-direction path jump from an incomplete shadow
+    # (which fails on every generic direction).
+    isempty(irreducible_pieces([T], pencil, alg.trace_tol)) && return pieces
+    for _ in 1:4
+        T_long_try = slice_traces(
+            G, L, P_grown, chart, rng, filing_run;
+            alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
+        )
+        isempty(T_long_try.traces) && continue
+        pieces = irreducible_pieces([T, T_long_try], pencil, alg.trace_tol)
+        isempty(pieces) || return pieces
+    end
+    return Vector{Int}[]
 end
 
 function certify_orbit_pieces!(
@@ -429,15 +443,15 @@ function certify_orbit_pieces!(
         cached::Bool = false,
     )::Int
     P_grown = master[orbit_indices]
-    tests = [T]
     T_long = slice_traces(
         G, L, P_grown, chart, rng, filing_run;
         alg.tracker_options, step_scale = LONG_STEP, trace_vars = amb,
     )
-    isempty(T_long.traces) || push!(tests, T_long)
     pencil = trace_pencil(G, L, P_grown, chart, rng, filing_run, alg.tracker_options, amb)
     isempty(pencil.translates) && return -1
-    pieces = irreducible_pieces(tests, pencil, alg.trace_tol)
+    pieces = certify_with_long_step(
+        T, T_long, pencil, G, L, P_grown, chart, alg, rng, filing_run, amb,
+    )
     if isempty(pieces) && cached
         # A path swap on the cached pencil can contradict `pencil`; retry with a fresh slice.
         T_fresh = slice_traces(
@@ -445,32 +459,9 @@ function certify_orbit_pieces!(
             alg.tracker_options, trace_vars = amb,
         )
         if !isempty(T_fresh.traces)
-            tests_fresh = [T_fresh]
-            isempty(T_long.traces) || push!(tests_fresh, T_long)
-            pieces = irreducible_pieces(tests_fresh, pencil, alg.trace_tol)
-        end
-    end
-    if isempty(pieces)
-        # Under loose user tracker options, the long-step trace or pencil can jump a path
-        # onto a nearby component and contradict a passing orbit; retry with options at
-        # least as conservative as the default tracker.
-        tight = conservative_certify_tracker_options(alg.tracker_options)
-        if tight != alg.tracker_options
-            T_tight = slice_traces(
-                G, L, P_grown, chart, rng, filing_run;
-                tracker_options = tight, trace_vars = amb,
+            pieces = certify_with_long_step(
+                T_fresh, T_long, pencil, G, L, P_grown, chart, alg, rng, filing_run, amb,
             )
-            T_long_tight = slice_traces(
-                G, L, P_grown, chart, rng, filing_run;
-                tracker_options = tight, step_scale = LONG_STEP, trace_vars = amb,
-            )
-            if !isempty(T_tight.traces)
-                tests_tight = [T_tight]
-                isempty(T_long_tight.traces) || push!(tests_tight, T_long_tight)
-                pencil_tight = trace_pencil(G, L, P_grown, chart, rng, filing_run, tight, amb)
-                isempty(pencil_tight.translates) ||
-                    (pieces = irreducible_pieces(tests_tight, pencil_tight, alg.trace_tol))
-            end
         end
     end
     isempty(pieces) && return 0
