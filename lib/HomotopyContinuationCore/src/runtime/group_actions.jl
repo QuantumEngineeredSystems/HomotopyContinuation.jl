@@ -68,8 +68,30 @@ function list_orbit!(
     n = length(x)
     push!(out, Vector{ComplexF64}(x))
     (!isempty(A) && all(isfinite, x)) || return out
-    zero_vec = zeros(ComplexF64, n)
-    tree = VoronoiTree{ComplexF64}(n; distance)
+    return list_orbit_with_scratch!(
+        out, A, chart, atol, rtol,
+        VoronoiTree{ComplexF64}(n; distance), zeros(ComplexF64, n),
+    )
+end
+
+function list_orbit!(
+        out::Vector{Vector{ComplexF64}}, A::GroupActions, x::AbstractVector,
+        chart::AffineChart, tree::VT, zero_vec::Vector{ComplexF64},
+        atol::Float64, rtol::Float64,
+    )::Vector{Vector{ComplexF64}} where {VT}
+    empty!(out)
+    push!(out, Vector{ComplexF64}(x))
+    (!isempty(A) && all(isfinite, x)) || return out
+    length(tree) > 0 && empty!(tree)
+    return list_orbit_with_scratch!(out, A, chart, atol, rtol, tree, zero_vec)
+end
+
+function list_orbit_with_scratch!(
+        out::Vector{Vector{ComplexF64}}, A::GroupActions,
+        chart::AffineChart, atol::Float64, rtol::Float64,
+        tree::VT, zero_vec::Vector{ComplexF64},
+    )::Vector{Vector{ComplexF64}} where {VT}
+    n = length(zero_vec)
     insert!(tree, first(out), 1)
     i = 1
     while i <= length(out)

@@ -62,7 +62,9 @@ const EXCESS_NEWTON_MAX_ITERS = 10
 
 # Each row against its own scale, so that one large equation cannot hide the residual
 # of a small one. A NaN fails the comparison.
-function residual_within_rows(r::AbstractVector, A::AbstractMatrix, tol::Float64)::Bool
+function residual_within_rows(
+        r::AbstractVector, A::AbstractMatrix, tol::Float64,
+    )::Bool
     for i in axes(A, 1)
         row = 0.0
         for j in axes(A, 2)
@@ -110,8 +112,6 @@ function newton_refines(
     for k in 1:EXCESS_NEWTON_MAX_ITERS
         evaluate_and_jacobian!(c.r, c.workspace.A, c.system, c.x, c.p)
         updated!(c.workspace)
-        # The residual near a true solution is dominated by cancellation, where
-        # Float64 evaluation loses all digits.
         copy_df64!(c.x_ext, c.x)
         evaluate!(c.r, c.system, c.x_ext, c.p)
         LA.ldiv!(c.Δx, c.workspace, c.r)
@@ -190,18 +190,56 @@ Collection of excess-solution checkers applied after tracking an overdetermined 
 """
 const ExcessCheckers = Vector{ExcessSolutionChecker}
 
+clone_checker(c::ExcessSolutionChecker)::ExcessSolutionChecker =
+    ExcessSolutionChecker(system_evaluator(c.system), c.A, c.perm, c.residual_tol)
+
 function check_excess_solutions!(
         results::Vector{PathResult}, cs::ExcessCheckers,
+        executor::AbstractExecutor = SerialExecutor(),
     )::Nothing
     for c in cs
-        check_excess_solutions!(results, c)
+        check_excess_solutions!(results, c, executor)
+    end
+    return nothing
+end
+
+function check_excess_range!(
+        results::Vector{PathResult}, idxs::Vector{Int}, lo::Int, hi::Int,
+        c::ExcessSolutionChecker,
+    )::Nothing
+    @inbounds for k in lo:hi
+        i = idxs[k]
+        results[i] = check_excess_solution(c, results[i])
     end
     return nothing
 end
 
 function check_excess_solutions!(
         results::Vector{PathResult}, c::ExcessSolutionChecker,
+        executor::AbstractExecutor = SerialExecutor(),
     )::Nothing
+    if executor isa ThreadedExecutor
+        succ = findall(is_success, results)
+        ns = length(succ)
+        nt = min(local_ntasks(executor), ns)
+        if nt > 1
+            tasks = Vector{Task}(undef, nt - 1)
+            for t in 2:nt
+                lo = fld((t - 1) * ns, nt) + 1
+                hi = fld(t * ns, nt)
+                ct = clone_checker(c)
+                tasks[t - 1] = Threads.@spawn check_excess_range!(results, succ, lo, hi, ct)
+            end
+            try
+                check_excess_range!(results, succ, 1, fld(ns, nt), c)
+            catch
+                wait_all(Returns(nothing), tasks)
+                rethrow()
+            end
+            wait_tasks(tasks)
+            return nothing
+        end
+    end
     for i in eachindex(results)
         results[i] = check_excess_solution(c, results[i])
     end

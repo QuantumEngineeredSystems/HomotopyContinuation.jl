@@ -163,7 +163,7 @@ function init_total_degree_square(
     scales = total_degree_scales(F)
     route = TotalDegreeRoute(total_degree_startevaluator(degs, scales), F, γ)
     plan = TrackingPlan(
-        route, total_degree_start_solutions(degs), projective_groups(F, AffineChart()), alg.common, run,
+        route, TotalDegreeStarts(degs), projective_groups(F, AffineChart()), alg.common, run,
     )
     return SolveCache(run, plan, alg)
 end
@@ -179,7 +179,7 @@ function init_total_degree_overdetermined(
     scales = randomized_scales(total_degree_scales(F), A, perm)
     route = TotalDegreeRoute(total_degree_startevaluator(degs, scales), F, γ; A, perm)
     plan = TrackingPlan(
-        route, total_degree_start_solutions(degs), projective_groups(F, AffineChart()), alg.common, run,
+        route, TotalDegreeStarts(degs), projective_groups(F, AffineChart()), alg.common, run,
         ExcessCheckers([excess_checker]),
     )
     return SolveCache(run, plan, alg)
@@ -273,6 +273,31 @@ CommonSolve.init(
     ::Union{CloneableSystem, HomotopyLike}, alg::AbstractAlgorithm, ::RunSettings,
 ) = unsupported_paths_algorithm("HC.init", alg)
 
+function npaths_multi_homogeneous(F::FixedParameterSystem)::Int
+    return npaths_multi_homogeneous(System(F))
+end
+
+function npaths_multi_homogeneous(F::System)::Int
+    groups = variable_groups(F)
+    proj_groups = projective_groups(F)
+    is_proj = Bool[g in proj_groups for g in groups]
+    ncharts = length(proj_groups)
+    k = group_dims(groups, is_proj)
+    m, _ = size(F)
+    N = sum(k)
+    if ncharts > 0
+        check_multi_determined(F, N, ncharts)
+    else
+        check_square_or_overdetermined(F)
+    end
+    D = multi_degrees(F)
+    if m > N
+        perm_equations = randomization_permutation(degrees(F))
+        D = folded_group_degrees(D, perm_equations, N)
+    end
+    return multi_bezout_number(D, k)
+end
+
 """
     npaths(F, alg = TotalDegree(); seed) -> Int
 
@@ -295,7 +320,37 @@ npaths(System([x * y - 2, x^2 - 4]; variable_groups = [[x], [y]]))  # 2
 ```
 """
 function npaths(
-        problem::CloneableSystem, alg::AbstractPathsAlgorithm = TotalDegree();
+        problem::CloneableSystem, alg::TotalDegree = TotalDegree();
+        seed::Integer = random_seed(),
+    )::Int
+    checked_seed(seed)
+    check_parameter_free(problem, "`TotalDegree`")
+    check_polynomial(problem, "`TotalDegree`")
+    is_grouped(problem) && return npaths_multi_homogeneous(problem)
+    proj = projective_groups(problem)
+    if !isempty(proj)
+        check_projective_determined(problem, length(proj), "`TotalDegree`")
+        # Slicing by `full_subspace` appends `length(proj)` degree-1 chart equations.
+        degs = vcat(degrees(problem), ones(Int, length(proj)))
+        n = nvariables(problem)
+        if length(degs) > n
+            perm = randomization_permutation(degs)
+            degs = degs[perm[1:n]]
+        end
+        return bezout_number(degs)
+    end
+    check_square_or_overdetermined(problem)
+    degs = degrees(problem)
+    if is_overdetermined(problem)
+        n = nvariables(problem)
+        perm = randomization_permutation(degs)
+        degs = degs[perm[1:n]]
+    end
+    return bezout_number(degs)
+end
+
+function npaths(
+        problem::CloneableSystem, alg::AbstractPathsAlgorithm;
         seed::Integer = random_seed(),
     )::Int
     return npaths(problem, alg, checked_seed(seed))

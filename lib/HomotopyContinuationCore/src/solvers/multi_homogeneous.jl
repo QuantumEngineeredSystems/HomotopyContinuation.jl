@@ -1,6 +1,121 @@
 group_dims(groups::Vector{Vector{Int}}, is_proj::Vector{Bool})::Vector{Int} =
     [length(groups[j]) - is_proj[j] for j in eachindex(groups)]
 
+const MULTI_BEZOUT_DENSE_LIMIT = 65_536
+
+@inline function bezout_accum(cur::Int, val::Int, d::Int)::Int
+    (cur < 0 || val < 0) && return -1
+    prod_val, ov1 = Base.Checked.mul_with_overflow(val, d)
+    ov1 && return -1
+    sum_val, ov2 = Base.Checked.add_with_overflow(cur, prod_val)
+    return ov2 ? -1 : sum_val
+end
+
+function multi_bezout_overflow_error()
+    throw(
+        ArgumentError(
+            "the multi-homogeneous Bezout number overflows `Int`, " *
+                "so its paths cannot be tracked.",
+        ),
+    )
+end
+
+# Multi-homogeneous Bezout number: coefficient of `∏ zⱼ^{kⱼ}` in `∏ᵢ (∑ⱼ D[j, i] zⱼ)`.
+# Uses a dense DP grid when `∏ (kⱼ + 1)` is modest and a reachability-pruned sparse DP
+# otherwise; `-1` marks overflowed states so unreachable overflows cannot trigger false errors.
+function multi_bezout_number(D::Matrix{Int}, k::Vector{Int})::Int
+    M = length(k)
+    N = size(D, 2)
+    sum(k) == N || return 0
+    M == 0 && return 1
+    suffix_has = Matrix{Int}(undef, M, N + 1)
+    @inbounds for j in 1:M
+        suffix_has[j, N + 1] = 0
+        for i in N:-1:1
+            suffix_has[j, i] = suffix_has[j, i + 1] + (D[j, i] > 0 ? 1 : 0)
+        end
+        suffix_has[j, 1] < k[j] && return 0
+    end
+    strides = Vector{Int}(undef, M)
+    total_states = 1
+    dense = true
+    @inbounds for j in 1:M
+        strides[j] = total_states
+        next_states, ovf = Base.Checked.mul_with_overflow(total_states, k[j] + 1)
+        if ovf || next_states > MULTI_BEZOUT_DENSE_LIMIT
+            dense = false
+            break
+        end
+        total_states = next_states
+    end
+    if dense
+        dp = zeros(Int, total_states)
+        nxt = zeros(Int, total_states)
+        dp[1] = 1
+        coords = zeros(Int, M)
+        @inbounds for i in 1:N
+            fill!(nxt, 0)
+            fill!(coords, 0)
+            for s in 1:total_states
+                val = dp[s]
+                if val != 0
+                    for j in 1:M
+                        d = D[j, i]
+                        if d > 0 && coords[j] < k[j]
+                            t = s + strides[j]
+                            nxt[t] = bezout_accum(nxt[t], val, d)
+                        end
+                    end
+                end
+                for j in 1:M
+                    c = coords[j] + 1
+                    if c <= k[j]
+                        coords[j] = c
+                        break
+                    else
+                        coords[j] = 0
+                    end
+                end
+            end
+            dp, nxt = nxt, dp
+        end
+        ans = dp[total_states]
+        ans < 0 && multi_bezout_overflow_error()
+        return ans
+    end
+    sparse_dp = Dict{Vector{Int}, Int}(zeros(Int, M) => 1)
+    sparse_nxt = Dict{Vector{Int}, Int}()
+    @inbounds for i in 1:N
+        empty!(sparse_nxt)
+        for (state, val) in sparse_dp
+            val == 0 && continue
+            for j in 1:M
+                d = D[j, i]
+                (d > 0 && state[j] < k[j]) || continue
+                # Prune states that cannot finish filling all groups with the remaining equations.
+                feasible = true
+                for m in 1:M
+                    rem = k[m] - state[m] - (m == j ? 1 : 0)
+                    if rem > suffix_has[m, i + 1]
+                        feasible = false
+                        break
+                    end
+                end
+                feasible || continue
+                next_state = copy(state)
+                next_state[j] += 1
+                cur = get(sparse_nxt, next_state, 0)
+                sparse_nxt[next_state] = bezout_accum(cur, val, d)
+            end
+        end
+        sparse_dp, sparse_nxt = sparse_nxt, sparse_dp
+        isempty(sparse_dp) && return 0
+    end
+    ans = get(sparse_dp, k, 0)
+    ans < 0 && multi_bezout_overflow_error()
+    return ans
+end
+
 function bezout_assignments(D::Matrix{Int}, k::Vector{Int})::Vector{Vector{Int}}
     out = Vector{Vector{Int}}()
     collect_assignments!(out, Vector{Int}(undef, size(D, 2)), copy(k), D, 1)
@@ -82,6 +197,54 @@ function multi_start_system(
     return System(eqs; variables = z)
 end
 
+function solve_group_block(
+        Cj::Matrix{ComplexF64},
+        group_rows::Vector{Int},
+        group_degs::Vector{Int},
+        roots_by_deg::Dict{Int, Vector{ComplexF64}},
+    )::Matrix{ComplexF64}
+    kj = length(group_rows)
+    P = 1
+    for d in group_degs
+        P *= d
+    end
+    A = Matrix{ComplexF64}(undef, kj, kj)
+    @inbounds for s in 1:kj
+        row_i = group_rows[s]
+        for l in 1:kj
+            A[s, l] = Cj[l, row_i]
+        end
+    end
+    F_lu = LA.lu!(A)
+    Y = Matrix{ComplexF64}(undef, kj, P)
+    if kj == 0 || P == 0
+        return Y
+    end
+    # Fill RHS columns in odometer order matching `divrem` over `group_rows`.
+    roots = Vector{Vector{ComplexF64}}(undef, kj)
+    for s in 1:kj
+        roots[s] = roots_by_deg[group_degs[s]]
+    end
+    idx = ones(Int, kj)
+    @inbounds for col in 1:P
+        for s in 1:kj
+            Y[s, col] = roots[s][idx[s]]
+        end
+        col == P && break
+        for s in 1:kj
+            nxt = idx[s] + 1
+            if nxt <= group_degs[s]
+                idx[s] = nxt
+                break
+            else
+                idx[s] = 1
+            end
+        end
+    end
+    LA.ldiv!(F_lu, Y)
+    return Y
+end
+
 function multi_start_solutions(
         D::Matrix{Int}, k::Vector{Int}, groups::Vector{Vector{Int}},
         C::Vector{Matrix{ComplexF64}}, is_proj::Vector{Bool}, n::Int,
@@ -89,40 +252,78 @@ function multi_start_solutions(
     )::Vector{Vector{ComplexF64}}
     N = size(D, 2)
     M = length(groups)
-    out = Vector{Vector{ComplexF64}}()
+    total_paths = sum(a -> assignment_paths(D, a), assignments; init = 0)
+    out = Vector{Vector{ComplexF64}}(undef, total_paths)
+    total_paths == 0 && return out
+
+    roots_by_deg = Dict{Int, Vector{ComplexF64}}()
+    for d in D
+        if d > 0 && !haskey(roots_by_deg, d)
+            roots_by_deg[d] = ComplexF64[cispi(2.0 * r / d) for r in 0:(d - 1)]
+        end
+    end
+
+    # Cache solved `k[j] × P_j` blocks keyed by `(j, rows[j])` across assignments.
+    block_cache = Dict{Tuple{Int, Vector{Int}}, Matrix{ComplexF64}}()
     rows = [Int[] for _ in 1:M]
-    row_of = Vector{Int}(undef, N)
-    rhs = [Vector{ComplexF64}(undef, kⱼ) for kⱼ in k]
+    gdegs = [Int[] for _ in 1:M]
+    blocks = Vector{Matrix{ComplexF64}}(undef, M)
+    block_cols = Vector{Int}(undef, M)
+    strides_in_group = Vector{Int}(undef, N)
+    path_idx = 0
+
     for assignment in assignments
         foreach(empty!, rows)
-        for i in 1:N
-            push!(rows[assignment[i]], i)
-            row_of[i] = length(rows[assignment[i]])
+        foreach(empty!, gdegs)
+        @inbounds for i in 1:N
+            j = assignment[i]
+            push!(rows[j], i)
+            push!(gdegs[j], D[j, i])
         end
-        factorizations = map(1:M) do j
-            A = Matrix{ComplexF64}(undef, k[j], k[j])
-            for (s, i) in enumerate(rows[j]), l in 1:k[j]
-                A[s, l] = C[j][l, i]
+        @inbounds for j in 1:M
+            key = (j, copy(rows[j]))
+            blocks[j] = get!(block_cache, key) do
+                solve_group_block(C[j], rows[j], gdegs[j], roots_by_deg)
             end
-            LA.lu!(A)
+            # Strides within group `j` match the `group_rows` odometer order.
+            st = 1
+            for s in eachindex(rows[j])
+                strides_in_group[rows[j][s]] = st
+                st *= gdegs[j][s]
+            end
         end
-        for path in 0:(assignment_paths(D, assignment) - 1)
-            q = path
-            for i in 1:N
-                d = D[assignment[i], i]
-                q, r = divrem(q, d)
-                rhs[assignment[i]][row_of[i]] = cis(2π * r / d)
-            end
-            x = zeros(ComplexF64, n)
+        # Iterate global `path` in exact assignment order, mapping each global digit
+        # directly to the pre-solved column index in `blocks[j]`.
+        n_apaths = assignment_paths(D, assignment)
+        digits = zeros(Int, N)
+        fill!(block_cols, 1)
+        @inbounds for p in 1:n_apaths
+            x = Vector{ComplexF64}(undef, n)
             for j in 1:M
-                y = copy(rhs[j])
-                LA.ldiv!(factorizations[j], y)
+                bj = blocks[j]
+                col = block_cols[j]
+                gj = groups[j]
                 for l in 1:k[j]
-                    x[groups[j][l]] = y[l]
+                    x[gj[l]] = bj[l, col]
                 end
-                is_proj[j] && (x[last(groups[j])] = 1)
+                is_proj[j] && (x[last(gj)] = one(ComplexF64))
             end
-            push!(out, x)
+            path_idx += 1
+            out[path_idx] = x
+            p == n_apaths && break
+            for i in 1:N
+                j = assignment[i]
+                d = D[j, i]
+                nxt = digits[i] + 1
+                if nxt < d
+                    digits[i] = nxt
+                    block_cols[j] += strides_in_group[i]
+                    break
+                else
+                    block_cols[j] -= digits[i] * strides_in_group[i]
+                    digits[i] = 0
+                end
+            end
         end
     end
     return out
@@ -218,6 +419,6 @@ function init_multi_homogeneous(
         D, k, groups, C, is_proj, n, bezout_assignments(D, k),
     )
     route = TotalDegreeRoute(system_evaluator(start), F, γ; A, perm, chart)
-    plan = TrackingPlan(route, starts, proj_groups, alg.common, run, checkers)
+    plan = TrackingPlan(route, TotalDegreeStarts(starts), proj_groups, alg.common, run, checkers)
     return SolveCache(run, plan, alg)
 end

@@ -20,14 +20,14 @@ builds_independent_workers(::PathRoute)::Bool = true
 # A `DistributedExecutor` ships `CustomHomotopyRoute`'s factory, so a user type
 # defined outside `Main` must be loaded on every worker process.
 """
-    TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
+    TrackingPlan{R <: PathRoute, X, S <: AbstractVector{X}} <: PathWork{PathResult}
 
-Immutable work item describing a route `R`, start data `starts::Vector{X}`, projective
+Immutable work item describing a route `R`, start data `starts::S`, projective
 groups, tracking/endgame options, excess-solution checkers, and run seed.
 """
-struct TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
+struct TrackingPlan{R <: PathRoute, X, S <: AbstractVector{X}} <: PathWork{PathResult}
     route::R
-    starts::Vector{X}
+    starts::S
     projective_groups::Vector{Vector{Int}}
     tracker_options::TrackerOptions
     endgame_options::EndgameOptions
@@ -36,7 +36,7 @@ struct TrackingPlan{R <: PathRoute, X} <: PathWork{PathResult}
 end
 
 TrackingPlan(
-    route::PathRoute, starts::Vector, projective_groups::Vector{Vector{Int}},
+    route::PathRoute, starts::AbstractVector, projective_groups::Vector{Vector{Int}},
     options::CommonOptions, run::RunSettings,
     excess_checkers::ExcessCheckers = ExcessCheckers(),
 ) = TrackingPlan(

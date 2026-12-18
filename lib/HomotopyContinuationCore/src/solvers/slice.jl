@@ -48,23 +48,45 @@ rebuild_sliced(
 # `A[:, g] * K[g, :] ≈ 0`. Checking via extrinsic × intrinsic is basis-independent.
 function group_compatible_with_subspace(L::AffineSubspace, g::Vector{Int})::Bool
     codim(L) == 0 && return true
+    isempty(g) && return true
     A = extrinsic(L).A
     I = intrinsic(L)
     b₀, K = I.b, I.A
-    b_scale = max(1.0, LA.norm(view(b₀, g)))
-    for i in axes(A, 1)
-        row_tol = 1.0e-12 * max(1.0, LA.norm(view(A, i, :)))
-        s = zero(ComplexF64)
-        for j in g
-            s += A[i, j] * b₀[j]
+    m, n = size(A)
+    row_max = zeros(Float64, m)
+    @inbounds for j in 1:n, i in 1:m
+        a = abs(A[i, j])
+        if a > row_max[i] || isnan(a)
+            row_max[i] = a
         end
-        abs(s) <= row_tol * b_scale || return false
-        for col in axes(K, 2)
-            t = zero(ComplexF64)
-            for j in g
-                t += A[i, j] * K[j, col]
-            end
-            abs(t) <= row_tol * max(1.0, LA.norm(view(K, g, col))) || return false
+    end
+    row_s2 = zeros(Float64, m)
+    @inbounds for j in 1:n, i in 1:m
+        rm = row_max[i]
+        if rm > 0.0 && isfinite(rm)
+            row_s2[i] += abs2(A[i, j] / rm)
+        end
+    end
+    row_tols = Vector{Float64}(undef, m)
+    @inbounds for i in 1:m
+        rm = row_max[i]
+        nrm = (rm > 0.0 && isfinite(rm)) ? rm * sqrt(row_s2[i]) : rm
+        row_tols[i] = 1.0e-12 * max(1.0, nrm)
+    end
+    Ag = A[:, g]
+    bg = b₀[g]
+    b_scale = max(1.0, LA.norm(bg))
+    ab = Ag * bg
+    @inbounds for i in 1:m
+        abs(ab[i]) <= row_tols[i] * b_scale || return false
+    end
+    size(K, 2) == 0 && return true
+    Kg = K[g, :]
+    AK = Ag * Kg
+    @inbounds for col in axes(Kg, 2)
+        col_scale = max(1.0, LA.norm(view(Kg, :, col)))
+        for i in 1:m
+            abs(AK[i, col]) <= row_tols[i] * col_scale || return false
         end
     end
     return true
@@ -93,17 +115,20 @@ end
 
 function group_chart_alignment(
         v::Vector{ComplexF64}, g::Vector{Int}, S::AbstractVector{<:AbstractVector},
+        x_norms::Vector{Float64}, cutoff::Float64,
     )::Float64
     q = Inf
     nv = LA.norm(v)
-    for x in S
-        nx = LA.norm(view(x, g))
+    @inbounds for idx in eachindex(S, x_norms)
+        nx = x_norms[idx]
         iszero(nx) && continue
+        x = S[idx]
         λ = zero(ComplexF64)
-        @inbounds for l in eachindex(g, v)
+        for l in eachindex(g, v)
             λ += v[l] * x[g[l]]
         end
         q = min(q, abs(λ) / (nv * nx))
+        q <= cutoff && return q
     end
     return q
 end
@@ -122,14 +147,18 @@ function conditioned_chart(
     )::AffineChart
     isempty(groups) && return AffineChart()
     normals = Vector{Vector{ComplexF64}}(undef, length(groups))
+    x_norms = Vector{Float64}(undef, length(S))
     for (k, g) in enumerate(groups)
         m = length(g)
+        @inbounds for idx in eachindex(S)
+            x_norms[idx] = LA.norm(view(S[idx], g))
+        end
         best = randn(rng, ComplexF64, m)
-        q = group_chart_alignment(best, g, S)
+        q = group_chart_alignment(best, g, S, x_norms, -Inf)
         for _ in 2:16
             q >= 0.2 && break
             v = randn(rng, ComplexF64, m)
-            qv = group_chart_alignment(v, g, S)
+            qv = group_chart_alignment(v, g, S, x_norms, q)
             if qv > q
                 best, q = v, qv
             end

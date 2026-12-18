@@ -73,10 +73,12 @@ struct NoProgress end
 function update_many_progress!(
         progress::ProgressBar, nsolved::Int, ntracked::Int,
     )::Nothing
-    ProgressMeter.update!(
-        progress, nsolved;
-        showvalues = (("# targets solved", nsolved), ("# paths tracked", ntracked)),
-    )
+    if nsolved >= progress.n || time() >= progress.core.tlast + progress.core.dt
+        ProgressMeter.update!(
+            progress, nsolved;
+            showvalues = (("# targets solved", nsolved), ("# paths tracked", ntracked)),
+        )
+    end
     return nothing
 end
 
@@ -85,7 +87,9 @@ function update_progress!(
         progress::ProgressBar, ntracked::Int, stats::ProgressStats, r::PathResult,
     )::Nothing
     record!(stats, r)
-    ProgressMeter.update!(progress, ntracked; showvalues = progress_showvalues(stats, ntracked))
+    if ntracked >= progress.n || time() >= progress.core.tlast + progress.core.dt
+        ProgressMeter.update!(progress, ntracked; showvalues = progress_showvalues(stats, ntracked))
+    end
     return nothing
 end
 

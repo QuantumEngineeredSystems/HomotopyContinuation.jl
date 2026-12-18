@@ -96,6 +96,42 @@ function search_in_radius(
     return tree_search_in_radius!(tree, tree.root, v, Float64(tol), 1, accept)
 end
 
+function foreach_in_radius(
+        f::F, tree::VoronoiTree{T, M}, v::AbstractVector, tol::Real, accept::A,
+    )::Nothing where {F, T, M, A}
+    return tree_foreach_in_radius!(f, tree, tree.root, v, Float64(tol), 1, accept)
+end
+
+function tree_foreach_in_radius!(
+        f::F, tree::VoronoiTree{T, M}, node::VTNode{T}, v, tol::Float64, depth::Int,
+        accept::A,
+    )::Nothing where {F, T, M, A}
+    !isempty(node) || return nothing
+
+    n = length(node)
+    triangle_inequality = tree.triangle_inequality
+    distances = scratch_at(tree, depth)
+    compute_distances!(distances, tree, node, v)
+    dmin = Inf
+    for i in 1:n
+        dᵢ = first(distances[i])
+        if dᵢ < tol && accept(view(node.values, :, i), dᵢ)
+            f(node.ids[i])
+        end
+        if dᵢ < dmin
+            dmin = dᵢ
+        end
+    end
+    for i in 1:n
+        dᵢ = first(distances[i])
+        if (!triangle_inequality || isinf(tol) || dᵢ - dmin <= 2tol) &&
+                isassigned(node.children, i)
+            tree_foreach_in_radius!(f, tree, node.children[i], v, tol, depth + 1, accept)
+        end
+    end
+    return nothing
+end
+
 function tree_search_in_radius!(
         tree::VoronoiTree{T, M}, node::VTNode{T}, v, tol::Float64, depth::Int,
         accept::A,

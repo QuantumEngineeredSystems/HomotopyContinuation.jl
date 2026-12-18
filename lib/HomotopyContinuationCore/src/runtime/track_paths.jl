@@ -17,7 +17,9 @@ function track_paths(cache::SolveCache, idxs::Vector{Int}, progress)::Result
         path_report(progress), cache.early_stop,
     )
     # `tracked_paths` is what ran, which is what `statistics(r).failed` is derived from.
-    return finalize_result(prs, length(prs), cache.plan.seed, cache.plan.excess_checkers)
+    return finalize_result(
+        prs, length(prs), cache.plan.seed, cache.plan.excess_checkers, cache.executor,
+    )
 end
 
 @noinline track_paths(cache::SolveCache, idxs::Vector{Int})::Result =

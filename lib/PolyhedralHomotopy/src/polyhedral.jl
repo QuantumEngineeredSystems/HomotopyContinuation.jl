@@ -108,6 +108,48 @@ track_route!(
 start_points(starts::Vector{PolyhedralStart})::Vector{Vector{ComplexF64}} =
     [copy(s.x) for s in starts]
 
+function compare_cols(A::Matrix{Int32}, a::Int, B::Matrix{Int32}, b::Int)::Int
+    @inbounds for r in axes(A, 1)
+        va = A[r, a]
+        vb = B[r, b]
+        va < vb && return -1
+        va > vb && return 1
+    end
+    return 0
+end
+
+function sorted_unique_support(
+        S::Matrix{Int32}, c::Vector{ComplexF64},
+    )::Tuple{Matrix{Int32}, Vector{ComplexF64}}
+    nvars, m = size(S)
+    m == 0 && return zeros(Int32, nvars, 0), ComplexF64[]
+    already_strict = true
+    @inbounds for t in 2:m
+        if compare_cols(S, t - 1, S, t) >= 0
+            already_strict = false
+            break
+        end
+    end
+    already_strict && return S, c
+    cols = Vector{Int32}[S[:, t] for t in 1:m]
+    order = sortperm(cols)
+    out_S = Matrix{Int32}(undef, nvars, m)
+    out_c = Vector{ComplexF64}(undef, m)
+    cnt = 0
+    @inbounds for idx in order
+        if cnt > 0 && compare_cols(out_S, cnt, S, idx) == 0
+            out_c[cnt] += c[idx]
+        else
+            cnt += 1
+            for r in 1:nvars
+                out_S[r, cnt] = S[r, idx]
+            end
+            out_c[cnt] = c[idx]
+        end
+    end
+    return cnt == m ? (out_S, out_c) : (out_S[:, 1:cnt], resize!(out_c, cnt))
+end
+
 # Exponent columns are sorted so the squared-up support is deterministic.
 function randomize_support(
         support::Vector{Matrix{Int32}},
@@ -116,28 +158,102 @@ function randomize_support(
         perm::Vector{Int},
     )::Tuple{Vector{Matrix{Int32}}, Vector{Vector{ComplexF64}}}
     n, k = size(A)
+    nvars = size(support[1], 1)
     new_support = Vector{Matrix{Int32}}(undef, n)
     new_coeffs = Vector{Vector{ComplexF64}}(undef, n)
-    for i in 1:n
-        acc = Dict{Vector{Int32}, ComplexF64}()
-        S_i = support[perm[i]]
-        c_i = coeffs[perm[i]]
-        for t in axes(S_i, 2)
-            col = S_i[:, t]
-            acc[col] = get(acc, col, zero(ComplexF64)) + c_i[t]
-        end
-        for j in 1:k
-            S_j = support[perm[n + j]]
-            c_j = coeffs[perm[n + j]]
-            a = A[i, j]
-            for t in axes(S_j, 2)
-                col = S_j[:, t]
-                acc[col] = get(acc, col, zero(ComplexF64)) + a * c_j[t]
+
+    # Merge excess supports once, then combine their coefficients via one BLAS-3 multiply.
+    ex_dict = Dict{Vector{Int32}, Int}()
+    for j in 1:k
+        S_j = support[perm[n + j]]
+        for t in axes(S_j, 2)
+            col = S_j[:, t]
+            if !haskey(ex_dict, col)
+                ex_dict[col] = 0
             end
         end
-        exponents = stable_sort!(collect(keys(acc)), isless)
-        new_support[i] = reduce(hcat, exponents)
-        new_coeffs[i] = ComplexF64[acc[e] for e in exponents]
+    end
+    n_ex = length(ex_dict)
+    if n_ex == 0
+        for i in 1:n
+            S_i, c_i = sorted_unique_support(support[perm[i]], coeffs[perm[i]])
+            new_support[i] = copy(S_i)
+            new_coeffs[i] = copy(c_i)
+        end
+        return new_support, new_coeffs
+    end
+
+    ex_cols = stable_sort!(collect(keys(ex_dict)), isless)
+    ex_mat = Matrix{Int32}(undef, nvars, n_ex)
+    @inbounds for q in 1:n_ex
+        col = ex_cols[q]
+        ex_dict[col] = q
+        for r in 1:nvars
+            ex_mat[r, q] = col[r]
+        end
+    end
+
+    C_ex = zeros(ComplexF64, k, n_ex)
+    @inbounds for j in 1:k
+        S_j = support[perm[n + j]]
+        c_j = coeffs[perm[n + j]]
+        for t in axes(S_j, 2)
+            q = ex_dict[S_j[:, t]]
+            C_ex[j, q] += c_j[t]
+        end
+    end
+    AC = Matrix{ComplexF64}(A) * C_ex
+
+    for i in 1:n
+        S_i, c_i = sorted_unique_support(support[perm[i]], coeffs[perm[i]])
+        n_i = size(S_i, 2)
+        out_S = Matrix{Int32}(undef, nvars, n_i + n_ex)
+        out_c = Vector{ComplexF64}(undef, n_i + n_ex)
+        p = 1
+        q = 1
+        cnt = 0
+        @inbounds while p <= n_ex && q <= n_i
+            cmp = compare_cols(ex_mat, p, S_i, q)
+            cnt += 1
+            if cmp < 0
+                for r in 1:nvars
+                    out_S[r, cnt] = ex_mat[r, p]
+                end
+                out_c[cnt] = AC[i, p]
+                p += 1
+            elseif cmp > 0
+                for r in 1:nvars
+                    out_S[r, cnt] = S_i[r, q]
+                end
+                out_c[cnt] = c_i[q]
+                q += 1
+            else
+                for r in 1:nvars
+                    out_S[r, cnt] = ex_mat[r, p]
+                end
+                out_c[cnt] = c_i[q] + AC[i, p]
+                p += 1
+                q += 1
+            end
+        end
+        @inbounds while p <= n_ex
+            cnt += 1
+            for r in 1:nvars
+                out_S[r, cnt] = ex_mat[r, p]
+            end
+            out_c[cnt] = AC[i, p]
+            p += 1
+        end
+        @inbounds while q <= n_i
+            cnt += 1
+            for r in 1:nvars
+                out_S[r, cnt] = S_i[r, q]
+            end
+            out_c[cnt] = c_i[q]
+            q += 1
+        end
+        new_support[i] = cnt == size(out_S, 2) ? out_S : out_S[:, 1:cnt]
+        new_coeffs[i] = resize!(out_c, cnt)
     end
     return new_support, new_coeffs
 end
@@ -485,6 +601,95 @@ function solve_cache(
     return init_polyhedral(G, alg, run, groups)
 end
 
+function solve_binomial_range!(
+        all_starts::Vector{PolyhedralStart},
+        mixed_cells::Vector{MixedSubdivisions.MixedCell},
+        offsets::Vector{Int},
+        support::Vector{Matrix{Int32}},
+        start_coeffs::Vector{Vector{ComplexF64}},
+        n::Int, lo::Int, hi::Int,
+    )::Nothing
+    local_max = 1
+    @inbounds for idx in lo:hi
+        v = Int(MixedSubdivisions.volume(mixed_cells[idx]))
+        v > local_max && (local_max = v)
+    end
+    BSS = BinomialSystemSolver(n; max_d_hat = local_max)
+    X = Matrix{ComplexF64}(undef, n, local_max)
+    @inbounds for idx in lo:hi
+        cell = mixed_cells[idx]
+        d_hat = solve_binomial!(X, BSS, support, start_coeffs, cell)
+        base = offsets[idx]
+        for j in 1:d_hat
+            x = ComplexF64[X[i, j] for i in 1:n]
+            all_starts[base + j] = PolyhedralStart(cell, x)
+        end
+    end
+    return nothing
+end
+
+function solve_mixed_cells(
+        mixed_cells::Vector{MixedSubdivisions.MixedCell},
+        support::Vector{Matrix{Int32}},
+        start_coeffs::Vector{Vector{ComplexF64}},
+        n::Int, nt::Int,
+    )::Vector{PolyhedralStart}
+    ncells = length(mixed_cells)
+    ncells == 0 && return PolyhedralStart[]
+    offsets = Vector{Int}(undef, ncells + 1)
+    offsets[1] = 0
+    @inbounds for idx in 1:ncells
+        offsets[idx + 1] = offsets[idx] + Int(MixedSubdivisions.volume(mixed_cells[idx]))
+    end
+    total_starts = offsets[ncells + 1]
+    all_starts = Vector{PolyhedralStart}(undef, total_starts)
+    nworkers = min(nt, ncells)
+    if nworkers <= 1
+        solve_binomial_range!(
+            all_starts, mixed_cells, offsets, support, start_coeffs, n, 1, ncells,
+        )
+        return all_starts
+    end
+    # Partition cells into roughly equal-volume contiguous ranges so heavy cells stay balanced.
+    ranges = Tuple{Int, Int}[]
+    lo = 1
+    for t in 1:nworkers
+        lo > ncells && break
+        if t == nworkers
+            push!(ranges, (lo, ncells))
+            break
+        end
+        target = fld(t * total_starts, nworkers)
+        hi = lo
+        while hi < ncells && offsets[hi + 1] < target
+            hi += 1
+        end
+        push!(ranges, (lo, hi))
+        lo = hi + 1
+    end
+    tasks = Task[
+        Threads.@spawn(
+            solve_binomial_range!(
+                all_starts, mixed_cells, offsets, support, start_coeffs, n, r[1], r[2],
+            )
+        ) for r in view(ranges, 2:length(ranges))
+    ]
+    try
+        solve_binomial_range!(
+            all_starts, mixed_cells, offsets, support, start_coeffs, n,
+            ranges[1][1], ranges[1][2],
+        )
+    catch
+        wait_all(Returns(nothing), tasks)
+        rethrow()
+    end
+    wait_all(Returns(nothing), tasks)
+    for t in tasks
+        istaskfailed(t) && throw(TaskFailedException(t))
+    end
+    return all_starts
+end
+
 function init_polyhedral(
         F::System, alg::Polyhedral, run::RunSettings{E}, groups::Vector{Vector{Int}},
     )::SolveCache{E} where {E <: AbstractExecutor}
@@ -527,19 +732,7 @@ function init_polyhedral(
     nt = min(ntasks(executor(run)), Threads.nthreads())
     mixed_cells, lifting = fine_mixed_cells_canonical(support, default_lifting_sampler, 10, nt)
 
-    max_d_hat = isempty(mixed_cells) ? 1 : maximum(c.volume for c in mixed_cells)
-    total_starts = sum(MixedSubdivisions.volume, mixed_cells; init = 0)
-    BSS = BinomialSystemSolver(n; max_d_hat = max_d_hat)
-    X = Matrix{ComplexF64}(undef, n, max_d_hat)
-
-    all_starts = sizehint!(PolyhedralStart[], total_starts)
-    for cell in mixed_cells
-        d_hat = solve_binomial!(X, BSS, support, start_coeffs, cell)
-        for j in 1:d_hat
-            x = ComplexF64[X[i, j] for i in 1:n]
-            push!(all_starts, PolyhedralStart(cell, x))
-        end
-    end
+    all_starts = solve_mixed_cells(mixed_cells, support, start_coeffs, n, nt)
 
     route = PolyhedralRoute(
         support_kernels, support, lifting, start_coeffs, target_coeffs,

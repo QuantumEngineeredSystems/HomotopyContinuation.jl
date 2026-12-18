@@ -23,10 +23,24 @@ Base.lastindex(ri::ResultIterator)::Int = length(ri)
 Track the `k`-th path `ri` selects, and only that one.
 """
 function Base.getindex(ri::ResultIterator, k::Int)::PathResult
-    1 <= k <= length(ri) || throw(BoundsError(ri, k))
+    len = length(ri)
+    1 <= k <= len || throw(BoundsError(ri, k))
+    len == length(ri.mask) && return path_result_at(ri.cache, k)
+    rem = k
+    base = 0
     i = 0
-    for _ in 1:k
-        i = something(findnext(ri.mask, i + 1))
+    @inbounds for chunk in ri.mask.chunks
+        c = count_ones(chunk)
+        if rem <= c
+            w = chunk
+            for _ in 1:(rem - 1)
+                w &= w - one(w)
+            end
+            i = base + trailing_zeros(w) + 1
+            break
+        end
+        rem -= c
+        base += 8 * sizeof(chunk)
     end
     return path_result_at(ri.cache, i)
 end
@@ -220,5 +234,24 @@ function CommonSolve.solve!(ri::ResultIterator)::Result
 end
 
 # Nonsingular endpoints only: a singular endpoint is no regular start point.
-start_points(ri::ResultIterator)::Vector{Vector{ComplexF64}} =
-    [solution(pr) for pr in ri if is_success(pr) && !is_singular(pr)]
+function start_points(ri::ResultIterator)::Vector{Vector{ComplexF64}}
+    if ri.cache.executor isa ThreadedExecutor && length(ri) > 1 && replay_ntasks(ri) > 1
+        n = length(ri)
+        sols = Vector{Vector{ComplexF64}}(undef, n)
+        keep = fill(false, n)
+        foreach_path(Returns(nothing), ri) do _, k, pr
+            if is_success(pr) && !is_singular(pr)
+                @inbounds sols[k] = solution(pr)
+                @inbounds keep[k] = true
+            end
+            return nothing
+        end
+        out = Vector{Vector{ComplexF64}}()
+        sizehint!(out, count(keep))
+        @inbounds for k in 1:n
+            keep[k] && push!(out, sols[k])
+        end
+        return out
+    end
+    return [solution(pr) for pr in ri if is_success(pr) && !is_singular(pr)]
+end

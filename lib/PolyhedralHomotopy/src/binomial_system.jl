@@ -1,17 +1,20 @@
-struct BinomialSystemSolver
-    A::Matrix{Int32}
-    b::Vector{ComplexF64}
-    H::Matrix{Int64}
-    U::Matrix{Int64}
-    # Entries are reassigned wholesale, never mutated via GMP in place.
+mutable struct BinomialSystemSolver
+    const A::Matrix{Int32}
+    const b::Vector{ComplexF64}
+    const H::Matrix{Int64}
+    const U::Matrix{Int64}
+    # Allocated lazily on the rare BigInt fallback; entries are reassigned wholesale.
     H_big::Matrix{BigInt}
     U_big::Matrix{BigInt}
-    γ::Vector{Float64}
-    μ::Vector{Float64}
-    Aᵀ::Matrix{Float64}
-    μ_df64::Vector{DoubleF64}
-    αs::Vector{DoubleF64}
-    unit_roots_table::Matrix{Int32}
+    const γ::Vector{Float64}
+    const μ::Vector{Float64}
+    const Aᵀ::Matrix{Float64}
+    const μ_df64::Vector{DoubleF64}
+    const αs::Vector{DoubleF64}
+    const inv_H_diag::Vector{DoubleF64}
+    const unit_roots_table::Matrix{Int32}
+    const val_rows::Vector{Int}
+    const val_exps::Vector{Int32}
 end
 
 function BinomialSystemSolver(n::Int; max_d_hat::Int = 1)
@@ -19,17 +22,30 @@ function BinomialSystemSolver(n::Int; max_d_hat::Int = 1)
     b = zeros(ComplexF64, n)
     H = zeros(Int64, n, n)
     U = zeros(Int64, n, n)
-    H_big = [big(0) for _ in 1:n, _ in 1:n]
-    U_big = [big(0) for _ in 1:n, _ in 1:n]
+    H_big = Matrix{BigInt}(undef, 0, 0)
+    U_big = Matrix{BigInt}(undef, 0, 0)
     γ = zeros(Float64, n)
     μ = zeros(Float64, n)
     Aᵀ = zeros(Float64, n, n)
     μ_df64 = zeros(DoubleF64, n)
     αs = zeros(DoubleF64, n)
+    inv_H_diag = zeros(DoubleF64, n)
     unit_roots_table = zeros(Int32, n, max_d_hat)
+    val_rows = Vector{Int}(undef, n)
+    val_exps = Vector{Int32}(undef, n)
     return BinomialSystemSolver(
-        A, b, H, U, H_big, U_big, γ, μ, Aᵀ, μ_df64, αs, unit_roots_table,
+        A, b, H, U, H_big, U_big, γ, μ, Aᵀ, μ_df64, αs, inv_H_diag,
+        unit_roots_table, val_rows, val_exps,
     )
+end
+
+function ensure_big_buffers!(BSS::BinomialSystemSolver)::Nothing
+    n = size(BSS.A, 1)
+    if size(BSS.H_big, 1) != n
+        BSS.H_big = [big(0) for _ in 1:n, _ in 1:n]
+        BSS.U_big = [big(0) for _ in 1:n, _ in 1:n]
+    end
+    return nothing
 end
 
 # `X` is never resized: the caller allocates at least `n × |det(A)|`.
@@ -60,10 +76,12 @@ function solve_binomial_core!(X::Matrix{ComplexF64}, BSS::BinomialSystemSolver):
         hnf!(BSS.H, BSS.U, BSS.A)
         d = solve_from_hnf!(X, BSS, BSS.H, BSS.U)
         validate_result(X, BSS, d) && return d
+        ensure_big_buffers!(BSS)
         hnf_big!(BSS.H_big, BSS.U_big, BSS.A)
         solve_from_hnf!(X, BSS, BSS.H_big, BSS.U_big)
     catch e
         e isa OverflowError || rethrow(e)
+        ensure_big_buffers!(BSS)
         hnf_big!(BSS.H_big, BSS.U_big, BSS.A)
         solve_from_hnf!(X, BSS, BSS.H_big, BSS.U_big)
     end
@@ -107,25 +125,70 @@ function d_hat_from_diagonal(H::Union{Matrix{Int64}, Matrix{BigInt}})::Int
     return d_hat
 end
 
+function validate_entry_sequential(
+        X::Matrix{ComplexF64}, rows::Vector{Int}, exps::Vector{Int32}, nnz::Int,
+        bj::ComplexF64, tol::Float64, k::Int,
+    )::Bool
+    r = complex(1.0)
+    @inbounds for idx in 1:nnz
+        aij = exps[idx]
+        z = X[rows[idx], k]
+        if aij < 0
+            r /= z^(-Int(aij))
+        else
+            r *= z^Int(aij)
+        end
+    end
+    return abs(r - bj) <= tol
+end
+
 function validate_result(
         X::Matrix{ComplexF64}, BSS::BinomialSystemSolver, d_hat::Int,
     )::Bool
     A = BSS.A
     b = BSS.b
+    rows = BSS.val_rows
+    exps = BSS.val_exps
     n = size(A, 1)
-    @inbounds for k in 1:d_hat, j in 1:n
-        r = complex(1.0)
+    @inbounds for j in 1:n
+        nnz = 0
         for i in 1:n
             aij = A[i, j]
-            if aij < 0
-                r /= X[i, k]^(-Int(aij))
-            elseif aij > 0
-                r *= X[i, k]^Int(aij)
+            if aij != Int32(0)
+                nnz += 1
+                rows[nnz] = i
+                exps[nnz] = aij
             end
         end
-        r -= b[j]
-        if !(abs(r) <= max(abs(b[j]) * 1.0e-8, 1.0e-8))
-            return false
+        bj = b[j]
+        tol = max(abs(bj) * 1.0e-8, 1.0e-8)
+        for k in 1:d_hat
+            num = complex(1.0)
+            den = complex(1.0)
+            for idx in 1:nnz
+                e = exps[idx]
+                z = X[rows[idx], k]
+                if e == Int32(1)
+                    num *= z
+                elseif e == Int32(-1)
+                    den *= z
+                elseif e == Int32(2)
+                    num *= z * z
+                elseif e == Int32(-2)
+                    den *= z * z
+                elseif e > Int32(0)
+                    num *= z^Int(e)
+                else
+                    den *= z^(-Int(e))
+                end
+            end
+            den_abs = abs(den)
+            rhs = tol * den_abs
+            if isfinite(num) && isfinite(den) && den_abs > 0.0 && isfinite(rhs)
+                abs(num - bj * den) <= rhs || return false
+            else
+                validate_entry_sequential(X, rows, exps, nnz, bj, tol, k) || return false
+            end
         end
     end
     return true
@@ -375,6 +438,11 @@ function compute_angular_part!(
         μ_df64[j] = rem(μ_df64[j], DoubleF64(2.0), RoundNearest)
     end
 
+    inv_H_diag = BSS.inv_H_diag
+    @inbounds for j in 1:n
+        inv_H_diag[j] = inv(DoubleF64(Int(H[j, j])))
+    end
+
     @inbounds for i in 1:d_hat, j in n:-1:1
         h_jj = H[j, j]
         if h_jj == 1
@@ -388,13 +456,13 @@ function compute_angular_part!(
                 α = α - αk
             end
         else
-            inv_h_jj = inv(DoubleF64(h_jj))
-            α = (μ_df64[j] + DoubleF64(Int(unit_roots_table[j, i]))) * inv_h_jj
+            inv_hjj = inv_H_diag[j]
+            α = (μ_df64[j] + DoubleF64(Int(unit_roots_table[j, i]))) * inv_hjj
             α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
             for k in n:-1:(j + 1)
                 h_kj = H[k, j]
                 iszero(h_kj) && continue
-                αk = (αs[k] * DoubleF64(h_kj)) * inv_h_jj
+                αk = (αs[k] * DoubleF64(h_kj)) * inv_hjj
                 αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
                 α = α - αk
             end
