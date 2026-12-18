@@ -8,6 +8,29 @@ evaluation_target(F::AbstractSystem) = F
 
 evaluate_once!(u::FSVec{ComplexF64}, F::System, x::FSVec{ComplexF64}, p::FSVec{ComplexF64})::Nothing =
     evaluate_once!(u, F.kernels, x, p)
+evaluate_once!(
+    u::FSVec{ComplexF64}, F::FixedParameterSystem, x::FSVec{ComplexF64}, ::FSVec{ComplexF64},
+)::Nothing = evaluate_once!(u, F.system, x, FSVec{ComplexF64}(F.parameters))
+function evaluate_once!(
+        u::FSVec{ComplexF64}, S::SlicedSystem, x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing
+    evaluate_once!(u, S.system, x, p)
+    m = size(S.system)[1]
+    E = extrinsic(S.subspace)
+    k = size(E.A, 1)
+    n = size(E.A, 2)
+    @inbounds for i in 1:k
+        u[m + i] = -E.b[i]
+    end
+    @inbounds for j in 1:n
+        xj = x[j]
+        for i in 1:k
+            u[m + i] = muladd(E.A[i, j], xj, u[m + i])
+        end
+    end
+    isempty(S.chart) || evaluate_chart_rows!(u, S.chart, x, m + k)
+    return nothing
+end
 evaluate_once!(u::FSVec{ComplexF64}, F::EvaluableSystem, x::FSVec{ComplexF64}, p::FSVec{ComplexF64})::Nothing =
     evaluate!(u, evaluation_target(F), x, p)
 
@@ -15,6 +38,36 @@ evaluate_and_jacobian_once!(
     u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, F::System,
     x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
 )::Nothing = evaluate_and_jacobian_once!(u, U, F.kernels, x, p)
+evaluate_and_jacobian_once!(
+    u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, F::FixedParameterSystem,
+    x::FSVec{ComplexF64}, ::FSVec{ComplexF64},
+)::Nothing = evaluate_and_jacobian_once!(u, U, F.system, x, FSVec{ComplexF64}(F.parameters))
+function evaluate_and_jacobian_once!(
+        u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, S::SlicedSystem,
+        x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
+    )::Nothing
+    evaluate_and_jacobian_once!(u, U, S.system, x, p)
+    m = size(S.system)[1]
+    E = extrinsic(S.subspace)
+    k = size(E.A, 1)
+    n = size(E.A, 2)
+    @inbounds for i in 1:k
+        u[m + i] = -E.b[i]
+    end
+    @inbounds for j in 1:n
+        xj = x[j]
+        for i in 1:k
+            a = E.A[i, j]
+            u[m + i] = muladd(a, xj, u[m + i])
+            U[m + i, j] = a
+        end
+    end
+    if !isempty(S.chart)
+        evaluate_chart_rows!(u, S.chart, x, m + k)
+        chart_jacobian_rows!(U, S.chart, m + k, n)
+    end
+    return nothing
+end
 evaluate_and_jacobian_once!(
     u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, F::EvaluableSystem,
     x::FSVec{ComplexF64}, p::FSVec{ComplexF64},

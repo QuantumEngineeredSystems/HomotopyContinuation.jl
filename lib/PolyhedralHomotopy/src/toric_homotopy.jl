@@ -3,9 +3,14 @@ mutable struct ToricHomotopy <: AbstractHomotopy
     const system::Evaluator
     const system_coeffs::FSVec{ComplexF64}
     const weights::FSVec{Float64}
-    const d2_weights::FSVec{Float64}
-    const d3_weights::FSVec{Float64}
+    # Packed nonzero terms sorted by ascending weight for contiguous access and
+    # underflow early-exit when `w * log(t) < -746.0`.
     const nonzero_indices::FSVec{Int}
+    const nz_weights::FSVec{Float64}
+    const nz_d2_weights::FSVec{Float64}
+    const nz_d3_weights::FSVec{Float64}
+    const nz_sys_coeffs::FSVec{ComplexF64}
+    const sort_buf::Vector{Int}
     n_nonzero::Int
     const coeffs::FSVec{ComplexF64}            # p₀ = c_j * t^{w_j}
     const dt_coeffs::FSVec{ComplexF64}         # p₁ = w_j * c_j * t^{w_j-1}
@@ -44,9 +49,12 @@ function ToricHomotopy(
         system,
         FSVec{ComplexF64}(flat_coeffs),
         FSVec{Float64}(zeros(nparams)),
-        FSVec{Float64}(zeros(nparams)),
-        FSVec{Float64}(zeros(nparams)),
         FSVec{Int}(zeros(Int, nparams)),
+        FSVec{Float64}(zeros(nparams)),
+        FSVec{Float64}(zeros(nparams)),
+        FSVec{Float64}(zeros(nparams)),
+        FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
+        Int[],
         0,
         FSVec{ComplexF64}(copy(flat_coeffs)),
         FSVec{ComplexF64}(zeros(ComplexF64, nparams)),
@@ -119,13 +127,12 @@ function update_weights!(
         s_min, s_max = s_min * inv_lambda, max_weight
     end
 
-    nnz = 0
+    sort_buf = H.sort_buf
+    empty!(sort_buf)
     @inbounds for i in eachindex(H.weights)
         w = H.weights[i]
         if iszero(w)
             c = H.system_coeffs[i]
-            H.d2_weights[i] = 0.0
-            H.d3_weights[i] = 0.0
             H.coeffs[i] = c
             H.dt_coeffs[i] = zero(ComplexF64)
             H.tp3.data[1, i] = c
@@ -133,11 +140,22 @@ function update_weights!(
             H.tp3.data[3, i] = zero(ComplexF64)
             H.tp3.data[4, i] = zero(ComplexF64)
         else
-            nnz += 1
-            H.nonzero_indices[nnz] = i
-            H.d2_weights[i] = isone(w) ? 0.0 : 0.5 * w * (w - 1.0)
-            H.d3_weights[i] = (isone(w) || w == 2.0) ? 0.0 : (w * (w - 1.0) * (w - 2.0)) / 6.0
+            push!(sort_buf, i)
         end
+    end
+    nnz = length(sort_buf)
+    if nnz > 1
+        ws = H.weights
+        stable_sort!(sort_buf, (a, b) -> @inbounds(ws[a] < ws[b]))
+    end
+    @inbounds for k in 1:nnz
+        i = sort_buf[k]
+        w = H.weights[i]
+        H.nonzero_indices[k] = i
+        H.nz_weights[k] = w
+        H.nz_d2_weights[k] = isone(w) ? 0.0 : 0.5 * w * (w - 1.0)
+        H.nz_d3_weights[k] = (isone(w) || w == 2.0) ? 0.0 : (w * (w - 1.0) * (w - 2.0)) / 6.0
+        H.nz_sys_coeffs[k] = H.system_coeffs[i]
     end
     H.n_nonzero = nnz
 
@@ -149,32 +167,48 @@ function update_weights!(
     return s_min, s_max
 end
 
+# exp(-746.0) flushes identically to 0.0 in IEEE Float64.
+const TORIC_LOG_UNDERFLOW = -746.0
+
 @noinline function compute_toric_coeffs!(H::ToricHomotopy, t::ComplexF64)::Nothing
     nnz = H.n_nonzero
     nzmem = H.nonzero_indices.mem
-    wmem = H.weights.mem
-    scmem = H.system_coeffs.mem
+    wmem = H.nz_weights.mem
+    scmem = H.nz_sys_coeffs.mem
     cmem = H.coeffs.mem
     tr = real(t)
     if tr > 0 && isreal(t)
         log_tr = log(tr)
         tr2 = tr * tr
+        w_cut = log_tr < 0.0 ? (TORIC_LOG_UNDERFLOW / log_tr) : Inf
         @inbounds for k in 1:nnz
-            i = nzmem[k]
-            w = wmem[i]
+            w = wmem[k]
+            if w > w_cut
+                for k2 in k:nnz
+                    cmem[nzmem[k2]] = zero(ComplexF64)
+                end
+                break
+            end
             tw = isone(w) ? tr : (w == 2.0 ? tr2 : exp(w * log_tr))
-            cmem[i] = scmem[i] * tw
+            cmem[nzmem[k]] = scmem[k] * tw
         end
     elseif tr == 0.0 && isreal(t)
         @inbounds for k in 1:nnz
-            i = nzmem[k]
-            cmem[i] = zero(ComplexF64)
+            cmem[nzmem[k]] = zero(ComplexF64)
         end
     else
         log_t = log(t)
+        re_log_t = real(log_t)
+        w_cut = re_log_t < 0.0 ? (TORIC_LOG_UNDERFLOW / re_log_t) : Inf
         @inbounds for k in 1:nnz
-            i = nzmem[k]
-            cmem[i] = scmem[i] * exp(wmem[i] * log_t)
+            w = wmem[k]
+            if w > w_cut
+                for k2 in k:nnz
+                    cmem[nzmem[k2]] = zero(ComplexF64)
+                end
+                break
+            end
+            cmem[nzmem[k]] = scmem[k] * exp(w * log_t)
         end
     end
     H.t_cache = t
@@ -190,25 +224,32 @@ end
     update_toric_coeffs!(H, t)
     nnz = H.n_nonzero
     nzmem = H.nonzero_indices.mem
-    wmem = H.weights.mem
-    scmem = H.system_coeffs.mem
+    wmem = H.nz_weights.mem
+    scmem = H.nz_sys_coeffs.mem
     cmem = H.coeffs.mem
     dtmem = H.dt_coeffs.mem
     tr = real(t)
     if tr > 0 && isreal(t)
         t_inv = op_inv(tr)
         if isfinite(t_inv)
-            log_tr = NaN
+            log_tr = tr < 1.0 ? log(tr) : NaN
+            w_cut = tr < 1.0 ? (1.0 + TORIC_LOG_UNDERFLOW / log_tr) : Inf
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    for k2 in k:nnz
+                        dtmem[nzmem[k2]] = zero(ComplexF64)
+                    end
+                    break
+                end
                 i = nzmem[k]
-                w = wmem[i]
                 if isone(w)
-                    dtmem[i] = scmem[i]
+                    dtmem[i] = scmem[k]
                 else
                     ci = cmem[i]
-                    if iszero(ci) && !iszero(scmem[i])
+                    if iszero(ci) && !iszero(scmem[k])
                         isnan(log_tr) && (log_tr = log(tr))
-                        dtmem[i] = scmem[i] * (w * exp((w - 1.0) * log_tr))
+                        dtmem[i] = scmem[k] * (w * exp((w - 1.0) * log_tr))
                     else
                         dtmem[i] = (w * t_inv) * ci
                     end
@@ -216,34 +257,51 @@ end
             end
         else
             log_tr = log(tr)
+            w_cut = log_tr < 0.0 ? (1.0 + TORIC_LOG_UNDERFLOW / log_tr) : Inf
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    for k2 in k:nnz
+                        dtmem[nzmem[k2]] = zero(ComplexF64)
+                    end
+                    break
+                end
                 i = nzmem[k]
-                w = wmem[i]
-                dtmem[i] = isone(w) ? scmem[i] :
-                    scmem[i] * (w * exp((w - 1.0) * log_tr))
+                dtmem[i] = isone(w) ? scmem[k] :
+                    scmem[k] * (w * exp((w - 1.0) * log_tr))
             end
         end
     elseif tr == 0.0 && isreal(t)
         # At t=0 only w=1 terms contribute, since t^{w-1} -> 0 for w>1.
         @inbounds for k in 1:nnz
-            i = nzmem[k]
-            w = wmem[i]
-            dtmem[i] = isone(w) ? scmem[i] : zero(ComplexF64)
+            dtmem[nzmem[k]] = isone(wmem[k]) ? scmem[k] : zero(ComplexF64)
         end
     else
         t_inv = op_inv(t)
         if isfinite(t_inv)
             log_t = complex(NaN, NaN)
+            w_cut = Inf
+            if abs2(t) < 1.0
+                log_t = log(t)
+                re_log_t = real(log_t)
+                re_log_t < 0.0 && (w_cut = 1.0 + TORIC_LOG_UNDERFLOW / re_log_t)
+            end
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    for k2 in k:nnz
+                        dtmem[nzmem[k2]] = zero(ComplexF64)
+                    end
+                    break
+                end
                 i = nzmem[k]
-                w = wmem[i]
                 if isone(w)
-                    dtmem[i] = scmem[i]
+                    dtmem[i] = scmem[k]
                 else
                     ci = cmem[i]
-                    if iszero(ci) && !iszero(scmem[i])
+                    if iszero(ci) && !iszero(scmem[k])
                         isnan(real(log_t)) && (log_t = log(t))
-                        dtmem[i] = scmem[i] * (w * exp((w - 1.0) * log_t))
+                        dtmem[i] = scmem[k] * (w * exp((w - 1.0) * log_t))
                     else
                         dtmem[i] = (w * ci) * t_inv
                     end
@@ -251,11 +309,19 @@ end
             end
         else
             log_t = log(t)
+            re_log_t = real(log_t)
+            w_cut = re_log_t < 0.0 ? (1.0 + TORIC_LOG_UNDERFLOW / re_log_t) : Inf
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    for k2 in k:nnz
+                        dtmem[nzmem[k2]] = zero(ComplexF64)
+                    end
+                    break
+                end
                 i = nzmem[k]
-                w = wmem[i]
-                dtmem[i] = isone(w) ? scmem[i] :
-                    scmem[i] * (w * exp((w - 1.0) * log_t))
+                dtmem[i] = isone(w) ? scmem[k] :
+                    scmem[k] * (w * exp((w - 1.0) * log_t))
             end
         end
     end
@@ -273,10 +339,10 @@ end
     update_toric_dt_coeffs!(H, t)
     nnz = H.n_nonzero
     nzmem = H.nonzero_indices.mem
-    wmem = H.weights.mem
-    d2wmem = H.d2_weights.mem
-    d3wmem = H.d3_weights.mem
-    scmem = H.system_coeffs.mem
+    wmem = H.nz_weights.mem
+    d2wmem = H.nz_d2_weights.mem
+    d3wmem = H.nz_d3_weights.mem
+    scmem = H.nz_sys_coeffs.mem
     cmem = H.coeffs.mem
     dtmem = H.dt_coeffs.mem
     tp3mem = H.tp3.data.mem
@@ -286,21 +352,33 @@ end
         t_inv2 = t_inv * t_inv
         t_inv3 = t_inv2 * t_inv
         if isfinite(t_inv3)
-            log_tr = NaN
+            log_tr = tr < 1.0 ? log(tr) : NaN
+            w_cut = tr < 1.0 ? (3.0 + TORIC_LOG_UNDERFLOW / log_tr) : Inf
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    z = zero(ComplexF64)
+                    for k2 in k:nnz
+                        base = (nzmem[k2] - 1) * 4
+                        tp3mem[base + 1] = z
+                        tp3mem[base + 2] = z
+                        tp3mem[base + 3] = z
+                        tp3mem[base + 4] = z
+                    end
+                    break
+                end
                 i = nzmem[k]
                 ci = cmem[i]
                 dti = dtmem[i]
-                d2 = d2wmem[i]
-                w = wmem[i]
+                d2 = d2wmem[k]
                 if iszero(d2)
                     d2ti = zero(ComplexF64)
                     d3ti = zero(ComplexF64)
                 elseif w == 2.0
-                    d2ti = scmem[i]
+                    d2ti = scmem[k]
                     d3ti = zero(ComplexF64)
                 else
-                    sci = scmem[i]
+                    sci = scmem[k]
                     underflow = iszero(ci) && !iszero(sci)
                     if underflow
                         isnan(log_tr) && (log_tr = log(tr))
@@ -308,7 +386,7 @@ end
                     else
                         d2ti = (d2 * t_inv2) * ci
                     end
-                    d3 = d3wmem[i]
+                    d3 = d3wmem[k]
                     if iszero(d3)
                         d3ti = zero(ComplexF64)
                     elseif w == 3.0
@@ -327,14 +405,26 @@ end
             end
         else
             log_tr = log(tr)
+            w_cut = log_tr < 0.0 ? (3.0 + TORIC_LOG_UNDERFLOW / log_tr) : Inf
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    z = zero(ComplexF64)
+                    for k2 in k:nnz
+                        base = (nzmem[k2] - 1) * 4
+                        tp3mem[base + 1] = z
+                        tp3mem[base + 2] = z
+                        tp3mem[base + 3] = z
+                        tp3mem[base + 4] = z
+                    end
+                    break
+                end
                 i = nzmem[k]
                 ci = cmem[i]
                 dti = dtmem[i]
-                d2 = d2wmem[i]
-                d3 = d3wmem[i]
-                w = wmem[i]
-                sci = scmem[i]
+                d2 = d2wmem[k]
+                d3 = d3wmem[k]
+                sci = scmem[k]
                 if iszero(d2)
                     d2ti = zero(ComplexF64)
                 elseif w == 2.0
@@ -356,8 +446,8 @@ end
     elseif tr == 0.0 && isreal(t)
         @inbounds for k in 1:nnz
             i = nzmem[k]
-            w = wmem[i]
-            sci = scmem[i]
+            w = wmem[k]
+            sci = scmem[k]
             base = (i - 1) * 4
             tp3mem[base + 1] = cmem[i]
             tp3mem[base + 2] = dtmem[i]
@@ -370,20 +460,37 @@ end
         t_inv3 = t_inv2 * t_inv
         if isfinite(t_inv3)
             log_t = complex(NaN, NaN)
+            w_cut = Inf
+            if abs2(t) < 1.0
+                log_t = log(t)
+                re_log_t = real(log_t)
+                re_log_t < 0.0 && (w_cut = 3.0 + TORIC_LOG_UNDERFLOW / re_log_t)
+            end
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    z = zero(ComplexF64)
+                    for k2 in k:nnz
+                        base = (nzmem[k2] - 1) * 4
+                        tp3mem[base + 1] = z
+                        tp3mem[base + 2] = z
+                        tp3mem[base + 3] = z
+                        tp3mem[base + 4] = z
+                    end
+                    break
+                end
                 i = nzmem[k]
                 ci = cmem[i]
                 dti = dtmem[i]
-                d2 = d2wmem[i]
-                w = wmem[i]
+                d2 = d2wmem[k]
                 if iszero(d2)
                     d2ti = zero(ComplexF64)
                     d3ti = zero(ComplexF64)
                 elseif w == 2.0
-                    d2ti = scmem[i]
+                    d2ti = scmem[k]
                     d3ti = zero(ComplexF64)
                 else
-                    sci = scmem[i]
+                    sci = scmem[k]
                     underflow = iszero(ci) && !iszero(sci)
                     if underflow
                         isnan(real(log_t)) && (log_t = log(t))
@@ -391,7 +498,7 @@ end
                     else
                         d2ti = (d2 * ci) * t_inv2
                     end
-                    d3 = d3wmem[i]
+                    d3 = d3wmem[k]
                     if iszero(d3)
                         d3ti = zero(ComplexF64)
                     elseif w == 3.0
@@ -410,14 +517,27 @@ end
             end
         else
             log_t = log(t)
+            re_log_t = real(log_t)
+            w_cut = re_log_t < 0.0 ? (3.0 + TORIC_LOG_UNDERFLOW / re_log_t) : Inf
             @inbounds for k in 1:nnz
+                w = wmem[k]
+                if w > w_cut
+                    z = zero(ComplexF64)
+                    for k2 in k:nnz
+                        base = (nzmem[k2] - 1) * 4
+                        tp3mem[base + 1] = z
+                        tp3mem[base + 2] = z
+                        tp3mem[base + 3] = z
+                        tp3mem[base + 4] = z
+                    end
+                    break
+                end
                 i = nzmem[k]
                 ci = cmem[i]
                 dti = dtmem[i]
-                d2 = d2wmem[i]
-                d3 = d3wmem[i]
-                w = wmem[i]
-                sci = scmem[i]
+                d2 = d2wmem[k]
+                d3 = d3wmem[k]
+                sci = scmem[k]
                 if iszero(d2)
                     d2ti = zero(ComplexF64)
                 elseif w == 2.0

@@ -123,6 +123,10 @@ function compute_trust_region!(pred::Predictor)::Nothing
     if !isfinite(tau)
         if pred.tx_norm[3] > 0 && pred.tx_norm[4] > 0
             tau = pred.tx_norm[3] / pred.tx_norm[4]
+        elseif iszero(pred.tx_norm[2]) && iszero(pred.tx_norm[3]) && iszero(pred.tx_norm[4])
+            # A constant path has zero drift and curvature; keep `tau` finite so the
+            # local-error bootstrap `inv(tau)^4` stays positive and does not fall back.
+            tau = inv(eps())
         else
             # A state-magnitude fallback collapses to zero on paths crossing x = 0 and
             # makes the local-error bootstrap infinite, so the radius is 1.

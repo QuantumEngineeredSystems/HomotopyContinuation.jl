@@ -1015,7 +1015,7 @@ end
 function Serialization.serialize(
         s::Serialization.AbstractSerializer, kernels::EvaluatorKernels,
     )
-    Serialization.serialize_type(s, EvaluatorKernels)
+    Serialization.serialize_cycle_header(s, kernels) && return nothing
     Serialization.serialize(s, kernels.spec)
     Serialization.serialize(s, kernels.mode)
     return nothing
@@ -1026,5 +1026,7 @@ function Serialization.deserialize(
     )::EvaluatorKernels
     spec = Serialization.deserialize(s)::SystemSpec
     mode = Serialization.deserialize(s)::CompileMode.T
-    return lower(spec, mode)
+    kernels = lower(spec, mode)
+    Serialization.deserialize_cycle(s, kernels)
+    return kernels
 end
