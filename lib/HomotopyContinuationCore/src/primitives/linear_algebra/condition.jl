@@ -43,30 +43,37 @@ function split_higham_inverse_inf_norm_est!(
         split_lu_ldiv_adj_core!(xr, xi, R, I, ipiv, inv_re, inv_im, n)
 
         γ = 0.0
-        for i in 1:n
-            yr = xr[i]
-            yi = xi[i]
-            if scaled
+        if scaled
+            for i in 1:n
                 di = row_mem[i]
-                yr *= di
-                yi *= di
+                yr = xr[i] * di
+                yi = xi[i] * di
+                ay = sqrt(muladd(yr, yr, yi * yi))
+                γ += ay
+                if iszero(ay)
+                    xr[i] = di
+                    xi[i] = 0.0
+                else
+                    inv_ay = inv(ay)
+                    xr[i] = (yr * inv_ay) * di
+                    xi[i] = (yi * inv_ay) * di
+                end
             end
-            ay = sqrt(muladd(yr, yr, yi * yi))
-            γ += ay
-            if iszero(ay)
-                ξr = 1.0
-                ξi = 0.0
-            else
-                ξr = yr / ay
-                ξi = yi / ay
+        else
+            for i in 1:n
+                yr = xr[i]
+                yi = xi[i]
+                ay = sqrt(muladd(yr, yr, yi * yi))
+                γ += ay
+                if iszero(ay)
+                    xr[i] = 1.0
+                    xi[i] = 0.0
+                else
+                    inv_ay = inv(ay)
+                    xr[i] = yr * inv_ay
+                    xi[i] = yi * inv_ay
+                end
             end
-            if scaled
-                di = row_mem[i]
-                ξr *= di
-                ξi *= di
-            end
-            xr[i] = ξr
-            xi[i] = ξi
         end
 
         split_lu_solve_core!(xr, xi, R, I, ipiv, inv_re, inv_im, true, n)
@@ -97,7 +104,7 @@ function split_higham_inverse_inf_norm_est!(
         end
         xr[j] = has_col_scaling ? inv(col_mem[j]) : 1.0
 
-        split_lu_ldiv_adj_core!(xr, xi, R, I, ipiv, inv_re, inv_im, n)
+        split_lu_ldiv_adj_core!(xr, xi, R, I, ipiv, inv_re, inv_im, n, j)
 
         γ̄ = γ
         γ = 0.0
@@ -186,6 +193,7 @@ function higham_inverse_inf_norm_est(
     ξ = work
     x = rwork
 
+    use_lapack = n >= LAPACK_LU_MIN && HAS_INT64_BLASINT
     @inbounds for i in 1:n
         x[i] = col_unscale(inv(n), i)
     end
@@ -193,7 +201,7 @@ function higham_inverse_inf_norm_est(
     @inbounds for i in 1:n
         y[i] = x[i]
     end
-    lu_ldiv_adj!(y, lu, y)
+    use_lapack ? LA.ldiv!(lu', y) : lu_ldiv_adj!(y, lu, y)
 
     @inbounds for i in 1:n
         y[i] = adj_scale(y[i], i)
@@ -203,13 +211,13 @@ function higham_inverse_inf_norm_est(
 
     @inbounds for i in 1:n
         ay = fast_abs(y[i])
-        ξ[i] = iszero(ay) ? one(ComplexF64) : y[i] / ay
+        ξ[i] = iszero(ay) ? one(ComplexF64) : y[i] * inv(ay)
     end
     @inbounds for i in 1:n
         ξ[i] = fwd_scale(ξ[i], i)
     end
 
-    lu_ldiv!(z, lu, ξ)
+    use_lapack ? LA.ldiv!(lu, ξ) : lu_ldiv!(z, lu, ξ)
 
     @inbounds for i in 1:n
         x[i] = col_unscale(real(z[i]), i)
@@ -235,7 +243,7 @@ function higham_inverse_inf_norm_est(
         @inbounds for i in 1:n
             y[i] = x[i]
         end
-        lu_ldiv_adj!(y, lu, y)
+        use_lapack ? LA.ldiv!(lu', y) : lu_ldiv_adj!(y, lu, y)
 
         @inbounds for i in 1:n
             y[i] = adj_scale(y[i], i)
@@ -251,13 +259,13 @@ function higham_inverse_inf_norm_est(
 
         @inbounds for i in 1:n
             ay = fast_abs(y[i])
-            ξ[i] = iszero(ay) ? one(ComplexF64) : y[i] / ay
+            ξ[i] = iszero(ay) ? one(ComplexF64) : y[i] * inv(ay)
         end
         @inbounds for i in 1:n
             ξ[i] = fwd_scale(ξ[i], i)
         end
 
-        lu_ldiv!(z, lu, ξ)
+        use_lapack ? LA.ldiv!(lu, ξ) : lu_ldiv!(z, lu, ξ)
 
         @inbounds for i in 1:n
             x[i] = col_unscale(real(z[i]), i)
@@ -286,19 +294,68 @@ function scaled_inverse_inf_norm_est(
     )
 end
 
+# Column-major accumulation into `row_sums` so every inner loop streams contiguously
+# through `A` while propagating `NaN` entries faithfully via IEEE `max`.
+function inf_norm_matrix!(
+        row_sums::Memory{Float64},
+        A::FSMat{ComplexF64},
+        col_weight::F = unit_weight,
+    )::Float64 where {F}
+    m, n = size(A)
+    m == 0 && return -Inf
+    n == 0 && return 0.0
+    Amem = A.mem
+    @inbounds begin
+        w1 = col_weight(1)
+        @simd ivdep for i in 1:m
+            row_sums[i] = fast_abs(Amem[i]) * w1
+        end
+        for j in 2:n
+            wj = col_weight(j)
+            col = (j - 1) * m
+            @simd ivdep for i in 1:m
+                row_sums[i] += fast_abs(Amem[col + i]) * wj
+            end
+        end
+        norm_val = -Inf
+        for i in 1:m
+            norm_val = max(norm_val, row_sums[i])
+        end
+        return norm_val
+    end
+end
+
 # A NaN entry gives a NaN norm, since the IEEE `max` propagates it where
-# `@fastmath max` may drop it.
+# `@fastmath max` may drop it. Process 4 contiguous rows per pass over columns
+# to avoid heap scratch while keeping column accesses cache-friendly.
 function inf_norm_matrix(
         A::AbstractMatrix{ComplexF64}, col_weight::F = unit_weight,
     )::Float64 where {F}
     m, n = size(A)
     norm_val = -Inf
-    @inbounds for i in 1:m
+    i = 1
+    @inbounds while i + 3 <= m
+        s0 = 0.0
+        s1 = 0.0
+        s2 = 0.0
+        s3 = 0.0
+        for j in 1:n
+            wj = col_weight(j)
+            s0 += fast_abs(A[i, j]) * wj
+            s1 += fast_abs(A[i + 1, j]) * wj
+            s2 += fast_abs(A[i + 2, j]) * wj
+            s3 += fast_abs(A[i + 3, j]) * wj
+        end
+        norm_val = max(norm_val, max(max(s0, s1), max(s2, s3)))
+        i += 4
+    end
+    @inbounds while i <= m
         row_sum = 0.0
         for j in 1:n
             row_sum += fast_abs(A[i, j]) * col_weight(j)
         end
         norm_val = max(norm_val, row_sum)
+        i += 1
     end
     return norm_val
 end
@@ -310,7 +367,8 @@ function LA.cond(WS::MatrixWorkspace)
         isnan(a) && return NaN
         return iszero(a) ? Inf : 1.0
     end
-    norm_A = inf_norm_matrix(WS.A, unit_weight)
+    row_sums = m == n ? WS.inf_norm_est_rwork.mem : WS.b_re
+    norm_A = inf_norm_matrix!(row_sums, WS.A, unit_weight)
     isnan(norm_A) && return NaN
     iszero(norm_A) && return Inf
     return norm_A * inverse_inf_norm_est(WS)
@@ -347,7 +405,9 @@ end
     end
 end
 
-function scaled_cond(ws::MatrixWorkspace, col_scaling::FSVec{Float64})::Float64
+function scaled_cond_with_norm(
+        ws::MatrixWorkspace, col_scaling::FSVec{Float64}, norm_A::Float64,
+    )::Float64
     m, n = size(ws)
     if m == n == 1
         return inv(fast_abs(ws.A[1, 1]) * col_scaling[1])
@@ -363,9 +423,17 @@ function scaled_cond(ws::MatrixWorkspace, col_scaling::FSVec{Float64})::Float64
         (isnan(rmax) || isnan(rmin)) && return NaN
         return iszero(rmin) ? Inf : rmax / rmin
     else
-        norm_A = scaled_inf_norm_square!(ws.A, col_scaling, ws.inf_norm_est_rwork.mem)
         isnan(norm_A) && return NaN
         iszero(norm_A) && return Inf
         return norm_A * scaled_inverse_inf_norm_est!(ws, col_scaling)
     end
+end
+
+function scaled_cond(ws::MatrixWorkspace, col_scaling::FSVec{Float64})::Float64
+    m, n = size(ws)
+    if m == n && n > 1
+        norm_A = scaled_inf_norm_square!(ws.A, col_scaling, ws.inf_norm_est_rwork.mem)
+        return scaled_cond_with_norm(ws, col_scaling, norm_A)
+    end
+    return scaled_cond_with_norm(ws, col_scaling, 0.0)
 end

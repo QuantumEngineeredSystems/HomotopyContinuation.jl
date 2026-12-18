@@ -75,6 +75,8 @@ function step!(eg::EndgameTracker)::Nothing
             ts.last_steps_failed = 0
             ts.stall_steps = 0
             ts.stall_dist = Inf
+            ts.endpoint_refined_steps = 0
+            ts.endpoint_refined_stalled = false
             pred.prev_t = complex(NaN)
             init!(ts.norm, ts.x)
             Δs = min(

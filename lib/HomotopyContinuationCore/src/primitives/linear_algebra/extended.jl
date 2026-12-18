@@ -61,7 +61,40 @@ function dd_lu_solve!(
     return nothing
 end
 
-# ‖J⁻¹‖∞ with the inverse formed column by column from the LU of `dd_lu_factor!`.
+# Adjoint solve `J' * x = b` in place on `b` using the LU of `dd_lu_factor!`.
+# Both triangular sweeps stream column-major along `J`.
+function dd_lu_solve_adj!(
+        b::FSVec{ComplexDF64}, J::FSMat{ComplexDF64}, piv::Vector{Int},
+    )::Nothing
+    n = size(J, 1)
+    (size(J, 2) == n && length(b) >= n && length(piv) >= n) || throw_linalg_dim_mismatch()
+    @inbounds begin
+        for k in 1:n
+            s = b[k]
+            for i in 1:(k - 1)
+                s -= conj(J[i, k]) * b[i]
+            end
+            b[k] = s / conj(J[k, k])
+        end
+        for k in n:-1:1
+            s = b[k]
+            for i in (k + 1):n
+                s -= conj(J[i, k]) * b[i]
+            end
+            b[k] = s
+        end
+        for k in n:-1:1
+            p = piv[k]
+            if k != p
+                b[k], b[p] = b[p], b[k]
+            end
+        end
+    end
+    return nothing
+end
+
+# ‖J⁻¹‖∞: exact column-by-column for `n <= 4`, and 4-solve Hager-Higham 1-norm
+# estimator on `(J')⁻¹` for `n >= 5`.
 function dd_inverse_inf_norm!(
         J::FSMat{ComplexDF64},
         piv::Vector{Int},
@@ -71,20 +104,72 @@ function dd_inverse_inf_norm!(
     n = size(J, 1)
     (size(J, 2) == n && length(piv) >= n && length(col) >= n && length(row_sums) >= n) ||
         throw_linalg_dim_mismatch()
-    fill!(row_sums, 0.0)
-    @inbounds for k in 1:n
-        fill!(col, zero(ComplexDF64))
-        col[k] = one(ComplexDF64)
-        dd_lu_solve!(col, J, piv)
-        for i in 1:n
-            row_sums[i] += dd_abs(col[i])
+    if n <= 4
+        fill!(row_sums, 0.0)
+        @inbounds for k in 1:n
+            fill!(col, zero(ComplexDF64))
+            col[k] = one(ComplexDF64)
+            dd_lu_solve!(col, J, piv)
+            for i in 1:n
+                row_sums[i] += dd_abs(col[i])
+            end
         end
+        norm_inv = 0.0
+        @inbounds for i in 1:n
+            norm_inv = max(norm_inv, row_sums[i])
+        end
+        return norm_inv
     end
-    norm_inv = 0.0
-    @inbounds for i in 1:n
-        norm_inv = max(norm_inv, row_sums[i])
+    @inbounds begin
+        inv_n = ComplexDF64(inv(Float64(n)))
+        for i in 1:n
+            col[i] = inv_n
+        end
+        dd_lu_solve_adj!(col, J, piv)
+        γ = 0.0
+        for i in 1:n
+            yi = col[i]
+            yf = ComplexF64(yi)
+            ay = abs(yf)
+            γ += ay
+            col[i] = iszero(ay) ? one(ComplexDF64) :
+                ComplexDF64(real(yf) / ay, imag(yf) / ay)
+        end
+        isfinite(γ) || return γ
+        dd_lu_solve!(col, J, piv)
+        j = 1
+        max_x = abs(Float64(real(col[1])))
+        for i in 2:n
+            ax = abs(Float64(real(col[i])))
+            if ax > max_x
+                max_x = ax
+                j = i
+            end
+        end
+        for i in 1:n
+            col[i] = zero(ComplexDF64)
+        end
+        col[j] = one(ComplexDF64)
+        dd_lu_solve_adj!(col, J, piv)
+        γ2 = 0.0
+        for i in 1:n
+            γ2 += dd_abs(col[i])
+        end
+        best = max(γ, γ2)
+        # Higham's alternating-sign probe catches symmetric blocks whose constant-RHS solve cancels.
+        inv_nm1 = inv(Float64(n - 1))
+        inv_l1 = inv(1.5 * Float64(n))
+        for i in 1:n
+            sgn = isodd(i) ? 1.0 : -1.0
+            col[i] = ComplexDF64(sgn * (1.0 + Float64(i - 1) * inv_nm1) * inv_l1)
+        end
+        dd_lu_solve_adj!(col, J, piv)
+        γ3 = 0.0
+        for i in 1:n
+            γ3 += dd_abs(col[i])
+        end
+        return max(best, γ3)
     end
-    return norm_inv
 end
 
 # Householder QR of `J` in place: the reflectors below and on the diagonal, the
@@ -146,11 +231,12 @@ function dd_qr_solve!(
                 col[i] -= s * J[i, k]
             end
         end
-        for i in n:-1:1
-            for j in (i + 1):n
-                col[i] -= J[i, j] * col[j]
+        for j in n:-1:1
+            bj = col[j] / rdiag[j]
+            col[j] = bj
+            for i in 1:(j - 1)
+                col[i] -= J[i, j] * bj
             end
-            col[i] /= rdiag[i]
         end
     end
     return nothing

@@ -1,5 +1,7 @@
 const QRFact = LA.QR{ComplexF64, Matrix{ComplexF64}, Vector{ComplexF64}}
 
+# Detect whether the active BLAS/LAPACK backend uses 64-bit pivot integers via public `lu!`.
+const HAS_INT64_BLASINT = eltype(LA.lu!(Matrix{ComplexF64}(undef, 0, 0); check = false).ipiv) === Int64
 mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const A::FSMat{ComplexF64}
     factorized::Bool
@@ -12,6 +14,7 @@ mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const inv_im::Memory{Float64}
     all_inv_valid::Bool
     lu_synced::Bool
+    lapack_lu::Bool
     const qr::QRFact
     const qr_re::Memory{Float64}
     const qr_im::Memory{Float64}
@@ -23,9 +26,11 @@ mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     qr_all_inv_valid::Bool
     const row_scaling::FSVec{Float64}
     scaled::Bool
-    const x̄::FSVec{ComplexDF64}
     const r::FSVec{ComplexF64}
-    const r̄::FSVec{ComplexDF64}
+    const res_re_hi::Memory{Float64}
+    const res_re_lo::Memory{Float64}
+    const res_im_hi::Memory{Float64}
+    const res_im_lo::Memory{Float64}
     const δx::FSVec{ComplexF64}
     const inf_norm_est_work::FSVec{ComplexF64}
     const inf_norm_est_rwork::FSVec{Float64}
@@ -71,17 +76,20 @@ function make_matrix_workspace(
     qr_inv = Memory{Float64}(undef, qr_n)
 
     r = FSVec{ComplexF64}(zeros(ComplexF64, m))
-    r̄ = FSVec{ComplexDF64}(zeros(ComplexDF64, m))
-    x̄ = FSVec{ComplexDF64}(zeros(ComplexDF64, n))
+    res_re_hi = Memory{Float64}(undef, m)
+    res_re_lo = Memory{Float64}(undef, m)
+    res_im_hi = Memory{Float64}(undef, m)
+    res_im_lo = Memory{Float64}(undef, m)
     δx = FSVec{ComplexF64}(zeros(ComplexF64, n))
     inf_norm_est_work = FSVec{ComplexF64}(Vector{ComplexF64}(undef, n))
     inf_norm_est_rwork = FSVec{Float64}(Vector{Float64}(undef, n))
 
     return MatrixWorkspace(
-        A, false, lu, lu_re, lu_im, x_re, x_im, inv_re, inv_im, false, false,
+        A, false, lu, lu_re, lu_im, x_re, x_im, inv_re, inv_im, false, false, false,
         qr, qr_re, qr_im, τ_re, τ_im, b_re, b_im, qr_inv, false,
         row_scaling, false,
-        x̄, r, r̄, δx, inf_norm_est_work, inf_norm_est_rwork,
+        r, res_re_hi, res_re_lo, res_im_hi, res_im_lo, δx,
+        inf_norm_est_work, inf_norm_est_rwork,
     )
 end
 
@@ -101,5 +109,6 @@ function updated!(MW::MatrixWorkspace)
     MW.factorized = false
     MW.scaled = false
     MW.lu_synced = false
+    MW.lapack_lu = false
     return MW
 end

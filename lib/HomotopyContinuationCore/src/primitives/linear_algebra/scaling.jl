@@ -149,6 +149,7 @@ function apply_row_scaling!(W::MatrixWorkspace)
     W.scaled = true
     W.factorized = false
     W.lu_synced = false
+    W.lapack_lu = false
     return W
 end
 

@@ -113,6 +113,10 @@ struct NewtonCache
     r::FSVec{ComplexF64}
     workspace::MatrixWorkspace
     J_wide::FSMat{ComplexF64}
+    A_wide::Matrix{ComplexF64}
+    τ_wide::Vector{ComplexF64}
+    col_norms_wide::Vector{Float64}
+    col_norms0_wide::Vector{Float64}
 end
 
 NewtonCache(F::CloneableSystem)::NewtonCache = newton_cache(system_evaluator(F))
@@ -135,6 +139,10 @@ function newton_cache(S::SystemEvaluator)::NewtonCache
     else
         FSMat{ComplexF64}(zeros(ComplexF64, 0, 0))
     end
+    A_wide = m < n ? Matrix{ComplexF64}(undef, n, m) : Matrix{ComplexF64}(undef, 0, 0)
+    τ_wide = m < n ? Vector{ComplexF64}(undef, m) : ComplexF64[]
+    col_norms_wide = m < n ? Vector{Float64}(undef, m) : Float64[]
+    col_norms0_wide = m < n ? Vector{Float64}(undef, m) : Float64[]
     return NewtonCache(
         S,
         FSVec{ComplexF64}(zeros(ComplexF64, n)),
@@ -143,6 +151,10 @@ function newton_cache(S::SystemEvaluator)::NewtonCache
         FSVec{ComplexF64}(zeros(ComplexF64, m)),
         workspace,
         J_wide,
+        A_wide,
+        τ_wide,
+        col_norms_wide,
+        col_norms0_wide,
     )
 end
 
@@ -179,12 +191,22 @@ function set_subspace!(cache::NewtonCache, L::AffineSubspace)::NewtonCache
     end
 end
 
+const WIDE_LAPACK_QR_MIN = 32
+
 # Minimum-norm solution of underdetermined `J * Δx = r` (`m < n`): column-pivoted
 # Householder QR of `J'` (`n × m`), falling back to `svd!` when rank-deficient.
-# Permuting columns of `J'` permutes rows of `J * Δx = r`, preserving `min ‖Δx‖₂`
-# while avoiding LAPACK's ~145 KiB `gelsy!` work query per step.
+# Permuting columns of `J'` permutes rows of `J * Δx = r`, preserving `min ‖Δx‖₂`.
+# Uses blocked LAPACK pivoted QR (`LA.qr!(A, ColumnNorm())` + `BLAS.trsv!` + `lmul!`)
+# for `m >= WIDE_LAPACK_QR_MIN`, and a zero-allocation cached-buffer kernel with
+# column-norm downdates for smaller `m`.
 function solve_wide!(
-        Δx::FSVec{ComplexF64}, J::FSMat{ComplexF64}, r::FSVec{ComplexF64},
+        Δx::FSVec{ComplexF64},
+        J::FSMat{ComplexF64},
+        r::FSVec{ComplexF64},
+        A::Matrix{ComplexF64} = Matrix{ComplexF64}(undef, size(J, 2), size(J, 1)),
+        τ::Vector{ComplexF64} = Vector{ComplexF64}(undef, size(J, 1)),
+        col_norms::Vector{Float64} = Vector{Float64}(undef, size(J, 1)),
+        col_norms0::Vector{Float64} = Vector{Float64}(undef, size(J, 1)),
     )::Nothing
     m, n = size(J)
     if m == 0
@@ -195,22 +217,42 @@ function solve_wide!(
         fill!(Δx, ComplexF64(NaN, NaN))
         return nothing
     end
-    A = Matrix{ComplexF64}(undef, n, m)
     @inbounds for j in 1:n, i in 1:m
         A[j, i] = conj(J[i, j])
     end
+    if m >= WIDE_LAPACK_QR_MIN
+        F = LA.qr!(A, LA.ColumnNorm())
+        r1 = abs(@inbounds(F.factors[1, 1]))
+        rm = abs(@inbounds(F.factors[m, m]))
+        if iszero(r1) || !(rm > r1 * eps(Float64) * max(m, n))
+            copyto!(Δx, LA.svd!(Matrix{ComplexF64}(J)) \ Vector{ComplexF64}(r))
+            return nothing
+        end
+        p = F.p
+        @inbounds for i in 1:m
+            Δx[i] = r[p[i]]
+        end
+        @inbounds for i in (m + 1):n
+            Δx[i] = zero(ComplexF64)
+        end
+        LA.BLAS.trsv!('U', 'C', 'N', @view(F.factors[1:m, 1:m]), @view(Δx[1:m]))
+        LA.lmul!(F.Q, Δx)
+        return nothing
+    end
     @inbounds for i in 1:m
         Δx[i] = r[i]
+        nj = LA.norm(@view(A[1:n, i]))
+        col_norms[i] = nj
+        col_norms0[i] = nj
     end
     @inbounds for i in (m + 1):n
         Δx[i] = zero(ComplexF64)
     end
-    τ = Vector{ComplexF64}(undef, m)
     @inbounds for k in 1:m
         kp = k
-        max_norm = LA.norm(@view(A[k:n, k]))
+        max_norm = col_norms[k]
         for j in (k + 1):m
-            nj = LA.norm(@view(A[k:n, j]))
+            nj = col_norms[j]
             if nj > max_norm
                 kp = j
                 max_norm = nj
@@ -221,12 +263,29 @@ function solve_wide!(
                 A[row, k], A[row, kp] = A[row, kp], A[row, k]
             end
             Δx[k], Δx[kp] = Δx[kp], Δx[k]
+            col_norms[k], col_norms[kp] = col_norms[kp], col_norms[k]
+            col_norms0[k], col_norms0[kp] = col_norms0[kp], col_norms0[k]
         end
         x_view = @view(A[k:n, k])
         τk = reflector!(x_view)
         τ[k] = τk
         if k < m
             reflectorApply!(x_view, τk, @view(A[k:n, (k + 1):m]))
+            for j in (k + 1):m
+                nj = col_norms[j]
+                if nj > 0.0
+                    akj = abs(A[k, j])
+                    ratio = akj / nj
+                    temp = 1.0 - ratio * ratio
+                    if !(temp > 0.0 && temp * (nj / col_norms0[j])^2 > 1.0e-8)
+                        recomp = LA.norm(@view(A[(k + 1):n, j]))
+                        col_norms[j] = recomp
+                        col_norms0[j] = recomp
+                    else
+                        col_norms[j] = nj * sqrt(temp)
+                    end
+                end
+            end
         end
     end
     r1 = abs(@inbounds(A[1, 1]))
@@ -432,7 +491,10 @@ function newton_iterate(
             )
         end
         if wide
-            solve_wide!(Δx, cache.J_wide, r)
+            solve_wide!(
+                Δx, cache.J_wide, r, cache.A_wide, cache.τ_wide,
+                cache.col_norms_wide, cache.col_norms0_wide,
+            )
         else
             LA.ldiv!(Δx, WS, r)
         end

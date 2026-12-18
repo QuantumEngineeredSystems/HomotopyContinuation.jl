@@ -21,6 +21,13 @@ function residual!(
             residual_small_mem!(Val(8), rmem, Amem, xmem, bmem)
         return r
     end
+    if m * n >= 1024 && n >= 16 && rmem !== xmem && rmem !== bmem
+        LA.BLAS.gemv!('N', one(ComplexF64), A, x, zero(ComplexF64), r)
+        @inbounds @simd ivdep for i in 1:m
+            rmem[i] -= bmem[i]
+        end
+        return r
+    end
     if n == 0
         @inbounds @simd for i in 1:m
             rmem[i] = -bmem[i]
@@ -149,6 +156,107 @@ end
     return nothing
 end
 
+@inline function eft_quick_two_sum(a::Float64, b::Float64)::Tuple{Float64, Float64}
+    s = a + b
+    return (s, b - (s - a))
+end
+
+@inline function eft_two_sum(a::Float64, b::Float64)::Tuple{Float64, Float64}
+    s = a + b
+    v = s - a
+    return (s, (a - (s - v)) + (b - v))
+end
+
+@inline function eft_two_prod(a::Float64, b::Float64)::Tuple{Float64, Float64}
+    p = a * b
+    return (p, fma(a, b, -p))
+end
+
+# Accumulate `A * x - b` in double-double precision from `ComplexF64` inputs directly,
+# using `fma`-based `two_prod` and split SoA accumulators so inner loops vectorize.
+function residual_df64!(
+        r::FSVec{ComplexF64},
+        A::FSMat{ComplexF64},
+        x::AbstractVector{ComplexF64},
+        b::AbstractVector{ComplexF64},
+        rhi::Memory{Float64},
+        rlo::Memory{Float64},
+        ihi::Memory{Float64},
+        ilo::Memory{Float64},
+    )::FSVec{ComplexF64}
+    m, n = size(A)
+    (length(r) == m && length(b) == m && length(x) == n) || throw_linalg_dim_mismatch()
+    rmem = r.mem
+    Amem = A.mem
+    if n == 0
+        @inbounds begin
+            i = 0
+            for bi in b
+                i += 1
+                rmem[i] = -bi
+            end
+        end
+        return r
+    end
+    @inbounds begin
+        x_idx = firstindex(x)
+        x1 = x[x_idx]
+        x1r, x1i = reim(x1)
+        @simd ivdep for i in 1:m
+            ar, ai = reim(Amem[i])
+            p1, e1 = eft_two_prod(ar, x1r)
+            p2, e2 = eft_two_prod(-ai, x1i)
+            sr, err_r = eft_two_sum(p1, p2)
+            rhi[i], rlo[i] = eft_quick_two_sum(sr, (e1 + e2) + err_r)
+
+            q1, f1 = eft_two_prod(ar, x1i)
+            q2, f2 = eft_two_prod(ai, x1r)
+            si, err_i = eft_two_sum(q1, q2)
+            ihi[i], ilo[i] = eft_quick_two_sum(si, (f1 + f2) + err_i)
+        end
+        for j in 2:n
+            x_idx += 1
+            xj = x[x_idx]
+            xjr, xji = reim(xj)
+            col = (j - 1) * m
+            @simd ivdep for i in 1:m
+                ar, ai = reim(Amem[col + i])
+                p1, e1 = eft_two_prod(ar, xjr)
+                s1, err1 = eft_two_sum(rhi[i], p1)
+                sh1, sl1 = eft_quick_two_sum(s1, (rlo[i] + e1) + err1)
+                p2, e2 = eft_two_prod(-ai, xji)
+                s2, err2 = eft_two_sum(sh1, p2)
+                rhi[i], rlo[i] = eft_quick_two_sum(s2, (sl1 + e2) + err2)
+
+                q1, f1 = eft_two_prod(ar, xji)
+                t1, ferr1 = eft_two_sum(ihi[i], q1)
+                th1, tl1 = eft_quick_two_sum(t1, (ilo[i] + f1) + ferr1)
+                q2, f2 = eft_two_prod(ai, xjr)
+                t2, ferr2 = eft_two_sum(th1, q2)
+                ihi[i], ilo[i] = eft_quick_two_sum(t2, (tl1 + f2) + ferr2)
+            end
+        end
+        if b isa FSVec{ComplexF64}
+            bmem = b.mem
+            @simd ivdep for i in 1:m
+                br, bi = reim(bmem[i])
+                sr, err_r = eft_two_sum(rhi[i], -br)
+                si, err_i = eft_two_sum(ihi[i], -bi)
+                rmem[i] = complex(sr + (rlo[i] + err_r), si + (ilo[i] + err_i))
+            end
+        else
+            i = 0
+            for bk in b
+                i += 1
+                br, bi = reim(bk)
+                sr, err_r = eft_two_sum(rhi[i], -br)
+                si, err_i = eft_two_sum(ihi[i], -bi)
+                rmem[i] = complex(sr + (rlo[i] + err_r), si + (ilo[i] + err_i))
+            end
+        end
+    end
+    return r
+end
 function refinement_step!(
         x::AbstractVector{ComplexF64},
         M::MatrixWorkspace,
@@ -157,11 +265,9 @@ function refinement_step!(
         extended::Bool,
     )::Float64
     if extended
-        copy_df64!(M.x̄, x)
-        residual!(M.r̄, M.A, M.x̄, b)
-        @inbounds for i in eachindex(M.r, M.r̄)
-            M.r[i] = M.r̄[i]
-        end
+        residual_df64!(
+            M.r, M.A, x, b, M.res_re_hi, M.res_re_lo, M.res_im_hi, M.res_im_lo,
+        )
     else
         residual!(M.r, M.A, x, b)
     end
