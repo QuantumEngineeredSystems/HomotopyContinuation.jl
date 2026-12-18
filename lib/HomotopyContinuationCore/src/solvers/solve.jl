@@ -25,7 +25,7 @@ function check_projective_determined(
 end
 
 is_grouped(F::System)::Bool = !isempty(F.variable_groups)
-is_grouped(F::FixedParameterSystem)::Bool = !isempty(variable_groups(System(F)))
+is_grouped(F::FixedParameterSystem)::Bool = is_grouped(F.system)
 is_grouped(::CloneableSystem)::Bool = false
 
 # A solution is a projective point on the groups charted by the route or `SlicedSystem`.

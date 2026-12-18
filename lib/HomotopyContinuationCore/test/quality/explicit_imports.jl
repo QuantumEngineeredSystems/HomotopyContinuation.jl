@@ -36,6 +36,7 @@ const ALLOW_UNANALYZABLE = (
     HomotopyContinuationCore.SystemBackend,
     HomotopyContinuationCore.HomotopyBackend,
     HomotopyContinuationCore.SystemEvaluatorTag,
+    HomotopyContinuationCore.TargetSpec,
 )
 
 test_explicit_imports(

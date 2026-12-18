@@ -86,6 +86,7 @@ function extended_newton_correction!(
     W = NC.extended
     (extended_supported(H, n) && size(W.A, 1) == n) || return false
     copy_df64!(NC.x_ext, x)
+    updated!(W)
     evaluate_and_jacobian!(W.residual, W.A, H, NC.x_ext, t)
     extended_factorize!(W) || return false
     extended_ldiv!(W) || return false
@@ -126,6 +127,33 @@ function full_precision_correction!(
     return ok
 end
 
+# Residual-only double-double solve reusing `NC.extended`'s factored LU; falls back to
+# `full_precision_correction!` if the backward-error check fails.
+function extended_residual_correction!(
+        NC::NewtonCorrector, H::HomotopyEvaluator, x::FSVec{ComplexF64},
+        t::ComplexF64, J::Jacobian,
+    )::Bool
+    n = length(x)
+    W = NC.extended
+    if extended_supported(H, n) && size(W.A, 1) == n && W.factorized
+        copy_df64!(NC.x_ext, x)
+        evaluate!(W.residual, H, NC.x_ext, t)
+        if extended_ldiv!(W)
+            J.ldivs += 1
+            Δx_mem = NC.Δx.mem
+            corr_mem = W.correction.mem
+            r_dst = NC.r.mem
+            r_src = W.residual.mem
+            @inbounds for i in 1:n
+                Δx_mem[i] = ComplexF64(corr_mem[i])
+                r_dst[i] = ComplexF64(r_src[i])
+            end
+            return true
+        end
+    end
+    return full_precision_correction!(NC, H, x, t, J)
+end
+
 # Residual-only refinement of `NC.Δx`; escalates to `full_precision_correction!` when
 # refinement diverges, becomes non-finite, or misses `tol` (unless `r == 0` with finite `Δx`).
 function refine_newton_correction!(
@@ -136,7 +164,7 @@ function refine_newton_correction!(
         full_precision_correction!(NC, H, x, t, J)
         return nothing
     end
-    res = iterative_refinement!(NC.Δx, J.workspace, NC.r, norm, tol, 3)
+    res = iterative_refinement!(NC.Δx, J.workspace, NC.r, norm, tol, 6)
     extended_supported(H, length(x)) || return nothing
     if (res.diverged || !isfinite(res.accuracy) || res.accuracy > tol) &&
             (!all(iszero, NC.r) || !all(isfinite, NC.Δx))
@@ -166,7 +194,7 @@ end
         extended_precision::Bool, tol::Float64,
     )::Nothing
     if extended_precision && NC.full_extended_precision
-        full_precision_correction!(NC, H, x, t, J)
+        extended_residual_correction!(NC, H, x, t, J)
     else
         evaluate_residual!(NC, H, x, t, extended_precision)
         LA.ldiv!(NC.Δx, J, NC.r, norm)
@@ -240,9 +268,29 @@ function newton!(
     ā = a
 
     for k in 0:(NEWTON_MAX_ITERS - 1)
-        solve_newton_step!(NC, H, x̄, t, J, norm, extended_precision, ā^2)
-
-        norm_Δx = norm(Δx)
+        # For larger systems where O(n³) LU dominates, reuse the factored Jacobian from
+        # k = 0 inside the smooth quadratic basin. Keep the contraction guard
+        # (0.1 * ā <= 0.05) strictly below the singular multiplicity-m chord floor
+        # ((m - 1)/m)^m >= 0.25 so singular roots always fall back to a fresh
+        # factorization and preserve rejection/`ω` semantics.
+        used_chord = n >= 8 && !extended_precision && (
+            (!first_correction && k == 1 && isfinite(ω) && ω * norm_Δx_prev < 0.05 * a) ||
+                (k >= 2 && isfinite(θ) && θ < 0.05 * ā && norm_Δx_prev > eps())
+        )
+        fresh_jac = true
+        if used_chord
+            solve_newton_residual!(NC, H, x̄, t, J, norm, false, ā^2)
+            norm_Δx = norm(Δx)
+            if !isfinite(norm_Δx) || (norm_Δx_prev > eps() && norm_Δx > 0.1 * ā * norm_Δx_prev)
+                solve_newton_step!(NC, H, x̄, t, J, norm, false, ā^2)
+                norm_Δx = norm(Δx)
+            else
+                fresh_jac = false
+            end
+        else
+            solve_newton_step!(NC, H, x̄, t, J, norm, extended_precision, ā^2)
+            norm_Δx = norm(Δx)
+        end
 
         if !isfinite(norm_Δx)
             return NewtonCorrectorResult(
@@ -302,7 +350,7 @@ function newton!(
                 (isfinite(μ_low) && isfinite(κ) && κ < 1.0e12) || (μ_low = Inf)
                 full_precision_correction!(NC, H, x̄, t, J)
                 norm_Δx_next = norm(Δx)
-            elseif unchanged
+            elseif unchanged && fresh_jac
                 if extended_precision
                     LA.ldiv!(Δx, J, NC.r̄, norm)
                     μ_low = norm(Δx)
@@ -310,6 +358,18 @@ function newton!(
                 end
                 norm_Δx_next = norm_Δx
             else
+                if !fresh_jac
+                    # Polish x̄ with one cheap chord back-solve before the final Jacobian
+                    # evaluation so J(x̄) and downstream predictor tangents are full precision.
+                    evaluate_residual!(NC, H, x̄, t, false)
+                    LA.ldiv!(Δx, J, r, norm)
+                    norm_chord = norm(Δx)
+                    if isfinite(norm_chord) && norm_chord < 0.5 * norm_Δx
+                        @inbounds @simd for i in 1:n
+                            x̄_mem[i] -= Δx_mem[i]
+                        end
+                    end
+                end
                 # Final accuracy solve without row scaling: the accuracy estimate
                 # should reflect the unscaled residual, not the preconditioned one.
                 evaluate_and_jacobian!(r, J.workspace.A, H, x̄, t)
@@ -349,7 +409,7 @@ function newton!(
                 )
             end
 
-            if full_ext_branch || !unchanged
+            if full_ext_branch || !unchanged || !fresh_jac
                 @inbounds @simd for i in 1:n
                     x̄_mem[i] -= Δx_mem[i]
                 end
@@ -362,7 +422,7 @@ function newton!(
                     μ = norm(Δx)
                 elseif norm_Δx_next > 2.0 * μ || accurate_μ
                     if extended_precision && NC.full_extended_precision
-                        full_precision_correction!(NC, H, x̄, t, J)
+                        extended_residual_correction!(NC, H, x̄, t, J)
                     else
                         evaluate_residual!(NC, H, x̄, t, false)
                         LA.ldiv!(Δx, J, r, norm)

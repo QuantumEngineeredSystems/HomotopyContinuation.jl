@@ -1,4 +1,5 @@
 using Test
+import LinearAlgebra
 using HomotopyContinuation
 using HomotopyContinuation: accepted_steps, is_failed, rejected_steps, start_solution, track!
 using DynamicPolynomials: @polyvar
@@ -124,4 +125,29 @@ end
 
     @var a
     @test_throws ArgumentError Tracker(Homotopy([x^2 - a * t], t; parameters = [a]))
+
+    # Multi-threaded solves restore the caller's BLAS thread count, even concurrently or on error.
+    nt = min(2, Threads.nthreads())
+    orig_blas = LinearAlgebra.BLAS.get_num_threads()
+    try
+        LinearAlgebra.BLAS.set_num_threads(2)
+        expected_blas = LinearAlgebra.BLAS.get_num_threads()
+        F_mt = System([x^3 - 1])
+        t1 = Threads.@spawn solve(F_mt; executor = ThreadedExecutor(; ntasks = nt), show_progress = false, seed = 1)
+        t2 = Threads.@spawn solve(F_mt; executor = ThreadedExecutor(; ntasks = nt), show_progress = false, seed = 2)
+        @test length(solutions(fetch(t1))) == 3
+        @test length(solutions(fetch(t2))) == 3
+        @test LinearAlgebra.BLAS.get_num_threads() == expected_blas
+        expected_err = nt > 1 ? TaskFailedException : ErrorException
+        @test_throws expected_err solve(
+            F_mt,
+            TotalDegree(; early_stop_callback = _ -> error("test abort"));
+            executor = ThreadedExecutor(; ntasks = nt),
+            show_progress = false,
+            seed = 3,
+        )
+        @test LinearAlgebra.BLAS.get_num_threads() == expected_blas
+    finally
+        LinearAlgebra.BLAS.set_num_threads(orig_blas)
+    end
 end

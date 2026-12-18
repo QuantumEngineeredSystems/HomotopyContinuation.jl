@@ -272,6 +272,40 @@ function compact_states!(states::Vector{S}, have::Int)::Nothing where {S}
     return nothing
 end
 
+# Avoid OpenBLAS multi-thread oversubscription when multiple Julia tasks track in parallel.
+# Reference-counted under a lock so concurrent or nested `map_paths`/`map_queue!` calls never
+# toggle `openblas_set_num_threads` while another tracked pool is actively executing BLAS calls.
+mutable struct BLASThreadGuard
+    const lock::ReentrantLock
+    active::Int
+    saved_threads::Int
+end
+
+const BLAS_THREAD_GUARD = BLASThreadGuard(ReentrantLock(), 0, 1)
+
+function acquire_single_threaded_blas()::Nothing
+    @lock BLAS_THREAD_GUARD.lock begin
+        if BLAS_THREAD_GUARD.active == 0
+            prev = LA.BLAS.get_num_threads()
+            BLAS_THREAD_GUARD.saved_threads = prev
+            prev != 1 && LA.BLAS.set_num_threads(1)
+        end
+        BLAS_THREAD_GUARD.active += 1
+    end
+    return nothing
+end
+
+function release_single_threaded_blas()::Nothing
+    @lock BLAS_THREAD_GUARD.lock begin
+        BLAS_THREAD_GUARD.active -= 1
+        if BLAS_THREAD_GUARD.active == 0
+            saved = BLAS_THREAD_GUARD.saved_threads
+            saved != 1 && LA.BLAS.set_num_threads(saved)
+        end
+    end
+    return nothing
+end
+
 function map_locked!(
         results::Vector{R}, ntasks::Int, pool::WorkerPool, work::W, idxs::UnitRange{Int},
         report::P, stop::S,
@@ -283,27 +317,32 @@ function map_locked!(
         return map_inline!(results, pool.states[1], work, idxs, report, stop)
     end
 
-    have = length(pool.states)
-    have < nt && resize!(pool.states, nt)
-    counter = Threads.Atomic{Int}(0)
-    stop_at = Threads.Atomic{Int}(n + 1)
-    ledger = PathLedger(n)
-    tasks = Task[
-        Threads.@spawn(
-            claim_paths!(
-                results, pool, t, t > have, work, idxs, report, stop, counter, stop_at,
-                ledger,
-            )
-        ) for t in 1:nt
-    ]
+    acquire_single_threaded_blas()
     try
-        wait_all(() -> Threads.atomic_xchg!(stop_at, 0), tasks)
+        have = length(pool.states)
+        have < nt && resize!(pool.states, nt)
+        counter = Threads.Atomic{Int}(0)
+        stop_at = Threads.Atomic{Int}(n + 1)
+        ledger = PathLedger(n)
+        tasks = Task[
+            Threads.@spawn(
+                claim_paths!(
+                    results, pool, t, t > have, work, idxs, report, stop, counter, stop_at,
+                    ledger,
+                )
+            ) for t in 1:nt
+        ]
+        try
+            wait_all(() -> Threads.atomic_xchg!(stop_at, 0), tasks)
+        finally
+            have < nt && compact_states!(pool.states, have)
+        end
+        # A failure above the stop position is one the inline loop never reaches.
+        ledger.failed_at <= min(stop_at[], n) && throw(TaskFailedException(only(ledger.failed)))
+        return resize!(results, min(stop_at[], n))
     finally
-        have < nt && compact_states!(pool.states, have)
+        release_single_threaded_blas()
     end
-    # A failure above the stop position is one the inline loop never reaches.
-    ledger.failed_at <= min(stop_at[], n) && throw(TaskFailedException(only(ledger.failed)))
-    return resize!(results, min(stop_at[], n))
 end
 
 function map_inline!(
@@ -439,23 +478,28 @@ function queue_locked!(
         return queue_inline!(pool.states[1], work, jobs, admit)
     end
 
-    initial_nt = min(max_nt, length(jobs))
-    grow!(pool, work, initial_nt)
-    ledger = QueueLedger{R}(max_nt)
-    @lock ledger.cond begin
-        ledger.spawned = initial_nt
-        for t in 1:initial_nt
-            st = pool.states[t]
-            push!(
-                ledger.tasks,
-                Threads.@spawn(claim_jobs!(ledger, pool, st, work, jobs, admit)),
-            )
+    acquire_single_threaded_blas()
+    try
+        initial_nt = min(max_nt, length(jobs))
+        grow!(pool, work, initial_nt)
+        ledger = QueueLedger{R}(max_nt)
+        @lock ledger.cond begin
+            ledger.spawned = initial_nt
+            for t in 1:initial_nt
+                st = pool.states[t]
+                push!(
+                    ledger.tasks,
+                    Threads.@spawn(claim_jobs!(ledger, pool, st, work, jobs, admit)),
+                )
+            end
         end
+        wait_queue!(ledger)
+        # A failure above the stop position is one the inline loop never reaches.
+        !isempty(ledger.failed) && ledger.failed_at <= ledger.stop_at &&
+            throw(TaskFailedException(only(ledger.failed)))
+    finally
+        release_single_threaded_blas()
     end
-    wait_queue!(ledger)
-    # A failure above the stop position is one the inline loop never reaches.
-    !isempty(ledger.failed) && ledger.failed_at <= ledger.stop_at &&
-        throw(TaskFailedException(only(ledger.failed)))
     return nothing
 end
 

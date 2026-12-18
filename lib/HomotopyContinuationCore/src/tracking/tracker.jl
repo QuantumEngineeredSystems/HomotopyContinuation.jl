@@ -234,6 +234,7 @@ function extended_predictor!(
         base_mem[i] = z
         tx3_mem[4 * i - 3] = z
     end
+    updated!(L)
     evaluate_and_jacobian!(L.residual, L.A, H, W.base, t)
     extended_factorize!(L) || return false
 
@@ -322,7 +323,6 @@ function update!(
     xtemp_mem = xtemp.mem
     u_mem = u.mem
     tx3_mem = pred.tx3.data.mem
-    tv2_mem = pred.tv2.data.mem
     prev_mem = pred.prev_tx1.data.mem
 
     pred.used_extended_precision = false
@@ -402,12 +402,10 @@ function update!(
     pred.method = PredictionMethod.PADE21
 
     if !extended
+        # `pred.tv2` aliases `pred.tx3.data`, which already holds `[x0, x1, ?, ?]`;
+        # zero row 3 before `Val(2)` so the order-2 coefficient starts at zero.
         @inbounds for i in 1:n
-            v_base = 3 * (i - 1)
-            t_base = 4 * (i - 1)
-            tv2_mem[v_base + 1] = tx3_mem[t_base + 1]
-            tv2_mem[v_base + 2] = tx3_mem[t_base + 2]
-            tv2_mem[v_base + 3] = zero(ComplexF64)
+            tx3_mem[4 * i - 1] = zero(ComplexF64)
         end
         taylor!(u, Val(2), H, pred.tv2, t)
         @inbounds @simd for i in 1:m_u
@@ -686,6 +684,7 @@ function init!(
     opts = tracker.options
 
     tracker.corrector.full_extended_precision = false
+    updated!(tracker.corrector.extended)
     extended_precision &= opts.extended_precision
     reinit!(state.segment, t₁, t₀)
     copyto!(state.x, x₀)

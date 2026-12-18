@@ -489,8 +489,10 @@ end
         @test Float64(r) < 1.0e-29
     end
     W0 = HomotopyContinuationCore.ExtendedLinearWorkspace(4)
+    @test !HomotopyContinuationCore.extended_ldiv!(W0)
     fill!(W0.A, zero(ComplexDF64))
     @test !HomotopyContinuationCore.extended_factorize!(W0)
+    @test !HomotopyContinuationCore.extended_ldiv!(W0)
 end
 
 @testset "large MatrixWorkspace LAPACK and overdetermined QR" begin

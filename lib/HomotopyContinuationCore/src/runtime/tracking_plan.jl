@@ -140,10 +140,50 @@ SolveCache(
     run.executor, plan, workers, run.show_progress, early_stop_callback(alg),
 )
 
-# `start` and `target` are prototypes: every worker tracks on its own clone.
+# Closed lightweight target description so `TotalDegreeRoute` stays one concrete type
+# across affine and projective (sliced) solves without allocating prototype target tapes.
+@data TargetSpec begin
+    struct Plain
+        sys::System
+    end
+    struct Composed
+        sys::CompositionSystem
+    end
+    struct FixedParam
+        inner::TargetSpec
+        parameters::Vector{ComplexF64}
+    end
+    struct Sliced
+        inner::TargetSpec
+        subspace::AffineSubspace{ComplexF64}
+        chart::AffineChart
+    end
+end
+
+const TargetSpecT = TargetSpec.Type
+
+target_spec(F::System)::TargetSpecT = TargetSpec.Plain(F)
+target_spec(F::CompositionSystem)::TargetSpecT = TargetSpec.Composed(F)
+target_spec(F::FixedParameterSystem)::TargetSpecT =
+    TargetSpec.FixedParam(target_spec(F.system), F.parameters)
+target_spec(F::SlicedSystem)::TargetSpecT =
+    TargetSpec.Sliced(target_spec(F.system), F.subspace, F.chart)
+
+function system_evaluator(T::TargetSpecT)::SystemEvaluator
+    return @match T begin
+        TargetSpec.Plain(sys) => system_evaluator(sys)
+        TargetSpec.Composed(sys) => system_evaluator(sys)
+        TargetSpec.FixedParam(inner, p) => bound_evaluator(system_evaluator(inner), p)
+        TargetSpec.Sliced(inner, subspace, chart) =>
+            sliced_evaluator(system_evaluator(inner), subspace, chart)
+    end
+end
+
+# `start` is a prototype evaluator; `target` stays lightweight so no extra prototype
+# target tapes are allocated before workers are built.
 struct TotalDegreeRoute <: HomotopyRoute
     start::SystemEvaluator
-    target::SystemEvaluator
+    target::TargetSpecT
     A::FSMat{ComplexF64}
     perm::Vector{Int}
     chart::AffineChart
@@ -156,7 +196,7 @@ TotalDegreeRoute(
     perm::Vector{Int} = Int[],
     chart::AffineChart = AffineChart(),
 )::TotalDegreeRoute = TotalDegreeRoute(
-    start, system_evaluator(target), A, perm, chart, γ,
+    start, target_spec(target), A, perm, chart, γ,
 )
 
 function route_homotopy(r::TotalDegreeRoute)::StraightLineHomotopy
