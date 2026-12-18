@@ -130,48 +130,127 @@ end
 # the start points when `dim(W.L) <= codim(W.L)` and its tracks die there.
 struct MembershipState
     mover::SubspaceTracker
+    eval_F::SystemEvaluator
+    x_buf::FSVec{ComplexF64}
+    y_buf::FSVec{ComplexF64}
+    y0_buf::FSVec{ComplexF64}
+    a_buf::Vector{ComplexF64}
     xc::Vector{ComplexF64}
     q_chart::Vector{ComplexF64}
 end
 
-# `A` and `b` are fresh per query: `AffineSubspace` keeps them by reference and the
-# homotopy reads them during tracking.
-function membership_query!(
-        st::MembershipState, W::WitnessSet, chart::AffineChart,
+# Orthonormal basis of `ker(M)` via a single Householder QR of `M'`, avoiding full SVD
+# and avoiding materializing the full `n × n` `Q` matrix.
+function kernel_basis(M::Matrix{ComplexF64})::Matrix{ComplexF64}
+    k, n = size(M)
+    k == 0 && return Matrix{ComplexF64}(LA.I, n, n)
+    k == n && return Matrix{ComplexF64}(undef, n, 0)
+    Mt = Matrix{ComplexF64}(undef, n, k)
+    @inbounds for j in 1:n, i in 1:k
+        Mt[j, i] = conj(M[i, j])
+    end
+    Mt, tau = LA.LAPACK.geqrf!(Mt)
+    A = zeros(ComplexF64, n, n - k)
+    @inbounds for j in 1:(n - k)
+        A[k + j, j] = one(ComplexF64)
+    end
+    LA.LAPACK.ormqr!('L', 'N', Mt, tau, A)
+    return A
+end
+
+function kernel_subspace_through!(
+        R::Matrix{ComplexF64}, x::Vector{ComplexF64},
+    )::AffineSubspace{ComplexF64}
+    k, n = size(R)
+    k == 0 && return AffineSubspace(IntrinsicDescription(Matrix{ComplexF64}(LA.I, n, n), zeros(ComplexF64, n)))
+    k < n || throw(
+        ArgumentError(
+            "cannot build $k orthonormal rows orthogonal to a point in dimension $n",
+        ),
+    )
+    x̂ = x ./ LA.norm(x)
+    R_proj = copy(R)
+    R_proj .-= (R * x̂) * x̂'
+    return AffineSubspace(IntrinsicDescription(kernel_basis(R_proj), zeros(ComplexF64, n)))
+end
+
+function build_membership_subspace(
+        W::WitnessSet, M_or_A::Matrix{ComplexF64}, xc::Vector{ComplexF64},
+        a_buf::Vector{ComplexF64},
+    )::AffineSubspace{ComplexF64}
+    if W.geometry == Geometry.PROJECTIVE
+        return kernel_subspace_through!(M_or_A, xc)
+    end
+    # `M_or_A` is an orthonormal kernel basis `A` of `ker(R)`; the minimum-norm point on
+    # `{y : R y = R x}` is `b = x - A * (A' * x)`.
+    b = copy(xc)
+    if !isempty(a_buf)
+        LA.mul!(a_buf, M_or_A', xc)
+        LA.mul!(b, M_or_A, a_buf, -one(ComplexF64), one(ComplexF64))
+    end
+    return AffineSubspace(IntrinsicDescription(M_or_A, b))
+end
+
+# Prepare `st.xc` and run the fast system-residual prefilter; returns
+# `(true, MembershipCode.NOT_MEMBER)` if the point can be decided immediately, or
+# `(false, MembershipCode.INCONCLUSIVE)` if witness moves must run.
+function prefilter_membership!(
+        eval_F::SystemEvaluator, xc::Vector{ComplexF64},
+        x_buf::FSVec{ComplexF64}, y_buf::FSVec{ComplexF64}, y0_buf::FSVec{ComplexF64},
+        W::WitnessSet, chart::AffineChart,
         x0::Vector{ComplexF64}, x::Vector{ComplexF64},
-        R::Matrix{ComplexF64}, atol::Float64, rtol::Float64, complete::Bool,
-    )::MembershipCode.T
-    n = length(st.xc)
+        atol::Float64, rtol::Float64,
+    )::Tuple{Bool, MembershipCode.T}
+    n = length(xc)
     length(x) == n || throw(
         ArgumentError("query point has length $(length(x)), expected $n."),
     )
-    all(isfinite, x) || return MembershipCode.NOT_MEMBER
-    copyto!(st.xc, x)
+    all(isfinite, x) || return (true, MembershipCode.NOT_MEMBER)
+    copyto!(xc, x)
     # The chart representative makes every rescaling of x run the same query up
     # to rounding.
     if W.geometry == Geometry.PROJECTIVE
-        iszero(only(evaluate(chart, st.xc)) + 1.0) && return MembershipCode.INCONCLUSIVE
-        on_chart!(st.xc, chart)
-        all(isfinite, st.xc) || return MembershipCode.INCONCLUSIVE
+        iszero(only(evaluate(chart, xc)) + 1.0) && return (true, MembershipCode.INCONCLUSIVE)
+        on_chart!(xc, chart)
+        all(isfinite, xc) || return (true, MembershipCode.INCONCLUSIVE)
     end
 
-    scale = LA.norm(st.xc, Inf)
-    y0 = evaluate(W.F, scale .* x0)
-    y = evaluate(W.F, st.xc)
-    all(isfinite, y) || return MembershipCode.NOT_MEMBER
-    all(isfinite, y0) && LA.norm(y, Inf) > 1.0e-2 * LA.norm(y0, Inf) &&
-        return MembershipCode.NOT_MEMBER
-
-    L_x = if W.geometry == Geometry.PROJECTIVE
-        kernel_subspace(orthonormal_rows_through!(R, st.xc), zeros(ComplexF64, size(R, 1)))
-    else
-        kernel_subspace(R, R * st.xc)
+    scale = LA.norm(xc, Inf)
+    rad = max(atol, scale * rtol)
+    # A coarse acceptance radius (as for singular endpoints in regeneration) allows
+    # points whose system residual is not small, so skip the 1e-2 residual prefilter.
+    if rad <= 1.0e-4 * max(scale, 1.0)
+        @inbounds for j in 1:n
+            x_buf[j] = scale * x0[j]
+        end
+        evaluate!(y0_buf, eval_F, x_buf, EMPTY_PARAMS)
+        copyto!(x_buf, xc)
+        evaluate!(y_buf, eval_F, x_buf, EMPTY_PARAMS)
+        all(isfinite, y_buf) || return (true, MembershipCode.NOT_MEMBER)
+        all(isfinite, y0_buf) && InfNorm()(y_buf) > 1.0e-2 * InfNorm()(y0_buf) &&
+            return (true, MembershipCode.NOT_MEMBER)
     end
+    return (false, MembershipCode.INCONCLUSIVE)
+end
+
+# `b` is fresh per query: `AffineSubspace` keeps it by reference and the homotopy reads it
+# during tracking.
+function membership_query!(
+        st::MembershipState, W::WitnessSet, chart::AffineChart,
+        x0::Vector{ComplexF64}, x::Vector{ComplexF64},
+        M_or_A::Matrix{ComplexF64}, atol::Float64, rtol::Float64, complete::Bool,
+    )::MembershipCode.T
+    decided, early_code = prefilter_membership!(
+        st.eval_F, st.xc, st.x_buf, st.y_buf, st.y0_buf, W, chart, x0, x, atol, rtol,
+    )
+    decided && return early_code
+
+    L_x = build_membership_subspace(W, M_or_A, st.xc, st.a_buf)
     set_parameters!(st.mover, W.L => L_x)
 
     rad = max(atol, LA.norm(st.xc, Inf) * rtol)
     failed = false
-    for (k, q0) in enumerate(W.R)
+    for q0 in W.R
         q = if W.geometry == Geometry.PROJECTIVE
             copyto!(st.q_chart, q0)
             on_chart!(st.q_chart, chart)
@@ -189,6 +268,53 @@ function membership_query!(
     return (failed || !complete) ? MembershipCode.INCONCLUSIVE : MembershipCode.NOT_MEMBER
 end
 
+struct StopOnMember end
+stops_after(::StopOnMember, c::MembershipCode.T)::Bool = c == MembershipCode.MEMBER
+
+struct SinglePointMoveState
+    mover::SubspaceTracker
+    q_chart::Vector{ComplexF64}
+end
+
+struct SinglePointMoveWork <: PathWork{MembershipCode.T}
+    W::WitnessSet
+    L_x::AffineSubspace{ComplexF64}
+    xc::Vector{ComplexF64}
+    chart::AffineChart
+    gamma::ComplexF64
+    tracker_options::TrackerOptions
+    endgame_options::EndgameOptions
+    rad::Float64
+end
+
+function path_worker(w::SinglePointMoveWork)::SinglePointMoveState
+    n = length(w.xc)
+    return SinglePointMoveState(
+        SubspaceTracker(
+            w.W.F, w.W.L => w.L_x;
+            chart = w.chart, gamma = w.gamma, tracker_options = w.tracker_options,
+            endgame_options = w.endgame_options,
+        ),
+        zeros(ComplexF64, n),
+    )
+end
+
+function (w::SinglePointMoveWork)(st::SinglePointMoveState, k::Int)::MembershipCode.T
+    q0 = w.W.R[k]
+    q = if w.W.geometry == Geometry.PROJECTIVE
+        copyto!(st.q_chart, q0)
+        on_chart!(st.q_chart, w.chart)
+        st.q_chart
+    else
+        q0
+    end
+    pr = track(st.mover, q)
+    is_failed(pr) && return MembershipCode.INCONCLUSIVE
+    if is_success(pr) && InfNorm()(solution(pr), w.xc) < w.rad
+        return MembershipCode.MEMBER
+    end
+    return MembershipCode.NOT_MEMBER
+end
 
 # With `complete = false` the moves ending elsewhere rule nothing out, since a
 # witness point `W` lacks might reach the point.
@@ -198,6 +324,7 @@ function membership_codes(
         opts::MembershipOptions,
         run::RunSettings,
         complete::Bool,
+        rtols::Vector{Float64} = Float64[],
     )::Vector{MembershipCode.T}
     pts = P isa Vector{Vector{ComplexF64}} ? P :
         Vector{ComplexF64}[normalize_query_point(W, x) for x in P]
@@ -209,26 +336,32 @@ function membership_codes(
     # Drawn here off `rng`, so serial and threaded runs consume the same stream.
     gamma = random_gamma(rng)
     k = codim(W.L)
-    Rs = [randn(rng, ComplexF64, k, n) for _ in eachindex(pts)]
-    W.geometry == Geometry.PROJECTIVE || map!(orthonormal_rows, Rs, Rs)
+    projective = W.geometry == Geometry.PROJECTIVE
+    Ms = if projective
+        Matrix{ComplexF64}[randn(rng, ComplexF64, k, n) for _ in eachindex(pts)]
+    else
+        Matrix{ComplexF64}[kernel_basis(randn(rng, ComplexF64, k, n)) for _ in eachindex(pts)]
+    end
+    point_rtols = isempty(rtols) ? fill(opts.rtol, length(pts)) : rtols
     work = MembershipWork(
-        W, pts, chart, gamma, x0, Rs, opts.tracker_options, opts.endgame_options,
-        opts.atol, opts.rtol, complete,
+        W, system_evaluator(W.F), pts, chart, gamma, x0, Ms,
+        opts.tracker_options, opts.endgame_options, opts.atol, point_rtols, complete,
     )
     return run_membership(work, run, show_progress(run))
 end
 
 struct MembershipWork <: PathWork{MembershipCode.T}
     W::WitnessSet
+    eval_F::SystemEvaluator
     points::Vector{Vector{ComplexF64}}
     chart::AffineChart
     gamma::ComplexF64
     x0::Vector{ComplexF64}
-    Rs::Vector{Matrix{ComplexF64}}
+    Ms::Vector{Matrix{ComplexF64}}
     tracker_options::TrackerOptions
     endgame_options::EndgameOptions
     atol::Float64
-    rtol::Float64
+    rtols::Vector{Float64}
     complete::Bool
 end
 
@@ -237,24 +370,58 @@ function run_membership(
         work::MembershipWork, run::RunSettings, show_progress::Bool,
     )::Vector{MembershipCode.T}
     P = work.points
+    exec = executor(run)
+    if length(P) == 1 && length(work.W.R) > 1 && exec isa ThreadedExecutor && ntasks(exec) > 1
+        m_eq, n_var = size(work.eval_F)
+        xc = Vector{ComplexF64}(undef, n_var)
+        x_buf = FSVec{ComplexF64}(zeros(ComplexF64, n_var))
+        y_buf = FSVec{ComplexF64}(zeros(ComplexF64, m_eq))
+        y0_buf = FSVec{ComplexF64}(zeros(ComplexF64, m_eq))
+        decided, early_code = prefilter_membership!(
+            work.eval_F, xc, x_buf, y_buf, y0_buf, work.W, work.chart, work.x0, P[1],
+            work.atol, work.rtols[1],
+        )
+        decided && return MembershipCode.T[early_code]
+        a_buf = Vector{ComplexF64}(undef, size(work.Ms[1], 2))
+        L_x = build_membership_subspace(work.W, work.Ms[1], xc, a_buf)
+        rad = max(work.atol, LA.norm(xc, Inf) * work.rtols[1])
+        move_work = SinglePointMoveWork(
+            work.W, L_x, xc, work.chart, work.gamma,
+            work.tracker_options, work.endgame_options, rad,
+        )
+        move_codes = map_paths(
+            exec, WorkerPool{SinglePointMoveState}(), move_work,
+            1:length(work.W.R); stop = StopOnMember(),
+        )
+        any(==(MembershipCode.MEMBER), move_codes) && return MembershipCode.T[MembershipCode.MEMBER]
+        failed = any(==(MembershipCode.INCONCLUSIVE), move_codes)
+        code = (failed || !work.complete) ? MembershipCode.INCONCLUSIVE : MembershipCode.NOT_MEMBER
+        return MembershipCode.T[code]
+    end
     pool = WorkerPool{MembershipState}()
     # Branching once compiles each call against one concrete report type.
     return if show_progress
         progress = make_progress(length(P), "Testing membership: ")
-        map_paths(executor(run), pool, work, 1:length(P); progress)
+        map_paths(exec, pool, work, 1:length(P); progress)
     else
-        map_paths(executor(run), pool, work, 1:length(P))
+        map_paths(exec, pool, work, 1:length(P))
     end
 end
 
 function MembershipState(w::MembershipWork)::MembershipState
-    n = size(w.W.F)[2]
+    m, n = size(w.eval_F)
+    k = codim(w.W.L)
     return MembershipState(
         SubspaceTracker(
             w.W.F, w.W.L => w.W.L;
             chart = w.chart, gamma = w.gamma, tracker_options = w.tracker_options,
             endgame_options = w.endgame_options,
         ),
+        system_evaluator(w.eval_F),
+        FSVec{ComplexF64}(zeros(ComplexF64, n)),
+        FSVec{ComplexF64}(zeros(ComplexF64, m)),
+        FSVec{ComplexF64}(zeros(ComplexF64, m)),
+        zeros(ComplexF64, n - k),
         zeros(ComplexF64, n),
         zeros(ComplexF64, n),
     )
@@ -263,39 +430,8 @@ end
 path_worker(w::MembershipWork)::MembershipState = MembershipState(w)
 
 (w::MembershipWork)(st::MembershipState, i::Int)::MembershipCode.T = membership_query!(
-    st, w.W, w.chart, w.x0, w.points[i], w.Rs[i], w.atol, w.rtol, w.complete,
+    st, w.W, w.chart, w.x0, w.points[i], w.Ms[i], w.atol, w.rtols[i], w.complete,
 )
-
-# The kernel basis of `M` itself, because the moves are tracked in these intrinsic
-# coordinates and `AffineSubspace(M, c)` would take them from an orthonormalised `M`.
-function kernel_subspace(
-        M::Matrix{ComplexF64}, c::Vector{ComplexF64},
-    )::AffineSubspace{ComplexF64}
-    svd = LA.svd(M; full = true)
-    A = Matrix((@view svd.Vt[(size(M, 1) + 1):end, :])')
-    b = all(iszero, c) ? zeros(ComplexF64, size(A, 1)) : svd \ c
-    return AffineSubspace(IntrinsicDescription(A, b))
-end
-
-function orthonormal_rows(R::Matrix{ComplexF64})::Matrix{ComplexF64}
-    size(R, 1) == 0 && return R
-    return Matrix(LA.svd(R).Vt)
-end
-
-function orthonormal_rows_through!(
-        R::Matrix{ComplexF64}, x::Vector{ComplexF64},
-    )::Matrix{ComplexF64}
-    k, n = size(R)
-    k == 0 && return R
-    k < n || throw(
-        ArgumentError(
-            "cannot build $k orthonormal rows orthogonal to a point in dimension $n",
-        ),
-    )
-    x̂ = x ./ LA.norm(x)
-    R .-= (R * x̂) * x̂'
-    return Matrix(LA.svd(R).Vt)
-end
 
 const MEMBERSHIP_RETRIES = 2
 
@@ -334,18 +470,18 @@ function contained_codes(
     n = ambient_dim(subspace(Y))
     cY = codim(subspace(Y))
     projective = Y.geometry == Geometry.PROJECTIVE
-    Rs = if projective
-        [randn(rng, ComplexF64, cY, n) for _ in P]
+    Ms = if projective
+        Matrix{ComplexF64}[randn(rng, ComplexF64, cY, n) for _ in P]
     else
-        A = membership_matrix(LX, subspace(Y), rng)
-        fill(A, length(P))
+        A_ker = kernel_basis(membership_matrix(LX, subspace(Y), rng))
+        fill(A_ker, length(P))
     end
     chart = projective ? AffineChart(randn(rng, ComplexF64, n)) : AffineChart()
     x0 = LA.normalize!(randn(rng, ComplexF64, n))
     gamma = random_gamma(rng)
     work = MembershipWork(
-        Y, P, chart, gamma, x0, Rs, state.tracker_options, state.endgame_options,
-        atol, rtol, true,
+        Y, system_evaluator(Y.F), P, chart, gamma, x0, Ms,
+        state.tracker_options, state.endgame_options, atol, fill(rtol, length(P)), true,
     )
     return run_membership(work, run, false)
 end
@@ -385,21 +521,41 @@ function place_singular_endpoints!(
         out::Vector{WitnessPoints}, F::System, geometry::Geometry.T,
         rng::Random.MersenneTwister, run::RunSettings, atol::Float64, rtol::Float64,
     )::Nothing
+    last_sing = findlast(w -> !isempty(w.singular), out)
+    last_sing === nothing && return nothing
+    transformed = Vector{WitnessSet}(undef, last_sing - 1)
+    has_transformed = falses(last_sing - 1)
+    for k in 1:(last_sing - 1)
+        if degree(out[k]) > 0
+            transformed[k] = u_transform(out[k], F, geometry)
+            has_transformed[k] = true
+        end
+    end
+    base_opts = membership_options(atol, rtol)
     for c in eachindex(out)
         E = out[c].singular
         isempty(E) && continue
-        higher = [u_transform(out[k], F, geometry) for k in 1:(c - 1) if degree(out[k]) > 0]
-        for e in E
-            x = e.point[1:(end - 1)]
-            opts = membership_options(atol, max(rtol, e.rtol))
-            on_higher = any(higher) do Y
-                query(_) = membership_codes(
-                    [x], Y, opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), true,
-                )
-                only(decide_membership!(query, query(1))) == MembershipCode.MEMBER
+        pts = Vector{ComplexF64}[e.point[1:(end - 1)] for e in E]
+        rtols = Float64[max(rtol, e.rtol) for e in E]
+        unresolved = trues(length(E))
+        for k in 1:(c - 1)
+            has_transformed[k] || continue
+            idx = findall(unresolved)
+            isempty(idx) && break
+            Y = transformed[k]
+            query(sub) = membership_codes(
+                pts[sub], Y, base_opts,
+                RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true),
+                true, rtols[sub],
+            )
+            codes = decide_membership!(query(idx)) do sub_k
+                query(idx[sub_k])
             end
-            on_higher || (out[c].lost_paths += 1)
+            for (pos, code) in zip(idx, codes)
+                code == MembershipCode.MEMBER && (unresolved[pos] = false)
+            end
         end
+        out[c].lost_paths += count(unresolved)
         empty!(E)
     end
     return nothing

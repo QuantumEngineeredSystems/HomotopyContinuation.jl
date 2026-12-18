@@ -62,11 +62,19 @@ const POLE_DISTANCE_TOL = 1.0e-10
 function drop_poles(
         Q::System, R::Vector{Vector{ComplexF64}},
     )::Vector{Vector{ComplexF64}}
+    isempty(R) && return Vector{Vector{ComplexF64}}()
+    ev = system_evaluator(Q)
+    m, n = size(ev)
+    x_buf = FSVec{ComplexF64}(zeros(ComplexF64, n))
+    u_buf = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    J_buf = FSMat{ComplexF64}(zeros(ComplexF64, m, n))
     out = Vector{Vector{ComplexF64}}()
     for r in R
-        v = LA.norm(evaluate(Q, r), Inf)
+        copyto!(x_buf, r)
+        evaluate_and_jacobian!(u_buf, J_buf, ev, x_buf, EMPTY_PARAMS)
+        v = InfNorm()(u_buf)
         isfinite(v) || continue
-        grad = EuclideanNorm()(view(jacobian(Q, r), 1, :))
+        grad = EuclideanNorm()(view(J_buf, 1, :))
         # Without a gradient only an exactly vanishing denominator counts.
         d = grad > 0.0 ? v / grad : (iszero(v) ? 0.0 : Inf)
         d > POLE_DISTANCE_TOL * max(LA.norm(r, Inf), 1.0) && push!(out, r)
@@ -132,17 +140,17 @@ function intersect_with_hypersurface!(
     P_next = points_off_hypersurface!(W, H, state, run, atol, rtol)
     isempty(P_next) && return nothing
 
-    F₀, G₀, d = u_homotopy_systems(W, F, X, h, vars, u, state.ℓ)
+    hom_sys, d = u_homotopy_system(W, F, X, h, vars, u, state.ℓ)
     γ = random_gamma(state.rng)
     roots = ComplexF64[cis(2π * k / d) for k in 0:(d - 1)]
     # One chart for both endpoint systems and every task, so representatives compare.
     chart = state.geometry == Geometry.PROJECTIVE ?
-        AffineChart(randn(state.rng, ComplexF64, size(F₀)[2])) : AffineChart()
+        AffineChart(randn(state.rng, ComplexF64, length(vars))) : AffineChart()
     starts = Vector{ComplexF64}[
         u_start_point(p, ζ, chart, state.ℓ_coeffs) for p in P_next for ζ in roots
     ]
     work = UWork(
-        F₀, G₀, chart, γ, starts, state.tracker_options, state.endgame_options,
+        system_evaluator(hom_sys), chart, γ, starts, state.tracker_options, state.endgame_options,
     )
     endpoints = map_paths(
         executor(run), WorkerPool{UWorker}(), work, 1:length(starts),
@@ -172,8 +180,7 @@ struct UEndpoint
 end
 
 struct UWork <: PathWork{UEndpoint}
-    start::System
-    target::System
+    eval::SystemEvaluator
     chart::AffineChart
     gamma::ComplexF64
     starts::Vector{Vector{ComplexF64}}
@@ -188,7 +195,10 @@ struct UWorker
 end
 
 function path_worker(w::UWork)::UWorker
-    H = StraightLineHomotopy(w.start => w.target; w.gamma)
+    H = ParameterHomotopy(
+        system_evaluator(w.eval),
+        ComplexF64[w.gamma, zero(ComplexF64)] => ComplexF64[zero(ComplexF64), one(ComplexF64)],
+    )
     isempty(w.chart) && return u_worker(H, w)
     return u_worker(AffineChartHomotopy(H, w.chart), w)
 end
@@ -234,24 +244,38 @@ function u_start_point(
     return q0
 end
 
-function u_homotopy_systems(
+# Build one parametric system so the shared equations of `F` and shared flag slice rows
+# are lowered, differentiated, and evaluated once per step (with full double-double
+# extended-precision endgame support via `ParameterHomotopy`).
+function u_homotopy_system(
         W::WitnessPoints, F::System, X::WitnessPoints, h, vars, u, ℓ,
-    )
+    )::Tuple{System, Int}
     d = u_degree(h, vars)
     h0 = u_start_equation(h, d, u, ℓ)
     eqs = expressions(F)
+    v = collect(vars)
+    p1 = unique_variable(:p1, v, Expression[])
+    p2 = unique_variable(:p2, v, Expression[p1])
 
     L = subspace_u(W)
     K = subspace(X)
+    EL = extrinsic(L)
+    EK = extrinsic(K)
+    slice_L = linear_equations(L, v)
+    slice_K = linear_equations(K, v)
+    slice_hom = Vector{Expression}(undef, length(slice_L))
+    for i in eachindex(slice_L, slice_K)
+        if EL.b[i] == EK.b[i] && (@view EL.A[i, :]) == (@view EK.A[i, :])
+            slice_hom[i] = slice_L[i]
+        else
+            slice_hom[i] = p1 * slice_L[i] + p2 * slice_K[i]
+        end
+    end
 
     # Without a chart row, because the homotopy carries the chart.
-    F₀ = System(
-        [eqs; h0; linear_equations(L, vars)];
-        variables = collect(vars), compile = CompileMode.INTERPRETED,
+    hom_sys = System(
+        Expression[eqs; p1 * h0 + p2 * h; slice_hom];
+        variables = v, parameters = Expression[p1, p2], compile = CompileMode.INTERPRETED,
     )
-    G₀ = System(
-        [eqs; h; linear_equations(K, vars)];
-        variables = collect(vars), compile = CompileMode.INTERPRETED,
-    )
-    return F₀, G₀, d
+    return hom_sys, d
 end

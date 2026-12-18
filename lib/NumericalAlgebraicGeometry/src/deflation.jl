@@ -80,12 +80,22 @@ function lvz_deflation_step(
     N = nvariables(F)
     r < N || return (false, F, z)
     k = r + 1
-    B = Matrix{ComplexF64}(undef, N, k)
-    Random.randn!(rng, B)
-    JB = J * B
+    # Structured multiplier matrix `B = P * [I_k; R]` (`B = I_N` for corank 1): preserves
+    # Zariski-open genericity while preventing O(N^s) dense expression blowup across stages.
+    if k == N
+        JB = J
+        perm = Int[]
+        R = Matrix{ComplexF64}(undef, 0, 0)
+    else
+        perm = Random.randperm(rng, N)
+        R = Matrix{ComplexF64}(undef, N - k, k)
+        Random.randn!(rng, R)
+        JB = J[:, @view perm[1:k]]
+        LA.mul!(JB, (@view J[:, @view perm[(k + 1):N]]), R, one(ComplexF64), one(ComplexF64))
+    end
     any(!isfinite, JB) && return (false, F, z)
 
-    svd_JB = LA.svd(JB; full = true)
+    svd_JB = LA.svd(JB; full = size(JB, 1) < k)
     v = Vector{ComplexF64}(svd_JB.V[:, end])
 
     h = Vector{ComplexF64}(undef, k)
@@ -112,12 +122,21 @@ function lvz_deflation_step(
     end
 
     Bλ = Vector{Expression}(undef, N)
-    for j in 1:N
-        acc = Expression(0)
-        for l in 1:k
-            acc += B[j, l] * λ_vars[l]
+    if k == N
+        @inbounds for j in 1:N
+            Bλ[j] = λ_vars[j]
         end
-        Bλ[j] = acc
+    else
+        @inbounds for l in 1:k
+            Bλ[perm[l]] = λ_vars[l]
+        end
+        @inbounds for row_idx in 1:(N - k)
+            acc = Expression(0)
+            for l in 1:k
+                acc += R[row_idx, l] * λ_vars[l]
+            end
+            Bλ[perm[k + row_idx]] = acc
+        end
     end
 
     all_eqs = Expression[]
@@ -126,7 +145,9 @@ function lvz_deflation_step(
     for f in eqs
         row = Expression(0)
         for j in 1:N
-            row += differentiate(f, vars[j]) * Bλ[j]
+            df = differentiate(f, vars[j])
+            iszero(df) && continue
+            row += df * Bλ[j]
         end
         push!(all_eqs, row)
     end
@@ -153,14 +174,33 @@ function refine_deflated_point(
         L::AffineSubspace{ComplexF64},
         d::Int,
     )::Tuple{Bool, Vector{ComplexF64}}
-    S = d == 0 ? F : rebuild_sliced(F, lift_subspace(L, nvariables(F)), AffineChart())
+    N = nvariables(F)
+    S = if d == 0
+        F
+    else
+        L_lifted = ambient_dim(L) == N ? L : lift_subspace(L, N)
+        rebuild_sliced(F, L_lifted, AffineChart())
+    end
+    ev = system_evaluator(S)
+    m, n = size(ev)
+    x_buf = FSVec{ComplexF64}(zeros(ComplexF64, n))
+    r_buf = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    cache = NewtonCache(S)
+    copyto!(x_buf, z)
+    evaluate!(r_buf, ev, x_buf, EMPTY_PARAMS)
     z_best = z
-    res_best = LA.norm(evaluate(S, z_best))
+    res_best = LA.norm(r_buf)
     converged = false
     for _ in 1:5
-        nr = newton(S, z_best; atol = 1.0e-12, max_iters = 30, extended_precision = true)
+        nr = newton(cache, z_best; atol = 1.0e-12, max_iters = 30, extended_precision = true)
         z_ref = Vector{ComplexF64}(solution(nr))
-        res_ref = all(isfinite, z_ref) ? LA.norm(evaluate(S, z_ref)) : Inf
+        res_ref = if all(isfinite, z_ref)
+            copyto!(x_buf, z_ref)
+            evaluate!(r_buf, ev, x_buf, EMPTY_PARAMS)
+            LA.norm(r_buf)
+        else
+            Inf
+        end
         improved = isfinite(res_ref) && (!isfinite(res_best) || res_ref < 0.5 * res_best)
         if isfinite(res_ref) && (!isfinite(res_best) || res_ref <= res_best)
             z_best = z_ref

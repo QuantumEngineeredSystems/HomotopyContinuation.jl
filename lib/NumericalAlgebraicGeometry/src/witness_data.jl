@@ -64,15 +64,17 @@ end
 
 function read_float!(r::TokenReader, what::String)::Float64
     tok = next_token!(r)
+    v = tryparse(Float64, tok)
+    v !== nothing && return v
     tok == "@NaN@" && return NaN
     (tok == "@Inf@" || tok == "+@Inf@") && return Inf
     tok == "-@Inf@" && return -Inf
-    v = tryparse(Float64, tok)
-    v === nothing && throw(
+    throw(
         ArgumentError(string(r.filename, ": expected ", what, ", got \"", tok, "\".")),
     )
-    return v
 end
+
+const EXACT_FLOAT64_INT_LIMIT = Int64(1) << 53
 
 function parse_bertini_rational(tok::SubString{String}, filename::String, what::String)::Float64
     slash = findfirst('/', tok)
@@ -87,12 +89,24 @@ function parse_bertini_rational(tok::SubString{String}, filename::String, what::
     end
     num_s = SubString(tok, firstindex(tok), prevind(tok, slash))
     den_s = SubString(tok, nextind(tok, slash), lastindex(tok))
+    n64 = tryparse(Int64, num_s)
+    d64 = tryparse(Int64, den_s)
+    if n64 !== nothing && d64 !== nothing
+        iszero(d64) && throw(
+            ArgumentError(string(filename, ": expected ", what, ", got \"", tok, "\".")),
+        )
+        if -EXACT_FLOAT64_INT_LIMIT <= n64 <= EXACT_FLOAT64_INT_LIMIT &&
+                -EXACT_FLOAT64_INT_LIMIT <= d64 <= EXACT_FLOAT64_INT_LIMIT
+            return Float64(n64) / Float64(d64)
+        end
+        return Float64(BigFloat(n64) / BigFloat(d64))
+    end
     nb = tryparse(BigInt, num_s)
     db = tryparse(BigInt, den_s)
     if nb === nothing || db === nothing || iszero(db)
         throw(ArgumentError(string(filename, ": expected ", what, ", got \"", tok, "\".")))
     end
-    return Float64(nb // db)
+    return Float64(BigFloat(nb) / BigFloat(db))
 end
 
 function read_scalar!(r::TokenReader, mp_type::Int, what::String)::Float64
@@ -109,9 +123,21 @@ function read_complex!(r::TokenReader, mp_type::Int, what::String)::ComplexF64
 end
 
 function skip_tokens!(r::TokenReader, count::Int)::Nothing
-    for _ in 1:count
-        next_token!(r)
+    bytes = codeunits(r.data)
+    n = length(bytes)
+    i = r.pos
+    @inbounds for _ in 1:count
+        while i <= n && is_ascii_space(bytes[i])
+            i += 1
+        end
+        i > n && throw(
+            ArgumentError(string(r.filename, ": unexpected end of Bertini witness_data file.")),
+        )
+        while i <= n && !is_ascii_space(bytes[i])
+            i += 1
+        end
     end
+    r.pos = i
     return nothing
 end
 
@@ -122,7 +148,10 @@ function skip_ints!(r::TokenReader, count::Int, what::String)::Nothing
     return nothing
 end
 
-function read_codim_block!(r::TokenReader, num_vars::Int)::BertiniCodimBlock
+function read_codim_block!(
+        r::TokenReader, num_vars::Int,
+        has_dim::Bool = false, has_codim::Bool = false, target::Int = 0,
+    )::BertiniCodimBlock
     codim_val = read_nonneg_int!(r, "codimension")
     num_points = read_nonneg_int!(r, "number of witness points")
     codim_val < num_vars || throw(
@@ -133,6 +162,18 @@ function read_codim_block!(r::TokenReader, num_vars::Int)::BertiniCodimBlock
             ),
         ),
     )
+    wanted = if has_dim
+        num_vars - 1 - codim_val == target
+    elseif has_codim
+        codim_val == target
+    else
+        true
+    end
+    if !wanted
+        # Each point record has 4*num_vars + 10 whitespace-delimited tokens.
+        skip_tokens!(r, num_points * (4 * num_vars + 10))
+        return BertiniCodimBlock(codim_val, BertiniWitnessPoint[])
+    end
     points = Vector{BertiniWitnessPoint}(undef, num_points)
     for i in 1:num_points
         # Endpoint precision and coordinates.
@@ -419,7 +460,7 @@ function read_witness_data_core(
 
     blocks = Vector{BertiniCodimBlock}(undef, num_codims)
     for idx in 1:num_codims
-        blocks[idx] = read_codim_block!(r, num_vars)
+        blocks[idx] = read_codim_block!(r, num_vars, has_dim, has_codim, target)
     end
 
     sentinel = read_int!(r, "section separator")
