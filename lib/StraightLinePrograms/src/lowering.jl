@@ -203,6 +203,9 @@ mutable struct EvaluatorKernels
     const jacobian::SysEvalJacFW
     const taylor::TaylorKernels
     const compiled_tape_length::Int
+    const eval_compiled::Bool
+    const jac_compiled::Bool
+    const taylor_compiled::Bool
     const eval_has_inv::Bool
     const jac_has_inv::Bool
     const constant_param_derivative::Bool
@@ -248,11 +251,16 @@ once per program.
 """
 function lower(spec::SystemSpec, mode::CompileMode.T)::EvaluatorKernels
     has_params = !iszero(spec.nparameters)
-    has_affine_param_taylor = mode == CompileMode.COMPILED_ALL && has_params && !spec.from_support
-    evaluate, jacobian = mode == CompileMode.INTERPRETED ?
-        (SysEvalFW(uncompiled_kernel!), SysEvalJacFW(uncompiled_kernel!)) :
-        compiled_evaluation_kernels(spec.eval_sequence, spec.jacobian_sequence)
-    taylor, tape_len = mode == CompileMode.COMPILED_ALL ?
+    want_eval = mode != CompileMode.INTERPRETED
+    eval_compiled = want_eval && Codegen.within_codegen_limit(spec.eval_sequence, false)
+    jac_compiled = want_eval && Codegen.within_codegen_limit(spec.jacobian_sequence, true)
+    taylor_compiled = mode == CompileMode.COMPILED_ALL &&
+        Codegen.within_codegen_limit(spec.eval_sequence, false)
+    has_affine_param_taylor = taylor_compiled && has_params && !spec.from_support
+    evaluate, jacobian = compiled_evaluation_kernels(
+        spec.eval_sequence, spec.jacobian_sequence, eval_compiled, jac_compiled,
+    )
+    taylor, tape_len = taylor_compiled ?
         compiled_taylor_kernels(spec.eval_sequence, has_params, spec.from_support) :
         (uncompiled_taylor_kernels(), 0)
     taylor_seq = unaliased_taylor_sequence(spec.eval_sequence)
@@ -261,6 +269,7 @@ function lower(spec::SystemSpec, mode::CompileMode.T)::EvaluatorKernels
         compile_exec_runs(spec.eval_sequence.instructions),
         compile_exec_runs(spec.jacobian_sequence.instructions),
         evaluate, jacobian, taylor, tape_len,
+        eval_compiled, jac_compiled, taylor_compiled,
         any(Codegen.inverts, spec.eval_sequence.instructions),
         any(Codegen.inverts, spec.jacobian_sequence.instructions),
         Codegen.has_constant_param_derivative(spec.eval_sequence),
@@ -347,10 +356,21 @@ end
 
 function compiled_evaluation_kernels(
         seq_eval::InstructionSequence, seq_jac::InstructionSequence,
+        eval_compiled::Bool, jac_compiled::Bool,
     )
-    eval_fn = @RuntimeGeneratedFunction(Codegen.instruction_sequence_to_eval_expr(seq_eval))
-    jac_fn = @RuntimeGeneratedFunction(Codegen.instruction_sequence_to_jac_expr(seq_jac))
-    return (SysEvalFW(eval_fn), SysEvalJacFW(jac_fn))
+    eval_fw = if eval_compiled
+        eval_fn = @RuntimeGeneratedFunction(Codegen.instruction_sequence_to_eval_expr(seq_eval))
+        SysEvalFW(eval_fn)
+    else
+        SysEvalFW(uncompiled_kernel!)
+    end
+    jac_fw = if jac_compiled
+        jac_fn = @RuntimeGeneratedFunction(Codegen.instruction_sequence_to_jac_expr(seq_jac))
+        SysEvalJacFW(jac_fn)
+    else
+        SysEvalJacFW(uncompiled_kernel!)
+    end
+    return (eval_fw, jac_fw)
 end
 
 uncompiled_taylor_kernels()::TaylorKernels = (
@@ -442,7 +462,7 @@ function evaluate_once!(
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
     check_eval_dims(u, kernels.spec, x, p)
-    if kernels.mode == CompileMode.INTERPRETED
+    if !kernels.eval_compiled
         interp = Interpreter(
             Vector{ComplexF64}, kernels.spec.eval_sequence, kernels.eval_runs,
         )
@@ -467,7 +487,7 @@ function evaluate_and_jacobian_once!(
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
     check_jac_dims(u, U, kernels.spec, x, p)
-    if kernels.mode == CompileMode.INTERPRETED
+    if !kernels.jac_compiled
         interp = Interpreter(
             Vector{ComplexF64}, kernels.spec.jacobian_sequence,
             kernels.jacobian_runs,
@@ -518,9 +538,9 @@ function Evaluator(kernels::EvaluatorKernels)::Evaluator
     seq = spec.eval_sequence
     runs = kernels.eval_runs
     has_params = !iszero(spec.nparameters)
-    need_f64 = kernels.mode == CompileMode.INTERPRETED || kernels.eval_has_inv
-    need_jac = kernels.mode == CompileMode.INTERPRETED || kernels.jac_has_inv
-    need_taylor = kernels.mode != CompileMode.COMPILED_ALL || has_params
+    need_f64 = !kernels.eval_compiled || kernels.eval_has_inv
+    need_jac = !kernels.jac_compiled || kernels.jac_has_inv
+    need_taylor = !kernels.taylor_compiled || has_params
     interp_f64 = need_f64 ?
         Interpreter(Vector{ComplexF64}, seq, runs) :
         Interpreter{Vector{ComplexF64}}(seq, runs, ComplexF64[])
@@ -539,7 +559,7 @@ function Evaluator(kernels::EvaluatorKernels)::Evaluator
     taylor_interp_df64 = Interpreter(
         Vector{TruncatedTaylorSeries{4, ComplexDF64}}, kernels.taylor_sequence, runs,
     )
-    tlen = kernels.mode == CompileMode.COMPILED_ALL ? kernels.compiled_tape_length : 0
+    tlen = kernels.taylor_compiled ? kernels.compiled_tape_length : 0
     compiled_tape = Memory{ComplexF64}(undef, tlen)
     if tlen > 0
         @inbounds compiled_tape[1] = ComplexF64(NaN, NaN)
@@ -670,7 +690,7 @@ end
         u::FSVec{ComplexF64}, E::Evaluator,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
-    (E.kernels.mode != CompileMode.INTERPRETED && eval_compiled!(u, E.kernels, x, p)) ||
+    (E.kernels.eval_compiled && eval_compiled!(u, E.kernels, x, p)) ||
         execute_eval_evaluator!(u, E, x, p)
     return nothing
 end
@@ -687,7 +707,7 @@ end
         u::FSVec{ComplexF64}, U::FSMat{ComplexF64}, E::Evaluator,
         x::FSVec{ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
-    (E.kernels.mode != CompileMode.INTERPRETED && eval_jac_compiled!(u, U, E.kernels, x, p)) ||
+    (E.kernels.jac_compiled && eval_jac_compiled!(u, U, E.kernels, x, p)) ||
         execute_jac_evaluator!(u, U, E, x, p)
     return nothing
 end
@@ -721,7 +741,7 @@ end
     if !E.has_params
         check_taylor_dims(u, E.kernels.spec, length(x), 0)
         fill!(u, zero(ComplexF64))
-    elseif E.kernels.mode == CompileMode.COMPILED_ALL
+    elseif E.kernels.taylor_compiled
         taylor_compiled!(u, v, E.kernels, x, tp)
     else
         execute_taylor_evaluator!(u, v, E, x, tp, true)
@@ -775,7 +795,7 @@ end
         u::FSVec{ComplexF64}, v::Val{1}, E::Evaluator,
         tx::TaylorVector{2, ComplexF64}, p::FSVec{ComplexF64},
     )::Nothing
-    if E.kernels.mode == CompileMode.COMPILED_ALL && !E.has_params
+    if E.kernels.taylor_compiled && !E.has_params
         taylor_compiled!(u, v, E.kernels, tx, p, E.compiled_tape)
     else
         execute_taylor_evaluator!(u, v, E, tx, p, false)
@@ -789,7 +809,7 @@ end
     )::Nothing
     if E.has_params
         execute_taylor_evaluator!(u, v, E, tx, tp, true)
-    elseif E.kernels.mode == CompileMode.COMPILED_ALL
+    elseif E.kernels.taylor_compiled
         taylor_compiled!(u, v, E.kernels, tx, EMPTY_PARAMS, E.compiled_tape)
     else
         execute_taylor_evaluator!(u, v, E, tx, EMPTY_PARAMS, false)
@@ -803,7 +823,7 @@ for (K, N) in ((2, 3), (3, 4))
                 u::FSVec{ComplexF64}, v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, p::FSVec{ComplexF64},
             )::Nothing
-            if E.kernels.mode == CompileMode.COMPILED_ALL && !E.has_params
+            if E.kernels.taylor_compiled && !E.has_params
                 taylor_compiled!(u, v, E.kernels, tx, p, E.compiled_tape)
             else
                 execute_taylor_evaluator!(u, v, E, tx, p, false)
@@ -815,7 +835,7 @@ for (K, N) in ((2, 3), (3, 4))
                 u::FSVec{ComplexF64}, v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{$N, ComplexF64},
             )::Nothing
-            if E.kernels.mode == CompileMode.COMPILED_ALL
+            if E.kernels.taylor_compiled
                 if E.has_params
                     taylor_compiled!(u, v, E.kernels, tx, tp, E.compiled_tape)
                 else
@@ -850,7 +870,7 @@ for (K, N, apidx) in ((2, 3, 8), (3, 4, 9))
                 u::FSVec{ComplexF64}, v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{2, ComplexF64},
             )::Nothing
-            if E.kernels.mode == CompileMode.COMPILED_ALL
+            if E.kernels.taylor_compiled
                 if E.has_params
                     if E.kernels.has_affine_param_taylor
                         taylor_compiled!(u, v, E.kernels, tx, tp, E.compiled_tape)
@@ -892,7 +912,7 @@ for (K, N, idx) in ((2, 3, 6), (3, 4, 7))
                 v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, p::FSVec{ComplexF64},
             )::Nothing
-            if E.kernels.mode == CompileMode.COMPILED_ALL && !E.has_params
+            if E.kernels.taylor_compiled && !E.has_params
                 taylor_compiled!(u_prev, u_curr, v, E.kernels, tx, p, E.compiled_tape)
             else
                 execute_taylor_pair_evaluator!(u_prev, u_curr, v, E, tx, p)
@@ -905,7 +925,7 @@ for (K, N, idx) in ((2, 3, 6), (3, 4, 7))
                 v::Val{$K}, E::Evaluator,
                 tx::TaylorVector{$N, ComplexF64}, tp::TaylorVector{$N, ComplexF64},
             )::Nothing
-            if E.kernels.mode == CompileMode.COMPILED_ALL
+            if E.kernels.taylor_compiled
                 if E.has_params
                     check_taylor_pair_dims(u_prev, u_curr, E.kernels.spec, length(tx), length(tp))
                     taylor!(

@@ -1,9 +1,14 @@
 using Test
+using Random: MersenneTwister
+using DoubleDoubles: ComplexDF64
 using DynamicPolynomials: @polyvar
 using StraightLinePrograms: @var, Expression, CompileMode, Interpreter, execute!, SystemSpec,
     instruction_sequences, lower, default_variables,
     AbstractTapeBackend, InPlaceInterpreter, execute_jacobian!,
-    reset_tape!, check_tape_backend, op_sqr
+    reset_tape!, check_tape_backend, op_sqr,
+    Evaluator, BatchInterpreter, FSVec, FSMat,
+    evaluate!, evaluate_and_jacobian!, execute_batch!,
+    constant_exact, compile_mode, variable, EMPTY_PARAMS
 import StraightLinePrograms: allocate_tape, tape_set!, tape_apply!
 
 struct RefBackend <: AbstractTapeBackend
@@ -145,4 +150,171 @@ end
     @test default_variables([x^2 + a * y], [a]) == Expression[Expression(x), Expression(y)]
     @test default_variables([x^2 + a * y], [Expression(a)]) == Expression[Expression(x), Expression(y)]
     @test default_variables([x / (y + a)], [Expression(a)]) == Expression[Expression(x), Expression(y)]
+end
+
+@testset "structural zeros, exact_constant, and oversized compiled fallback" begin
+    n = 20
+    vars = [variable(:x, i) for i in 1:n]
+    tri = [
+        begin
+            e = vars[i]^2 - Expression(1)
+            i > 1 && (e += vars[i - 1] * vars[i])
+            i < n && (e += vars[i] * vars[i + 1])
+            e
+        end for i in 1:n
+    ]
+    spec_tri = SystemSpec(tri, vars, Expression[])
+    for mode in (CompileMode.INTERPRETED, CompileMode.COMPILED)
+        k = lower(spec_tri, mode)
+        E = Evaluator(k)
+        x = FSVec{ComplexF64}(randn(MersenneTwister(11), ComplexF64, n))
+        u = FSVec{ComplexF64}(zeros(ComplexF64, n))
+        U = FSMat{ComplexF64}(fill(ComplexF64(99.0, -99.0), n, n))
+        evaluate_and_jacobian!(u, U, E, x, EMPTY_PARAMS)
+        # Off-tridiagonal entries must be zeroed even when pre-filled with garbage.
+        @test iszero(U[1, n])
+        @test iszero(U[n, 1])
+        @test U[1, 1] ≈ 2 * x[1] + x[2]
+        @test U[1, 2] ≈ x[1]
+        # DF64 path matches F64.
+        xd = FSVec{ComplexDF64}(ComplexDF64.(collect(x)))
+        ud = FSVec{ComplexDF64}(zeros(ComplexDF64, n))
+        Ud = FSMat{ComplexDF64}(zeros(ComplexDF64, n, n))
+        evaluate_and_jacobian!(ud, Ud, E, xd, EMPTY_PARAMS)
+        @test ComplexF64.(collect(ud)) ≈ collect(u)
+        @test ComplexF64.(collect(Ud)) ≈ collect(U)
+    end
+    @test constant_exact(instruction_sequences(lower(spec_tri, CompileMode.INTERPRETED)).evaluate, 1) isa
+        Complex{Rational{BigInt}}
+
+    # Dense quadratic with n=16 exceeds CODEGEN_MAX_INSTRUCTIONS in its Jacobian;
+    # COMPILED and COMPILED_ALL must evaluate identically to INTERPRETED.
+    rng = MersenneTwister(7)
+    m = 16
+    v16 = [variable(:y, i) for i in 1:m]
+    dq = [
+        sum(
+            vcat(
+                [Expression(randn(rng))],
+                [Expression(randn(rng)) * v16[i] for i in 1:m],
+                [Expression(randn(rng)) * v16[i] * v16[j] for i in 1:m for j in i:m],
+            ),
+        ) for _ in 1:m
+    ]
+    spec_dq = SystemSpec(dq, v16, Expression[])
+    x16 = FSVec{ComplexF64}(randn(rng, ComplexF64, m))
+    Ei = Evaluator(lower(spec_dq, CompileMode.INTERPRETED))
+    ui = FSVec{ComplexF64}(zeros(ComplexF64, m))
+    Ui = FSMat{ComplexF64}(zeros(ComplexF64, m, m))
+    evaluate_and_jacobian!(ui, Ui, Ei, x16, EMPTY_PARAMS)
+    for mode in (CompileMode.COMPILED, CompileMode.COMPILED_ALL)
+        kc = lower(spec_dq, mode)
+        @test compile_mode(kc) == mode
+        Ec = Evaluator(kc)
+        uc = FSVec{ComplexF64}(zeros(ComplexF64, m))
+        Uc = FSMat{ComplexF64}(zeros(ComplexF64, m, m))
+        evaluate_and_jacobian!(uc, Uc, Ec, x16, EMPTY_PARAMS)
+        @test collect(uc) ≈ collect(ui)
+        @test collect(Uc) ≈ collect(Ui)
+    end
+
+    # Oversized output buffers must preserve extra rows/columns in INTERPRETED mode
+    # even when structural zero outputs are stripped (!all_u_assigned / !all_U_assigned).
+    @var a b
+    spec_zero = SystemSpec([Expression(0), a^2 + Expression(1)], [a, b], Expression[])
+    seqs_zero = instruction_sequences(lower(spec_zero, CompileMode.INTERPRETED))
+    I_z = Interpreter(Vector{ComplexF64}, seqs_zero.evaluate)
+    J_z = Interpreter(Vector{ComplexF64}, seqs_zero.jacobian)
+    u_over = fill(ComplexF64(7.0, -3.0), 4)
+    U_over = fill(ComplexF64(11.0, -5.0), 4, 3)
+    execute!(u_over, I_z, ComplexF64[2.0, 3.0])
+    @test u_over[1] == 0.0 + 0.0im
+    @test u_over[2] == 5.0 + 0.0im
+    @test u_over[3] == ComplexF64(7.0, -3.0)
+    @test u_over[4] == ComplexF64(7.0, -3.0)
+    execute!(u_over, U_over, J_z, ComplexF64[2.0, 3.0])
+    @test U_over[1, 1] == 0.0 && U_over[1, 2] == 0.0 && U_over[2, 2] == 0.0
+    @test U_over[2, 1] == 4.0 + 0.0im
+    @test all(==(ComplexF64(11.0, -5.0)), U_over[3:4, :])
+    @test all(==(ComplexF64(11.0, -5.0)), U_over[:, 3])
+
+    ip_z = InPlaceInterpreter(RefBackend(), seqs_zero.evaluate)
+    ip_jz = InPlaceInterpreter(RefBackend(), seqs_zero.jacobian)
+    u_ip_over = [Ref(ComplexF64(7.0, -3.0)) for _ in 1:4]
+    U_ip_over = [Ref(ComplexF64(11.0, -5.0)) for _ in 1:4, _ in 1:3]
+    execute!(u_ip_over, ip_z, ComplexF64[2.0, 3.0])
+    @test u_ip_over[1][] == 0.0 + 0.0im
+    @test u_ip_over[2][] == 5.0 + 0.0im
+    @test u_ip_over[3][] == ComplexF64(7.0, -3.0)
+    @test u_ip_over[4][] == ComplexF64(7.0, -3.0)
+    execute!(u_ip_over, U_ip_over, ip_jz, ComplexF64[2.0, 3.0])
+    @test U_ip_over[1, 1][] == 0.0 && U_ip_over[1, 2][] == 0.0 && U_ip_over[2, 2][] == 0.0
+    @test U_ip_over[2, 1][] == 4.0 + 0.0im
+    @test all(r -> r[] == ComplexF64(11.0, -5.0), U_ip_over[3:4, :])
+    @test all(r -> r[] == ComplexF64(11.0, -5.0), U_ip_over[:, 3])
+end
+
+@testset "BatchInterpreter matches scalar Interpreter across lanes and ops" begin
+    @var x y p q
+    exprs = [
+        x^3 + p * x * y - q * y^2 + sin(x) + 1 / y + x^(-2) + p^(-3),
+        (x - y)^4 + p * exp(y) - x * q + (x + y + p + q) + x * y * p * q,
+        Expression(0),
+    ]
+    spec = SystemSpec(exprs, [x, y], [p, q])
+    seqs = instruction_sequences(lower(spec, CompileMode.INTERPRETED))
+    I_eval = Interpreter(Vector{ComplexF64}, seqs.evaluate)
+    I_jac = Interpreter(Vector{ComplexF64}, seqs.jacobian)
+    BI_eval = BatchInterpreter(seqs.evaluate)
+    BI_jac = BatchInterpreter(seqs.jacobian)
+    @test startswith(sprint(show, BI_eval), "BatchInterpreter(")
+
+    rng = MersenneTwister(19)
+    for k in 1:4
+        X = randn(rng, ComplexF64, 2, k)
+        # Put an out-of-window small denominator in lane 1 to exercise exact fallback.
+        X[2, 1] = ComplexF64(1.0e-180, -2.0e-180)
+        pv = randn(rng, ComplexF64, 2)
+        PM = randn(rng, ComplexF64, 2, k)
+        ub = fill(ComplexF64(99.0, -99.0), 3, k)
+        Ub = fill(ComplexF64(99.0, -99.0), 3, 2, k)
+
+        execute_batch!(ub, BI_eval, X, pv)
+        for l in 1:k
+            us = zeros(ComplexF64, 3)
+            execute!(us, I_eval, X[:, l], pv)
+            @test ub[:, l] ≈ us
+            @test iszero(ub[3, l])
+        end
+
+        execute_batch!(ub, Ub, BI_jac, X, PM)
+        for l in 1:k
+            us = zeros(ComplexF64, 3)
+            Us = zeros(ComplexF64, 3, 2)
+            execute!(us, Us, I_jac, X[:, l], PM[:, l])
+            @test ub[:, l] ≈ us
+            @test Ub[:, :, l] ≈ Us
+            @test iszero(Ub[3, 1, l]) && iszero(Ub[3, 2, l])
+        end
+    end
+
+    # Parameter-free batch evaluation + negative power at zero matches scalar op_pow_int.
+    spec_pf = SystemSpec([x^(-2), y^2 + Expression(1)], [x, y], Expression[])
+    seqs_pf = instruction_sequences(lower(spec_pf, CompileMode.INTERPRETED))
+    BI_pf = BatchInterpreter(seqs_pf.evaluate)
+    I_pf = Interpreter(Vector{ComplexF64}, seqs_pf.evaluate)
+    X_pf = ComplexF64[0.0 2.0; 1.0 3.0]
+    u_pf = zeros(ComplexF64, 2, 2)
+    execute_batch!(u_pf, BI_pf, X_pf)
+    u_s0 = zeros(ComplexF64, 2)
+    execute!(u_s0, I_pf, X_pf[:, 1])
+    @test isinf(real(u_pf[1, 1])) == isinf(real(u_s0[1]))
+    @test isnan(imag(u_pf[1, 1])) == isnan(imag(u_s0[1]))
+    u_s1 = zeros(ComplexF64, 2)
+    execute!(u_s1, I_pf, X_pf[:, 2])
+    @test u_pf[:, 2] ≈ u_s1
+
+    @test_throws DimensionMismatch execute_batch!(
+        zeros(ComplexF64, 3, 5), BI_eval, zeros(ComplexF64, 2, 5), zeros(ComplexF64, 2),
+    )
 end

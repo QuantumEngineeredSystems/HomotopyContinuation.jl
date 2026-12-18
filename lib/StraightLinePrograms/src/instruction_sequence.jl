@@ -27,6 +27,10 @@ struct JacobianAssignment
     slot::Int32
 end
 
+# Generated straight-line code beyond ~2048 instructions spills out of L1I cache and
+# incurs multi-second LLVM compile times while running no faster than the RLE interpreter.
+const CODEGEN_MAX_INSTRUCTIONS = 2048
+
 """
     InstructionSequence
 
@@ -37,10 +41,10 @@ value and Jacobian, from its variables and parameters. Get one from
 """
 struct InstructionSequence
     instructions::Vector{Instruction}
-    # The exact values beside their `ComplexF64` roundings: an interpreter whose
-    # number type encloses values loads the exact ones.
+    # The exact values beside their `ComplexF64` roundings: stored inline without `BigInt`
+    # allocations until [`constant_exact`](@ref) converts an entry for an enclosure type.
     constants::Vector{ComplexF64}
-    exact_constants::Vector{BigExactConstant}
+    exact_constants::Vector{ExactConstant}
     constants_range::UnitRange{Int}
     parameters_range::UnitRange{Int}
     variables_range::UnitRange{Int}
@@ -55,6 +59,14 @@ end
 Base.length(seq::InstructionSequence) = length(seq.instructions)
 Base.iterate(seq::InstructionSequence) = iterate(seq.instructions)
 Base.iterate(seq::InstructionSequence, state) = iterate(seq.instructions, state)
+
+"""
+    constant_exact(seq::InstructionSequence, i::Int) -> Complex{Rational{BigInt}}
+
+Return the exact value of the `i`-th constant of `seq` as a `Complex{Rational{BigInt}}`.
+"""
+constant_exact(seq::InstructionSequence, i::Int)::BigExactConstant =
+    to_big_exact(seq.exact_constants[i])
 
 function Base.show(io::IO, ::MIME"text/plain", seq::InstructionSequence)
     print(io, "Straight-line program (", length(seq), " instructions):")
