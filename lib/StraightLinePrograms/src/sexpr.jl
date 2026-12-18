@@ -133,8 +133,13 @@ end
 end
 
 @inline function mix_symbol(h::UInt64, s::Symbol)::UInt64
-    for b in codeunits(String(s))
+    p = Base.unsafe_convert(Ptr{UInt8}, s)
+    i = 1
+    while true
+        b = unsafe_load(p, i)
+        b == 0x00 && break
         h = mix_u64(h, UInt64(b))
+        i += 1
     end
     return mix_u64(h, UInt64(0xff))
 end

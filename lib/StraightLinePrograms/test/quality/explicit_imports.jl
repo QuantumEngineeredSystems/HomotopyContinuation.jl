@@ -21,7 +21,7 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "public_ap
     @test check_all_explicit_imports_are_public(
         SLP;
         ignore = (
-            :FunctionWrapper, Symbol("@data"), Symbol("@derive"),
+            :FunctionWrapper, Symbol("@data"),
             Symbol("@RuntimeGeneratedFunction"),
         ),
     ) === nothing

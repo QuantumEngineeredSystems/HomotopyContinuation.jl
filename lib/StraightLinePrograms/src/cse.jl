@@ -4,8 +4,8 @@
 struct FuncArgTracker
     value_numbers::Dict{Int32, Int32}
     value_number_to_value::Vector{Int32}
-    arg_to_funcset::Vector{Set{Int32}}
-    func_to_argset::Vector{Set{Int32}}
+    arg_to_funcset::Vector{Vector{Int32}}
+    func_to_argset::Vector{Vector{Int32}}
 end
 
 function FuncArgTracker(
@@ -13,33 +13,49 @@ function FuncArgTracker(
     )::FuncArgTracker
     value_numbers = Dict{Int32, Int32}()
     value_number_to_value = Int32[]
-    arg_to_funcset = Set{Int32}[]
-    func_to_argset = Set{Int32}[]
-
-    resize!(arg_to_funcset, length(funcs))
-    for i in eachindex(arg_to_funcset)
-        arg_to_funcset[i] = Set{Int32}()
-    end
+    arg_to_funcset = Vector{Int32}[]
+    nfuncs = length(funcs)
+    func_to_argset = Vector{Vector{Int32}}(undef, nfuncs)
 
     for (func_i, (_, func_args)) in enumerate(funcs)
-        func_argset = Set{Int32}()
-        for func_arg in func_args
+        fi = Int32(func_i)
+        func_argset = Vector{Int32}(undef, length(func_args))
+        @inbounds for (k, func_arg) in enumerate(func_args)
             arg_number = get_or_add_value_number!(
                 value_numbers, value_number_to_value, arg_to_funcset, func_arg,
             )
-            push!(func_argset, arg_number)
-            push!(arg_to_funcset[arg_number], Int32(func_i))
+            func_argset[k] = arg_number
+            fs = arg_to_funcset[arg_number]
+            if isempty(fs) || fs[end] != fi
+                push!(fs, fi)
+            end
         end
-        push!(func_to_argset, func_argset)
+        stable_sort!(func_argset, isless)
+        unique_sorted!(func_argset)
+        @inbounds func_to_argset[func_i] = func_argset
     end
 
     return FuncArgTracker(value_numbers, value_number_to_value, arg_to_funcset, func_to_argset)
 end
 
+function unique_sorted!(v::Vector{Int32})::Vector{Int32}
+    n = length(v)
+    n <= 1 && return v
+    w = 1
+    @inbounds for i in 2:n
+        if v[i] != v[w]
+            w += 1
+            v[w] = v[i]
+        end
+    end
+    resize!(v, w)
+    return v
+end
+
 function get_or_add_value_number!(
         value_numbers::Dict{Int32, Int32},
         value_number_to_value::Vector{Int32},
-        arg_to_funcset::Vector{Set{Int32}},
+        arg_to_funcset::Vector{Vector{Int32}},
         value::Int32,
     )::Int32
     existing = get(value_numbers, value, Int32(0))
@@ -47,7 +63,7 @@ function get_or_add_value_number!(
         return existing
     end
     push!(value_number_to_value, value)
-    push!(arg_to_funcset, Set{Int32}())
+    push!(arg_to_funcset, Int32[])
     vn = Int32(length(value_number_to_value))
     value_numbers[value] = vn
     return vn
@@ -55,95 +71,147 @@ end
 
 pair_arg_count(p::Pair{Int32, Vector{Int32}})::Int = length(p.second)
 
-@inline function candidate_lt(a::Int32, b::Int32, candidate_counts::Dict{Int32, Int32})::Bool
-    count_a = candidate_counts[a]
-    count_b = candidate_counts[b]
+@inline function candidate_lt(a::Int32, b::Int32, candidate_counts::Vector{Int32})::Bool
+    count_a = @inbounds candidate_counts[a]
+    count_b = @inbounds candidate_counts[b]
     return count_a < count_b || (count_a == count_b && a < b)
 end
 
-# Sorted explicitly, since SymEngine's `std::set` iterates in sorted order.
+# `argset` is maintained in ascending value-number order, matching SymEngine's `std::set`.
 function get_args_in_value_order(
         tracker::FuncArgTracker,
-        argset::Union{Set{Int32}, Vector{Int32}},
-    )::Vector{Int32}
-    sorted = stable_sort!(collect(Int32, argset), isless)
-    return Int32[tracker.value_number_to_value[i] for i in sorted]
-end
-
-function stop_arg_tracking!(tracker::FuncArgTracker, func_i::Int32)::Nothing
-    for arg in tracker.func_to_argset[func_i]
-        delete!(tracker.arg_to_funcset[arg], func_i)
-    end
-    return nothing
-end
-
-function get_common_arg_candidates(
-        tracker::FuncArgTracker,
-        argset::Set{Int32},
-        min_func_i::Int32,
-    )::Dict{Int32, Int32}
-    count_map = Dict{Int32, Int32}()
-
-    funcsets = [tracker.arg_to_funcset[arg] for arg in argset]
-    stable_sort_by!(funcsets, length)
-
-    for funcset in funcsets
-        for func_i in funcset
-            func_i > min_func_i || continue
-            count_map[func_i] = get(count_map, func_i, Int32(0)) + Int32(1)
-        end
-    end
-
-    filter!(p -> p.second >= Int32(2), count_map)
-    return count_map
-end
-
-function get_subset_candidates(
-        tracker::FuncArgTracker,
         argset::Vector{Int32},
-        restrict_to_funcset,
     )::Vector{Int32}
-    indices = stable_sort!(collect(Int32, restrict_to_funcset), isless)
-    for arg in argset
-        new_indices = Int32[]
-        for idx in indices
-            if idx in tracker.arg_to_funcset[arg]
-                push!(new_indices, idx)
-            end
-        end
-        indices = new_indices
+    vals = tracker.value_number_to_value
+    out = Vector{Int32}(undef, length(argset))
+    @inbounds for i in eachindex(argset)
+        out[i] = vals[argset[i]]
     end
-    return indices
-end
-
-function update_func_argset!(
-        tracker::FuncArgTracker,
-        func_i::Int32,
-        new_args::Vector{Int32},
-    )::Nothing
-    old_args = tracker.func_to_argset[func_i]
-    new_set = Set{Int32}(new_args)
-
-    for arg in old_args
-        if !(arg in new_set)
-            delete!(tracker.arg_to_funcset[arg], func_i)
-        end
-    end
-
-    for arg in new_set
-        if !(arg in old_args)
-            push!(tracker.arg_to_funcset[arg], func_i)
-        end
-    end
-
-    tracker.func_to_argset[func_i] = new_set
-    return nothing
+    return out
 end
 
 function add_to_sorted_vec!(vec::Vector{Int32}, number::Int32)::Nothing
     idx = searchsortedfirst(vec, number, Base.Order.Forward)
-    if idx > length(vec) || vec[idx] != number
+    if idx > length(vec) || @inbounds(vec[idx]) != number
         insert!(vec, idx, number)
+    end
+    return nothing
+end
+
+function remove_from_sorted_vec!(vec::Vector{Int32}, number::Int32)::Nothing
+    idx = searchsortedfirst(vec, number, Base.Order.Forward)
+    if idx <= length(vec) && @inbounds(vec[idx]) == number
+        deleteat!(vec, idx)
+    end
+    return nothing
+end
+
+function intersect_sorted!(out::Vector{Int32}, a::Vector{Int32}, b::Vector{Int32})::Vector{Int32}
+    empty!(out)
+    i = 1
+    j = 1
+    na = length(a)
+    nb = length(b)
+    @inbounds while i <= na && j <= nb
+        ai = a[i]
+        bj = b[j]
+        if ai == bj
+            push!(out, ai)
+            i += 1
+            j += 1
+        elseif ai < bj
+            i += 1
+        else
+            j += 1
+        end
+    end
+    return out
+end
+
+function setdiff_sorted_insert!(
+        out::Vector{Int32},
+        a::Vector{Int32},
+        rem::Vector{Int32},
+        new_val::Int32,
+    )::Vector{Int32}
+    empty!(out)
+    i = 1
+    j = 1
+    na = length(a)
+    nr = length(rem)
+    inserted = false
+    @inbounds while i <= na
+        ai = a[i]
+        while j <= nr && rem[j] < ai
+            j += 1
+        end
+        if j <= nr && rem[j] == ai
+            i += 1
+            j += 1
+            continue
+        end
+        if !inserted && new_val <= ai
+            push!(out, new_val)
+            inserted = true
+            if new_val == ai
+                i += 1
+                continue
+            end
+        end
+        push!(out, ai)
+        i += 1
+    end
+    if !inserted
+        push!(out, new_val)
+    end
+    return out
+end
+
+function is_subset_sorted(sub::Vector{Int32}, sup::Vector{Int32})::Bool
+    ns = length(sub)
+    np = length(sup)
+    ns > np && return false
+    i = 1
+    j = 1
+    @inbounds while i <= ns && j <= np
+        si = sub[i]
+        pj = sup[j]
+        if si == pj
+            i += 1
+            j += 1
+        elseif si > pj
+            j += 1
+        else
+            return false
+        end
+    end
+    return i > ns
+end
+
+function stop_arg_tracking!(tracker::FuncArgTracker, func_i::Int32)::Nothing
+    @inbounds for arg in tracker.func_to_argset[func_i]
+        remove_from_sorted_vec!(tracker.arg_to_funcset[arg], func_i)
+    end
+    return nothing
+end
+
+function replace_common_args!(
+        tracker::FuncArgTracker,
+        func_i::Int32,
+        com_args::Vector{Int32},
+        com_func_number::Int32,
+        diff_buf::Vector{Int32},
+    )::Nothing
+    @inbounds begin
+        old_args = tracker.func_to_argset[func_i]
+        setdiff_sorted_insert!(diff_buf, old_args, com_args, com_func_number)
+        for arg in com_args
+            arg == com_func_number && continue
+            remove_from_sorted_vec!(tracker.arg_to_funcset[arg], func_i)
+        end
+        add_to_sorted_vec!(tracker.arg_to_funcset[com_func_number], func_i)
+        resize!(old_args, length(diff_buf))
+        copyto!(old_args, diff_buf)
     end
     return nothing
 end
@@ -162,48 +230,59 @@ function match_common_args!(
     stable_sort_by!(funcs, pair_arg_count)
 
     tracker = FuncArgTracker(funcs)
+    nfuncs = length(funcs)
+    changed = falses(nfuncs)
+    counts = zeros(Int32, nfuncs)
+    touched = Int32[]
+    candidates = Int32[]
+    com_args = Int32[]
+    diff_buf = Int32[]
 
-    changed = Set{Int32}()
-
-    for i_raw in 1:length(funcs)
+    for i_raw in 1:nfuncs
         i = Int32(i_raw)
 
-        candidates_counts = get_common_arg_candidates(
-            tracker, tracker.func_to_argset[i], i,
-        )
+        empty!(touched)
+        empty!(candidates)
+        @inbounds for arg in tracker.func_to_argset[i]
+            for func_j in tracker.arg_to_funcset[arg]
+                func_j > i || continue
+                c = counts[func_j]
+                if c == Int32(0)
+                    push!(touched, func_j)
+                end
+                counts[func_j] = c + Int32(1)
+            end
+        end
+        @inbounds for func_j in touched
+            if counts[func_j] >= Int32(2)
+                push!(candidates, func_j)
+            end
+        end
 
         # Smaller matches are combined first, as in SymEngine.
-        candidates = stable_sort!(
-            collect(keys(candidates_counts)),
-            (a, b) -> candidate_lt(a, b, candidates_counts),
-        )
+        if length(candidates) > 1
+            stable_sort!(candidates, (a, b) -> candidate_lt(a, b, counts))
+        end
 
         ci = 1
         while ci <= length(candidates)
-            j = candidates[ci]
+            j = @inbounds candidates[ci]
             ci += 1
 
-            com_args = stable_sort!(
-                collect(intersect(tracker.func_to_argset[i], tracker.func_to_argset[j])),
-                isless,
-            )
-
+            intersect_sorted!(com_args, tracker.func_to_argset[i], tracker.func_to_argset[j])
             length(com_args) >= 2 || continue
-
-            diff_i = stable_sort!(collect(setdiff(tracker.func_to_argset[i], com_args)), isless)
 
             local com_func_number::Int32
 
-            if !isempty(diff_i)
+            if length(com_args) < length(tracker.func_to_argset[i])
                 # Unevaluated to allow recursive matches.
                 com_func = sfuncsym!(g, func_class, get_args_in_value_order(tracker, com_args))
                 com_func_number = get_or_add_value_number!(
                     tracker.value_numbers, tracker.value_number_to_value,
                     tracker.arg_to_funcset, com_func,
                 )
-                add_to_sorted_vec!(diff_i, com_func_number)
-                update_func_argset!(tracker, i, diff_i)
-                push!(changed, i)
+                replace_common_args!(tracker, i, com_args, com_func_number, diff_buf)
+                @inbounds changed[i] = true
             else
                 # Evaluated, since tree_cse only marks repeated expressions and an
                 # unevaluated one does not compare equal to its evaluated equivalent.
@@ -213,20 +292,22 @@ function match_common_args!(
                 )
             end
 
-            diff_j = stable_sort!(collect(setdiff(tracker.func_to_argset[j], com_args)), isless)
-            add_to_sorted_vec!(diff_j, com_func_number)
-            update_func_argset!(tracker, j, diff_j)
-            push!(changed, j)
+            replace_common_args!(tracker, j, com_args, com_func_number, diff_buf)
+            @inbounds changed[j] = true
 
-            for k in get_subset_candidates(tracker, com_args, candidates[ci:end])
-                diff_k = stable_sort!(collect(setdiff(tracker.func_to_argset[k], com_args)), isless)
-                add_to_sorted_vec!(diff_k, com_func_number)
-                update_func_argset!(tracker, k, diff_k)
-                push!(changed, k)
+            @inbounds for ck in ci:length(candidates)
+                k = candidates[ck]
+                is_subset_sorted(com_args, tracker.func_to_argset[k]) || continue
+                replace_common_args!(tracker, k, com_args, com_func_number, diff_buf)
+                changed[k] = true
             end
         end
 
-        if i in changed
+        @inbounds for func_j in touched
+            counts[func_j] = Int32(0)
+        end
+
+        if @inbounds changed[i]
             opt_subs[funcs[i].first] = sfuncsym!(
                 g, func_class,
                 get_args_in_value_order(tracker, tracker.func_to_argset[i]),

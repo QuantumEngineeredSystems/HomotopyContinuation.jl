@@ -141,18 +141,45 @@ function heap_pop!(h::Vector{Int})::Int
     end
 end
 
-@inline function schedule_release!(
-        t::Int,
-        instructions::Vector{Instruction},
+@inline function schedule_push_delta!(
+        u::Int,
         in_len::Vector{Int8},
+        has_out::Vector{Int8},
+        kills::Vector{Int8},
+        op_idx_of::Vector{Int8},
+        delta_any::Vector{Vector{Int}},
+        delta_by_op::Matrix{Vector{Int}},
+    )::Nothing
+    @inbounds begin
+        in_len[u] > Int8(0) || return nothing
+        d = Int(has_out[u]) - Int(kills[u])
+        if d <= 0
+            b = d + 5
+            heap_push!(delta_any[b], u)
+            heap_push!(delta_by_op[b, Int(op_idx_of[u])], u)
+        end
+    end
+    return nothing
+end
+
+@inline function schedule_release!(
+        u::Int,
+        in_len::Vector{Int8},
+        has_out::Vector{Int8},
+        kills::Vector{Int8},
+        op_idx_of::Vector{Int8},
+        is_ready::BitVector,
         ready::Vector{Vector{Int}},
         any_ready::Vector{Int},
-        ready_consumers::Vector{Int},
+        delta_any::Vector{Vector{Int}},
+        delta_by_op::Matrix{Vector{Int}},
     )::Nothing
-    op = @inbounds instruction_op(instructions[t])
-    heap_push!(@inbounds(ready[op_index(op)]), t)
-    heap_push!(any_ready, t)
-    @inbounds(in_len[t]) > Int8(0) && push!(ready_consumers, t)
+    @inbounds begin
+        is_ready[u] = true
+        heap_push!(ready[Int(op_idx_of[u])], u)
+        heap_push!(any_ready, u)
+    end
+    schedule_push_delta!(u, in_len, has_out, kills, op_idx_of, delta_any, delta_by_op)
     return nothing
 end
 
@@ -175,6 +202,9 @@ function schedule_instructions(instructions::Vector{Instruction})::Vector{Instru
 
     pending = zeros(Int32, n)
     remaining_uses = zeros(Int32, n)
+    # XOR of all unemitted consumers of producer p; yields the sole remaining consumer
+    # in O(1) once remaining_uses[p] drops to 1.
+    unemitted_xor = zeros(Int32, n)
     in_prods = Vector{NTuple{4, Int32}}(undef, n)
     in_len = zeros(Int8, n)
     @inbounds for (t, instr) in enumerate(instructions)
@@ -201,6 +231,7 @@ function schedule_instructions(instructions::Vector{Instruction})::Vector{Instru
                 p4 = p
             end
             remaining_uses[p] += Int32(1)
+            unemitted_xor[p] ⊻= Int32(t)
         end
         in_prods[t] = (p1, p2, p3, p4)
         in_len[t] = cnt
@@ -226,69 +257,86 @@ function schedule_instructions(instructions::Vector{Instruction})::Vector{Instru
         end
     end
 
+    kills = zeros(Int8, n)
+    @inbounds for p in 1:n
+        if remaining_uses[p] == Int32(1)
+            kills[Int(unemitted_xor[p])] += Int8(1)
+        end
+    end
+    has_out = Vector{Int8}(undef, n)
+    op_idx_of = Vector{Int8}(undef, n)
+    @inbounds for t in 1:n
+        has_out[t] = remaining_uses[t] > Int32(0) ? Int8(1) : Int8(0)
+        op_idx_of[t] = Int8(op_index(instruction_op(instructions[t])))
+    end
+
     num_ops = length(INSTRUCTION_SET)
     ready = Vector{Vector{Int}}(undef, num_ops)
     for j in 1:num_ops
         ready[j] = Int[]
     end
     any_ready = Int[]
-    ready_consumers = Int[]
+    # Lazy min-heaps indexed by b = delta + 5 for delta in -4:0.
+    delta_any = Vector{Vector{Int}}(undef, 5)
+    delta_by_op = Matrix{Vector{Int}}(undef, 5, num_ops)
+    for b in 1:5
+        delta_any[b] = Int[]
+        for j in 1:num_ops
+            delta_by_op[b, j] = Int[]
+        end
+    end
+    is_ready = falses(n)
     emitted = falses(n)
 
     for t in 1:n
-        @inbounds(pending[t]) == Int32(0) &&
-            schedule_release!(t, instructions, in_len, ready, any_ready, ready_consumers)
+        @inbounds(pending[t]) == Int32(0) && schedule_release!(
+            t, in_len, has_out, kills, op_idx_of, is_ready,
+            ready, any_ready, delta_any, delta_by_op,
+        )
     end
 
     ordered = Vector{Instruction}(undef, n)
-    current = ready[op_index(OpType.OP_STOP)]
-    current_op = OpType.OP_STOP
+    current_op_idx = op_index(OpType.OP_STOP)
+    current = ready[current_op_idx]
     live_count = 0
 
     @inbounds for i in 1:n
         t = 0
-        if live_count >= LIVE_REGISTER_CAP && !isempty(ready_consumers)
-            best_pos = 0
-            best_delta = 2
-            best_same = false
-            best_t = typemax(Int)
-            write_pos = 0
-            for read_pos in eachindex(ready_consumers)
-                cand = ready_consumers[read_pos]
-                emitted[cand] && continue
-                write_pos += 1
-                ready_consumers[write_pos] = cand
-                kills = 0
-                cprods = in_prods[cand]
-                for j in 1:Int(in_len[cand])
-                    remaining_uses[cprods[j]] == Int32(1) && (kills += 1)
+        if live_count >= LIVE_REGISTER_CAP
+            for b in 1:5
+                target_d = b - 5
+                h_same = delta_by_op[b, current_op_idx]
+                while !isempty(h_same)
+                    cand = first(h_same)
+                    if emitted[cand] || (Int(has_out[cand]) - Int(kills[cand])) != target_d
+                        heap_pop!(h_same)
+                    else
+                        t = heap_pop!(h_same)
+                        break
+                    end
                 end
-                delta = (remaining_uses[cand] > Int32(0) ? 1 : 0) - kills
-                same = instruction_op(instructions[cand]) == current_op
-                if delta < best_delta ||
-                        (delta == best_delta && same && !best_same) ||
-                        (delta == best_delta && same == best_same && cand < best_t)
-                    best_delta = delta
-                    best_same = same
-                    best_t = cand
-                    best_pos = write_pos
+                t != 0 && break
+                h_any = delta_any[b]
+                while !isempty(h_any)
+                    cand = first(h_any)
+                    if emitted[cand] || (Int(has_out[cand]) - Int(kills[cand])) != target_d
+                        heap_pop!(h_any)
+                    else
+                        t = heap_pop!(h_any)
+                        current_op_idx = Int(op_idx_of[t])
+                        current = ready[current_op_idx]
+                        break
+                    end
                 end
-            end
-            resize!(ready_consumers, write_pos)
-            if best_pos > 0 && best_delta <= 0
-                t = best_t
-                ready_consumers[best_pos] = ready_consumers[end]
-                pop!(ready_consumers)
-                current_op = instruction_op(instructions[t])
-                current = ready[op_index(current_op)]
+                t != 0 && break
             end
         end
 
         if t == 0
             if isempty(schedule_settle!(current, emitted))
                 t_any = first(schedule_settle!(any_ready, emitted))
-                current_op = instruction_op(instructions[t_any])
-                current = ready[op_index(current_op)]
+                current_op_idx = Int(op_idx_of[t_any])
+                current = ready[current_op_idx]
                 schedule_settle!(current, emitted)
             end
             t = heap_pop!(current)
@@ -300,14 +348,26 @@ function schedule_instructions(instructions::Vector{Instruction})::Vector{Instru
         for j in 1:Int(in_len[t])
             p = tprods[j]
             remaining_uses[p] -= Int32(1)
-            remaining_uses[p] == Int32(0) && (live_count -= 1)
+            unemitted_xor[p] ⊻= Int32(t)
+            ru = remaining_uses[p]
+            if ru == Int32(0)
+                live_count -= 1
+            elseif ru == Int32(1)
+                u = Int(unemitted_xor[p])
+                kills[u] += Int8(1)
+                is_ready[u] && schedule_push_delta!(
+                    u, in_len, has_out, kills, op_idx_of, delta_any, delta_by_op,
+                )
+            end
         end
-        remaining_uses[t] > Int32(0) && (live_count += 1)
+        has_out[t] == Int8(1) && (live_count += 1)
         for edge in consumer_offsets[t]:(consumer_offsets[t + 1] - Int32(1))
             u = Int(consumers[edge])
             pending[u] -= Int32(1)
-            pending[u] == Int32(0) &&
-                schedule_release!(u, instructions, in_len, ready, any_ready, ready_consumers)
+            pending[u] == Int32(0) && schedule_release!(
+                u, in_len, has_out, kills, op_idx_of, is_ready,
+                ready, any_ready, delta_any, delta_by_op,
+            )
         end
     end
     return ordered
