@@ -1,13 +1,3 @@
-@inline function norm_inf_real(x::AbstractVector{Float64})::Float64
-    isempty(x) && return 0.0
-    @inbounds m = abs(x[1])
-    @inbounds for i in 2:length(x)
-        xi = abs(x[i])
-        xi > m && (m = xi)
-    end
-    return m
-end
-
 function split_higham_inverse_inf_norm_est!(
         WS::MatrixWorkspace,
         col_mem::Memory{Float64},
@@ -223,58 +213,32 @@ function higham_inverse_inf_norm_est(
         x[i] = col_unscale(real(z[i]), i)
     end
 
-    k = 2
-    while true
-        j = 1
-        @inbounds max_xi = abs(x[1])
-        @inbounds for i in 2:n
-            abs_xi = abs(x[i])
-            if abs_xi > max_xi
-                j = i
-                max_xi = abs_xi
-            end
+    j = 1
+    @inbounds max_xi = abs(x[1])
+    @inbounds for i in 2:n
+        abs_xi = abs(x[i])
+        if abs_xi > max_xi
+            j = i
+            max_xi = abs_xi
         end
+    end
 
-        @inbounds for i in 1:n
-            x[i] = zero(Float64)
-        end
-        @inbounds x[j] = col_unscale(one(Float64), j)
+    @inbounds for i in 1:n
+        y[i] = zero(ComplexF64)
+    end
+    @inbounds y[j] = col_unscale(one(Float64), j)
 
-        @inbounds for i in 1:n
-            y[i] = x[i]
-        end
-        use_lapack ? LA.ldiv!(lu', y) : lu_ldiv_adj!(y, lu, y)
+    use_lapack ? LA.ldiv!(lu', y) : lu_ldiv_adj!(y, lu, y)
 
-        @inbounds for i in 1:n
-            y[i] = adj_scale(y[i], i)
-        end
+    @inbounds for i in 1:n
+        y[i] = adj_scale(y[i], i)
+    end
 
-        γ̄ = γ
-        γ = sum(fast_abs, y)
+    γ̄ = γ
+    γ = sum(fast_abs, y)
 
-        if γ ≤ γ̄
-            γ = γ̄
-            break
-        end
-
-        @inbounds for i in 1:n
-            ay = fast_abs(y[i])
-            ξ[i] = iszero(ay) ? one(ComplexF64) : y[i] * inv(ay)
-        end
-        @inbounds for i in 1:n
-            ξ[i] = fwd_scale(ξ[i], i)
-        end
-
-        use_lapack ? LA.ldiv!(lu, ξ) : lu_ldiv!(z, lu, ξ)
-
-        @inbounds for i in 1:n
-            x[i] = col_unscale(real(z[i]), i)
-        end
-
-        k += 1
-        if @inbounds(x[j] == norm_inf_real(x)) || k > 2
-            break
-        end
+    if γ ≤ γ̄
+        γ = γ̄
     end
 
     return nanmin(γ, Inf)

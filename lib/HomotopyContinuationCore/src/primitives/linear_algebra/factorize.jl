@@ -1,7 +1,6 @@
 # Rank-2 elimination halves trailing-submatrix traffic and wins for both even and
-# odd sizes from n = 16 upward; blocked LAPACK `zgetrf!` wins from n = 160 upward.
+# odd sizes from n = 16 upward; blocked LAPACK `zgetrf!` wins from `LAPACK_LU_MIN`.
 const SPLIT_LU_RANK2_MIN = 16
-const LAPACK_LU_MIN = 160
 
 # A cached reciprocal is usable by multiplication only when finite and normal;
 # subnormal or non-finite reciprocals mark `inv_re` with NaN to trigger exact division.
@@ -620,6 +619,69 @@ function split_qr_mem!(WS::MatrixWorkspace, m::Int, n::Int)
                 τik = τi[k]
             end
             j = k + 1
+            while j + 3 <= n
+                col_j = (j - 1) * m
+                col_j1 = j * m
+                col_j2 = (j + 1) * m
+                col_j3 = (j + 2) * m
+                s1r = R[col_j + k]
+                s1i = I[col_j + k]
+                s2r = R[col_j1 + k]
+                s2i = I[col_j1 + k]
+                s3r = R[col_j2 + k]
+                s3i = I[col_j2 + k]
+                s4r = R[col_j3 + k]
+                s4i = I[col_j3 + k]
+                @simd for i in (k + 1):m
+                    xr = R[col_k + i]
+                    xi = I[col_k + i]
+                    r1 = R[col_j + i]
+                    i1 = I[col_j + i]
+                    r2 = R[col_j1 + i]
+                    i2 = I[col_j1 + i]
+                    r3 = R[col_j2 + i]
+                    i3 = I[col_j2 + i]
+                    r4 = R[col_j3 + i]
+                    i4 = I[col_j3 + i]
+                    s1r += xr * r1 + xi * i1
+                    s1i += xr * i1 - xi * r1
+                    s2r += xr * r2 + xi * i2
+                    s2i += xr * i2 - xi * r2
+                    s3r += xr * r3 + xi * i3
+                    s3i += xr * i3 - xi * r3
+                    s4r += xr * r4 + xi * i4
+                    s4i += xr * i4 - xi * r4
+                end
+                v1r = muladd(τrk, s1r, τik * s1i)
+                v1i = muladd(τrk, s1i, -(τik * s1r))
+                v2r = muladd(τrk, s2r, τik * s2i)
+                v2i = muladd(τrk, s2i, -(τik * s2r))
+                v3r = muladd(τrk, s3r, τik * s3i)
+                v3i = muladd(τrk, s3i, -(τik * s3r))
+                v4r = muladd(τrk, s4r, τik * s4i)
+                v4i = muladd(τrk, s4i, -(τik * s4r))
+                R[col_j + k] -= v1r
+                I[col_j + k] -= v1i
+                R[col_j1 + k] -= v2r
+                I[col_j1 + k] -= v2i
+                R[col_j2 + k] -= v3r
+                I[col_j2 + k] -= v3i
+                R[col_j3 + k] -= v4r
+                I[col_j3 + k] -= v4i
+                @simd ivdep for i in (k + 1):m
+                    xr = R[col_k + i]
+                    xi = I[col_k + i]
+                    R[col_j + i] = muladd(-xr, v1r, muladd(xi, v1i, R[col_j + i]))
+                    I[col_j + i] = muladd(-xr, v1i, muladd(-xi, v1r, I[col_j + i]))
+                    R[col_j1 + i] = muladd(-xr, v2r, muladd(xi, v2i, R[col_j1 + i]))
+                    I[col_j1 + i] = muladd(-xr, v2i, muladd(-xi, v2r, I[col_j1 + i]))
+                    R[col_j2 + i] = muladd(-xr, v3r, muladd(xi, v3i, R[col_j2 + i]))
+                    I[col_j2 + i] = muladd(-xr, v3i, muladd(-xi, v3r, I[col_j2 + i]))
+                    R[col_j3 + i] = muladd(-xr, v4r, muladd(xi, v4i, R[col_j3 + i]))
+                    I[col_j3 + i] = muladd(-xr, v4i, muladd(-xi, v4r, I[col_j3 + i]))
+                end
+                j += 4
+            end
             while j < n
                 col_j = (j - 1) * m
                 col_j1 = j * m
