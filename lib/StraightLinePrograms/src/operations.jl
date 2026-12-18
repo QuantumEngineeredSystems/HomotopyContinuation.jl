@@ -125,8 +125,31 @@ end
 @inline op_mul(a, b) = a * b
 @inline op_sub(a, b) = a - b
 
-@inline op_pow_int(x, p::Integer) =
-    p > 0 ? Base.power_by_squaring(x, p) : op_inv(Base.power_by_squaring(x, -p))
+@inline function op_pow_int_pos(x, p::Integer)
+    p == 1 && return x
+    p == 2 && return x * x
+    p == 3 && return x * x * x
+    t = trailing_zeros(p) + 1
+    p >>= t
+    while (t -= 1) > 0
+        x = x * x
+    end
+    y = x
+    while p > 0
+        t = trailing_zeros(p) + 1
+        p >>= t
+        while (t -= 1) >= 0
+            x = x * x
+        end
+        y *= x
+    end
+    return y
+end
+
+@inline function op_pow_int(x, p::Integer)
+    p == 0 && return one(x)
+    return p > 0 ? op_pow_int_pos(x, p) : op_inv(op_pow_int_pos(x, -p))
+end
 
 # Generated kernels take the in-window inverse unconditionally and fold the window
 # test of every inverse into one flag, so that no branch splits the straight-line
