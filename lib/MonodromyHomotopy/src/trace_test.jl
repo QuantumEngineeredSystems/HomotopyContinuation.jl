@@ -274,6 +274,26 @@ const PencilTranslate = @NamedTuple{
     step::Float64, points::Vector{Vector{ComplexF64}}, errors::Vector{Float64},
 }
 
+function point_error_single(
+        ncache::NewtonCache, x::Vector{ComplexF64}, trace_vars::Int,
+    )::Float64
+    r = newton(ncache, x; max_iters = 1)
+    isfinite(accuracy(r)) || return Inf
+    sol = solution(r)
+    max_d = 0.0
+    @inbounds for i in 1:trace_vars
+        d = abs(x[i] - sol[i])
+        max_d = ifelse(isnan(d) || d > max_d, d, max_d)
+    end
+    (iszero(max_d) || !isfinite(max_d)) && return max_d
+    inv_m = inv(max_d)
+    s2 = 0.0
+    @inbounds for i in 1:trace_vars
+        s2 += abs2((x[i] - sol[i]) * inv_m)
+    end
+    return max_d * sqrt(s2)
+end
+
 function point_errors!(
         ncache::NewtonCache, L::AffineSubspace{ComplexF64},
         C::Vector{Vector{ComplexF64}}, trace_vars::Int,
@@ -281,30 +301,34 @@ function point_errors!(
     set_subspace!(ncache, L)
     errs = Vector{Float64}(undef, length(C))
     @inbounds for idx in eachindex(C)
-        x = C[idx]
-        r = newton(ncache, x; max_iters = 1)
-        if isfinite(accuracy(r))
-            sol = solution(r)
-            max_d = 0.0
-            for i in 1:trace_vars
-                d = abs(x[i] - sol[i])
-                max_d = ifelse(isnan(d) || d > max_d, d, max_d)
-            end
-            if iszero(max_d) || !isfinite(max_d)
-                errs[idx] = max_d
-            else
-                inv_m = inv(max_d)
-                s2 = 0.0
-                for i in 1:trace_vars
-                    s2 += abs2((x[i] - sol[i]) * inv_m)
-                end
-                errs[idx] = max_d * sqrt(s2)
-            end
-        else
-            errs[idx] = Inf
-        end
+        errs[idx] = point_error_single(ncache, C[idx], trace_vars)
     end
     return errs
+end
+
+mutable struct PencilErrorState
+    const ncache::NewtonCache
+    current_step::Int
+end
+
+struct PencilErrorWork <: PathWork{Float64}
+    system::System
+    chart::AffineChart
+    step_id::Int
+    subspace::AffineSubspace{ComplexF64}
+    points::Vector{Vector{ComplexF64}}
+    trace_vars::Int
+end
+
+path_worker(w::PencilErrorWork)::PencilErrorState =
+    PencilErrorState(NewtonCache(SlicedSystem(w.system, w.subspace, w.chart)), w.step_id)
+
+function (w::PencilErrorWork)(ws::PencilErrorState, idx::Int)::Float64
+    if ws.current_step != w.step_id
+        set_subspace!(ws.ncache, w.subspace)
+        ws.current_step = w.step_id
+    end
+    return point_error_single(ws.ncache, w.points[idx], w.trace_vars)
 end
 
 """
@@ -376,7 +400,10 @@ function pencil_points(
             return PencilTranslate[]
     end
 
+    exec = executor(run)
+    parallel_errors = m >= 32 && exec isa ThreadedExecutor && ntasks(exec) > 1
     ncache = NewtonCache(SlicedSystem(F, L₀_charted, chart))
+    err_pool = WorkerPool(PencilErrorState[PencilErrorState(ncache, 0)])
     pencil = Vector{PencilTranslate}(undef, nsteps)
     for k in 1:nsteps
         t = steps[k]
@@ -389,7 +416,13 @@ function pencil_points(
             m > 1 && length(clusters(R)) != m && return PencilTranslate[]
             C = on_chart_points(R, chart)
         end
-        pencil[k] = (; step = t, points = C, errors = point_errors!(ncache, L, C, trace_vars))
+        errs = if parallel_errors
+            err_work = PencilErrorWork(F, chart, k, L, C, trace_vars)
+            map_paths(exec, err_pool, err_work, 1:m)
+        else
+            point_errors!(ncache, L, C, trace_vars)
+        end
+        pencil[k] = (; step = t, points = C, errors = errs)
     end
     return pencil
 end

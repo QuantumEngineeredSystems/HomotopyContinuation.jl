@@ -95,11 +95,7 @@ monodromy_job(
     id, loop_id, loop(MS, loop_id), results[id], collects_trace(MS, loop_id),
 )
 
-function admit!(
-        MS::MonodromySolver{P}, ws::MonodromyWorker{P}, results::Vector{PathResult},
-        jobs::Vector{MonodromyJob{P}}, r::MonodromyJobResult,
-        rng::Random.MersenneTwister,
-    )::Nothing where {P}
+function record_loop_outcome!(MS::MonodromySolver, r::MonodromyJobResult)::Bool
     opts = MS.options
     stats = MS.statistics
     # Independent of success: the trace sums over the first two segments, which
@@ -113,12 +109,18 @@ function admit!(
     if !r.succeeded || r.singular
         loop_failed!(stats)
         opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, 0)
-        return nothing
+        return false
     end
     loop_tracked!(stats)
+    return true
+end
 
-    got_added = admit_endpoint!(MS, ws, results, r)
-    got_added || return nothing
+function enqueue_new_solution!(
+        MS::MonodromySolver{P}, results::Vector{PathResult},
+        jobs::Vector{MonodromyJob{P}}, r::MonodromyJobResult,
+        rng::Random.MersenneTwister,
+    )::Nothing where {P}
+    opts = MS.options
     id = length(results)
 
     opts.single_loop_per_start_solution ||
@@ -144,6 +146,26 @@ function admit!(
     return nothing
 end
 
+function admit!(
+        MS::MonodromySolver{P}, ws::MonodromyWorker{P}, results::Vector{PathResult},
+        jobs::Vector{MonodromyJob{P}}, r::MonodromyJobResult,
+        rng::Random.MersenneTwister,
+    )::Nothing where {P}
+    record_loop_outcome!(MS, r) || return nothing
+    admit_endpoint!(MS, ws, results, r) || return nothing
+    return enqueue_new_solution!(MS, results, jobs, r, rng)
+end
+
+function admit!(
+        MS::MonodromySolver{P}, ws::MonodromyWorker{P}, results::Vector{PathResult},
+        jobs::Vector{MonodromyJob{P}}, r::MonodromyJobResult,
+        prepared::Vector{Cand}, rng::Random.MersenneTwister,
+    )::Nothing where {P, Cand}
+    record_loop_outcome!(MS, r) || return nothing
+    admit_endpoint!(MS, ws, results, r, prepared) || return nothing
+    return enqueue_new_solution!(MS, results, jobs, r, rng)
+end
+
 # Two chains run side by side from generation 1. A subspace run keeps one loop per
 # generation, which its trace test sums over.
 opens_second_loop(MS::MonodromySolver{Vector{ComplexF64}})::Bool =
@@ -158,6 +180,37 @@ function (::LoopWork)(
     return track_loop!(ws, job)
 end
 
+struct PreparedWorker{W <: MonodromyWorker, CC}
+    state::W
+    prep_cache::CC
+end
+
+struct PreparedLoopResult{Cand}
+    job_result::MonodromyJobResult
+    candidates::Vector{Cand}
+end
+
+struct PreparedLoopWork{B, DS <: AbstractDuplicateStore, Cand} <:
+    PathWork{PreparedLoopResult{Cand}}
+    builder::B
+    store::DS
+end
+
+function path_worker(w::PreparedLoopWork)
+    return PreparedWorker(w.builder(), prepare_cache(w.store))
+end
+
+function (w::PreparedLoopWork{B, DS, Cand})(
+        pws::PreparedWorker, job::MonodromyJob,
+    )::PreparedLoopResult{Cand} where {B, DS, Cand}
+    r = track_loop!(pws.state, job)
+    if r.succeeded && !r.singular
+        cand = prepare_candidate(w.store, solution(r), pws.prep_cache)::Cand
+        return PreparedLoopResult{Cand}(r, Cand[cand])
+    end
+    return PreparedLoopResult{Cand}(r, Cand[])
+end
+
 mutable struct LoopAdmission{P, S <: MonodromySolver{P}, PR}
     const MS::S
     const results::Vector{PathResult}
@@ -168,12 +221,9 @@ mutable struct LoopAdmission{P, S <: MonodromySolver{P}, PR}
     code::MonodromyCode.T
 end
 
-function (a::LoopAdmission{P})(
-        ws::MonodromyWorker{P}, k::Int, r::MonodromyJobResult,
-    )::Bool where {P}
+function finish_admission!(a::LoopAdmission, k::Int)::Bool
     MS = a.MS
     opts = MS.options
-    admit!(MS, ws, a.results, a.jobs, r, a.rng)
     update_monodromy_progress!(
         a.progress, MS.statistics, length(a.jobs) - k, length(a.results), false,
     )
@@ -185,6 +235,20 @@ function (a::LoopAdmission{P})(
         a.code = MonodromyCode.TIMEOUT
     end
     return a.code != MonodromyCode.IN_PROGRESS
+end
+
+function (a::LoopAdmission{P})(
+        ws::MonodromyWorker{P}, k::Int, r::MonodromyJobResult,
+    )::Bool where {P}
+    admit!(a.MS, ws, a.results, a.jobs, r, a.rng)
+    return finish_admission!(a, k)
+end
+
+function (a::LoopAdmission{P})(
+        pws::PreparedWorker, k::Int, pr::PreparedLoopResult{Cand},
+    )::Bool where {P, Cand}
+    admit!(a.MS, pws.state, a.results, a.jobs, pr.job_result, pr.candidates, a.rng)
+    return finish_admission!(a, k)
 end
 
 function generation_max_jobs(MS::MonodromySolver, initial_jobs::Int)::Int
@@ -199,9 +263,9 @@ end
 # Results are admitted in job order on one random stream, so the draws, the
 # filing order and the stop do not depend on the executor.
 function run_generations!(
-        trackers::T, MS::MonodromySolver{P}, results::Vector{PathResult}, seed::UInt32,
-        progress::PR,
-    )::MonodromyCode.T where {T, P, PR}
+        trackers::T, pool::WorkerPool, work::W, MS::MonodromySolver{P},
+        results::Vector{PathResult}, seed::UInt32, progress::PR,
+    )::MonodromyCode.T where {T, W <: PathWork, P, PR}
     rng = Random.MersenneTwister(seed)
     jobs = MonodromyJob{P}[]
     t₀ = time()
@@ -221,7 +285,7 @@ function run_generations!(
             MS, results, jobs, rng, t₀, progress, MonodromyCode.IN_PROGRESS,
         )
         max_jobs = generation_max_jobs(MS, length(jobs))
-        map_queue!(trackers, MS.pool, MS.work, jobs, admission, max_jobs)
+        map_queue!(trackers, pool, work, jobs, admission, max_jobs)
         retcode = admission.code
     end
     update_monodromy_progress!(progress, MS.statistics, 0, length(results), true)
@@ -274,8 +338,38 @@ function run_monodromy_loop!(
         progress::PR,
     )::MonodromyCode.T where {E <: AbstractExecutor, P, PR}
     return with_queue_workers(exec, MS.work, MonodromyJob{P}) do trackers
-        run_generations!(trackers, MS, results, seed, progress)
+        run_generations!(trackers, MS.pool, MS.work, MS, results, seed, progress)
     end
+end
+
+function run_prepared_generations!(
+        exec::ThreadedExecutor, MS::MonodromySolver{P, W},
+        results::Vector{PathResult}, seed::UInt32, progress::PR,
+        cache1::CC, ::Vector{Cand},
+    )::MonodromyCode.T where {P, W <: MonodromyWorker{P}, PR, CC, Cand}
+    store = MS.duplicate_store
+    pool = WorkerPool(PreparedWorker{W, CC}[PreparedWorker(MS.work.builder(), cache1)])
+    work = PreparedLoopWork{typeof(MS.work.builder), typeof(store), Cand}(
+        MS.work.builder, store,
+    )
+    return run_generations!(exec, pool, work, MS, results, seed, progress)
+end
+
+function run_monodromy_loop!(
+        exec::ThreadedExecutor, MS::MonodromySolver{P},
+        results::Vector{PathResult}, seed::UInt32, progress::PR,
+    )::MonodromyCode.T where {P, PR}
+    if !(MS.duplicate_store isa HeuristicStore) && !MS.options.equivalence_classes &&
+            ntasks(exec) > 1
+        cache1 = prepare_cache(MS.duplicate_store)
+        if !(cache1 isa NoPrepareCache)
+            return run_prepared_generations!(
+                exec, MS, results, seed, progress, cache1,
+                empty_candidates(MS.duplicate_store),
+            )
+        end
+    end
+    return run_generations!(exec, MS.pool, MS.work, MS, results, seed, progress)
 end
 
 function monodromy_solve_body!(
@@ -293,7 +387,7 @@ function monodromy_solve_body!(
     reset_duplicate_store!(MS)
     reset_trace!(MS)
     reset_loops!(MS)
-    results = check_start_solutions!(MS, X)
+    results = check_start_solutions!(MS, X, executor)
     if isempty(results)
         if warning
             @warn "None of the provided solutions is a valid start solution (Newton's method did not converge)."

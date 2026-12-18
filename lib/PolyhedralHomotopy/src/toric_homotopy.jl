@@ -167,6 +167,58 @@ function update_weights!(
     return s_min, s_max
 end
 
+function rescale_weights!(H::ToricHomotopy, scale::Float64)::Nothing
+    (isfinite(scale) && scale > 0.0) ||
+        throw(DomainError(scale, "`scale` must be positive and finite."))
+    nnz = H.n_nonzero
+    nzw = H.nz_weights
+    if nnz > 0 && iszero(@inbounds(nzw[1]) * scale)
+        throw(DomainError(scale, "`scale` underflows the smallest nonzero weight to zero."))
+    end
+    nz = H.nonzero_indices
+    w_all = H.weights
+    d2 = H.nz_d2_weights
+    d3 = H.nz_d3_weights
+    @inbounds for k in 1:nnz
+        w = nzw[k] * scale
+        nzw[k] = w
+        w_all[nz[k]] = w
+        d2[k] = isone(w) ? 0.0 : 0.5 * w * (w - 1.0)
+        d3[k] = (isone(w) || w == 2.0) ? 0.0 : (w * (w - 1.0) * (w - 2.0)) / 6.0
+    end
+    nan_c = complex(NaN, NaN)
+    H.t_cache = nan_c
+    H.dt_cache = nan_c
+    H.tp_cache = nan_c
+    return nothing
+end
+
+function restore_weights!(H::ToricHomotopy, src::Vector{Float64})::Nothing
+    nnz = H.n_nonzero
+    length(src) >= nnz || throw(
+        DimensionMismatch(
+            "expected at least $nnz saved weights, got $(length(src)).",
+        ),
+    )
+    nz = H.nonzero_indices
+    w_all = H.weights
+    nzw = H.nz_weights
+    d2 = H.nz_d2_weights
+    d3 = H.nz_d3_weights
+    @inbounds for k in 1:nnz
+        w = src[k]
+        nzw[k] = w
+        w_all[nz[k]] = w
+        d2[k] = isone(w) ? 0.0 : 0.5 * w * (w - 1.0)
+        d3[k] = (isone(w) || w == 2.0) ? 0.0 : (w * (w - 1.0) * (w - 2.0)) / 6.0
+    end
+    nan_c = complex(NaN, NaN)
+    H.t_cache = nan_c
+    H.dt_cache = nan_c
+    H.tp_cache = nan_c
+    return nothing
+end
+
 # exp(-746.0) flushes identically to 0.0 in IEEE Float64.
 const TORIC_LOG_UNDERFLOW = -746.0
 

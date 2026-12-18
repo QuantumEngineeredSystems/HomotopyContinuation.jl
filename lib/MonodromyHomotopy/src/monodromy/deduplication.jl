@@ -50,7 +50,8 @@ function file_endpoint!(
     return (id, true, accepted)
 end
 
-# `ws` is an idle worker state, which validates a new endpoint at the base.
+# `ws` is an idle worker state, used only as fallback if the tracked endpoint residual
+# was not already small at the base.
 function add_tracked_result!(
         MS::HeuristicMonodromySolver, ws::MonodromyWorker,
         results::Vector{PathResult}, r::MonodromyJobResult,
@@ -60,9 +61,14 @@ function add_tracked_result!(
     existing = find_match(MS.unique_points, x, atol, rtol)
     iszero(existing) || return (existing, false)
 
-    validated = track_start!(ws, x)
-    if !is_success(validated) || is_singular(validated)
-        return (0, false)
+    validated = if isfinite(r.residual) && r.residual <= 1.0e-6
+        to_path_result(r)
+    else
+        v = track_start!(ws, x)
+        if !is_success(v) || is_singular(v)
+            return (0, false)
+        end
+        v
     end
     found, added, accepted = add_endpoint!(MS, validated, length(results) + 1)
     added && push!(results, accepted)
@@ -115,11 +121,68 @@ function admit_endpoint!(
     end
 end
 
+function admit_endpoint!(
+        MS::MonodromySolver, ::MonodromyWorker,
+        results::Vector{PathResult}, r::MonodromyJobResult,
+        prepared::Vector{Cand},
+    )::Bool where {Cand}
+    opts = MS.options
+    stats = MS.statistics
+    # Preparing a candidate for an orbit image of a stored solution is wasted work.
+    orbit = orbit_duplicate(MS, r)
+    if !iszero(orbit)
+        disable_sigint() do
+            opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, orbit)
+            count_track!(stats, r.loop_id, r.id, orbit)
+        end
+        return false
+    end
+    Threads.atomic_add!(stats.certification_attempts, 1)
+    candidate = isempty(prepared) ?
+        prepare_candidate(MS.duplicate_store, solution(r)) :
+        prepared[1]
+    # An interrupt lands before or after this block, never between the stored
+    # endpoint, its result and its permutation entry.
+    return disable_sigint() do
+        slot, added, accepted = file_endpoint!(
+            MS, to_path_result(r), length(results) + 1, candidate,
+        )
+        added && push!(results, accepted)
+        opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
+        slot != 0 && count_track!(stats, r.loop_id, r.id, slot)
+        added
+    end
+end
+
+struct StartCheckWork{B, XV <: AbstractVector} <: PathWork{PathResult}
+    builder::B
+    starts::XV
+end
+
+path_worker(w::StartCheckWork) = w.builder()
+
+function (w::StartCheckWork)(ws::MonodromyWorker, i::Int)::PathResult
+    return track_start!(ws, ComplexF64.(w.starts[i]))
+end
+
 function check_start_solutions!(
         MS::MonodromySolver, X::AbstractVector{<:AbstractVector},
+        exec::AbstractExecutor = SerialExecutor(),
     )::Vector{PathResult}
     results = PathResult[]
     check = MS.options.monodromy_options.check_start_solutions
+    n = length(X)
+    if n > 1 && exec isa ThreadedExecutor && ntasks(exec) > 1
+        tracked = map_paths(
+            exec, MS.pool, StartCheckWork(MS.work.builder, X), 1:n,
+        )
+        for res in tracked
+            check && !is_success(res) && continue
+            _, added, accepted = add_endpoint!(MS, res, length(results) + 1)
+            added && push!(results, accepted)
+        end
+        return results
+    end
     with_worker_state(MS.pool, MS.work) do ws
         for x in X
             res = track_start!(ws, ComplexF64.(x))

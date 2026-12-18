@@ -122,15 +122,39 @@ Construct an empty duplicate store for `check` on the square system `F` at param
 """
 function duplicate_store end
 
+struct NoPrepareCache end
+
+"""
+    prepare_cache(store::AbstractDuplicateStore)
+
+Return a task-private cache for preparing monodromy candidates against `store`
+concurrently on worker threads. Defaults to an internal sentinel that keeps
+preparation on the admitting task via the 2-argument [`prepare_candidate`](@ref).
+"""
+prepare_cache(::AbstractDuplicateStore) = NoPrepareCache()
+
+"""
+    empty_candidates(store::AbstractDuplicateStore) -> Vector
+
+Return an empty typed vector whose element type matches the concrete candidate
+returned by [`prepare_candidate`](@ref) for `store`.
+"""
+empty_candidates(::AbstractDuplicateStore) = Nothing[]
+
 """
     prepare_candidate(store::AbstractDuplicateStore, x::Vector{ComplexF64})
+    prepare_candidate(store::AbstractDuplicateStore, x::Vector{ComplexF64}, cache)
 
 Prepare a monodromy endpoint `x` for admission into `store`, called outside the
-interrupt-shielded filing section.
+interrupt-shielded filing section. The 2-argument form is called by one task at a
+time; the 3-argument form may run concurrently across worker tasks, each passing
+its own `cache` from [`prepare_cache`](@ref).
 """
 prepare_candidate(::HeuristicStore, ::Vector{ComplexF64})::Nothing = nothing
 prepare_candidate(store::AbstractDuplicateStore, ::Vector{ComplexF64}) =
     unsupported_duplicate_store(store)
+prepare_candidate(store::AbstractDuplicateStore, x::Vector{ComplexF64}, ::NoPrepareCache) =
+    prepare_candidate(store, x)
 
 """
     admit_candidate!(store::AbstractDuplicateStore, candidate, res::PathResult, index::Int)

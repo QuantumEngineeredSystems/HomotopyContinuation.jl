@@ -12,7 +12,7 @@ mutable struct BinomialSystemSolver
     const μ_df64::Vector{DoubleF64}
     const αs::Vector{DoubleF64}
     const inv_H_diag::Vector{DoubleF64}
-    const unit_roots_table::Matrix{Int32}
+    const digits::Vector{Int}
     const val_rows::Vector{Int}
     const val_exps::Vector{Int32}
 end
@@ -30,12 +30,12 @@ function BinomialSystemSolver(n::Int; max_d_hat::Int = 1)
     μ_df64 = zeros(DoubleF64, n)
     αs = zeros(DoubleF64, n)
     inv_H_diag = zeros(DoubleF64, n)
-    unit_roots_table = zeros(Int32, n, max_d_hat)
+    digits = zeros(Int, n)
     val_rows = Vector{Int}(undef, n)
     val_exps = Vector{Int32}(undef, n)
     return BinomialSystemSolver(
         A, b, H, U, H_big, U_big, γ, μ, Aᵀ, μ_df64, αs, inv_H_diag,
-        unit_roots_table, val_rows, val_exps,
+        digits, val_rows, val_exps,
     )
 end
 
@@ -50,7 +50,7 @@ end
 
 # `X` is never resized: the caller allocates at least `n × |det(A)|`.
 function solve_binomial!(
-        X::Matrix{ComplexF64},
+        X::AbstractMatrix{ComplexF64},
         BSS::BinomialSystemSolver,
         support::Vector{Matrix{Int32}},
         coeffs::Vector{Vector{ComplexF64}},
@@ -61,7 +61,7 @@ function solve_binomial!(
 end
 
 function solve_binomial!(
-        X::Matrix{ComplexF64},
+        X::AbstractMatrix{ComplexF64},
         BSS::BinomialSystemSolver,
         A::Matrix{Int32},
         b::Vector{ComplexF64},
@@ -71,7 +71,7 @@ function solve_binomial!(
     return solve_binomial_core!(X, BSS)
 end
 
-function solve_binomial_core!(X::Matrix{ComplexF64}, BSS::BinomialSystemSolver)::Int
+function solve_binomial_core!(X::AbstractMatrix{ComplexF64}, BSS::BinomialSystemSolver)::Int
     d_hat = try
         hnf!(BSS.H, BSS.U, BSS.A)
         d = solve_from_hnf!(X, BSS, BSS.H, BSS.U)
@@ -92,26 +92,24 @@ function solve_binomial_core!(X::Matrix{ComplexF64}, BSS::BinomialSystemSolver):
 end
 
 function solve_from_hnf!(
-        X::Matrix{ComplexF64},
+        X::AbstractMatrix{ComplexF64},
         BSS::BinomialSystemSolver,
         H::Matrix{Int64},
         U::Matrix{Int64},
     )::Int
     d_hat = d_hat_from_diagonal(H)
-    fill_unit_roots_table!(BSS, H, d_hat)
     compute_angular_part!(X, BSS, H, U, d_hat)
     compute_magnitude!(X, BSS, d_hat)
     return d_hat
 end
 
 function solve_from_hnf!(
-        X::Matrix{ComplexF64},
+        X::AbstractMatrix{ComplexF64},
         BSS::BinomialSystemSolver,
         H::Matrix{BigInt},
         U::Matrix{BigInt},
     )::Int
     d_hat = d_hat_from_diagonal(H)
-    fill_unit_roots_table!(BSS, H, d_hat)
     compute_angular_part!(X, BSS, H, U, d_hat)
     compute_magnitude!(X, BSS, d_hat)
     return d_hat
@@ -120,13 +118,13 @@ end
 function d_hat_from_diagonal(H::Union{Matrix{Int64}, Matrix{BigInt}})::Int
     d_hat = 1
     @inbounds for i in 1:size(H, 1)
-        d_hat = Base.checked_mul(d_hat, Int(H[i, i]))
+        d_hat = checked_mul(d_hat, Int(H[i, i]))
     end
     return d_hat
 end
 
 function validate_entry_sequential(
-        X::Matrix{ComplexF64}, rows::Vector{Int}, exps::Vector{Int32}, nnz::Int,
+        X::AbstractMatrix{ComplexF64}, rows::Vector{Int}, exps::Vector{Int32}, nnz::Int,
         bj::ComplexF64, tol::Float64, k::Int,
     )::Bool
     r = complex(1.0)
@@ -143,7 +141,7 @@ function validate_entry_sequential(
 end
 
 function validate_result(
-        X::Matrix{ComplexF64}, BSS::BinomialSystemSolver, d_hat::Int,
+        X::AbstractMatrix{ComplexF64}, BSS::BinomialSystemSolver, d_hat::Int,
     )::Bool
     A = BSS.A
     b = BSS.b
@@ -210,11 +208,21 @@ function init_binomial!(
     return nothing
 end
 
-checked_mul_int(x::Int64, y::Int64)::Int64 = Base.checked_mul(x, y)
-checked_add_int(x::Int64, y::Int64)::Int64 = Base.checked_add(x, y)
-checked_neg_int(x::Int64)::Int64 = x == typemin(Int64) ? throw(OverflowError("checked_neg overflow")) : -x
+@inline checked_mul_int(x::Int64, y::Int64)::Int64 = checked_mul(x, y)
+@inline checked_add_int(x::Int64, y::Int64)::Int64 = checked_add(x, y)
+@inline checked_sub_int(x::Int64, y::Int64)::Int64 = checked_sub(x, y)
+@inline checked_neg_int(x::Int64)::Int64 =
+    x == typemin(Int64) ? throw(OverflowError("checked_neg overflow")) : -x
+@inline checked_abs_int(x::Int64)::Int64 =
+    x == typemin(Int64) ? throw(OverflowError("checked_abs overflow")) : abs(x)
+@inline function checked_round_div(x::Int64, y::Int64)::Int64
+    (y == -1 && x == typemin(Int64)) && throw(OverflowError("checked_div overflow"))
+    return div(x, y, RoundNearest)
+end
 
-# Hermite normal form (Kannan-Bachem 1979).
+# Pivot-selected O(n^3) lower-triangular column Hermite normal form `H = A * U`:
+# choosing the smallest nonzero pivot in row `r` with balanced nearest-integer
+# reduction minimizes intermediate coefficient swell and reduces off-diagonals once per row.
 function hnf!(H::Matrix{Int64}, U::Matrix{Int64}, A::Matrix{Int32})::Nothing
     n = size(A, 1)
     copyto!(H, A)
@@ -224,45 +232,73 @@ function hnf!(H::Matrix{Int64}, U::Matrix{Int64}, A::Matrix{Int32})::Nothing
         U[i, i] = one(Int64)
     end
 
-    if n >= 1 && H[1, 1] < 0
-        @inbounds for k in 1:n
-            H[k, 1] = -H[k, 1]
-            U[k, 1] = -U[k, 1]
+    @inbounds for r in 1:n
+        while true
+            p = 0
+            best = typemax(Int64)
+            nz_right = false
+            for c in r:n
+                v = H[r, c]
+                iszero(v) && continue
+                c > r && (nz_right = true)
+                av = checked_abs_int(v)
+                if p == 0 || av < best
+                    p = c
+                    best = av
+                end
+            end
+            (!nz_right || p == 0) && break
+
+            if p != r
+                for k in r:n
+                    H[k, r], H[k, p] = H[k, p], H[k, r]
+                end
+                for k in 1:n
+                    U[k, r], U[k, p] = U[k, p], U[k, r]
+                end
+            end
+
+            piv = H[r, r]
+            for c in (r + 1):n
+                val = H[r, c]
+                iszero(val) && continue
+                q = checked_round_div(val, piv)
+                iszero(q) && continue
+                for k in r:n
+                    H[k, c] = checked_sub_int(H[k, c], checked_mul_int(q, H[k, r]))
+                end
+                for k in 1:n
+                    U[k, c] = checked_sub_int(U[k, c], checked_mul_int(q, U[k, r]))
+                end
+            end
+        end
+
+        if H[r, r] < 0
+            for k in r:n
+                H[k, r] = checked_neg_int(H[k, r])
+            end
+            for k in 1:n
+                U[k, r] = checked_neg_int(U[k, r])
+            end
         end
     end
 
-    @inbounds for i in 1:(n - 1)
-        ii = i + 1
-        for j in 1:i
-            if !iszero(H[j, ii])
-                r, p, q = gcdx(H[j, j], H[j, ii])
-                d_j = checked_neg_int(H[j, ii] ÷ r)
-                d_ii = H[j, j] ÷ r
-                for k in j:n
-                    h_kj, h_kii = H[k, j], H[k, ii]
-                    H[k, j] = checked_add_int(checked_mul_int(h_kj, p), checked_mul_int(h_kii, q))
-                    H[k, ii] =
-                        checked_add_int(checked_mul_int(h_kj, d_j), checked_mul_int(h_kii, d_ii))
-                end
-                for k in 1:n
-                    u_kj, u_kii = U[k, j], U[k, ii]
-                    U[k, j] = checked_add_int(checked_mul_int(u_kj, p), checked_mul_int(u_kii, q))
-                    U[k, ii] =
-                        checked_add_int(checked_mul_int(u_kj, d_j), checked_mul_int(u_kii, d_ii))
-                end
-            elseif H[j, j] < 0
-                for k in j:n
-                    H[k, j] = checked_neg_int(H[k, j])
-                end
-                for k in 1:n
-                    U[k, j] = checked_neg_int(U[k, j])
-                end
+    # Reduce columns right-to-left so each pivot column `k` already has bounded
+    # subdiagonal entries before reducing columns `z < k`.
+    @inbounds for z in (n - 1):-1:1
+        for k in (z + 1):n
+            h_kk = H[k, k]
+            iszero(h_kk) && continue
+            h_kz = H[k, z]
+            (h_kz <= 0 && h_kz > -h_kk) && continue
+            q = checked_neg_int(ceil_div(h_kz, h_kk))
+            for i in k:n
+                H[i, z] = checked_add_int(H[i, z], checked_mul_int(q, H[i, k]))
             end
-            if j > 1
-                reduce_off_diagonal!(H, U, j)
+            for i in 1:n
+                U[i, z] = checked_add_int(U[i, z], checked_mul_int(q, U[i, k]))
             end
         end
-        reduce_off_diagonal!(H, U, ii)
     end
 
     return nothing
@@ -276,138 +312,94 @@ function hnf_big!(H::Matrix{BigInt}, U::Matrix{BigInt}, A::Matrix{Int32})::Nothi
         U[i, j] = i == j ? big(1) : big(0)
     end
 
-    if n >= 1 && H[1, 1] < 0
-        @inbounds for k in 1:n
-            H[k, 1] = -H[k, 1]
-            U[k, 1] = -U[k, 1]
-        end
-    end
-
-    @inbounds for i in 1:(n - 1)
-        ii = i + 1
-        for j in 1:i
-            if !iszero(H[j, ii])
-                r, p, q = gcdx(H[j, j], H[j, ii])
-                d_j = -(H[j, ii] ÷ r)
-                d_ii = H[j, j] ÷ r
-                for k in j:n
-                    h_kj, h_kii = H[k, j], H[k, ii]
-                    H[k, j] = h_kj * p + h_kii * q
-                    H[k, ii] = h_kj * d_j + h_kii * d_ii
-                end
-                for k in 1:n
-                    u_kj, u_kii = U[k, j], U[k, ii]
-                    U[k, j] = u_kj * p + u_kii * q
-                    U[k, ii] = u_kj * d_j + u_kii * d_ii
-                end
-            elseif H[j, j] < 0
-                for k in j:n
-                    H[k, j] = -H[k, j]
-                end
-                for k in 1:n
-                    U[k, j] = -U[k, j]
+    @inbounds for r in 1:n
+        while true
+            p = 0
+            best = big(0)
+            nz_right = false
+            for c in r:n
+                v = H[r, c]
+                iszero(v) && continue
+                c > r && (nz_right = true)
+                av = abs(v)
+                if p == 0 || av < best
+                    p = c
+                    best = av
                 end
             end
-            if j > 1
-                reduce_off_diagonal_big!(H, U, j)
+            (!nz_right || p == 0) && break
+
+            if p != r
+                for k in r:n
+                    H[k, r], H[k, p] = H[k, p], H[k, r]
+                end
+                for k in 1:n
+                    U[k, r], U[k, p] = U[k, p], U[k, r]
+                end
+            end
+
+            piv = H[r, r]
+            for c in (r + 1):n
+                val = H[r, c]
+                iszero(val) && continue
+                q = div(val, piv, RoundNearest)
+                iszero(q) && continue
+                for k in r:n
+                    H[k, c] = H[k, c] - q * H[k, r]
+                end
+                for k in 1:n
+                    U[k, c] = U[k, c] - q * U[k, r]
+                end
             end
         end
-        reduce_off_diagonal_big!(H, U, ii)
+
+        if H[r, r] < 0
+            for k in r:n
+                H[k, r] = -H[k, r]
+            end
+            for k in 1:n
+                U[k, r] = -U[k, r]
+            end
+        end
     end
 
-    return nothing
-end
+    @inbounds for z in (n - 1):-1:1
+        for k in (z + 1):n
+            h_kk = H[k, k]
+            iszero(h_kk) && continue
+            h_kz = H[k, z]
+            (h_kz <= 0 && h_kz > -h_kk) && continue
+            q = -cld(h_kz, h_kk)
+            for i in k:n
+                H[i, z] = H[i, z] + q * H[i, k]
+            end
+            for i in 1:n
+                U[i, z] = U[i, z] + q * U[i, k]
+            end
+        end
+    end
 
-@inline function reduce_off_diagonal_big!(
-        H::Matrix{BigInt}, U::Matrix{BigInt}, k::Int,
-    )::Nothing
-    n = size(H, 1)
-    @inbounds if H[k, k] < 0
-        for i in k:n
-            H[i, k] = -H[i, k]
-        end
-        for i in 1:n
-            U[i, k] = -U[i, k]
-        end
-    end
-    h_kk = @inbounds H[k, k]
-    iszero(h_kk) && return nothing
-    neg_h_kk = -h_kk
-    @inbounds for z in 1:(k - 1)
-        h_kz = H[k, z]
-        (h_kz <= 0 && h_kz > neg_h_kk) && continue
-        r = -cld(h_kz, h_kk)
-        for i in k:n
-            H[i, z] = H[i, z] + r * H[i, k]
-        end
-        for i in 1:n
-            U[i, z] = U[i, z] + r * U[i, k]
-        end
-    end
     return nothing
 end
 
 ceil_div(x::Int64, y::Int64)::Int64 = cld(x, y)
 
-@inline function reduce_off_diagonal!(H::Matrix{Int64}, U::Matrix{Int64}, k::Int)::Nothing
-    n = size(H, 1)
-    @inbounds if H[k, k] < 0
-        for i in k:n
-            H[i, k] = checked_neg_int(H[i, k])
-        end
-        for i in 1:n
-            U[i, k] = checked_neg_int(U[i, k])
-        end
-    end
-    h_kk = @inbounds H[k, k]
-    iszero(h_kk) && return nothing
-    neg_h_kk = -h_kk
-    @inbounds for z in 1:(k - 1)
-        h_kz = H[k, z]
-        (h_kz <= 0 && h_kz > neg_h_kk) && continue
-        r = checked_neg_int(ceil_div(h_kz, h_kk))
-        for i in k:n
-            H[i, z] = checked_add_int(H[i, z], checked_mul_int(r, H[i, k]))
-        end
-        for i in 1:n
-            U[i, z] = checked_add_int(U[i, z], checked_mul_int(r, U[i, k]))
-        end
-    end
-    return nothing
-end
-
-function fill_unit_roots_table!(
-        BSS::BinomialSystemSolver,
-        H::Union{Matrix{Int64}, Matrix{BigInt}},
-        d_hat::Int,
+@inline function advance_odometer!(
+        digits::Vector{Int}, H::Union{Matrix{Int64}, Matrix{BigInt}}, n::Int,
     )::Nothing
-    n = size(H, 1)
-
-    if size(BSS.unit_roots_table, 2) < d_hat
-        throw(
-            DimensionMismatch(
-                "unit_roots_table has $(size(BSS.unit_roots_table, 2)) columns but needs $d_hat",
-            )
-        )
-    end
-
-    d = d_hat
-    e = 1
-    @inbounds for i in 1:n
-        dᵢ = Int(H[i, i])
-        d = d ÷ dᵢ
-        k = 1
-        for _ in 1:e, j in 0:(dᵢ - 1), _ in 1:d
-            BSS.unit_roots_table[i, k] = Int32(j)
-            k += 1
+    @inbounds for j in n:-1:1
+        nxt = digits[j] + 1
+        if nxt < H[j, j]
+            digits[j] = nxt
+            return nothing
         end
-        e *= dᵢ
+        digits[j] = 0
     end
     return nothing
 end
 
 function compute_angular_part!(
-        X::Matrix{ComplexF64},
+        X::AbstractMatrix{ComplexF64},
         BSS::BinomialSystemSolver,
         H::Matrix{Int64},
         U::Matrix{Int64},
@@ -417,7 +409,7 @@ function compute_angular_part!(
     γ = BSS.γ
     μ_df64 = BSS.μ_df64
     αs = BSS.αs
-    unit_roots_table = BSS.unit_roots_table
+    digits = BSS.digits
     n = size(H, 1)
 
     inv_2π = 1.0 / (2.0 * π)
@@ -443,35 +435,39 @@ function compute_angular_part!(
         inv_H_diag[j] = inv(DoubleF64(Int(H[j, j])))
     end
 
-    @inbounds for i in 1:d_hat, j in n:-1:1
-        h_jj = H[j, j]
-        if h_jj == 1
-            α = μ_df64[j] + DoubleF64(Int(unit_roots_table[j, i]))
-            α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
-            for k in n:-1:(j + 1)
-                h_kj = H[k, j]
-                iszero(h_kj) && continue
-                αk = αs[k] * DoubleF64(h_kj)
-                αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
-                α = α - αk
+    fill!(digits, 0)
+    @inbounds for i in 1:d_hat
+        for j in n:-1:1
+            h_jj = H[j, j]
+            if h_jj == 1
+                α = μ_df64[j] + DoubleF64(digits[j])
+                α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
+                for k in n:-1:(j + 1)
+                    h_kj = H[k, j]
+                    iszero(h_kj) && continue
+                    αk = αs[k] * DoubleF64(h_kj)
+                    αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
+                    α = α - αk
+                end
+            else
+                inv_hjj = inv_H_diag[j]
+                α = (μ_df64[j] + DoubleF64(digits[j])) * inv_hjj
+                α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
+                for k in n:-1:(j + 1)
+                    h_kj = H[k, j]
+                    iszero(h_kj) && continue
+                    αk = (αs[k] * DoubleF64(h_kj)) * inv_hjj
+                    αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
+                    α = α - αk
+                end
             end
-        else
-            inv_hjj = inv_H_diag[j]
-            α = (μ_df64[j] + DoubleF64(Int(unit_roots_table[j, i]))) * inv_hjj
-            α = α - 2 * round(DoubleF64(0.5) * α, RoundNearest)
-            for k in n:-1:(j + 1)
-                h_kj = H[k, j]
-                iszero(h_kj) && continue
-                αk = (αs[k] * DoubleF64(h_kj)) * inv_hjj
-                αk = αk - 2 * round(DoubleF64(0.5) * αk, RoundNearest)
-                α = α - αk
-            end
+            α = rem(α, DoubleF64(2.0), RoundNearest)
+            # sincospi rather than cis(2π * α) for accuracy.
+            s, c = sincospi(2.0 * Float64(α))
+            X[j, i] = complex(c, s)
+            αs[j] = α
         end
-        α = rem(α, DoubleF64(2.0), RoundNearest)
-        # sincospi rather than cis(2π * α) for accuracy.
-        s, c = sincospi(2.0 * Float64(α))
-        X[j, i] = complex(c, s)
-        αs[j] = α
+        i < d_hat && advance_odometer!(digits, H, n)
     end
 
     return nothing
@@ -479,14 +475,14 @@ end
 
 # Working precision scales with the bit size of the HNF entries.
 function compute_angular_part!(
-        X::Matrix{ComplexF64},
+        X::AbstractMatrix{ComplexF64},
         BSS::BinomialSystemSolver,
         H::Matrix{BigInt},
         U::Matrix{BigInt},
         d_hat::Int,
     )::Nothing
     b = BSS.b
-    unit_roots_table = BSS.unit_roots_table
+    digits = BSS.digits
     n = size(H, 1)
 
     p = 1
@@ -512,22 +508,26 @@ function compute_angular_part!(
             μ[j] = rem(μ[j], two, RoundNearest)
         end
 
-        @inbounds for i in 1:d_hat, j in n:-1:1
-            h_jj = H[j, j]
-            α = (μ[j] + Int(unit_roots_table[j, i])) / h_jj
-            for k in n:-1:(j + 1)
-                h_kj = H[k, j]
-                iszero(h_kj) && continue
-                αk = (αs[k] * h_kj) / h_jj
-                α -= αk
-                if α < -1 || α > 1
-                    α = rem(α, two, RoundNearest)
+        fill!(digits, 0)
+        @inbounds for i in 1:d_hat
+            for j in n:-1:1
+                h_jj = H[j, j]
+                α = (μ[j] + digits[j]) / h_jj
+                for k in n:-1:(j + 1)
+                    h_kj = H[k, j]
+                    iszero(h_kj) && continue
+                    αk = (αs[k] * h_kj) / h_jj
+                    α -= αk
+                    if α < -1 || α > 1
+                        α = rem(α, two, RoundNearest)
+                    end
                 end
+                α = rem(α, two, RoundNearest)
+                s, c = sincospi(2.0 * Float64(α))
+                X[j, i] = complex(c, s)
+                αs[j] = α
             end
-            α = rem(α, two, RoundNearest)
-            s, c = sincospi(2.0 * Float64(α))
-            X[j, i] = complex(c, s)
-            αs[j] = α
+            i < d_hat && advance_odometer!(digits, H, n)
         end
     end
 
@@ -535,7 +535,7 @@ function compute_angular_part!(
 end
 
 function compute_magnitude!(
-        X::Matrix{ComplexF64},
+        X::AbstractMatrix{ComplexF64},
         BSS::BinomialSystemSolver,
         d_hat::Int,
     )::Nothing

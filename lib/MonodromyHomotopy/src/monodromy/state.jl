@@ -101,6 +101,8 @@ struct MonodromyJobResult
     accuracy::Float64
     ω::Float64
     μ::Float64
+    residual::Float64
+    condition_jacobian::Float64
     accepted_steps::Int
     rejected_steps::Int
     steps_eg::Int
@@ -110,7 +112,7 @@ end
 
 failed_job_result(job::MonodromyJob, trace::Matrix{ComplexF64})::MonodromyJobResult =
     MonodromyJobResult(
-    job.id, job.loop_id, false, false, ComplexF64[], NaN, NaN, NaN,
+    job.id, job.loop_id, false, false, ComplexF64[], NaN, NaN, NaN, NaN, NaN,
     0, 0, 0, false, trace,
 )
 
@@ -123,6 +125,8 @@ function to_path_result(r::MonodromyJobResult)::PathResult
         accuracy = r.accuracy,
         ω = r.ω,
         μ = r.μ,
+        residual = r.residual,
+        condition_jacobian = r.condition_jacobian,
         singular = r.singular,
         accepted_steps = r.accepted_steps,
         rejected_steps = r.rejected_steps,
