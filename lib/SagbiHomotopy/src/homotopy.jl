@@ -227,13 +227,18 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
     end
     use_direct_homotopy = nnz_linear <= 6 * length(uniq_basis)
 
+    lead_cache = Dict{Expression, Expression}()
     start_eqs = Expression[]
     A0_blocks = Vector{Matrix{ComplexF64}}(undef, m)
     A1_blocks = Vector{Matrix{ComplexF64}}(undef, m)
     for r in 1:m
         B_r = S.basis[r]
         A_r = S.coefficients[r]
-        init_r = Expression[leading_monomial(p, S.variables, w) for p in B_r]
+        init_r = Expression[
+            get!(lead_cache, p) do
+                leading_monomial(p, S.variables, w)
+            end for p in B_r
+        ]
         if alg.vary_linear_part
             A0_r = randn(rng, ComplexF64, size(A_r)...)
             A1_r = ζ .* A_r
@@ -297,6 +302,7 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
         )
     else
         kernels, block_basis_indices = build_shared_basis(S, w, u_var, alg.compile)
+        k_uniq = size(kernels)[1]
         blocks = Vector{LinearBlock}(undef, m)
         row_off = 0
         for r in 1:m
@@ -304,7 +310,9 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
             A1_r = A1_blocks[r]
             nr = size(A0_r, 1)
             dA_r = alg.vary_linear_part ? (A0_r .- A1_r) : zeros(ComplexF64, size(A0_r))
-            blocks[r] = LinearBlock(row_off, nr, block_basis_indices[r], A0_r, A1_r, dA_r)
+            blocks[r] = LinearBlock(
+                row_off, nr, block_basis_indices[r], A0_r, A1_r, dA_r, n, k_uniq,
+            )
             row_off += nr
         end
         H = SharedSagbiHomotopy(n, γ, kernels, blocks, alg.vary_linear_part)
@@ -323,6 +331,9 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
     base_sols = Vector{ComplexF64}[]
     if alg.include_base_locus
         F_target = System(S)
+        F_eval = system_evaluator(F_target)
+        x_buf = FSVec{ComplexF64}(zeros(ComplexF64, n))
+        r_buf = FSVec{ComplexF64}(zeros(ComplexF64, size(F_eval)[1]))
         up = UniquePoints(n)
         next_id = 0
         for pr in results(res; singularity = Singularity.ANY)
@@ -349,7 +360,9 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
                 if alg.only_torus && any(z -> abs(z) < 1.0e-10, x)
                     continue
                 end
-                res_norm = maximum(abs, evaluate(F_target, x))
+                copyto!(x_buf, x)
+                evaluate!(r_buf, F_eval, x_buf, EMPTY_PARAMS)
+                res_norm = maximum(abs, r_buf)
                 isfinite(res_norm) && res_norm < 1.0e-8 || continue
                 _, added = add_point!(up, x, next_id + 1, 1.0e-6)
                 if added

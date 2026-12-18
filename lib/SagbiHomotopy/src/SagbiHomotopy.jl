@@ -23,13 +23,13 @@ using HomotopyContinuationCore: HomotopyContinuationCore,
     AbstractAlgorithm, AbstractExecutor, SerialExecutor,
     AbstractHomotopy, UniquePoints, add_point!, results, solution,
     random_gamma, seed,
-    jacobian
+    jacobian, system_evaluator
 using DoubleDoubles: ComplexDF64
 using StraightLinePrograms: StraightLinePrograms,
     @var, @unique_var, Expression, evaluate, expand,
     exponents_coefficients, as_variables,
     FSVec, FSMat, TaylorVector, CompileMode,
-    SystemSpec, EvaluatorKernels, Evaluator, lower, taylor_pair!
+    SystemSpec, EvaluatorKernels, Evaluator, lower, taylor_pair!, EMPTY_PARAMS
 import MultivariatePolynomials: coefficients
 import StraightLinePrograms: variables, evaluate!, evaluate_and_jacobian!, taylor!
 import HomotopyContinuationCore: System, expressions, solve, solutions, nsolutions, return_code,

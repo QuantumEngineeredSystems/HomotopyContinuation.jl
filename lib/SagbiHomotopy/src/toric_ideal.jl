@@ -14,8 +14,38 @@
 struct Binomial
     lead::Vector{Int}
     tail::Vector{Int}
+    lead_idx::Vector{Int}
+    lead_exp::Vector{Int}
+    tail_idx::Vector{Int}
+    tail_exp::Vector{Int}
     mask::UInt128
+    tail_mask::UInt128
     deg::Int
+end
+
+function build_binomial(lead::Vector{Int}, tail::Vector{Int}, deg::Int)::Binomial
+    K = length(lead)
+    l_idx = Int[]
+    l_exp = Int[]
+    t_idx = Int[]
+    t_exp = Int[]
+    l_mask = UInt128(0)
+    t_mask = UInt128(0)
+    @inbounds for i in 1:K
+        lv = lead[i]
+        if lv > 0
+            push!(l_idx, i)
+            push!(l_exp, lv)
+            i <= 128 && (l_mask |= UInt128(1) << (i - 1))
+        end
+        tv = tail[i]
+        if tv > 0
+            push!(t_idx, i)
+            push!(t_exp, tv)
+            i <= 128 && (t_mask |= UInt128(1) << (i - 1))
+        end
+    end
+    return Binomial(lead, tail, l_idx, l_exp, t_idx, t_exp, l_mask, t_mask, deg)
 end
 
 @inline function support_mask(v::Vector{Int})::UInt128
@@ -73,34 +103,34 @@ function make_binomial(u::Vector{Int}, v::Vector{Int}, last_var::Int)::Tuple{Boo
     uu = copy(u)
     vv = copy(v)
     nz, u_leads, deg = make_binomial!(uu, vv, last_var)
-    nz || return false, Binomial(uu, vv, UInt128(0), 0)
+    nz || return false, Binomial(uu, vv, Int[], Int[], Int[], Int[], UInt128(0), UInt128(0), 0)
     if u_leads
-        return true, Binomial(uu, vv, support_mask(uu), deg)
+        return true, build_binomial(uu, vv, deg)
     else
-        return true, Binomial(vv, uu, support_mask(vv), deg)
+        return true, build_binomial(vv, uu, deg)
     end
-end
-
-@inline function divides_vec(a::Vector{Int}, b::Vector{Int})::Bool
-    @inbounds for i in eachindex(a, b)
-        a[i] <= b[i] || return false
-    end
-    return true
 end
 
 @inline function divides_lead(g::Binomial, m::Vector{Int}, m_mask::UInt128, K::Int)::Bool
     if K <= 128 && (g.mask & ~m_mask) != UInt128(0)
         return false
     end
-    return divides_vec(g.lead, m)
+    l_idx = g.lead_idx
+    l_exp = g.lead_exp
+    @inbounds for p in eachindex(l_idx, l_exp)
+        l_exp[p] <= m[l_idx[p]] || return false
+    end
+    return true
 end
 
 @inline function are_coprime_lead(g1::Binomial, g2::Binomial, K::Int)::Bool
     if K <= 128
         return (g1.mask & g2.mask) == UInt128(0)
     end
-    @inbounds for i in 1:K
-        (g1.lead[i] > 0 && g2.lead[i] > 0) && return false
+    l1 = g1.lead_idx
+    l2 = g2.lead
+    @inbounds for p in eachindex(l1)
+        l2[l1[p]] > 0 && return false
     end
     return true
 end
@@ -121,30 +151,28 @@ end
     if K <= 128 && (gk.mask & ~lcm_mask) != UInt128(0)
         return false
     end
-    lk = gk.lead
+    l_idx = gk.lead_idx
+    l_exp = gk.lead_exp
     li = gi.lead
     lj = gj.lead
-    @inbounds for p in 1:K
+    @inbounds for q in eachindex(l_idx, l_exp)
+        p = l_idx[q]
         m = li[p] > lj[p] ? li[p] : lj[p]
-        lk[p] <= m || return false
+        l_exp[q] <= m || return false
     end
     return true
 end
 
-# Zero-allocation Buchberger 2nd (chain) criterion:
-# Pair (i, j) with i < j is redundant if there exists an active k != i, j such that
-#   G[k].lead | lcm(G[i].lead, G[j].lead),
-#   and both (i, k) and (j, k) have strictly smaller lcm than (i, j) (or smaller index
-#   on ties so the chain is acyclic).
+# Zero-allocation Buchberger 2nd (chain) criterion over the active generator list.
 function is_chain_redundant(
         i::Int, j::Int, p_deg::Int,
-        G::Vector{Binomial}, active::BitVector, K::Int,
+        G::Vector{Binomial}, active_idxs::Vector{Int}, K::Int,
     )::Bool
     gi = G[i]
     gj = G[j]
     lcm_mask = K <= 128 ? (gi.mask | gj.mask) : UInt128(0)
-    @inbounds for k in eachindex(G)
-        (k == i || k == j || !active[k]) && continue
+    @inbounds for k in active_idxs
+        (k == i || k == j) && continue
         gk = G[k]
         gk.deg <= p_deg || continue
         divides_lcm(gk, gi, gj, lcm_mask, K) || continue
@@ -158,23 +186,45 @@ function is_chain_redundant(
     return false
 end
 
+@inline function apply_binomial_step!(m::Vector{Int}, m_mask::UInt128, g::Binomial, K::Int)::UInt128
+    l_idx = g.lead_idx
+    l_exp = g.lead_exp
+    t_idx = g.tail_idx
+    t_exp = g.tail_exp
+    if K <= 128
+        @inbounds for p in eachindex(l_idx, l_exp)
+            i = l_idx[p]
+            nv = m[i] - l_exp[p]
+            m[i] = nv
+            nv == 0 && (m_mask &= ~(UInt128(1) << (i - 1)))
+        end
+        @inbounds for p in eachindex(t_idx, t_exp)
+            i = t_idx[p]
+            m[i] += t_exp[p]
+        end
+        m_mask |= g.tail_mask
+    else
+        @inbounds for p in eachindex(l_idx, l_exp)
+            m[l_idx[p]] -= l_exp[p]
+        end
+        @inbounds for p in eachindex(t_idx, t_exp)
+            m[t_idx[p]] += t_exp[p]
+        end
+    end
+    return m_mask
+end
+
 function reduce_monomial!(
-        m::Vector{Int}, G::Vector{Binomial}, active::BitVector, K::Int,
+        m::Vector{Int}, G::Vector{Binomial}, active_idxs::Vector{Int}, K::Int,
     )::Nothing
     m_mask = K <= 128 ? support_mask(m) : UInt128(0)
     changed = true
     while changed
         changed = false
-        @inbounds for idx in eachindex(G)
-            active[idx] || continue
+        @inbounds for idx in active_idxs
             g = G[idx]
             if divides_lead(g, m, m_mask, K)
-                for i in 1:K
-                    m[i] = m[i] - g.lead[i] + g.tail[i]
-                end
-                if K <= 128
-                    m_mask = support_mask(m)
-                end
+                m_mask = apply_binomial_step!(m, m_mask, g, K)
                 changed = true
                 break
             end
@@ -183,19 +233,18 @@ function reduce_monomial!(
     return nothing
 end
 
-function reduce_monomial!(m::Vector{Int}, G::Vector{Binomial}, K::Int)::Nothing
+function reduce_monomial!(
+        m::Vector{Int}, G::Vector{Binomial}, K::Int, skip_idx::Int = 0,
+    )::Nothing
     m_mask = K <= 128 ? support_mask(m) : UInt128(0)
     changed = true
     while changed
         changed = false
-        for g in G
+        @inbounds for idx in eachindex(G)
+            idx == skip_idx && continue
+            g = G[idx]
             if divides_lead(g, m, m_mask, K)
-                @inbounds for i in 1:K
-                    m[i] = m[i] - g.lead[i] + g.tail[i]
-                end
-                if K <= 128
-                    m_mask = support_mask(m)
-                end
+                m_mask = apply_binomial_step!(m, m_mask, g, K)
                 changed = true
                 break
             end
@@ -244,16 +293,10 @@ function interreduce!(G::Vector{Binomial}, last_var::Int, K::Int)::Vector{Binomi
 
     out = Binomial[]
     sizehint!(out, length(res))
-    others = Binomial[]
-    sizehint!(others, length(res))
     for i in eachindex(res)
         g = res[i]
         tail = copy(g.tail)
-        empty!(others)
-        for j in eachindex(res)
-            j != i && push!(others, res[j])
-        end
-        reduce_monomial!(tail, others, K)
+        reduce_monomial!(tail, res, K, i)
         nz, b = make_binomial(g.lead, tail, last_var)
         nz && push!(out, b)
     end
@@ -273,6 +316,7 @@ function binomial_buchberger!(G::Vector{Binomial}, last_var::Int, K::Int)::Vecto
     sort!(G; by = g -> g.deg)
     nG = length(G)
     active = trues(nG)
+    active_idxs = collect(1:nG)
 
     # Degree-bucketed critical pairs: O(1) push, O(1) pop of minimum-degree pair.
     buckets = Vector{Vector{Tuple{Int, Int}}}()
@@ -297,35 +341,40 @@ function binomial_buchberger!(G::Vector{Binomial}, last_var::Int, K::Int)::Vecto
         p_deg = min_d
 
         (active[i] && active[j]) || continue
-        is_chain_redundant(i, j, p_deg, G, active, K) && continue
+        is_chain_redundant(i, j, p_deg, G, active_idxs, K) && continue
 
         s_pair!(uu, vv, G[i], G[j], K)
-        reduce_monomial!(uu, G, active, K)
-        reduce_monomial!(vv, G, active, K)
+        reduce_monomial!(uu, G, active_idxs, K)
+        reduce_monomial!(vv, G, active_idxs, K)
         nz, u_leads, deg = make_binomial!(uu, vv, last_var)
         if nz
             r = if u_leads
-                Binomial(copy(uu), copy(vv), support_mask(uu), deg)
+                build_binomial(copy(uu), copy(vv), deg)
             else
-                Binomial(copy(vv), copy(uu), support_mask(vv), deg)
+                build_binomial(copy(vv), copy(uu), deg)
             end
             # Retire any existing active generator whose leading term is divisible by r.lead
-            @inbounds for k in eachindex(G)
-                active[k] || continue
+            write_pos = 0
+            @inbounds for pos in eachindex(active_idxs)
+                k = active_idxs[pos]
                 if r.deg <= G[k].deg && divides_lead(r, G[k].lead, G[k].mask, K)
                     active[k] = false
+                else
+                    write_pos += 1
+                    active_idxs[write_pos] = k
                 end
             end
+            resize!(active_idxs, write_pos)
             push!(G, r)
             push!(active, true)
             new_i = length(G)
-            for k in 1:(new_i - 1)
-                active[k] || continue
+            @inbounds for k in active_idxs
                 are_coprime_lead(G[k], r, K) && continue
                 d = lcm_deg(G[k].lead, r.lead, K)
                 push_bucket!(buckets, d, (k, new_i))
                 d < min_d && (min_d = d)
             end
+            push!(active_idxs, new_i)
         end
     end
     return interreduce!(G[active], last_var, K)
@@ -340,55 +389,213 @@ function var_appears_in(G::Vector{Binomial}, j::Int)::Bool
     return false
 end
 
+# Pairwise L1-greedy unimodular lattice reduction over Int (zero BigInt churn).
+function l1_reduce_basis_int!(B::Matrix{Int})::Nothing
+    K, d = size(B)
+    d <= 1 && return nothing
+    norms = Vector{Int}(undef, d)
+    @inbounds for j in 1:d
+        s = 0
+        for i in 1:K
+            s += abs(B[i, j])
+        end
+        norms[j] = s
+    end
+    max_rounds = 10 * d
+    for _ in 1:max_rounds
+        improved = false
+        for i in 1:d
+            for j in 1:d
+                i == j && continue
+                norms[j] <= norms[i] || continue
+                s_sub = 0
+                s_add = 0
+                @inbounds for r in 1:K
+                    bi = B[r, i]
+                    bj = B[r, j]
+                    s_sub += abs(bi - bj)
+                    s_add += abs(bi + bj)
+                end
+                if s_sub < norms[i] && s_sub <= s_add
+                    @inbounds for r in 1:K
+                        B[r, i] -= B[r, j]
+                    end
+                    norms[i] = s_sub
+                    improved = true
+                elseif s_add < norms[i]
+                    @inbounds for r in 1:K
+                        B[r, i] += B[r, j]
+                    end
+                    norms[i] = s_add
+                    improved = true
+                end
+            end
+        end
+        improved || break
+    end
+    return nothing
+end
+
+# Pairwise L1-greedy unimodular lattice reduction over BigInt fallback.
+function l1_reduce_basis!(B::Matrix{BigInt})::Nothing
+    K, d = size(B)
+    d <= 1 && return nothing
+    norms = Vector{BigInt}(undef, d)
+    @inbounds for j in 1:d
+        s = zero(BigInt)
+        for i in 1:K
+            s += abs(B[i, j])
+        end
+        norms[j] = s
+    end
+    max_rounds = 10 * d
+    for _ in 1:max_rounds
+        improved = false
+        for i in 1:d
+            for j in 1:d
+                i == j && continue
+                norms[j] <= norms[i] || continue
+                s_sub = zero(BigInt)
+                s_add = zero(BigInt)
+                @inbounds for r in 1:K
+                    bi = B[r, i]
+                    bj = B[r, j]
+                    s_sub += abs(bi - bj)
+                    s_add += abs(bi + bj)
+                end
+                if s_sub < norms[i] && s_sub <= s_add
+                    @inbounds for r in 1:K
+                        B[r, i] -= B[r, j]
+                    end
+                    norms[i] = s_sub
+                    improved = true
+                elseif s_add < norms[i]
+                    @inbounds for r in 1:K
+                        B[r, i] += B[r, j]
+                    end
+                    norms[i] = s_add
+                    improved = true
+                end
+            end
+        end
+        improved || break
+    end
+    return nothing
+end
+
 function reduced_kernel_binomials(A::AbstractMatrix{<:Integer})::Vector{Tuple{Vector{Int}, Vector{Int}}}
     K = size(A, 2)
     B = integer_kernel_basis(A)
     d = size(B, 2)
     d == 0 && return Tuple{Vector{Int}, Vector{Int}}[]
 
+    # Use Int fast path whenever the initial L1 norms stay safely within Int64 (since
+    # L1 reduction strictly decreases norms, entries can never overflow Int64).
+    lim = BigInt(typemax(Int) ÷ max(4 * K, 8))
+    fits_int = true
+    @inbounds for x in B
+        if abs(x) > lim
+            fits_int = false
+            break
+        end
+    end
+
     out = Tuple{Vector{Int}, Vector{Int}}[]
     sizehint!(out, d)
-    for col in 1:d
-        u = Vector{Int}(undef, K)
-        w = Vector{Int}(undef, K)
-        @inbounds for i in 1:K
-            val = Int(B[i, col])
-            if val >= 0
-                u[i] = val
-                w[i] = 0
-            else
-                u[i] = 0
-                w[i] = -val
-            end
+    if fits_int
+        Bi = Matrix{Int}(undef, K, d)
+        @inbounds for idx in eachindex(B)
+            Bi[idx] = Int(B[idx])
         end
-        push!(out, (u, w))
+        l1_reduce_basis_int!(Bi)
+        for col in 1:d
+            u = Vector{Int}(undef, K)
+            w = Vector{Int}(undef, K)
+            @inbounds for i in 1:K
+                val = Bi[i, col]
+                if val >= 0
+                    u[i] = val
+                    w[i] = 0
+                else
+                    u[i] = 0
+                    w[i] = -val
+                end
+            end
+            push!(out, (u, w))
+        end
+    else
+        l1_reduce_basis!(B)
+        for col in 1:d
+            u = Vector{Int}(undef, K)
+            w = Vector{Int}(undef, K)
+            @inbounds for i in 1:K
+                val = Int(B[i, col])
+                if val >= 0
+                    u[i] = val
+                    w[i] = 0
+                else
+                    u[i] = 0
+                    w[i] = -val
+                end
+            end
+            push!(out, (u, w))
+        end
     end
     return out
 end
 
 function propagate_saturated!(saturated::BitVector, G::Vector{Binomial}, K::Int)::Nothing
+    if K <= 128
+        sat_mask = UInt128(0)
+        @inbounds for i in 1:K
+            saturated[i] && (sat_mask |= UInt128(1) << (i - 1))
+        end
+        changed = true
+        while changed
+            changed = false
+            for g in G
+                lead_sat = (g.mask & ~sat_mask) == UInt128(0)
+                tail_sat = (g.tail_mask & ~sat_mask) == UInt128(0)
+                if lead_sat && !tail_sat
+                    sat_mask |= g.tail_mask
+                    changed = true
+                elseif tail_sat && !lead_sat
+                    sat_mask |= g.mask
+                    changed = true
+                end
+            end
+        end
+        @inbounds for i in 1:K
+            saturated[i] = !iszero(sat_mask & (UInt128(1) << (i - 1)))
+        end
+        return nothing
+    end
     changed = true
     while changed
         changed = false
         for g in G
             lead_sat = true
-            tail_sat = true
-            @inbounds for i in 1:K
-                if g.lead[i] > 0 && !saturated[i]
+            @inbounds for idx in g.lead_idx
+                if !saturated[idx]
                     lead_sat = false
+                    break
                 end
-                if g.tail[i] > 0 && !saturated[i]
+            end
+            tail_sat = true
+            @inbounds for idx in g.tail_idx
+                if !saturated[idx]
                     tail_sat = false
+                    break
                 end
             end
             if lead_sat && !tail_sat
-                @inbounds for i in 1:K
-                    g.tail[i] > 0 && (saturated[i] = true)
+                @inbounds for idx in g.tail_idx
+                    saturated[idx] = true
                 end
                 changed = true
             elseif tail_sat && !lead_sat
-                @inbounds for i in 1:K
-                    g.lead[i] > 0 && (saturated[i] = true)
+                @inbounds for idx in g.lead_idx
+                    saturated[idx] = true
                 end
                 changed = true
             end

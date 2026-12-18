@@ -7,31 +7,72 @@
 # For Gr(k, m), this avoids redundant n-fold evaluation of all Plucker minors
 # (e.g., 12x less basis work for Gr(3, 7), 16x less for Gr(4, 8)).
 
-struct LinearBlock
-    row_offset::Int
-    nrows::Int
-    basis_indices::Vector{Int}
-    A0::Matrix{ComplexF64}
-    A1::Matrix{ComplexF64}
-    dA::Matrix{ComplexF64}  # A0 - A1
+mutable struct LinearBlock
+    const row_offset::Int
+    const nrows::Int
+    const basis_indices::Vector{Int}
+    const is_identity::Bool
+    const A0::Matrix{ComplexF64}
+    const A1::Matrix{ComplexF64}
+    const dA::Matrix{ComplexF64}  # A0 - A1
+    const A_t::Matrix{ComplexF64}
+    has_A_t::Bool
+    t_cached::ComplexF64
+    const b_blk::Vector{ComplexF64}
+    const J_blk::Matrix{ComplexF64}
 end
 
-struct SharedSagbiHomotopy <: AbstractHomotopy
-    n::Int
-    k_uniq::Int
-    vary_linear::Bool
-    γ::ComplexF64
-    basis_eval::Evaluator
-    blocks::Vector{LinearBlock}
+function LinearBlock(
+        row_offset::Int,
+        nrows::Int,
+        basis_indices::Vector{Int},
+        A0::Matrix{ComplexF64},
+        A1::Matrix{ComplexF64},
+        dA::Matrix{ComplexF64},
+        n::Int,
+        k_uniq::Int,
+    )::LinearBlock
+    k = length(basis_indices)
+    is_id = (k == k_uniq) && all(i -> basis_indices[i] == i, 1:k)
+    return LinearBlock(
+        row_offset, nrows, basis_indices, is_id, A0, A1, dA,
+        copy(A1), false, complex(NaN, NaN),
+        Vector{ComplexF64}(undef, is_id ? 0 : k),
+        Matrix{ComplexF64}(undef, is_id ? 0 : k, is_id ? 0 : n),
+    )
+end
+
+function clone_block(blk::LinearBlock)::LinearBlock
+    return LinearBlock(
+        blk.row_offset, blk.nrows, blk.basis_indices, blk.is_identity,
+        blk.A0, blk.A1, blk.dA,
+        copy(blk.A1), false, complex(NaN, NaN),
+        similar(blk.b_blk), similar(blk.J_blk),
+    )
+end
+
+mutable struct SharedSagbiHomotopy <: AbstractHomotopy
+    const n::Int
+    const k_uniq::Int
+    const vary_linear::Bool
+    const γ::ComplexF64
+    const basis_eval::Evaluator
+    const blocks::Vector{LinearBlock}
     # Preallocated scratch buffers (one instance per worker via clone_homotopy)
-    p_buf::FSVec{ComplexF64}
-    b_val::FSVec{ComplexF64}
-    b_val_df::FSVec{ComplexDF64}
-    b_prev::FSVec{ComplexF64}
-    b_jac::FSMat{ComplexF64}
-    tp1::TaylorVector{2, ComplexF64}
-    tp2::TaylorVector{3, ComplexF64}
-    tp3::TaylorVector{4, ComplexF64}
+    const p_buf::FSVec{ComplexF64}
+    const b_val::FSVec{ComplexF64}
+    const b_val_df::FSVec{ComplexDF64}
+    const b_prev::FSVec{ComplexF64}
+    const b_jac::FSMat{ComplexF64}
+    const tp1::TaylorVector{2, ComplexF64}
+    const tp2::TaylorVector{3, ComplexF64}
+    const tp3::TaylorVector{4, ComplexF64}
+    # Cache `b(x, u(t))` from `evaluate_and_jacobian!` for `taylor!(..., Val(1), ...)`
+    # when `vary_linear = true`.
+    const b_0_cache::Vector{ComplexF64}
+    const jac_x::Vector{ComplexF64}
+    has_jac::Bool
+    jac_t::ComplexF64
 end
 
 function SharedSagbiHomotopy(
@@ -51,17 +92,25 @@ function SharedSagbiHomotopy(
     tp1 = TaylorVector{2, ComplexF64}(1)
     tp2 = TaylorVector{3, ComplexF64}(1)
     tp3 = TaylorVector{4, ComplexF64}(1)
+    kc = vary_linear ? k_uniq : 0
+    nc = vary_linear ? n : 0
     return SharedSagbiHomotopy(
         n, k_uniq, vary_linear, γ, ev, blocks,
         p_buf, b_val, b_val_df, b_prev, b_jac,
         tp1, tp2, tp3,
+        Vector{ComplexF64}(undef, kc),
+        Vector{ComplexF64}(undef, nc),
+        false, complex(NaN, NaN),
     )
 end
 
 Base.size(H::SharedSagbiHomotopy)::Tuple{Int, Int} = (H.n, H.n)
 
 clone_homotopy(H::SharedSagbiHomotopy)::SharedSagbiHomotopy =
-    SharedSagbiHomotopy(H.n, H.γ, EvaluatorKernels(H.basis_eval), H.blocks, H.vary_linear)
+    SharedSagbiHomotopy(
+    H.n, H.γ, EvaluatorKernels(H.basis_eval),
+    LinearBlock[clone_block(blk) for blk in H.blocks], H.vary_linear,
+)
 
 residual_in_double_double(::SharedSagbiHomotopy)::Bool = true
 
@@ -103,13 +152,61 @@ end
     return nothing
 end
 
+@inline function update_block_A_t!(blk::LinearBlock, t::ComplexF64)::Matrix{ComplexF64}
+    if !blk.has_A_t || blk.t_cached !== t
+        t1 = one(ComplexF64) - t
+        A0 = blk.A0
+        A1 = blk.A1
+        At = blk.A_t
+        @inbounds @simd for idx in eachindex(At)
+            At[idx] = t * A0[idx] + t1 * A1[idx]
+        end
+        blk.has_A_t = true
+        blk.t_cached = t
+    end
+    return blk.A_t
+end
+
+@inline function vec_exact_eq(a::AbstractVector{ComplexF64}, b::Vector{ComplexF64})::Bool
+    @inbounds for i in eachindex(b)
+        a[i] === b[i] || return false
+    end
+    return true
+end
+
 @inline function apply_linear_vec!(
-        u::AbstractVector{U},
+        u::AbstractVector{ComplexF64},
         blocks::Vector{LinearBlock},
-        b::AbstractVector{U},
+        b::AbstractVector{ComplexF64},
+        t::ComplexF64,
+        ::Val{V},
+    )::Nothing where {V}
+    @inbounds for blk in blocks
+        A = V ? update_block_A_t!(blk, t) : blk.A1
+        off = blk.row_offset
+        nr = blk.nrows
+        u_view = @view u[(off + 1):(off + nr)]
+        if blk.is_identity
+            LA.mul!(u_view, A, b)
+        else
+            idxs = blk.basis_indices
+            b_blk = blk.b_blk
+            for j in eachindex(idxs)
+                b_blk[j] = b[idxs[j]]
+            end
+            LA.mul!(u_view, A, b_blk)
+        end
+    end
+    return nothing
+end
+
+@inline function apply_linear_vec!(
+        u::AbstractVector{ComplexDF64},
+        blocks::Vector{LinearBlock},
+        b::AbstractVector{ComplexDF64},
         t::ComplexF64,
         ::Val{false},
-    )::Nothing where {U}
+    )::Nothing
     @inbounds for blk in blocks
         A = blk.A1
         idxs = blk.basis_indices
@@ -117,12 +214,12 @@ end
         nr = blk.nrows
         k = length(idxs)
         for i in 1:nr
-            u[off + i] = zero(U)
+            u[off + i] = zero(ComplexDF64)
         end
         for j in 1:k
             bj = b[idxs[j]]
             for i in 1:nr
-                u[off + i] += U(A[i, j]) * bj
+                u[off + i] += ComplexDF64(A[i, j]) * bj
             end
         end
     end
@@ -130,14 +227,14 @@ end
 end
 
 @inline function apply_linear_vec!(
-        u::AbstractVector{U},
+        u::AbstractVector{ComplexDF64},
         blocks::Vector{LinearBlock},
-        b::AbstractVector{U},
+        b::AbstractVector{ComplexDF64},
         t::ComplexF64,
         ::Val{true},
-    )::Nothing where {U}
-    t_u = U(t)
-    t1_u = one(U) - t_u
+    )::Nothing
+    t_u = ComplexDF64(t)
+    t1_u = one(ComplexDF64) - t_u
     @inbounds for blk in blocks
         A0 = blk.A0
         A1 = blk.A1
@@ -146,12 +243,12 @@ end
         nr = blk.nrows
         k = length(idxs)
         for i in 1:nr
-            u[off + i] = zero(U)
+            u[off + i] = zero(ComplexDF64)
         end
         for j in 1:k
             bj = b[idxs[j]]
             for i in 1:nr
-                aij = t_u * U(A0[i, j]) + t1_u * U(A1[i, j])
+                aij = t_u * ComplexDF64(A0[i, j]) + t1_u * ComplexDF64(A1[i, j])
                 u[off + i] += aij * bj
             end
         end
@@ -165,16 +262,18 @@ end
         b::AbstractVector{ComplexF64},
     )::Nothing
     @inbounds for blk in blocks
-        dA = blk.dA
-        idxs = blk.basis_indices
         off = blk.row_offset
         nr = blk.nrows
-        k = length(idxs)
-        for j in 1:k
-            bj = b[idxs[j]]
-            for i in 1:nr
-                u[off + i] += dA[i, j] * bj
+        u_view = @view u[(off + 1):(off + nr)]
+        if blk.is_identity
+            LA.mul!(u_view, blk.dA, b, one(ComplexF64), one(ComplexF64))
+        else
+            idxs = blk.basis_indices
+            b_blk = blk.b_blk
+            for j in eachindex(idxs)
+                b_blk[j] = b[idxs[j]]
             end
+            LA.mul!(u_view, blk.dA, b_blk, one(ComplexF64), one(ComplexF64))
         end
     end
     return nothing
@@ -186,56 +285,25 @@ end
         J::FSMat{ComplexF64},
         n::Int,
         t::ComplexF64,
-        ::Val{false},
-    )::Nothing
+        ::Val{V},
+    )::Nothing where {V}
     @inbounds for blk in blocks
-        A = blk.A1
-        idxs = blk.basis_indices
+        A = V ? update_block_A_t!(blk, t) : blk.A1
         off = blk.row_offset
         nr = blk.nrows
-        k = length(idxs)
-        for c in 1:n
-            for i in 1:nr
-                U[off + i, c] = zero(ComplexF64)
-            end
-            for j in 1:k
-                jb = J[idxs[j], c]
-                for i in 1:nr
-                    U[off + i, c] += A[i, j] * jb
+        U_view = @view U[(off + 1):(off + nr), 1:n]
+        if blk.is_identity
+            LA.mul!(U_view, A, J)
+        else
+            idxs = blk.basis_indices
+            J_blk = blk.J_blk
+            k = length(idxs)
+            for c in 1:n
+                for j in 1:k
+                    J_blk[j, c] = J[idxs[j], c]
                 end
             end
-        end
-    end
-    return nothing
-end
-
-@inline function apply_linear_jac!(
-        U::AbstractMatrix{ComplexF64},
-        blocks::Vector{LinearBlock},
-        J::FSMat{ComplexF64},
-        n::Int,
-        t::ComplexF64,
-        ::Val{true},
-    )::Nothing
-    t1 = one(ComplexF64) - t
-    @inbounds for blk in blocks
-        A0 = blk.A0
-        A1 = blk.A1
-        idxs = blk.basis_indices
-        off = blk.row_offset
-        nr = blk.nrows
-        k = length(idxs)
-        for c in 1:n
-            for i in 1:nr
-                U[off + i, c] = zero(ComplexF64)
-            end
-            for j in 1:k
-                jb = J[idxs[j], c]
-                for i in 1:nr
-                    aij = t * A0[i, j] + t1 * A1[i, j]
-                    U[off + i, c] += aij * jb
-                end
-            end
+            LA.mul!(U_view, A, J_blk)
         end
     end
     return nothing
@@ -294,6 +362,10 @@ function evaluate_and_jacobian!(
     @inbounds H.p_buf[1] = arc_u(H.γ, t)
     evaluate_and_jacobian!(H.b_val, H.b_jac, H.basis_eval, x, H.p_buf)
     if H.vary_linear
+        copyto!(H.b_0_cache, H.b_val)
+        copyto!(H.jac_x, x)
+        H.jac_t = t
+        H.has_jac = true
         apply_linear_vec!(u, H.blocks, H.b_val, t, Val(true))
         apply_linear_jac!(U, H.blocks, H.b_jac, H.n, t, Val(true))
     else
@@ -314,9 +386,13 @@ function taylor!(
     taylor!(H.b_val, Val(1), H.basis_eval, x, H.tp1)
     if H.vary_linear
         apply_linear_vec!(u, H.blocks, H.b_val, t, Val(true))
-        @inbounds H.p_buf[1] = H.tp1.data[1, 1]
-        evaluate!(H.b_prev, H.basis_eval, x, H.p_buf)
-        add_dA_vec!(u, H.blocks, H.b_prev)
+        if H.has_jac && H.jac_t === t && vec_exact_eq(x, H.jac_x)
+            add_dA_vec!(u, H.blocks, H.b_0_cache)
+        else
+            @inbounds H.p_buf[1] = H.tp1.data[1, 1]
+            evaluate!(H.b_prev, H.basis_eval, x, H.p_buf)
+            add_dA_vec!(u, H.blocks, H.b_prev)
+        end
     else
         apply_linear_vec!(u, H.blocks, H.b_val, t, Val(false))
     end
