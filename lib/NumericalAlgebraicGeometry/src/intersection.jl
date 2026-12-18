@@ -122,7 +122,7 @@ function intersect_hypersurface(
         push!(Ws, WitnessPoints(flagW[2][1], flagW[2][2], Vector{Vector{ComplexF64}}()))
     Hᵤ = WitnessSet(
         System(heqs; parameters = empty(vars_u), variables = vars_u), flagH[1][1],
-        [ComplexF64[x; cH] for x in solutions(H)],
+        [ComplexF64[x; cH] for x in solutions(H)]; geometry,
     )
 
     intersect_state = RegenerationState(
@@ -196,69 +196,6 @@ function deduplicate_witness_points(
     return pts[first.(clusters(scaled; atol, rtol))]
 end
 
-function merge_same_dim_witness_sets(
-        sets::Vector{WitnessSet},
-        opts::IntersectionOptions,
-        rng::Random.MersenneTwister,
-        run::RunSettings,
-    )::Vector{WitnessSet}
-    length(sets) <= 1 && return sets
-    by_dim = Dict{Int, Vector{WitnessSet}}()
-    for W in sets
-        push!(get!(by_dim, dim(W), WitnessSet[]), W)
-    end
-    dims = sort!(collect(keys(by_dim)); rev = true)
-    merged = WitnessSet[]
-    sizehint!(merged, length(dims))
-    for d in dims
-        group = by_dim[d]
-        if length(group) == 1
-            push!(merged, group[1])
-            continue
-        end
-        base = group[1]
-        L_target = subspace(base)
-        geometry = base.geometry
-        pts = copy(solutions(base))
-        inconc = copy(inconclusive_points(base))
-        lost = statistics(base).lost_paths
-        inconc_q = statistics(base).inconclusive_queries
-        mono_stopped = base.monodromy_stopped
-        move_opts = (;
-            coords = SubspaceCoords.AUTO,
-            tracker_options = opts.tracker_options,
-            endgame_options = opts.endgame_options,
-        )
-        for k in 2:length(group)
-            Wk = group[k]
-            if d == 0 || (degree(Wk) == 0 && isempty(Wk.inconclusive))
-                append!(pts, solutions(Wk))
-                append!(inconc, inconclusive_points(Wk))
-                lost += statistics(Wk).lost_paths
-            else
-                moved = move_slice(
-                    Wk, L_target, move_opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true),
-                )
-                append!(pts, solutions(moved))
-                append!(inconc, inconclusive_points(moved))
-                lost += statistics(moved).lost_paths
-            end
-            inconc_q += statistics(Wk).inconclusive_queries
-            mono_stopped |= Wk.monodromy_stopped
-        end
-        pts = deduplicate_witness_points(pts, geometry, rng, opts.atol, opts.rtol)
-        push!(
-            merged,
-            WitnessSet(
-                system(base), L_target, pts;
-                geometry, inconclusive = inconc, inconclusive_queries = inconc_q,
-                lost_paths = lost, monodromy_stopped = mono_stopped,
-            ),
-        )
-    end
-    return merged
-end
-
 function strip_witness_diagnostics(W::WitnessSet)::Tuple{WitnessSet, Int, Int, Bool}
     stats = statistics(W)
     clean = WitnessSet(
@@ -282,22 +219,6 @@ function sample_well_conditioned_matrix(
     return Matrix{ComplexF64}(LA.I, n, n)
 end
 
-function random_diagonal_equations(
-        rng::Random.MersenneTwister, vars::Vector{Expression}, y_vars::Vector{Expression},
-    )::Vector{Expression}
-    n = length(vars)
-    R = sample_well_conditioned_matrix(rng, n)
-    eqs = Vector{Expression}(undef, n)
-    for i in 1:n
-        acc = Expression(0)
-        for j in 1:n
-            acc += R[i, j] * (vars[j] - y_vars[j])
-        end
-        eqs[i] = acc
-    end
-    return eqs
-end
-
 function intersect_sequential_equations(
         W::WitnessSet,
         eqs::Vector{Expression},
@@ -307,44 +228,100 @@ function intersect_sequential_equations(
         run::RunSettings,
     )::Tuple{Vector{WitnessSet}, Int, Int, Bool}
     W_clean, total_lost, total_inconc, total_mono = strip_witness_diagnostics(W)
-    if degree(W_clean) == 0 && isempty(W_clean.inconclusive)
+    total_inconc += length(W_clean.inconclusive)
+    if degree(W_clean) == 0
         return (WitnessSet[], total_lost, total_inconc, total_mono)
     end
-    current = WitnessSet[W_clean]
-    for f in eqs
-        H_sys = System(Expression[f]; variables = vars)
-        H_raw = hypersurface_witness_set(H_sys, rng, opts, run, W.geometry)
+
+    geometry = W_clean.geometry
+    eqs_W = regeneration_equations(system(W_clean))
+    d₀ = dim(W_clean)
+    depth = min(d₀, length(eqs)) + 1
+
+    u = unique_variable(:u, vars, Expression[])
+    vars_u = Expression[vars; u]
+    flag = get_flag(1:depth, subspace(W_clean), rng)
+    cW = u_value(flag[1][1])
+    Ws = Vector{WitnessPoints}(undef, depth)
+    Ws[1] = WitnessPoints(
+        flag[1][1], flag[1][2], [ComplexF64[x; cW] for x in solutions(W_clean)],
+    )
+    for k in 2:depth
+        Ws[k] = WitnessPoints(flag[k][1], flag[k][2], Vector{Vector{ComplexF64}}())
+    end
+
+    ℓ_coeffs = geometry == Geometry.PROJECTIVE ? randn(rng, length(vars)) : Float64[]
+    ℓ = linear_form([eqs_W; eqs], vars, ℓ_coeffs)
+    cur_eqs = copy(eqs_W)
+
+    for (j, h) in enumerate(eqs)
+        H_sys = System(Expression[h]; variables = vars)
+        H_raw = hypersurface_witness_set(H_sys, rng, opts, run, geometry)
         H_clean, h_lost, h_inconc, h_mono = strip_witness_diagnostics(H_raw)
         total_lost += h_lost
-        total_inconc += h_inconc
+        total_inconc += h_inconc + length(H_clean.inconclusive)
         total_mono |= h_mono
-        next_sets = WitnessSet[]
-        for Wi in current
-            append!(
-                next_sets,
-                intersect_hypersurface(Wi, H_clean, opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true)),
-            )
-        end
-        merged = merge_same_dim_witness_sets(next_sets, opts, rng, run)
-        if length(merged) > 1
-            remove_contained_points!(
-                merged, rng, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), opts.atol, opts.rtol,
-            )
-        end
-        kept = WitnessSet[]
-        for Wi in merged
-            Wi_clean, w_lost, w_inconc, w_mono = strip_witness_diagnostics(Wi)
-            total_lost += w_lost
-            total_inconc += w_inconc
-            total_mono |= w_mono
-            if degree(Wi_clean) > 0 || !isempty(Wi_clean.inconclusive)
-                push!(kept, Wi_clean)
+        flagH = get_flag(1:1, subspace(H_clean), rng)
+        cH = u_value(flagH[1][1])
+        Hᵤ = WitnessSet(
+            System(Expression[h]; parameters = empty(vars_u), variables = vars_u),
+            flagH[1][1],
+            [ComplexF64[x; cH] for x in solutions(H_clean)];
+            geometry,
+        )
+
+        step_run = RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true)
+        state = RegenerationState(
+            [cur_eqs; h], vars_u, u, length(cur_eqs) + 1, depth,
+            System(cur_eqs; parameters = empty(vars_u), variables = vars_u),
+            geometry, ℓ, ℓ_coeffs,
+            opts.tracker_options, opts.endgame_options, rng,
+        )
+        max_k = min(j, depth)
+        for k in max_k:-1:1
+            degree(Ws[k]) == 0 && continue
+            if k < depth
+                intersect_with_hypersurface!(
+                    Ws[k], Hᵤ, Ws[k + 1], state, step_run, opts.atol, opts.rtol,
+                )
+            else
+                intersect_with_hypersurface!(
+                    Ws[k], Hᵤ, state, step_run, opts.atol, opts.rtol,
+                )
             end
         end
-        current = kept
-        isempty(current) && break
+        for k in 1:min(j + 1, depth)
+            if degree(Ws[k]) > 1
+                Ws[k].R = deduplicate_witness_points(
+                    Ws[k].R, geometry, rng, opts.atol, opts.rtol,
+                )
+            end
+        end
+        push!(cur_eqs, h)
+        G_cur = System(cur_eqs; parameters = empty(vars), variables = vars)
+        fill_up!(Ws, opts, G_cur, rng, step_run)
+        place_singular_endpoints!(Ws, G_cur, geometry, rng, step_run, opts.atol, opts.rtol)
+        all(w -> degree(w) == 0, Ws) && break
     end
-    return (current, total_lost, total_inconc, total_mono)
+
+    G_final = System([eqs_W; eqs]; parameters = empty(vars), variables = vars)
+    out = WitnessSet[u_transform(Wi, G_final, geometry) for Wi in Ws]
+    if length(out) > 1
+        remove_contained_points!(
+            out, rng, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), opts.atol, opts.rtol,
+        )
+    end
+    kept = WitnessSet[]
+    for Wi in out
+        if degree(Wi) > 0 || !isempty(Wi.inconclusive)
+            push!(kept, Wi)
+        else
+            total_lost += statistics(Wi).lost_paths
+            total_inconc += statistics(Wi).inconclusive_queries
+            total_mono |= Wi.monodromy_stopped
+        end
+    end
+    return (kept, total_lost, total_inconc, total_mono)
 end
 
 function product_witness_set(
@@ -439,38 +416,6 @@ function product_witness_set(
     return WitnessSet(F_prod, L_prod, pts_prod; geometry)
 end
 
-function project_diagonal_witness_set(
-        W_diag::WitnessSet,
-        G::System,
-        n::Int,
-        extra_lost::Int,
-        extra_inconc::Int,
-        extra_mono::Bool,
-    )::WitnessSet
-    geometry = W_diag.geometry
-    E = extrinsic(subspace(W_diag))
-    k = size(E.A, 1)
-    A_proj = Matrix{ComplexF64}(undef, k, n)
-    @inbounds for j in 1:n, i in 1:k
-        A_proj[i, j] = E.A[i, j] + E.A[i, n + j]
-    end
-    L_proj = if geometry == Geometry.PROJECTIVE
-        AffineSubspace(A_proj)
-    else
-        AffineSubspace(A_proj, copy(E.b))
-    end
-    pts_proj = [p[1:n] for p in solutions(W_diag)]
-    inconc_proj = [p[1:n] for p in inconclusive_points(W_diag)]
-    return WitnessSet(
-        G, L_proj, pts_proj;
-        geometry,
-        inconclusive = inconc_proj,
-        inconclusive_queries = statistics(W_diag).inconclusive_queries + extra_inconc,
-        lost_paths = statistics(W_diag).lost_paths + extra_lost,
-        monodromy_stopped = W_diag.monodromy_stopped || extra_mono,
-    )
-end
-
 function empty_diagnostic_witness_set(
         G::System,
         geometry::Geometry.T,
@@ -488,6 +433,316 @@ function empty_diagnostic_witness_set(
         ),
         s,
     )
+end
+
+mutable struct DiagonalLevel
+    const dim::Int
+    const slice::AffineSubspace{ComplexF64}
+    R::Vector{Vector{ComplexF64}}
+    singular::Vector{SingularEndpoint}
+    lost_paths::Int
+    inconclusive_queries::Int
+    monodromy_stopped::Bool
+end
+
+function fill_up_levels!(
+        levels::Vector{DiagonalLevel}, opts::IntersectionOptions, F::System,
+        geometry::Geometry.T, rng::Random.MersenneTwister, run::RunSettings,
+    )::Nothing
+    for lv in levels
+        (lv.dim > 0 && !isempty(lv.R)) || continue
+        distinct = length(lv.R) > 1 ?
+            deduplicate_witness_points(lv.R, geometry, rng, opts.atol, opts.rtol) : lv.R
+        if fill_up_trace_precheck(
+                F, lv.slice, distinct, opts.trace_tol, opts.tracker_options, rng, run,
+            )
+            lv.R = distinct
+        else
+            monodromy = stage_monodromy(
+                distinct, lv.slice, opts.tracker_options,
+                opts.monodromy_options, opts.atol, opts.rtol;
+                trace_tol = opts.trace_tol,
+            )
+            res = solve(F, monodromy, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true))
+            lv.monodromy_stopped |= return_code(res) != MonodromyCode.SUCCESS
+            lv.R = deduplicate_witness_points(
+                solutions(res), geometry, rng, opts.atol, opts.rtol,
+            )
+        end
+    end
+    return nothing
+end
+
+function place_singular_levels!(
+        levels::Vector{DiagonalLevel}, F::System, geometry::Geometry.T,
+        rng::Random.MersenneTwister, run::RunSettings, atol::Float64, rtol::Float64,
+    )::Nothing
+    last_sing = findlast(lv -> !isempty(lv.singular), levels)
+    last_sing === nothing && return nothing
+    transformed = Vector{WitnessSet}(undef, last_sing - 1)
+    has_transformed = falses(last_sing - 1)
+    for k in 1:(last_sing - 1)
+        if !isempty(levels[k].R)
+            transformed[k] = WitnessSet(F, levels[k].slice, levels[k].R; geometry)
+            has_transformed[k] = true
+        end
+    end
+    base_opts = membership_options(atol, rtol)
+    for c in eachindex(levels)
+        E = levels[c].singular
+        isempty(E) && continue
+        pts = Vector{ComplexF64}[e.point for e in E]
+        rtols = Float64[max(rtol, e.rtol) for e in E]
+        unresolved = trues(length(E))
+        for k in 1:(c - 1)
+            has_transformed[k] || continue
+            idx = findall(unresolved)
+            isempty(idx) && break
+            Y = transformed[k]
+            query(sub) = membership_codes(
+                pts[sub], Y, base_opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), true, rtols[sub],
+            )
+            codes = decide_membership!(query(idx)) do sub_k
+                query(idx[sub_k])
+            end
+            for (pos, code) in zip(idx, codes)
+                code == MembershipCode.MEMBER && (unresolved[pos] = false)
+            end
+        end
+        levels[c].lost_paths += count(unresolved)
+        empty!(E)
+    end
+    return nothing
+end
+
+function slice_subspace_rows(
+        A::Matrix{ComplexF64}, b::Vector{ComplexF64}, rows::UnitRange{Int},
+        geometry::Geometry.T,
+    )::AffineSubspace{ComplexF64}
+    if geometry == Geometry.PROJECTIVE
+        return AffineSubspace(ExtrinsicDescription(A[rows, :], zeros(ComplexF64, length(rows)); orthonormal = true))
+    end
+    return AffineSubspace(ExtrinsicDescription(A[rows, :], b[rows]; orthonormal = true))
+end
+
+# Intrinsic linear-slice diagonal intersection: replaces `n` hypersurface solves,
+# `u`-homotopies, and membership tracks with direct linear-slice subspace moves on
+# `F_prod = [F₁(x); F₂(y)]` whose intrinsic dimension shrinks toward `n - d`.
+function intersect_diagonal_intrinsic(
+        W_prod::WitnessSet,
+        G::System,
+        vars::Vector{Expression},
+        y_vars::Vector{Expression},
+        vars_xy::Vector{Expression},
+        max_dim::Int,
+        opts::IntersectionOptions,
+        rng::Random.MersenneTwister,
+        run::RunSettings,
+    )::Tuple{Vector{WitnessSet}, Int, Int, Bool}
+    n = length(vars)
+    geometry = W_prod.geometry
+    F_prod = system(W_prod)
+    eqs_prod = regeneration_equations(F_prod)
+    E_gen = extrinsic(subspace(W_prod))
+    A_gen = E_gen.A
+    b_gen = E_gen.b
+    D = size(A_gen, 1)
+    depth = min(D, n) + 1
+
+    # Random invertible combinations R * (x - y) = 0 cut out the same diagonal x = y
+    # while keeping intermediate slices off the singular join vertices {0} × V₂ and V₁ × {0}.
+    R = sample_well_conditioned_matrix(rng, n)
+    A_diag = Matrix{ComplexF64}(undef, n, 2n)
+    diag_eqs = Vector{Expression}(undef, n)
+    for i in 1:n
+        row_norm = 0.0
+        @inbounds for j in 1:n
+            row_norm += 2.0 * abs2(R[i, j])
+        end
+        inv_nrm = inv(sqrt(row_norm))
+        acc = Expression(0)
+        for j in 1:n
+            c = R[i, j] * inv_nrm
+            @inbounds A_diag[i, j] = c
+            @inbounds A_diag[i, n + j] = -c
+            acc += c * (vars[j] - y_vars[j])
+        end
+        diag_eqs[i] = acc
+    end
+
+    levels = Vector{DiagonalLevel}(undef, depth)
+    for k in 1:depth
+        d_k = D - (k - 1)
+        rows = k <= D ? (k:D) : ((D + 1):D)
+        levels[k] = DiagonalLevel(
+            d_k,
+            slice_subspace_rows(A_gen, b_gen, rows, geometry),
+            k == 1 ? copy(solutions(W_prod)) : Vector{Vector{ComplexF64}}(),
+            SingularEndpoint[],
+            0,
+            0,
+            false,
+        )
+    end
+
+    seq_lost = statistics(W_prod).lost_paths
+    seq_inconc = statistics(W_prod).inconclusive_queries + length(W_prod.inconclusive)
+    seq_mono = W_prod.monodromy_stopped
+
+    h_j = Vector{ComplexF64}(undef, 2n)
+    for j in 1:n
+        @inbounds for col in 1:2n
+            h_j[col] = A_diag[j, col]
+        end
+        step_run = RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true)
+        max_k = min(j, depth)
+        for k in max_k:-1:1
+            pts = levels[k].R
+            isempty(pts) && continue
+            on_h = Vector{ComplexF64}[]
+            off_h = Vector{ComplexF64}[]
+            for p in pts
+                scale = geometry == Geometry.PROJECTIVE ? LA.norm(p) : max(1.0, LA.norm(p))
+                if abs(bilinear_dot(h_j, p)) <= max(opts.atol, opts.rtol * scale)
+                    push!(on_h, p)
+                else
+                    push!(off_h, p)
+                end
+            end
+            levels[k].R = on_h
+            (k < depth && !isempty(off_h)) || continue
+
+            levels[k].monodromy_stopped && (levels[k + 1].monodromy_stopped = true)
+            d_k = levels[k].dim
+            m_rows = (j - 1) + d_k
+            max_rows = 2n - (geometry == Geometry.PROJECTIVE)
+            if m_rows >= max_rows
+                levels[k + 1].lost_paths += length(off_h)
+                continue
+            end
+            A_start = Matrix{ComplexF64}(undef, m_rows, 2n)
+            A_target = Matrix{ComplexF64}(undef, m_rows, 2n)
+            if j > 1
+                @inbounds A_start[1:(j - 1), :] .= @view(A_diag[1:(j - 1), :])
+                @inbounds A_target[1:(j - 1), :] .= @view(A_diag[1:(j - 1), :])
+            end
+            @inbounds A_start[j, :] .= @view(A_gen[k, :])
+            @inbounds A_target[j, :] .= @view(A_diag[j, :])
+            if k < D
+                @inbounds A_start[(j + 1):m_rows, :] .= @view(A_gen[(k + 1):D, :])
+                @inbounds A_target[(j + 1):m_rows, :] .= @view(A_gen[(k + 1):D, :])
+            end
+            L_start, L_target = if geometry == Geometry.PROJECTIVE
+                AffineSubspace(A_start), AffineSubspace(A_target)
+            else
+                b_start = zeros(ComplexF64, m_rows)
+                b_target = zeros(ComplexF64, m_rows)
+                @inbounds b_start[j] = b_gen[k]
+                if k < D
+                    @inbounds b_start[(j + 1):m_rows] .= @view(b_gen[(k + 1):D])
+                    @inbounds b_target[(j + 1):m_rows] .= @view(b_gen[(k + 1):D])
+                end
+                AffineSubspace(A_start, b_start), AffineSubspace(A_target, b_target)
+            end
+
+            cont = Continuation(
+                off_h, L_start => L_target;
+                coords = SubspaceCoords.AUTO,
+                tracker_options = opts.tracker_options,
+                endgame_options = opts.endgame_options,
+            )
+            res = solve(F_prod, cont, RunSettings(step_run; seed = rand(rng, UInt32), show_progress = false, nested = true))
+            next_lv = levels[k + 1]
+            for pr in path_results(res)
+                if is_success(pr) && !is_singular(pr)
+                    push!(next_lv.R, solution(pr))
+                elseif is_singular(pr)
+                    r = accuracy(pr)
+                    push!(next_lv.singular, SingularEndpoint(solution(pr), isfinite(r) ? r : 0.0))
+                elseif is_failed(pr) && last(last_path_point(pr)) >= opts.endgame_options.endgame_start
+                    next_lv.lost_paths += 1
+                end
+            end
+        end
+
+        for k in 1:min(j + 1, depth)
+            if length(levels[k].R) > 1
+                levels[k].R = deduplicate_witness_points(
+                    levels[k].R, geometry, rng, opts.atol, opts.rtol,
+                )
+            end
+        end
+
+        if j < n
+            need_post = any(
+                k -> (levels[k].dim > 0 && !isempty(levels[k].R)) || !isempty(levels[k].singular),
+                1:min(j + 1, depth),
+            )
+            if need_post
+                F_j = System([eqs_prod; diag_eqs[1:j]]; variables = vars_xy)
+                active_lvs = levels[1:min(j + 1, depth)]
+                fill_up_levels!(active_lvs, opts, F_j, geometry, rng, step_run)
+                place_singular_levels!(active_lvs, F_j, geometry, rng, step_run, opts.atol, opts.rtol)
+            end
+            all(lv -> isempty(lv.R) && isempty(lv.singular), levels) && break
+        end
+    end
+
+    # Project directly to n-variable space before the final fill-up and singular check.
+    proj_levels = DiagonalLevel[]
+    for lv in levels
+        if lv.dim > max_dim
+            seq_lost += lv.lost_paths + length(lv.singular)
+            seq_inconc += lv.inconclusive_queries
+            seq_mono |= lv.monodromy_stopped
+            continue
+        end
+        E_lv = extrinsic(lv.slice)
+        k_rows = size(E_lv.A, 1)
+        A_proj = Matrix{ComplexF64}(undef, k_rows, n)
+        @inbounds for col in 1:n, row in 1:k_rows
+            A_proj[row, col] = E_lv.A[row, col] + E_lv.A[row, n + col]
+        end
+        L_proj = geometry == Geometry.PROJECTIVE ? AffineSubspace(A_proj) :
+            AffineSubspace(A_proj, copy(E_lv.b))
+        pts_proj = Vector{ComplexF64}[p[1:n] for p in lv.R]
+        if length(pts_proj) > 1
+            pts_proj = deduplicate_witness_points(pts_proj, geometry, rng, opts.atol, opts.rtol)
+        end
+        sings_proj = SingularEndpoint[SingularEndpoint(e.point[1:n], e.rtol) for e in lv.singular]
+        push!(
+            proj_levels,
+            DiagonalLevel(
+                lv.dim, L_proj, pts_proj, sings_proj,
+                lv.lost_paths, lv.inconclusive_queries, lv.monodromy_stopped,
+            ),
+        )
+    end
+
+    final_run = RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true)
+    fill_up_levels!(proj_levels, opts, G, geometry, rng, final_run)
+    place_singular_levels!(proj_levels, G, geometry, rng, final_run, opts.atol, opts.rtol)
+
+    out = WitnessSet[]
+    for lv in proj_levels
+        if !isempty(lv.R)
+            push!(
+                out,
+                WitnessSet(
+                    G, lv.slice, lv.R;
+                    geometry,
+                    inconclusive_queries = lv.inconclusive_queries,
+                    lost_paths = lv.lost_paths,
+                    monodromy_stopped = lv.monodromy_stopped,
+                ),
+            )
+        else
+            seq_lost += lv.lost_paths
+            seq_inconc += lv.inconclusive_queries
+            seq_mono |= lv.monodromy_stopped
+        end
+    end
+    return (out, seq_lost, seq_inconc, seq_mono)
 end
 
 function Base.intersect(
@@ -550,47 +805,69 @@ function Base.intersect(
         )
         W_prod = move_slice(W_prod, L_gen, move_opts, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true))
     end
-    # Random invertible combinations R * (x - y) = 0 cut out the same diagonal x = y
-    # while keeping intermediate slices off the singular join vertices {0} × V₂ and V₁ × {0}.
-    diag_eqs = random_diagonal_equations(rng, vars, y_vars)
-    diag_sets, seq_lost, seq_inconc, seq_mono = intersect_sequential_equations(
-        W_prod, diag_eqs, vars_xy, opts, rng, RunSettings(run; show_progress = false, nested = true),
+    max_dim = min(dim(W₁), dim(W₂))
+    raw_out, seq_lost, seq_inconc, seq_mono = intersect_diagonal_intrinsic(
+        W_prod, G, vars, y_vars, vars_xy, max_dim, opts, rng,
+        RunSettings(run; show_progress = false, nested = true),
     )
 
     input_lost = base_lost + seq_lost
     input_inconc = base_inconc + seq_inconc
     input_mono = base_mono || seq_mono
-    max_dim = min(dim(W₁), dim(W₂))
-    for Wd in diag_sets
-        if dim(Wd) > max_dim
-            input_lost += statistics(Wd).lost_paths
-            input_inconc += statistics(Wd).inconclusive_queries + length(Wd.inconclusive)
-            input_mono |= Wd.monodromy_stopped
-        end
-    end
-
-    out = WitnessSet[]
-    for Wd in diag_sets
-        if dim(Wd) <= max_dim
-            push!(
-                out,
-                project_diagonal_witness_set(
-                    Wd, G, n, input_lost, input_inconc, input_mono,
-                ),
-            )
-        end
+    out = if input_lost > 0 || input_inconc > 0 || input_mono
+        WitnessSet[
+            WitnessSet(
+                G, subspace(Wi), solutions(Wi);
+                geometry = Wi.geometry,
+                inconclusive = inconclusive_points(Wi),
+                inconclusive_queries = statistics(Wi).inconclusive_queries + input_inconc,
+                lost_paths = statistics(Wi).lost_paths + input_lost,
+                monodromy_stopped = Wi.monodromy_stopped || input_mono,
+            ) for Wi in raw_out
+        ]
+    else
+        raw_out
     end
     if length(out) > 1
         remove_contained_points!(
             out, rng, RunSettings(run; seed = rand(rng, UInt32), show_progress = false, nested = true), opts.atol, opts.rtol,
         )
     end
-    filter!(W -> degree(W) > 0 || !isempty(W.inconclusive), out)
-    if isempty(out) && (input_lost > 0 || input_inconc > 0 || input_mono)
+    kept_out = WitnessSet[]
+    dropped_lost = 0
+    dropped_inconc = 0
+    dropped_mono = false
+    for W in out
+        if degree(W) > 0 || !isempty(W.inconclusive)
+            push!(kept_out, W)
+        else
+            dropped_lost += statistics(W).lost_paths
+            dropped_inconc += statistics(W).inconclusive_queries
+            dropped_mono |= W.monodromy_stopped
+        end
+    end
+    out = kept_out
+    if isempty(out) && (
+            input_lost > 0 || input_inconc > 0 || input_mono ||
+                dropped_lost > 0 || dropped_inconc > 0 || dropped_mono
+        )
         return WitnessSet[
             empty_diagnostic_witness_set(
-                G, W₁.geometry, input_lost, input_inconc, input_mono, seed(run),
+                G, W₁.geometry,
+                input_lost + dropped_lost, input_inconc + dropped_inconc,
+                input_mono || dropped_mono, seed(run),
             ),
+        ]
+    elseif !isempty(out) && (dropped_lost > 0 || dropped_inconc > 0 || dropped_mono)
+        out = WitnessSet[
+            WitnessSet(
+                G, subspace(Wi), solutions(Wi);
+                geometry = Wi.geometry,
+                inconclusive = inconclusive_points(Wi),
+                inconclusive_queries = statistics(Wi).inconclusive_queries + dropped_inconc,
+                lost_paths = statistics(Wi).lost_paths + dropped_lost,
+                monodromy_stopped = Wi.monodromy_stopped || dropped_mono,
+            ) for Wi in out
         ]
     end
     sort!(out; lt = dim_greater)

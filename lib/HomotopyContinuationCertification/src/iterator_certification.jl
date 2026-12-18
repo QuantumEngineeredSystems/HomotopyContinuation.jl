@@ -307,6 +307,7 @@ mutable struct PassWorkerState{P}
     const payloads::Vector{P}
     const arf_a::Arblib.Arf
     const arf_b::Arblib.Arf
+    const arb_tmp::Arblib.Arb
     ntracked::Int
     ncandidates::Int
     certified::Int
@@ -335,6 +336,7 @@ function certified_pass(
             st = PassWorkerState{Payload}(
                 take!(caches), Payload[],
                 Arblib.Arf(; prec = 53), Arblib.Arf(; prec = 53),
+                Arblib.Arb(; prec = 53),
                 0, 0, 0,
             )
             Base.@lock lk push!(worker_states, st)
@@ -349,7 +351,7 @@ function certified_pass(
                 ctx.is_real_system, CertT, alg.max_precision, alg.refine, 53,
             )
             certified = cert.certified
-            certified && push!(st.payloads, keep(k, cert, st.arf_a, st.arf_b))
+            certified && push!(st.payloads, keep(k, cert, st.arf_a, st.arf_b, st.arb_tmp))
             if counting
                 st.ncandidates += 1
                 certified && (st.certified += 1)
@@ -422,7 +424,15 @@ function project(
         cert::AbstractSolutionCertificate, coordinate::Int,
         a::Arblib.Arf = Arblib.Arf(; prec = 53),
         b::Arblib.Arf = Arblib.Arf(; prec = 53),
+        tmp::Arblib.Arb = Arblib.Arb(; prec = 53),
     )
+    if cert isa SolutionCertificate && !isempty(cert.I_f64)
+        x = real(cert.I_f64[coordinate])
+        Arblib.midref(tmp)[] = mid(x)
+        Arblib.radref(tmp)[] = rad(x)
+        Arblib.get_interval!(a, b, tmp; prec = 53)
+        return Arblib.get_d(a, RoundDown), Arblib.get_d(b, RoundUp)
+    end
     I = enclosure(cert)::AcbMatrix
     re = real(IComplexF64(Arblib.ref(I, coordinate, 1), a, b))
     return re.lo, re.hi
@@ -433,7 +443,7 @@ function entry_pass(
     )
     coordinate = ctx.options.coordinate
     return certified_pass(
-        (k, cert, a, b) -> BSPLeafEntry(k, project(cert, coordinate, a, b)...),
+        (k, cert, a, b, tmp) -> BSPLeafEntry(k, project(cert, coordinate, a, b, tmp)...),
         BSPLeafEntry, ri, ctx,
     )
 end
@@ -442,7 +452,7 @@ certificate_pass(
     ri::ResultIterator,
     ctx::IteratorCertificationContext{S, Pred, CertT},
 ) where {S, Pred, CertT} =
-    certified_pass((_, cert, _, _) -> cert, CertT, ri, ctx)
+    certified_pass((_, cert, _, _, _) -> cert, CertT, ri, ctx)
 
 # Half-open on the right, the way `ensure_leaf!` files an enclosure.
 inside(entry::BSPLeafEntry, lo::Float64, hi::Float64)::Bool =

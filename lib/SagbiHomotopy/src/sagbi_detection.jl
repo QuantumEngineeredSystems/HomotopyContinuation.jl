@@ -997,7 +997,9 @@ function infer_basis_variables(
 end
 
 function extract_basis_exponents(
-        groups::Vector{Vector{Expression}}, vars::Vector{Expression},
+        groups::Vector{Vector{Expression}},
+        vars::Vector{Expression},
+        ec_cache::Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}} = Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}}(),
     )::Tuple{Vector{Matrix{Int32}}, Vector{Vector{ComplexF64}}, Vector{UnitRange{Int}}}
     flat_E = Matrix{Int32}[]
     flat_C = Vector{ComplexF64}[]
@@ -1006,7 +1008,9 @@ function extract_basis_exponents(
     for grp in groups
         start_i = offset + 1
         for p in grp
-            E, C = exponents_coefficients(p, vars)
+            E, C = get!(ec_cache, p) do
+                exponents_coefficients(p, vars)
+            end
             push!(flat_E, E)
             push!(flat_C, C)
             offset += 1
@@ -1356,6 +1360,28 @@ function search_sagbi_cones(
     return false, Int[]
 end
 
+function detect_sagbi_weight_from_cache(
+        groups::Vector{Vector{Expression}},
+        vars::Vector{Expression},
+        ec_cache::Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}},
+        search_all_orthants::Bool,
+    )::SagbiWeightResult
+    n = length(vars)
+    flat_E, flat_C, block_ranges = extract_basis_exponents(groups, vars, ec_cache)
+    supports = deduplicated_shifted_supports(flat_E)
+
+    ok_rat, rat_polys = build_rational_polys(flat_E, flat_C)
+    if ok_rat
+        return detect_sagbi_weight_compiled(
+            supports, flat_E, rat_polys, block_ranges, n, 0.0, search_all_orthants,
+        )
+    end
+    cplx_polys, tol = build_complex_polys(flat_E, flat_C)
+    return detect_sagbi_weight_compiled(
+        supports, flat_E, cplx_polys, block_ranges, n, tol, search_all_orthants,
+    )
+end
+
 """
     detect_sagbi_weight(basis; variables = Expression[], search_all_orthants = true) -> SagbiWeightResult
 
@@ -1373,20 +1399,8 @@ function detect_sagbi_weight(
     )::SagbiWeightResult
     groups = normalize_basis(basis)
     vars = infer_basis_variables(groups, variables)
-    n = length(vars)
-    flat_E, flat_C, block_ranges = extract_basis_exponents(groups, vars)
-    supports = deduplicated_shifted_supports(flat_E)
-
-    ok_rat, rat_polys = build_rational_polys(flat_E, flat_C)
-    if ok_rat
-        return detect_sagbi_weight_compiled(
-            supports, flat_E, rat_polys, block_ranges, n, 0.0, search_all_orthants,
-        )
-    end
-    cplx_polys, tol = build_complex_polys(flat_E, flat_C)
-    return detect_sagbi_weight_compiled(
-        supports, flat_E, cplx_polys, block_ranges, n, tol, search_all_orthants,
-    )
+    ec_cache = Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}}()
+    return detect_sagbi_weight_from_cache(groups, vars, ec_cache, search_all_orthants)
 end
 
 function detect_sagbi_weight_compiled(

@@ -443,6 +443,7 @@ function build_shared_basis(
         w::Vector{Int},
         u_var::Expression,
         compile::CompileMode.T,
+        ec_cache::Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}} = Dict{Expression, Tuple{Matrix{Int32}, Vector{ComplexF64}}}(),
     )::Tuple{EvaluatorKernels, Vector{Vector{Int}}}
     expr_to_idx = Dict{Expression, Int}()
     deformed_uniq = Expression[]
@@ -456,7 +457,10 @@ function build_shared_basis(
             if idx == 0
                 idx = length(deformed_uniq) + 1
                 expr_to_idx[p] = idx
-                push!(deformed_uniq, weight_deformation(p, S.variables, w, u_var))
+                E, C = get!(ec_cache, p) do
+                    exponents_coefficients(p, S.variables)
+                end
+                push!(deformed_uniq, weight_deformation_from_ec(E, C, S.variables, w, u_var))
             end
             idxs[j] = idx
         end
