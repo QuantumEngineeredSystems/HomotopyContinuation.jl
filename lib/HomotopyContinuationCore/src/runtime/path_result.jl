@@ -314,6 +314,7 @@ function to_ambient(r::PathResult, H::IntrinsicSubspaceHomotopy)::PathResult
 end
 
 with_projective_groups(r::PathResult, groups::Vector{Vector{Int}})::PathResult =
+    (r.projective_groups === groups || (isempty(r.projective_groups) && isempty(groups))) ? r :
     with_fields(r, (projective_groups = groups,))
 
 # The largest-modulus coordinate is the pivot because it is the best conditioned
@@ -422,15 +423,17 @@ function PathResult(
         tracker::Tracker;
         path_number::Int = 0,
         start_solution::Vector{ComplexF64} = ComplexF64[],
+        projective_groups::Vector{Vector{Int}} = Vector{Int}[],
     )
     state = tracker.state
     t = real(state.segment.t)
     residual = homotopy_residual!(
         tracker.corrector.r, tracker.homotopy, state.x, state.segment.t,
     )
+    sol = Vector{ComplexF64}(state.x)
     return PathResult(
         tracker_code_to_path_code(state.code),
-        Vector{ComplexF64}(state.x),
+        sol,
         t,
         state.accuracy,
         state.ω,
@@ -443,13 +446,13 @@ function PathResult(
         state.rejected_steps,
         0,
         state.used_extended_prec,
-        Vector{ComplexF64}(state.x),
+        sol,
         t,
         path_number,
         start_solution,
         Float64[],
         0,
-        Vector{Int}[],
+        projective_groups,
     )
 end
 
@@ -457,6 +460,7 @@ function PathResult(
         eg::EndgameTracker;
         path_number::Int = 0,
         start_solution::Vector{ComplexF64} = ComplexF64[],
+        projective_groups::Vector{Vector{Int}} = Vector{Int}[],
     )
     state = eg.state
     ts = eg.tracker.state
@@ -467,6 +471,7 @@ function PathResult(
     else
         Vector{ComplexF64}(ts.x)
     end
+    last_point = success ? Vector{ComplexF64}(ts.x) : solution
 
     t = if success
         0.0
@@ -499,13 +504,13 @@ function PathResult(
         ts.rejected_steps,
         state.steps_eg,
         ts.used_extended_prec,
-        Vector{ComplexF64}(ts.x),
+        last_point,
         real(ts.segment.t),
         path_number,
         start_solution,
         valuation,
         0,
-        Vector{Int}[],
+        projective_groups,
     )
 end
 
@@ -532,8 +537,9 @@ function track(
         interval::Pair{<:Number, <:Number} = 1.0 => 0.0,
     )::PathResult
     track!(tracker, x₀, interval)
-    return with_projective_groups(
-        PathResult(tracker; start_solution = Vector{ComplexF64}(x₀)),
-        projective_groups(tracker),
+    return PathResult(
+        tracker;
+        start_solution = Vector{ComplexF64}(x₀),
+        projective_groups = projective_groups(tracker),
     )
 end

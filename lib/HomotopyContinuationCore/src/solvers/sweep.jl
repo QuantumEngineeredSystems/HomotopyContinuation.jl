@@ -42,23 +42,116 @@ function (w::SweepWork)(state::SweepState, f::Int)::PathResult
 end
 
 
-mutable struct SweepReport{P}
-    const progress::P
-    const remaining::Vector{Int}
-    const npaths::Int
-    tracked::Int
-    solved::Int
+struct SweepTargetWork{P, Q} <: PathWork{Result}
+    plan::P
+    qs::Vector{Q}
+    npaths::Int
+    first_target::Int
 end
 
-SweepReport(progress::P, n_targets::Int, npaths::Int) where {P} =
-    SweepReport{P}(progress, fill(npaths, n_targets), npaths, 0, 0)
+path_worker(w::SweepTargetWork) = SweepState(path_worker(w.plan), 0)
+
+builds_independent_workers(w::SweepTargetWork)::Bool = builds_independent_workers(w.plan)
+work_modules(w::SweepTargetWork) = work_modules(w.plan)
+
+function (w::SweepTargetWork)(state::SweepState, k::Int)::Result
+    if state.targeted != k
+        retarget!(state.worker, w.qs[k - w.first_target + 1])
+        state.targeted = k
+    end
+    np = w.npaths
+    prs = Vector{PathResult}(undef, np)
+    @inbounds for i in 1:np
+        prs[i] = w.plan(state.worker, i)
+    end
+    return finalize_result(prs, np, w.plan.seed, ExcessCheckers())
+end
+
+
+struct SweepReport{P}
+    progress::P
+    remaining::Vector{Threads.Atomic{Int}}
+    npaths::Int
+    atomic_tracked::Threads.Atomic{Int}
+    atomic_solved::Threads.Atomic{Int}
+    next_draw_ns::Threads.Atomic{UInt64}
+    dt_ns::UInt64
+    draw_lock::ReentrantLock
+end
+
+function SweepReport(progress::P, n_targets::Int, npaths::Int) where {P}
+    dt_ns = progress_dt_ns(progress)
+    return SweepReport{P}(
+        progress,
+        Threads.Atomic{Int}[Threads.Atomic{Int}(npaths) for _ in 1:n_targets],
+        npaths,
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{Int}(0),
+        Threads.Atomic{UInt64}(time_ns() + dt_ns + UInt64(300_000_000)),
+        dt_ns,
+        ReentrantLock(),
+    )
+end
+
+is_unordered_report(::SweepReport{ProgressBar}, ::NoStop)::Bool = true
+
+function draw_atomic_sweep_progress!(
+        r::SweepReport{ProgressBar}, nsolved::Int = r.atomic_solved[],
+    )::Nothing
+    update_many_progress!(r.progress, nsolved, r.atomic_tracked[], true)
+    return nothing
+end
+
+function maybe_draw_sweep_progress!(r::SweepReport{ProgressBar}, nsolved::Int)::Nothing
+    if time_ns() >= r.next_draw_ns[]
+        if trylock(r.draw_lock)
+            try
+                c = min(r.atomic_solved[], r.progress.n - 1)
+                c > r.progress.counter && draw_atomic_sweep_progress!(r, c)
+                r.next_draw_ns[] = time_ns() + r.dt_ns
+            finally
+                unlock(r.draw_lock)
+            end
+        end
+    end
+    return nothing
+end
+
+function report_unordered!(r::SweepReport{ProgressBar}, f::Int, ::PathResult)::Nothing
+    k = fld1(f, r.npaths)
+    Threads.atomic_add!(r.atomic_tracked, 1)
+    rem = Threads.atomic_sub!(r.remaining[k], 1) - 1
+    nsolved = rem == 0 ? Threads.atomic_add!(r.atomic_solved, 1) + 1 : r.atomic_solved[]
+    maybe_draw_sweep_progress!(r, nsolved)
+    return nothing
+end
+
+function report_unordered!(r::SweepReport{ProgressBar}, ::Int, ::Result)::Nothing
+    Threads.atomic_add!(r.atomic_tracked, r.npaths)
+    nsolved = Threads.atomic_add!(r.atomic_solved, 1) + 1
+    maybe_draw_sweep_progress!(r, nsolved)
+    return nothing
+end
+
+function flush_report!(r::SweepReport{ProgressBar})::Nothing
+    nsolved = r.atomic_solved[]
+    nsolved > 0 && r.progress.counter < nsolved && draw_atomic_sweep_progress!(r)
+    return nothing
+end
 
 function (r::SweepReport)(f::Int, ::PathResult)::Nothing
     k = fld1(f, r.npaths)
-    r.tracked += 1
-    r.remaining[k] -= 1
-    iszero(r.remaining[k]) && (r.solved += 1)
-    update_many_progress!(r.progress, r.solved, r.tracked)
+    ntracked = Threads.atomic_add!(r.atomic_tracked, 1) + 1
+    rem = Threads.atomic_sub!(r.remaining[k], 1) - 1
+    nsolved = rem == 0 ? Threads.atomic_add!(r.atomic_solved, 1) + 1 : r.atomic_solved[]
+    update_many_progress!(r.progress, nsolved, ntracked)
+    return nothing
+end
+
+function (r::SweepReport)(::Int, ::Result)::Nothing
+    ntracked = Threads.atomic_add!(r.atomic_tracked, r.npaths) + r.npaths
+    nsolved = Threads.atomic_add!(r.atomic_solved, 1) + 1
+    update_many_progress!(r.progress, nsolved, ntracked)
     return nothing
 end
 
@@ -79,6 +172,16 @@ function track_targets(
         ks::UnitRange{Int}, report::P,
     )::Vector{Result} where {Q, P}
     np = length(cache.plan.starts)
+    # Schedule whole targets per worker whenever enough targets exist to saturate the
+    # executor: avoids retarget thrashing (including subspace geodesic SVDs) and runs
+    # `finalize_result` clustering in parallel across workers. Fall back to path-level
+    # scheduling when fewer targets than tasks remain so all workers stay utilized.
+    use_target_level = cache.executor isa SerialExecutor ||
+        (cache.executor isa ThreadedExecutor && (length(ks) >= local_ntasks(cache.executor) || np <= 1))
+    if use_target_level
+        work = SweepTargetWork(cache.plan, targets[ks], np, first(ks))
+        return map_paths(cache.executor, pool, work, ks, report, NoStop())
+    end
     work = SweepWork(cache.plan, targets[ks], np, first(ks))
     prs = map_paths(
         cache.executor, pool, work, ((first(ks) - 1) * np + 1):(last(ks) * np),

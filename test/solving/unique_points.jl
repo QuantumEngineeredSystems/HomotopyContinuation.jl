@@ -599,3 +599,21 @@ end
     end
     @test_throws ArgumentError clusters([ComplexF64[1.0, 2.0]]; atol = Inf)
 end
+
+@testset "Scapegoat rebalancing on sorted and coincident streams" begin
+    # Sorted distinct stream triggers scapegoat rebalancing without losing any point.
+    n = 2_000
+    pts = [ComplexF64[Float64(i) * 1.0e-3, im * Float64(i % 17) * 1.0e-4] for i in 1:n]
+    up = UniquePoints(2)
+    for (i, p) in enumerate(pts)
+        @test add_point!(up, p, i) == (i, true)
+    end
+    @test length(up) == n
+    for i in (1, 500, 1000, 1500, n)
+        @test search_in_radius(up, pts[i], 1.0e-8) == i
+    end
+
+    # Many coincident points trigger irreducible-degeneracy backoff in `clusters`.
+    coincident = [ComplexF64[1.0, -2.0] for _ in 1:400]
+    @test clusters(coincident) == [collect(1:400)]
+end

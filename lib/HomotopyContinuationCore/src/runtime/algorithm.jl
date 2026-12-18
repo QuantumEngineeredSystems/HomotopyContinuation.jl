@@ -447,7 +447,18 @@ function sweep_ends(
         ends::Pair{<:AbstractVector{<:Number}, <:AbstractVector{<:AbstractVector{<:Number}}},
     )::Tuple{Vector{ComplexF64}, Vector{Vector{ComplexF64}}}
     p₁ = Vector{ComplexF64}(first(ends))
-    targets = Vector{ComplexF64}[path_ends(p₁ => q).target for q in last(ends)]
+    np = length(p₁)
+    raw = last(ends)
+    targets = Vector{Vector{ComplexF64}}(undef, length(raw))
+    @inbounds for (j, q) in enumerate(raw)
+        length(q) == np || throw(
+            ArgumentError(
+                "The start parameters have length $np and the target " *
+                    "parameters $(length(q)); both ends need one value per parameter.",
+            ),
+        )
+        targets[j] = Vector{ComplexF64}(q)
+    end
     return p₁, targets
 end
 
@@ -455,7 +466,12 @@ function sweep_ends(
         ends::Pair{<:AffineSubspace, <:AbstractVector{<:AffineSubspace}},
     )::Tuple{AffineSubspace{ComplexF64}, Vector{AffineSubspace{ComplexF64}}}
     L₁ = convert(AffineSubspace{ComplexF64}, first(ends))
-    targets = AffineSubspace{ComplexF64}[path_ends(L₁ => L).target for L in last(ends)]
+    raw = last(ends)
+    targets = Vector{AffineSubspace{ComplexF64}}(undef, length(raw))
+    @inbounds for (j, L) in enumerate(raw)
+        check_subspace_pair(L₁, L)
+        targets[j] = convert(AffineSubspace{ComplexF64}, L)
+    end
     return L₁, targets
 end
 
