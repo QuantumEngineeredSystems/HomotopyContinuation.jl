@@ -354,12 +354,13 @@ end
 function squared_distance_interval(
         cert::AbstractSolutionCertificate,
         reference_point::Vector{ComplexF64},
+        a::Arblib.Arf = Arblib.Arf(; prec = 53),
+        b::Arblib.Arf = Arblib.Arf(; prec = 53),
     )
-    a, b = Arblib.Arf(; prec = 53), Arblib.Arf(; prec = 53)
     I = solution_enclosure(cert)
     n = length(reference_point)
     d = zero(Interval{Float64})
-    for i in 1:n
+    @inbounds for i in 1:n
         yᵢ = IComplexF64(Arblib.ref(I, i, 1), a, b)
         d +=
             sqr(real(yᵢ) - real(reference_point[i])) +
@@ -390,12 +391,16 @@ mutable struct DistinctSolutionCertificates{S <: AbstractSolutionCertificate}
     const stored::Vector{S}
     distinct_tree::IntervalTrees.IntervalMap{Float64, Vector{S}}
     const acb_solution_candidate::AcbMatrix
+    const arf_a::Arblib.Arf
+    const arf_b::Arblib.Arf
 end
 
 DistinctSolutionCertificates{S}(reference_point::Vector{ComplexF64}) where {S} =
     DistinctSolutionCertificates{S}(
     reference_point, S[], IntervalTrees.IntervalMap{Float64, Vector{S}}(),
     AcbMatrix(length(reference_point), 1),
+    Arblib.Arf(; prec = 53),
+    Arblib.Arf(; prec = 53),
 )
 
 # Duplicates are bucketed by their distance to this point. It is generic and
@@ -420,8 +425,11 @@ function add_certificate!(
         distinct_sols::DistinctSolutionCertificates{S},
         cert::S,
     ) where {S <: AbstractSolutionCertificate}
-    d = squared_distance_interval(cert, distinct_sols.reference_point)
-    bucket_for_d = S[]
+    d = squared_distance_interval(
+        cert, distinct_sols.reference_point, distinct_sols.arf_a, distinct_sols.arf_b,
+    )
+    has_bucket = false
+    bucket_for_d = distinct_sols.stored
     # Every match is scanned, so the representative is the lowest-numbered match
     # whatever order the tree yields them in.
     matched = false
@@ -443,12 +451,16 @@ function add_certificate!(
         end
         if first(match) == first(d) && last(match) == last(d)
             bucket_for_d = bucket
+            has_bucket = true
         end
     end
     matched && return (AddSolutionCode.DUPLICATE, representative)
     unresolved && return (AddSolutionCode.INCONCLUSIVE, cert)
-    isempty(bucket_for_d) && (distinct_sols.distinct_tree[d] = bucket_for_d)
-    push!(bucket_for_d, cert)
+    if has_bucket
+        push!(bucket_for_d, cert)
+    else
+        distinct_sols.distinct_tree[d] = S[cert]
+    end
     push!(distinct_sols.stored, cert)
     return (AddSolutionCode.NEW, cert)
 end
@@ -469,12 +481,14 @@ function solution_relation(
     return SolutionRelation.UNRESOLVED
 end
 
+# Precondition: `!isempty(distinct_sols.stored)`.
 function guaranteed_duplicate_certificate(
         distinct_sols::DistinctSolutionCertificates{S},
         s::AbstractVector{ComplexF64},
-    ) where {S}
+    )::Tuple{Bool, S} where {S}
     d = squared_distance_interval(s, distinct_sols.reference_point)
-    found = S[]
+    found = false
+    best = first(distinct_sols.stored)
     assigned = false
     for match in intersect(distinct_sols.distinct_tree, d)
         if !assigned
@@ -486,14 +500,13 @@ function guaranteed_duplicate_certificate(
         for certᵢ in IntervalTrees.value(match)
             Bool(Arblib.contains(uniqueness_box(certᵢ), distinct_sols.acb_solution_candidate)) ||
                 continue
-            if isempty(found)
-                push!(found, certᵢ)
-            elseif certificate_index(certᵢ) < certificate_index(only(found))
-                found[1] = certᵢ
+            if !found || certificate_index(certᵢ) < certificate_index(best)
+                best = certᵢ
+                found = true
             end
         end
     end
-    return found
+    return (found, best)
 end
 
 struct CertificationParameters
@@ -586,24 +599,9 @@ function AcbCertCache(F::System; prec::Int = 128)
     return AcbCertCache(seqs.evaluate, seqs.jacobian, first(size(F)); prec = prec)
 end
 
-setprec(A::AcbRefMatrix, p::Int) = Base.setprecision(A, p)
-
-function set_arb_precision!(cache::AcbCertCache, p::Int)
-    cache.prec == p && return cache
-    cache.prec = p
-    cache.C = setprec(cache.C, p)
-    cache.r₀ = setprec(cache.r₀, p)
-    cache.Δx₀ = setprec(cache.Δx₀, p)
-    cache.x̃₀ = setprec(cache.x̃₀, p)
-    cache.x₀ = setprec(cache.x₀, p)
-    cache.x₁ = setprec(cache.x₁, p)
-    cache.J_x₀ = setprec(cache.J_x₀, p)
-    cache.M = setprec(cache.M, p)
-    cache.δx = setprec(cache.δx, p)
-    setprecision!(cache.eval_interpreter, p)
-    setprecision!(cache.jac_interpreter, p)
-    return cache
-end
+const BLAS_INT = eltype(LinearAlgebra.lu!(Matrix{ComplexF64}(undef, 0, 0); check = false).ipiv)
+const RUMP_MUL_MIN = 8
+const LAPACK_INV_MIN = 24
 
 """
     CertificationCache(F::System)
@@ -621,8 +619,10 @@ mutable struct CertificationCache
     const newton_cache::NewtonCache
     const J_C64::Matrix{ComplexF64}
     const C_C64::Matrix{ComplexF64}   # in-place approximate inverse of J_C64
-    const ipiv::Vector{Int}
+    const ipiv::Vector{BLAS_INT}
     const u_C64::Vector{ComplexF64}
+    const Δx_C64::Vector{ComplexF64}
+    const row_sums::Vector{Float64}
     const r₀::Vector{IComplexF64}
     const Δx₀::Vector{IComplexF64}
     const ix̃₀::Vector{IComplexF64}
@@ -632,31 +632,28 @@ mutable struct CertificationCache
     const δx::Vector{IComplexF64}
     const x₀::Vector{IComplexF64}
     const x₁::Vector{IComplexF64}
+    # Preallocated Float64 buffers for Rump midpoint-radius BLAS-3 interval matmul (m >= RUMP_MUL_MIN).
+    const rump_Cr::Matrix{Float64}
+    const rump_Ci::Matrix{Float64}
+    const rump_Mr::Matrix{Float64}
+    const rump_Mi::Matrix{Float64}
+    const rump_Rr::Matrix{Float64}
+    const rump_Ri::Matrix{Float64}
+    const rump_Pr::Matrix{Float64}
+    const rump_Pi::Matrix{Float64}
     # Instruction sequences + size, kept so `arb` can be built lazily.
     const seq_eval::InstructionSequence
     const seq_jac::InstructionSequence
     const m::Int
-    # Arbitrary-precision fallback state, initialized lazily (see `arb_cert_cache`).
-    arb::AcbCertCache
-
-    function CertificationCache(
-            system, eval_F64, jac_F64, jac_C64, newton_cache,
-            J_C64, C_C64, ipiv, u_C64, r₀, Δx₀, ix̃₀, u_scratch, Jx₀, M, δx, x₀, x₁,
-            seq_eval, seq_jac, m,
-        )
-        # `arb` is intentionally left undefined here (lazy).
-        return new(
-            system, eval_F64, jac_F64, jac_C64, newton_cache,
-            J_C64, C_C64, ipiv, u_C64, r₀, Δx₀, ix̃₀, u_scratch, Jx₀, M, δx, x₀, x₁,
-            seq_eval, seq_jac, m,
-        )
-    end
+    # Arbitrary-precision fallback caches keyed by precision (lazy).
+    const arb_caches::Dict{Int, AcbCertCache}
 end
 
 function CertificationCache(F::System)
     m, n = size(F)
     m == n || throw(ArgumentError("We can only certify solutions to square systems."))
     seq_eval, seq_jac = instruction_sequences(F)
+    rm = m >= RUMP_MUL_MIN ? m : 0
     return CertificationCache(
         F,
         Interpreter(Vector{IComplexF64}, seq_eval),
@@ -665,8 +662,10 @@ function CertificationCache(F::System)
         NewtonCache(F),
         zeros(ComplexF64, m, m),
         zeros(ComplexF64, m, m),
-        zeros(Int, m),
+        zeros(BLAS_INT, m),
         zeros(ComplexF64, m),
+        zeros(ComplexF64, m),
+        zeros(Float64, m),
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
@@ -676,17 +675,27 @@ function CertificationCache(F::System)
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
+        Matrix{Float64}(undef, rm, rm),
+        Matrix{Float64}(undef, rm, rm),
+        Matrix{Float64}(undef, rm, rm),
+        Matrix{Float64}(undef, rm, rm),
+        Matrix{Float64}(undef, rm, rm),
+        Matrix{Float64}(undef, rm, rm),
+        Matrix{Float64}(undef, rm, rm),
+        Matrix{Float64}(undef, rm, rm),
         seq_eval,
         seq_jac,
         m,
+        Dict{Int, AcbCertCache}(),
     )
 end
 
-# Built on first use. Each `CertificationCache` is used by a single task, so this
-# lazy initialization is not shared across threads.
-function arb_cert_cache(cache::CertificationCache)::AcbCertCache
-    isdefined(cache, :arb) || (cache.arb = AcbCertCache(cache.seq_eval, cache.seq_jac, cache.m))
-    return cache.arb
+# Built on first use per precision, avoiding repeated constant re-enclosure when candidates
+# escalate across precisions. Each `CertificationCache` belongs to a single task.
+function arb_cert_cache(cache::CertificationCache, prec::Int = 128)::AcbCertCache
+    return get!(cache.arb_caches, prec) do
+        AcbCertCache(cache.seq_eval, cache.seq_jac, cache.m; prec = prec)
+    end
 end
 
 # `ntasks` caches, one per task, since `certify_solution` mutates a cache's
@@ -752,6 +761,89 @@ function all2(f::F, a::AbstractVector, b::AbstractVector) where {F}
     return true
 end
 
+# Rigorous Rump midpoint-radius BLAS-3 interval matrix multiply for `M = C * B`
+# without rounding-mode switches (thread-safe, zero allocations). Falls back to
+# scalar `sqr_mul!` if any input or intermediate is non-finite.
+function sqr_mul_rump!(
+        M::Matrix{IComplexF64},
+        C::Matrix{ComplexF64},
+        B::Matrix{IComplexF64},
+        cache::CertificationCache,
+    )::Matrix{IComplexF64}
+    n = size(C, 1)
+    n < RUMP_MUL_MIN && return sqr_mul!(M, C, B)
+
+    Cr = cache.rump_Cr
+    Ci = cache.rump_Ci
+    Mr = cache.rump_Mr
+    Mi = cache.rump_Mi
+    Rr = cache.rump_Rr
+    Ri = cache.rump_Ri
+    Pr = cache.rump_Pr
+    Pi = cache.rump_Pi
+
+    @inbounds for j in 1:n, i in 1:n
+        cij = C[i, j]
+        cr, ci = real(cij), imag(cij)
+        bij = B[i, j]
+        bre, bim = real(bij), imag(bij)
+        mr, rr = mid(bre), rad(bre)
+        mi, ri = mid(bim), rad(bim)
+        if !(isfinite(cr) && isfinite(ci) && isfinite(mr) && isfinite(mi) && isfinite(rr) && isfinite(ri))
+            return sqr_mul!(M, C, B)
+        end
+        Cr[i, j] = cr
+        Ci[i, j] = ci
+        Mr[i, j] = mr
+        Mi[i, j] = mi
+        Rr[i, j] = rr
+        Ri[i, j] = ri
+    end
+
+    # Midpoint products: Pr ≈ Cr*Mr - Ci*Mi, Pi ≈ Cr*Mi + Ci*Mr
+    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Mr, 0.0, Pr)
+    LinearAlgebra.BLAS.gemm!('N', 'N', -1.0, Ci, Mi, 1.0, Pr)
+    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Mi, 0.0, Pi)
+    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Ci, Mr, 1.0, Pi)
+
+    # Fold midpoint roundoff γ_{2n+2} * |M| into radii (2n+2 covers any BLAS K-panel
+    # or sequential beta=1.0 accumulation across both gemm! calls) and reuse Mr/Mi.
+    u = 0.5 * eps(Float64)
+    twonp2u = Float64(2 * n + 2) * u
+    γ = nextfloat(twonp2u / (1.0 - twonp2u))
+    @inbounds for j in 1:n, i in 1:n
+        Cr[i, j] = abs(Cr[i, j])
+        Ci[i, j] = abs(Ci[i, j])
+        Rr[i, j] = nextfloat(Rr[i, j] + nextfloat(γ * abs(Mr[i, j])))
+        Ri[i, j] = nextfloat(Ri[i, j] + nextfloat(γ * abs(Mi[i, j])))
+    end
+
+    # Radius products: Er = |Cr|*Sr + |Ci|*Si (into Mr), Ei = |Cr|*Si + |Ci|*Sr (into Mi)
+    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Rr, 0.0, Mr)
+    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Ci, Ri, 1.0, Mr)
+    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Ri, 0.0, Mi)
+    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Ci, Rr, 1.0, Mi)
+
+    # Inflate by (1 - γ_{2n+2})^{-1} and gradual-underflow slack so round-to-nearest Er/Ei is an upper bound.
+    ϕ = nextfloat(1.0 + 2.0 * twonp2u)
+    uf = Float64(4 * n + 8) * floatmin(Float64)
+    @inbounds for j in 1:n, i in 1:n
+        pr = Pr[i, j]
+        pi = Pi[i, j]
+        er = nextfloat(ϕ * Mr[i, j] + uf)
+        ei = nextfloat(ϕ * Mi[i, j] + uf)
+        lo_r = prevfloat(pr - er)
+        hi_r = nextfloat(pr + er)
+        lo_i = prevfloat(pi - ei)
+        hi_i = nextfloat(pi + ei)
+        if !(isfinite(lo_r) && isfinite(hi_r) && isfinite(lo_i) && isfinite(hi_i))
+            return sqr_mul!(M, C, B)
+        end
+        M[i, j] = IComplexF64(Interval(lo_r, hi_r), Interval(lo_i, hi_i))
+    end
+    return M
+end
+
 function ε_inflation_krawczyk(
         x̃₀::AbstractVector,
         p::CertificationParameters,
@@ -787,12 +879,12 @@ function ε_inflation_krawczyk(
     execute!(cert_cache.u_scratch, J_x₀, cert_cache.jac_interpreter_F64, x₀, ip)
 
     # x₁ = (x̃₀ - Δx₀) - (C * J(x₀) - I) * (x₀ - x̃₀)
-    sqr_mul!(M, C, J_x₀)
+    sqr_mul_rump!(M, C, J_x₀, cert_cache)
     @inbounds for i in 1:size(M, 1)
         M[i, i] -= 1
     end
     # Necessary condition ‖M‖ < 1/√2, lower-bounded by 0.7071.
-    if inf_norm_bound(M) < 0.7071
+    if inf_norm_bound!(cert_cache.row_sums, M) < 0.7071
         @inbounds for i in eachindex(x₀, x̃₀)
             δx[i] = x₀[i] - x̃₀[i]
         end
@@ -819,9 +911,10 @@ function float64_certificate(
         x₀::Vector{IComplexF64}, x₁::Vector{IComplexF64}, x̃₀::AbstractVector,
         C::Matrix{ComplexF64},
     )
+    sol = ComplexF64[mid(xi) for xi in x₁]
     return SolutionCertificate(
         candidate, true, is_real, is_complex_sol, index, 53,
-        AcbMatrix(x₁; prec = 53), inner_box(x₀), collect(mid.(x₁)),
+        acb_matrix(x₁), inner_box(x₀), sol,
     )
 end
 function float64_certificate(
@@ -830,10 +923,11 @@ function float64_certificate(
         x₀::Vector{IComplexF64}, x₁::Vector{IComplexF64}, x̃₀::AbstractVector,
         C::Matrix{ComplexF64},
     )
+    sol = ComplexF64[mid(xi) for xi in x₁]
     return ExtendedSolutionCertificate(
         candidate, true, is_real, is_complex_sol, index, 53,
-        AcbMatrix(x₀; prec = 53), AcbMatrix(x₁; prec = 53),
-        AcbMatrix(x̃₀; prec = 53), AcbMatrix(C; prec = 53), inner_box(x₀), collect(mid.(x₁)),
+        acb_matrix(x₀), acb_matrix(x₁),
+        AcbMatrix(x̃₀; prec = 53), AcbMatrix(C; prec = 53), inner_box(x₀), sol,
     )
 end
 
@@ -894,13 +988,29 @@ uncertified_certificate(::Type{ExtendedSolutionCertificate}, candidate::Vector{C
 
 @inline complex_inf_mag(z::ComplexF64)::Float64 = max(abs(real(z)), abs(imag(z)))
 
-# Allocation-free LU inversion of `J` (overwritten in place with its LU factors) into `C`,
-# avoiding LAPACK `getri!` ~7 KiB workspace allocation per candidate. Returns `false` when
-# a zero or non-finite pivot is encountered.
+# Allocation-free LU inversion of `J` (overwritten in place with its LU factors) into `C`.
+# Uses LAPACK `getrf!` + BLAS-3 `ldiv!(LU, I)` for `n >= LAPACK_INV_MIN`, and an unblocked
+# scalar kernel for smaller `n`. Returns `false` on a zero or non-finite pivot/entry.
 function invert_preconditioner!(
-        C::Matrix{ComplexF64}, J::Matrix{ComplexF64}, ipiv::Vector{Int},
+        C::Matrix{ComplexF64}, J::Matrix{ComplexF64}, ipiv::Vector{BLAS_INT},
     )::Bool
     n = size(J, 1)
+    if n >= LAPACK_INV_MIN
+        @inbounds for j in 1:n, i in 1:n
+            isfinite(J[i, j]) || return false
+        end
+        _, _, info = LinearAlgebra.LAPACK.getrf!(J, ipiv; check = false)
+        info == 0 || return false
+        fill!(C, zero(ComplexF64))
+        @inbounds for i in 1:n
+            C[i, i] = one(ComplexF64)
+        end
+        LinearAlgebra.ldiv!(LinearAlgebra.LU(J, ipiv, info), C)
+        @inbounds for j in 1:n, i in 1:n
+            isfinite(C[i, j]) || return false
+        end
+        return true
+    end
     @inbounds for k in 1:n
         kp = k
         amax = complex_inf_mag(J[k, k])
@@ -914,7 +1024,7 @@ function invert_preconditioner!(
             end
         end
         (iszero(amax) || !isfinite(amax)) && return false
-        ipiv[k] = kp
+        ipiv[k] = BLAS_INT(kp)
         if k != kp
             for col in 1:n
                 J[k, col], J[kp, col] = J[kp, col], J[k, col]
@@ -936,7 +1046,7 @@ function invert_preconditioner!(
     @inbounds for col in 1:n
         C[col, col] = one(ComplexF64)
         for k in 1:n
-            kp = ipiv[k]
+            kp = Int(ipiv[k])
             if kp != k
                 C[k, col], C[kp, col] = C[kp, col], C[k, col]
             end
@@ -960,6 +1070,19 @@ function invert_preconditioner!(
     return true
 end
 
+function vec_inf_norm(v::AbstractVector{ComplexF64})::Float64
+    m = 0.0
+    @inbounds for z in v
+        a = abs(z)
+        if isnan(a)
+            return a
+        elseif a > m
+            m = a
+        end
+    end
+    return m
+end
+
 function certify_solution(
         F::System,
         solution_candidate::AbstractVector,
@@ -976,6 +1099,33 @@ function certify_solution(
     ) where {CertT <: AbstractSolutionCertificate}
     candidate = convert(Vector{ComplexF64}, solution_candidate)
     params_c64 = complexF64_params(cert_params)
+    C = cert_cache.C_C64
+
+    # Fast path for already-converged roots (e.g. from `solve`): check one Float64 Newton
+    # step using the preconditioner `C` we need anyway, and certify directly if converged.
+    if refine && start_precision <= 53
+        execute!(cert_cache.u_C64, cert_cache.J_C64, cert_cache.jac_interpreter_C64, candidate, params_c64)
+        if invert_preconditioner!(C, cert_cache.J_C64, cert_cache.ipiv)
+            LinearAlgebra.mul!(cert_cache.Δx_C64, C, cert_cache.u_C64)
+            norm_Δ = vec_inf_norm(cert_cache.Δx_C64)
+            norm_x = vec_inf_norm(candidate)
+            if isfinite(norm_Δ) && norm_Δ <= 8 * eps() * max(1.0, norm_x)
+                certified, x₁, x₀, is_real = ε_inflation_krawczyk(candidate, cert_params, C, cert_cache)
+                is_real_system || (is_real = false)
+                if certified
+                    is_complex_sol = any(xi -> !(0.0 in imag(xi)), x₁)
+                    is_complex_sol && (is_real = false)
+                    # If a real system has a straddling box where reality is undecided, refine
+                    # before accepting so tiny imaginary noise does not drop `is_real`.
+                    if !is_real_system || is_real || is_complex_sol
+                        return float64_certificate(
+                            CertT, candidate, is_real, is_complex_sol, index, x₀, x₁, candidate, C,
+                        )
+                    end
+                end
+            end
+        end
+    end
 
     # Refine to machine precision on the cache's own copy of `F`, so concurrent
     # certification tasks never share tape state.
@@ -992,7 +1142,6 @@ function certify_solution(
 
     # In place into `C_C64`, since `inv(J)` would allocate per solution.
     execute!(cert_cache.u_C64, cert_cache.J_C64, cert_cache.jac_interpreter_C64, x̃₀, params_c64)
-    C = cert_cache.C_C64
     # A numerically singular Jacobian (an exact zero pivot past condition 1/eps) makes the
     # candidate uncertifiable rather than an error.
     invert_preconditioner!(C, cert_cache.J_C64, cert_cache.ipiv) ||
@@ -1017,7 +1166,7 @@ function certify_solution(
     max_precision < arb_precision && return uncertified_certificate(CertT, candidate, index, 53)
     return extended_prec_certify_solution(
         F, candidate, x̃₀, C, cert_params, cert_cache, index, is_real_system, CertT,
-        max_precision, arb_precision,
+        max_precision, arb_precision, refine,
     )
 end
 
@@ -1411,11 +1560,12 @@ function certify_candidate!(
         k::Integer,
     ) where {S, C}
     Base.@lock d.access_lock begin
-        duplicate = guaranteed_duplicate_certificate(d.distinct, s)
-        if !isempty(duplicate)
-            certᵢ = only(duplicate)
-            record_add!(d, AddSolutionCode.DUPLICATE)
-            return (AddSolutionCode.DUPLICATE, certificate_index(certᵢ), certᵢ)
+        if !isempty(d.distinct.stored)
+            found, certᵢ = guaranteed_duplicate_certificate(d.distinct, s)
+            if found
+                record_add!(d, AddSolutionCode.DUPLICATE)
+                return (AddSolutionCode.DUPLICATE, certificate_index(certᵢ), certᵢ)
+            end
         end
     end
     cert = certify_against(d, s, cache, k)
@@ -1486,7 +1636,9 @@ function file_offered!(
         d::DistinctCertifiedSolutions{S, C}, s::Vector{ComplexF64}, cert::C, k::Int,
         cache::CertificationCache,
     ) where {S, C}
-    known = Base.@lock d.access_lock !isempty(guaranteed_duplicate_certificate(d.distinct, s))
+    known = Base.@lock d.access_lock (
+        !isempty(d.distinct.stored) && first(guaranteed_duplicate_certificate(d.distinct, s))
+    )
     if known
         record_add!(d, AddSolutionCode.DUPLICATE)
     elseif !cert.certified
@@ -1585,8 +1737,9 @@ path_worker(w::DistinctCertifyWork)::CertificationCache = CertificationCache(w.d
 
 function (w::DistinctCertifyWork{C})(cache::CertificationCache, i::Int)::C where {C}
     s, k = w.candidates[i], w.next + i - 1
-    known = Base.@lock w.distinct.access_lock !isempty(
-        guaranteed_duplicate_certificate(w.distinct.distinct, s),
+    known = Base.@lock w.distinct.access_lock (
+        !isempty(w.distinct.distinct.stored) &&
+            first(guaranteed_duplicate_certificate(w.distinct.distinct, s))
     )
     return known ? uncertified_certificate(C, s, k, 53) :
         certify_against(w.distinct, s, cache, k)

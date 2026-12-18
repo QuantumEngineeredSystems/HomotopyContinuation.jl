@@ -68,15 +68,6 @@ function ensure_leaf!(
     return merge_covering_leaves!(bsp, by_leaf, lo, hi)
 end
 
-function split_leaf!(bsp::BSPPartition, i::Int, cut::Float64)::Nothing
-    insert!(bsp.cuts, i + 1, cut)
-    bsp.counts[i] = 0
-    insert!(bsp.counts, i + 1, 0)
-    bsp.unsplittable[i] = false
-    insert!(bsp.unsplittable, i + 1, false)
-    return nothing
-end
-
 leaf_stats(bsp::BSPPartition, leaf_size_bound::Int) =
     (maximum(bsp.counts; init = 0), count(>(leaf_size_bound), bsp.counts))
 
@@ -311,6 +302,16 @@ struct IteratorCertificationContext{
     meter::M
 end
 
+mutable struct PassWorkerState{P}
+    const cache::CertificationCache
+    const payloads::Vector{P}
+    const arf_a::Arblib.Arf
+    const arf_b::Arblib.Arf
+    ntracked::Int
+    ncandidates::Int
+    certified::Int
+end
+
 # The certificate is dropped as soon as `keep` returns, so a pass that keeps only an
 # enclosure holds nothing else per path.
 function certified_pass(
@@ -319,7 +320,6 @@ function certified_pass(
         ri::ResultIterator,
         ctx::IteratorCertificationContext{S, Pred, CertT},
     ) where {K, Payload, S, Pred, CertT}
-    payloads = Payload[]
     lk = ReentrantLock()
     caches = cache_pool(ctx.caches)
     alg = ctx.options
@@ -327,32 +327,63 @@ function certified_pass(
     # Only the assignment pass certifies every solution once, so it is the one whose
     # certified counts mean anything; later passes recertify inside one leaf.
     counting = stats.phase === IteratorCertificationPhase.assignment
+    has_progress = !(ctx.meter isa NoProgress)
+    worker_states = PassWorkerState{Payload}[]
 
-    foreach_path(() -> take!(caches), ri) do cache, k, path_result
-        if !(ctx.predicate(path_result)::Bool && is_success(path_result))
+    foreach_path(
+        () -> begin
+            st = PassWorkerState{Payload}(
+                take!(caches), Payload[],
+                Arblib.Arf(; prec = 53), Arblib.Arf(; prec = 53),
+                0, 0, 0,
+            )
+            Base.@lock lk push!(worker_states, st)
+            st
+        end,
+        ri,
+    ) do st, k, path_result
+        st.ntracked += 1
+        if ctx.predicate(path_result)::Bool && is_success(path_result)
+            cert = certify_solution(
+                ctx.system, solution(path_result), ctx.cert_params, st.cache, k,
+                ctx.is_real_system, CertT, alg.max_precision, alg.refine, 53,
+            )
+            certified = cert.certified
+            certified && push!(st.payloads, keep(k, cert, st.arf_a, st.arf_b))
+            if counting
+                st.ncandidates += 1
+                certified && (st.certified += 1)
+            end
+        end
+        if has_progress && st.ntracked >= 64
             Base.@lock lk begin
-                stats.ntracked += 1
+                stats.ntracked += st.ntracked
+                stats.ncandidates += st.ncandidates
+                stats.certified += st.certified
+                st.ntracked = 0
+                st.ncandidates = 0
+                st.certified = 0
                 draw_progress!(ctx, true)
             end
-            return nothing
-        end
-        cert = certify_solution(
-            ctx.system, solution(path_result), ctx.cert_params, cache, k,
-            ctx.is_real_system, CertT, alg.max_precision, alg.refine, 53,
-        )
-        Base.@lock lk begin
-            stats.ntracked += 1
-            certified = cert.certified
-            certified && push!(payloads, keep(k, cert))
-            if counting
-                stats.ncandidates += 1
-                certified && (stats.certified += 1)
-            end
-            draw_progress!(ctx, true)
         end
         return nothing
     end
     close(caches)
+
+    total_payloads = sum(st -> length(st.payloads), worker_states; init = 0)
+    payloads = Vector{Payload}(undef, total_payloads)
+    offset = 0
+    for st in worker_states
+        stats.ntracked += st.ntracked
+        stats.ncandidates += st.ncandidates
+        stats.certified += st.certified
+        n_st = length(st.payloads)
+        if n_st > 0
+            copyto!(payloads, offset + 1, st.payloads, 1, n_st)
+            offset += n_st
+        end
+    end
+    has_progress && draw_progress!(ctx, true)
 
     # Tasks finish out of order; per-leaf dedup picks a representative that decides the
     # real/complex counts, so payloads are restored to iterator order.
@@ -387,9 +418,13 @@ function finish_progress!(
     return nothing
 end
 
-function project(cert::AbstractSolutionCertificate, coordinate::Int)
+function project(
+        cert::AbstractSolutionCertificate, coordinate::Int,
+        a::Arblib.Arf = Arblib.Arf(; prec = 53),
+        b::Arblib.Arf = Arblib.Arf(; prec = 53),
+    )
     I = enclosure(cert)::AcbMatrix
-    re = real(IComplexF64(Arblib.ref(I, coordinate, 1)))
+    re = real(IComplexF64(Arblib.ref(I, coordinate, 1), a, b))
     return re.lo, re.hi
 end
 
@@ -398,7 +433,7 @@ function entry_pass(
     )
     coordinate = ctx.options.coordinate
     return certified_pass(
-        (k, cert) -> BSPLeafEntry(k, project(cert, coordinate)...),
+        (k, cert, a, b) -> BSPLeafEntry(k, project(cert, coordinate, a, b)...),
         BSPLeafEntry, ri, ctx,
     )
 end
@@ -407,42 +442,32 @@ certificate_pass(
     ri::ResultIterator,
     ctx::IteratorCertificationContext{S, Pred, CertT},
 ) where {S, Pred, CertT} =
-    certified_pass((_, cert) -> cert, CertT, ri, ctx)
-
-# An entry's index is its position in `ri`'s selection, not a start index.
-function leaf_iterator(
-        ri::ResultIterator, selected::Vector{Int}, entries::Vector{BSPLeafEntry},
-    )::ResultIterator
-    mask = falses(npaths(ri))
-    for entry in entries
-        mask[selected[entry.index]] = true
-    end
-    return restrict(ri, mask)
-end
+    certified_pass((_, cert, _, _) -> cert, CertT, ri, ctx)
 
 # Half-open on the right, the way `ensure_leaf!` files an enclosure.
 inside(entry::BSPLeafEntry, lo::Float64, hi::Float64)::Bool =
     lo <= entry.lo && entry.hi < hi
 
-# Sorting by upper endpoint makes the candidates the gaps after each enclosure; one is
-# admissible exactly when no later enclosure starts at or before it.
-function best_split(
+# Entries are pre-sorted by `entry.hi`, so candidates are the gaps after each enclosure;
+# one is admissible exactly when no later enclosure starts at or before it.
+function best_split_sorted(
         entries::Vector{BSPLeafEntry}, lo::Float64, hi::Float64, ε::Float64,
     )::Tuple{Bool, Float64}
     n = length(entries)
     n > 1 || return (false, lo)
-    order = sortperm(entries; by = entry -> entry.hi)
-    lower_bound_after = fill(Inf, n + 1)
-    for k in n:-1:1
-        lower_bound_after[k] = min(lower_bound_after[k + 1], entries[order[k]].lo)
+    lower_bound_after = Vector{Float64}(undef, n + 1)
+    lower_bound_after[n + 1] = Inf
+    @inbounds for k in n:-1:1
+        lower_bound_after[k] = min(lower_bound_after[k + 1], entries[k].lo)
     end
 
     best = lo
     imbalance = typemax(Int)
-    for k in 1:(n - 1)
+    @inbounds for k in 1:(n - 1)
         # An `ε` below half an ulp of `hi` rounds back onto it; the cut must lie
         # strictly above the enclosure.
-        cut = max(entries[order[k]].hi + ε, nextfloat(entries[order[k]].hi))
+        ek_hi = entries[k].hi
+        cut = max(ek_hi + ε, nextfloat(ek_hi))
         cut < lower_bound_after[k + 1] || continue
         lo < cut < hi || continue
         score = abs(2k - n)
@@ -455,7 +480,7 @@ function best_split(
 end
 
 # Accepting the cut is the separation certificate: every enclosure lies strictly on one
-# side, so solutions in different children cannot coincide.
+# side, so solutions in different children cannot coincide. Preserves `entry.hi` order.
 function partition_entries(entries::Vector{BSPLeafEntry}, cut::Float64)
     left = BSPLeafEntry[]
     right = BSPLeafEntry[]
@@ -474,110 +499,123 @@ function partition_entries(entries::Vector{BSPLeafEntry}, cut::Float64)
     return left, right
 end
 
-# Depth first, so only the current branch is held; returns the index past the
-# subtree's leaves, where the walk resumes.
-function process_leaf!(
-        bsp::BSPPartition, i::Int, ri::ResultIterator,
-        entries::Vector{BSPLeafEntry}, depth::Int,
-        ctx::IteratorCertificationContext,
-    )::Int
-    options = ctx.options
-    lo, hi = leaf_lo(bsp, i), leaf_hi(bsp, i)
-    record_leaf_progress!(ctx, bsp)
-
-    if length(entries) > options.leaf_size_bound && depth < options.max_depth
-        found, cut = best_split(entries, lo, hi, options.ε)
-        if found
-            return split_and_recurse!(bsp, i, cut, entries, ri, depth, ctx)
-        end
-        bsp.unsplittable[i] = true
-    end
-
-    bsp.counts[i] = length(entries)
-    ctx.stats.processed_leaves += 1
-    if isempty(entries) ||
-            (length(entries) > options.leaf_size_bound && !options.certify_oversized_leaves)
-        record_leaf_progress!(ctx, bsp)
-        return i + 1
-    end
-
-    certify_leaf!(
-        leaf_iterator(ri, ctx.selected, entries), lo, hi, length(entries), ctx,
-    )
-    record_leaf_progress!(ctx, bsp)
-    return i + 1
+struct TerminalLeaf
+    lo::Float64
+    hi::Float64
+    entries::Vector{BSPLeafEntry}
+    unsplittable::Bool
 end
 
-function split_and_recurse!(
-        bsp::BSPPartition, i::Int, cut::Float64, entries::Vector{BSPLeafEntry},
-        ri::ResultIterator, depth::Int,
-        ctx::IteratorCertificationContext,
-    )::Int
-    left_entries, right_entries = partition_entries(entries, cut)
-    split_leaf!(bsp, i, cut)
-    ctx.stats.splits += 1
-    record_leaf_progress!(ctx, bsp)
-
-    next = process_leaf!(bsp, i, ri, left_entries, depth + 1, ctx)
-    return process_leaf!(bsp, next, ri, right_entries, depth + 1, ctx)
-end
-
-function record_leaf_progress!(
-        ctx::IteratorCertificationContext, bsp::BSPPartition,
+# Depth-first split into terminal leaves without O(L^2) `insert!` shifts on `BSPPartition`.
+function split_into_terminal_leaves!(
+        out::Vector{TerminalLeaf},
+        entries::Vector{BSPLeafEntry},
+        lo::Float64,
+        hi::Float64,
+        depth::Int,
+        options::IteratorCertification,
+        stats::IteratorCertificationStats,
     )::Nothing
-    ctx.stats.leaves = leaf_count(bsp)
-    return draw_progress!(ctx)
+    if length(entries) > options.leaf_size_bound && depth < options.max_depth
+        found, cut = best_split_sorted(entries, lo, hi, options.ε)
+        if found
+            left_entries, right_entries = partition_entries(entries, cut)
+            stats.splits += 1
+            split_into_terminal_leaves!(out, left_entries, lo, cut, depth + 1, options, stats)
+            split_into_terminal_leaves!(out, right_entries, cut, hi, depth + 1, options, stats)
+            return nothing
+        end
+        push!(out, TerminalLeaf(lo, hi, entries, true))
+        return nothing
+    end
+    push!(out, TerminalLeaf(lo, hi, entries, false))
+    return nothing
 end
 
-# Only this leaf's certificates are held, and they are released when it returns.
-function certify_leaf!(
-        leaf_iter::ResultIterator, lo::Float64, hi::Float64, expected::Int,
+struct BatchEntryRef
+    orig_index::Int
+    leaf_pos::Int
+end
+
+# Certify a batch of terminal leaves whose combined size fits within `leaf_size_bound`
+# in a single `foreach_path` replay, deduplicating each leaf independently.
+function certify_leaf_batch!(
+        ri::ResultIterator,
+        leaves::Vector{TerminalLeaf},
+        batch_indices::Vector{Int},
         ctx::IteratorCertificationContext{S, Pred, CertT},
     )::Nothing where {S, Pred, CertT}
-    certs = certificate_pass(leaf_iter, ctx)
-    # The partition rests on reproducible enclosures; a re-tracked leaf with fewer of them,
-    # or one reaching outside, would leave a solution unaccounted for or unseparated.
-    length(certs) == expected || error(
-        "Re-tracking a leaf certified $(length(certs)) of $expected enclosures.",
+    total_expected = 0
+    for li in batch_indices
+        total_expected += length(leaves[li].entries)
+    end
+    refs = Vector{BatchEntryRef}(undef, total_expected)
+    mask = falses(npaths(ri))
+    selected = ctx.selected
+    pos = 0
+    @inbounds for (bpos, li) in enumerate(batch_indices)
+        for entry in leaves[li].entries
+            pos += 1
+            refs[pos] = BatchEntryRef(entry.index, bpos)
+            mask[selected[entry.index]] = true
+        end
+    end
+    sort!(refs; by = r -> r.orig_index)
+
+    batch_iter = restrict(ri, mask)
+    certs = certificate_pass(batch_iter, ctx)
+    length(certs) == total_expected || error(
+        "Re-tracking a leaf certified $(length(certs)) of $total_expected enclosures.",
     )
-    # A certificate is numbered by its position in the leaf; the result numbers paths
-    # by their position in the iterator.
-    leaf_starts = findall(selection(leaf_iter))
-    distinct = DistinctSolutionCertificates{CertT}(ctx.reference_point)
-    cluster_of_representative = Dict{Int, Int}()
+
+    n_batch = length(batch_indices)
+    leaf_certs = [CertT[] for _ in 1:n_batch]
+    @inbounds for leaf_cert in certs
+        ref = refs[certificate_index(leaf_cert)]
+        push!(leaf_certs[ref.leaf_pos], with_index(leaf_cert, ref.orig_index))
+    end
+
     cache = ctx.caches[1]
     max_precision = ctx.options.max_precision
     refine = ctx.options.refine
-    for leaf_cert in certs
-        cert₀ = with_index(
-            leaf_cert, searchsortedfirst(ctx.selected, leaf_starts[certificate_index(leaf_cert)]),
-        )
-        entry = BSPLeafEntry(0, project(cert₀, ctx.options.coordinate)...)
-        inside(entry, lo, hi) || error(
-            "Re-tracking a leaf enclosed a solution in ($(entry.lo), $(entry.hi)), " *
-                "which reaches outside the leaf ($lo, $hi) it was filed into.",
-        )
-        code, representative, cert = add_refining!(
-            c -> add_certificate!(distinct, c),
-            (c, prec) -> certify_solution(
-                ctx.system, solution_candidate(c), ctx.cert_params, cache,
-                certificate_index(c), ctx.is_real_system, CertT,
-                max_precision, refine, prec,
-            ),
-            cert₀, max_precision,
-        )
-        if code == AddSolutionCode.NEW
-            push!(ctx.certificates, cert)
-            push!(ctx.clusters, [certificate_index(cert)])
-            cluster_of_representative[certificate_index(cert)] = length(ctx.clusters)
-        elseif code == AddSolutionCode.DUPLICATE
-            cluster = cluster_of_representative[certificate_index(representative)]
-            push!(ctx.clusters[cluster], certificate_index(cert))
-            ctx.stats.duplicates += 1
-        else
-            ctx.stats.certified -= 1
+    coord = ctx.options.coordinate
+    arf_a = Arblib.Arf(; prec = 53)
+    arf_b = Arblib.Arf(; prec = 53)
+    for (bpos, li) in enumerate(batch_indices)
+        leaf = leaves[li]
+        lo, hi = leaf.lo, leaf.hi
+        distinct = DistinctSolutionCertificates{CertT}(ctx.reference_point)
+        cluster_of_representative = Dict{Int, Int}()
+        for cert₀ in leaf_certs[bpos]
+            entry = BSPLeafEntry(0, project(cert₀, coord, arf_a, arf_b)...)
+            inside(entry, lo, hi) || error(
+                "Re-tracking a leaf enclosed a solution in ($(entry.lo), $(entry.hi)), " *
+                    "which reaches outside the leaf ($lo, $hi) it was filed into.",
+            )
+            code, representative, cert = add_refining!(
+                c -> add_certificate!(distinct, c),
+                (c, prec) -> certify_solution(
+                    ctx.system, solution_candidate(c), ctx.cert_params, cache,
+                    certificate_index(c), ctx.is_real_system, CertT,
+                    max_precision, refine, prec,
+                ),
+                cert₀, max_precision,
+            )
+            if code == AddSolutionCode.NEW
+                push!(ctx.certificates, cert)
+                push!(ctx.clusters, [certificate_index(cert)])
+                cluster_of_representative[certificate_index(cert)] = length(ctx.clusters)
+            elseif code == AddSolutionCode.DUPLICATE
+                cluster = cluster_of_representative[certificate_index(representative)]
+                push!(ctx.clusters[cluster], certificate_index(cert))
+                ctx.stats.duplicates += 1
+            else
+                ctx.stats.certified -= 1
+            end
         end
+        ctx.stats.processed_leaves += 1
     end
+    draw_progress!(ctx)
     return nothing
 end
 
@@ -634,17 +672,63 @@ function certify_iterator(
     stats.phase = IteratorCertificationPhase.refinement
     draw_progress!(ctx)
 
+    # Split all oversized initial leaves once in O(M log M) total and rebuild `bsp` in O(L).
     no_entries = BSPLeafEntry[]
-    i = 1
-    while i <= leaf_count(bsp)
-        # A leaf may split into a subtree, so the walk resumes past the leaves it left.
-        entries = get(by_leaf, leaf_lo(bsp, i), no_entries)
+    terminal_leaves = TerminalLeaf[]
+    sizehint!(terminal_leaves, leaf_count(bsp))
+    for i in 1:leaf_count(bsp)
+        lo, hi = leaf_lo(bsp, i), leaf_hi(bsp, i)
+        entries = get(by_leaf, lo, no_entries)
         if isempty(entries)
+            push!(terminal_leaves, TerminalLeaf(lo, hi, no_entries, false))
+        else
+            if length(entries) > alg.leaf_size_bound && alg.max_depth > 0
+                sort!(entries; by = entry -> entry.hi)
+            end
+            split_into_terminal_leaves!(terminal_leaves, entries, lo, hi, 0, alg, stats)
+        end
+    end
+
+    nleaves = length(terminal_leaves)
+    final_cuts = Vector{Float64}(undef, nleaves + 1)
+    final_counts = Vector{Int}(undef, nleaves)
+    final_unsplittable = BitVector(undef, nleaves)
+    @inbounds for i in 1:nleaves
+        leaf = terminal_leaves[i]
+        final_cuts[i] = leaf.lo
+        final_counts[i] = length(leaf.entries)
+        final_unsplittable[i] = leaf.unsplittable
+    end
+    final_cuts[nleaves + 1] = terminal_leaves[nleaves].hi
+    bsp = BSPPartition(final_cuts, final_counts, final_unsplittable)
+    stats.leaves = nleaves
+    draw_progress!(ctx)
+
+    # Pack consecutive small non-empty leaves up to `leaf_size_bound` into batched replays.
+    batch = Int[]
+    batch_size = 0
+    for i in 1:nleaves
+        leaf = terminal_leaves[i]
+        n_entries = length(leaf.entries)
+        if n_entries == 0 || (n_entries > alg.leaf_size_bound && !alg.certify_oversized_leaves)
             stats.processed_leaves += 1
-            i += 1
             continue
         end
-        i = process_leaf!(bsp, i, ri, entries, 0, ctx)
+        if !isempty(batch) && batch_size + n_entries > alg.leaf_size_bound
+            certify_leaf_batch!(ri, terminal_leaves, batch, ctx)
+            empty!(batch)
+            batch_size = 0
+        end
+        push!(batch, i)
+        batch_size += n_entries
+        if batch_size >= alg.leaf_size_bound
+            certify_leaf_batch!(ri, terminal_leaves, batch, ctx)
+            empty!(batch)
+            batch_size = 0
+        end
+    end
+    if !isempty(batch)
+        certify_leaf_batch!(ri, terminal_leaves, batch, ctx)
     end
 
     max_size, oversized = leaf_stats(bsp, alg.leaf_size_bound)

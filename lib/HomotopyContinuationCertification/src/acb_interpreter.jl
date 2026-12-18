@@ -19,28 +19,49 @@ function acb_on_atan_cut(x::Arblib.AcbOrRef)::Bool
     return Arblib.ubound(im) >= 1 || Arblib.lbound(im) <= -1
 end
 
+function set_exact!(z::AcbRef, val::Complex{Rational{BigInt}}, tmp::Arblib.ArbOrRef)::AcbRef
+    set_exact!(Arblib.realref(z), real(val), tmp)
+    set_exact!(Arblib.imagref(z), imag(val), tmp)
+    return z
+end
+
 function set_exact!(z::AcbRef, val::Complex{Rational{BigInt}})::AcbRef
     set_exact!(Arblib.realref(z), real(val))
     set_exact!(Arblib.imagref(z), imag(val))
     return z
 end
 
+function set_exact!(x::ArbRef, val::Rational{BigInt}, tmp::Arblib.ArbOrRef)::ArbRef
+    Arblib.set!(x, numerator(val))
+    d = denominator(val)
+    if !isone(d)
+        Arblib.set!(tmp, d)
+        Arblib.div!(x, x, tmp)
+    end
+    return x
+end
+
 function set_exact!(x::ArbRef, val::Rational{BigInt})::ArbRef
     Arblib.set!(x, numerator(val))
-    return Arblib.div!(x, x, Arblib.Arb(denominator(val); prec = precision(x)))
+    d = denominator(val)
+    isone(d) && return x
+    return Arblib.div!(x, x, Arblib.Arb(d; prec = precision(x)))
 end
 
 struct AcbBackend <: AbstractTapeBackend
     prec::Int
+    tmp::Arblib.Arb
 end
+
+AcbBackend(prec::Int) = AcbBackend(prec, Arblib.Arb(; prec))
 
 allocate_tape(b::AcbBackend, n::Int)::AcbRefVector = AcbRefVector(n; prec = b.prec)
 allocate_element(b::AcbBackend)::Arblib.Acb = Arblib.Acb(; prec = b.prec)
 
 @inline tape_set!(::AcbBackend, t::Arblib.AcbOrRef, x) = Arblib.set!(t, x)
 @inline tape_constant!(
-    ::AcbBackend, t::AcbRef, ::ComplexF64, exact::Complex{Rational{BigInt}},
-) = set_exact!(t, exact)
+    b::AcbBackend, t::AcbRef, ::ComplexF64, exact::Complex{Rational{BigInt}},
+) = set_exact!(t, exact, b.tmp)
 
 @inline tape_apply!(::AcbBackend, ::typeof(-), t::Arblib.AcbOrRef, x::Arblib.AcbOrRef) =
     Arblib.neg!(t, x)
