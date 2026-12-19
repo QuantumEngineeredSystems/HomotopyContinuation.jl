@@ -187,7 +187,9 @@ as_homotopy(H::AbstractHomotopy) = H
 
 const HomotopyLike = Union{AbstractHomotopy, Homotopy}
 
-function as_homotopy(H::Homotopy)::ParameterHomotopy
+# The system that `H` is tracked as: its one parameter, the path parameter `t`,
+# moves from `1` to `0`.
+function path_system(H::Homotopy)::System
     np = nparameters(H)
     np == 0 || throw(
         ArgumentError(
@@ -195,7 +197,8 @@ function as_homotopy(H::Homotopy)::ParameterHomotopy
                 "parameter(s). Fix them first with `fix_parameters(H, p)`.",
         ),
     )
-    return ParameterHomotopy(
-        system_evaluator(H.system), ComplexF64[1] => ComplexF64[0],
-    )
+    return H.system
 end
+
+as_homotopy(H::Homotopy)::ParameterHomotopy =
+    ParameterHomotopy(system_evaluator(path_system(H)), ComplexF64[1] => ComplexF64[0])

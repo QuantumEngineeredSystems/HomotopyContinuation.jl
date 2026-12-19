@@ -13,6 +13,17 @@ function orbit_duplicate(
     return find_match(MS.unique_points, solution(res), atol, rtol)
 end
 
+function file_duplicate!(
+        MS::MonodromySolver, loop_id::Int, id::Int, slot::Int,
+    )::Nothing
+    stats = MS.statistics
+    disable_sigint() do
+        MS.options.record_permutations && add_permutation!(stats, loop_id, id, slot)
+        count_track!(stats, loop_id, id, slot)
+    end
+    return nothing
+end
+
 function add_endpoint!(
         MS::HeuristicMonodromySolver, res::PathResult, id::Int,
     )::Tuple{Int, Bool, PathResult}
@@ -100,10 +111,7 @@ function admit_endpoint!(
     # Preparing a candidate for an orbit image of a stored solution is wasted work.
     orbit = orbit_duplicate(MS, r)
     if !iszero(orbit)
-        disable_sigint() do
-            opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, orbit)
-            count_track!(stats, r.loop_id, r.id, orbit)
-        end
+        file_duplicate!(MS, r.loop_id, r.id, orbit)
         return (orbit, false)
     end
     Threads.atomic_add!(stats.certification_attempts, 1)
@@ -131,10 +139,7 @@ function admit_endpoint!(
     # Preparing a candidate for an orbit image of a stored solution is wasted work.
     orbit = orbit_duplicate(MS, r)
     if !iszero(orbit)
-        disable_sigint() do
-            opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, orbit)
-            count_track!(stats, r.loop_id, r.id, orbit)
-        end
+        file_duplicate!(MS, r.loop_id, r.id, orbit)
         return (orbit, false)
     end
     Threads.atomic_add!(stats.certification_attempts, 1)

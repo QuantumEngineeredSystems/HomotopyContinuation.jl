@@ -8,7 +8,7 @@ struct GPULoopTrackers{
         WS <: ReusableBatchWorkspace{T},
     }
     exec::HCN.GPUExecutor{B, F}
-    spec::HCN.GPUHomotopySpec
+    spec::HCN.GPUMonodromyLoopSpec
     dev_H::DH
     params::DeviceTrackerParams{T}
     polish::PF
@@ -23,17 +23,12 @@ const MonodromyWaveResult = Tuple{
     Vector{Int32}, Vector{Int32}, Vector{Int32}, Vector{Int32},
 }
 
-function HCN.gpu_monodromy_wave_target(trackers::GPULoopTrackers)::Int
-    exec = trackers.exec
-    return min(max(HCN.min_gpu_paths(exec), 2048), HCN.batch_size(exec))
-end
-
 function run_with_gpu_loop_trackers_ops(
-        f::FN, ::Type{T}, ::Type{Ops}, exec::HCN.GPUExecutor{B, F}, spec::HCN.GPUHomotopySpec,
+        f::FN, ::Type{T}, ::Type{Ops}, exec::HCN.GPUExecutor{B, F}, spec::HCN.GPUMonodromyLoopSpec,
     ) where {FN, T <: AbstractFloat, Ops, B <: Backend, F <: HCN.AbstractExecutor}
     backend = HCN.gpu_backend(exec)
-    dev_H = adapt(backend, make_host_monodromy(T, Ops, spec))
-    params = make_device_params(T, spec.tracker_options, spec.endgame_options)
+    dev_H = adapt(backend, device_homotopy(T, Ops, spec))
+    params = make_device_params(T, spec.tracking.tracker_options, spec.tracking.endgame_options)
     n, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
     mem_cap = default_batch_cap(
         T, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
@@ -48,8 +43,8 @@ function run_with_gpu_loop_trackers_ops(
     if T === Float64
         return f(GPULoopTrackers(exec, spec, dev_H, params, (), ws, ws_alt))
     elseif backend_supports_float64(backend)
-        dev_H_f64 = adapt(backend, make_host_monodromy(Float64, Ops, spec))
-        params_f64 = make_device_params(Float64, spec.tracker_options, spec.endgame_options)
+        dev_H_f64 = adapt(backend, device_homotopy(Float64, Ops, spec))
+        params_f64 = make_device_params(Float64, spec.tracking.tracker_options, spec.tracking.endgame_options)
         return f(GPULoopTrackers(exec, spec, dev_H, params, (dev_H_f64, params_f64), ws, ws_alt))
     else
         return f(GPULoopTrackers(exec, spec, dev_H, params, (), ws, ws_alt))
@@ -57,7 +52,7 @@ function run_with_gpu_loop_trackers_ops(
 end
 
 function run_with_gpu_loop_trackers(
-        f::FN, ::Type{T}, exec::HCN.GPUExecutor{B, F}, spec::HCN.GPUHomotopySpec,
+        f::FN, ::Type{T}, exec::HCN.GPUExecutor{B, F}, spec::HCN.GPUMonodromyLoopSpec,
     ) where {FN, T <: AbstractFloat, B <: Backend, F <: HCN.AbstractExecutor}
     if all_algebraic_spec(spec)
         return run_with_gpu_loop_trackers_ops(f, T, AlgebraicOps, exec, spec)
@@ -69,10 +64,22 @@ end
 function HCN.with_queue_workers(
         f::FN, exec::HCN.GPUExecutor{B, F}, work::HCN.PathWork, ::Type{J},
     ) where {FN, B <: Backend, F <: HCN.AbstractExecutor, J}
-    spec = HCN.gpu_homotopy_spec(work)
-    if spec.kind != HCN.GPUHomotopyKind.MONODROMY_LOOP
-        return HCN.with_queue_workers(f, HCN.fallback_executor(exec), work, J)
+    return HCN.gpu_homotopy_spec(work) do spec
+        with_gpu_queue_workers(f, exec, work, J, spec)
     end
+end
+
+function with_gpu_queue_workers(
+        f::FN, exec::HCN.GPUExecutor{B, F}, work::HCN.PathWork, ::Type{J},
+        ::HCN.GPUHomotopySpec,
+    ) where {FN, B <: Backend, F <: HCN.AbstractExecutor, J}
+    return HCN.with_queue_workers(f, HCN.fallback_executor(exec), work, J)
+end
+
+function with_gpu_queue_workers(
+        f::FN, exec::HCN.GPUExecutor{B, F}, ::HCN.PathWork, ::Type{J},
+        spec::HCN.GPUMonodromyLoopSpec,
+    ) where {FN, B <: Backend, F <: HCN.AbstractExecutor, J}
     check_gpu_precision_supported(exec)
     prec = HCN.gpu_precision(exec)
     if prec == HCN.GPUPrecision.FLOAT64 || prec == HCN.GPUPrecision.MIXED

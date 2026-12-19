@@ -21,7 +21,7 @@ import StraightLinePrograms: evaluate!, evaluate_and_jacobian!, taylor!
 using HomotopyContinuationCore:
     AbstractExecutor, AbstractHomotopy, AbstractStartSystemAlgorithm, CloneableSystem,
     CommonOptions, EarlyStop, EndgameOptions,
-    EndgameTracker, ExcessCheckers, GPUHomotopySpec, ParameterHomotopy, PathResult, PathRoute,
+    EndgameTracker, ExcessCheckers, GPUUnsupportedSpec, ParameterHomotopy, PathResult, PathRoute,
     RunSettings, SerialExecutor, SolveCache,
     System, SystemEvaluator, TrackSeed, Tracker, TrackerCode, TrackerOptions,
     TrackingPlan, WorkerPool,

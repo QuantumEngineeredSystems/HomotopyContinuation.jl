@@ -1,10 +1,7 @@
-# Compacted extended-precision IR polish: `(TE, TL)` is `(DoubleF64, Float64)` on FP64
-# GPUs or `(DoubleF32, Float32)` on FP32-only backends. Allocates nothing when no path
-# remains in `ST_NEEDS_POLISH`.
+# Allocates nothing when no path remains in `ST_NEEDS_POLISH`.
 function run_extended_polish_batch!(
         ::Type{TE},
         ::Type{TL},
-        maker::MK,
         backend::Backend,
         x_src_dev,
         xs_f64::Matrix{ComplexF64},
@@ -15,10 +12,10 @@ function run_extended_polish_batch!(
         item_ids_host::Vector{Int32},
         spec::HCN.GPUHomotopySpec,
         dev_H_lo::AbstractDeviceHomotopy{TL},
-        params::DeviceTrackerParams{Float64},
+        params::DeviceTrackerParams{TL},
         wg::Int,
-        max_cond::Float64,
-    )::Nothing where {TE <: AbstractFloat, TL <: AbstractFloat, MK}
+        max_cond::TL,
+    )::Nothing where {TE <: AbstractFloat, TL <: AbstractFloat}
     all_algebraic_spec(spec) || return nothing
     N, n = size(xs_f64)
     ext_ids = Int32[]
@@ -37,7 +34,7 @@ function run_extended_polish_batch!(
     ebuf = allocate_extended_polish_buffers(
         backend, TE, TL, n_ext, n, m_work, tape_jac_len, tape_eval_len, need_work,
     )
-    dev_H_ext = adapt(backend, maker(TE, AlgebraicOps, spec))
+    dev_H_ext = adapt(backend, device_homotopy(TE, AlgebraicOps, spec))
     ext_ids_dev = adapt(backend, ext_ids)
     ext_item_ids_dev = adapt(backend, ext_item_ids)
 
@@ -47,8 +44,7 @@ function run_extended_polish_batch!(
     )
     launch_kernel!(
         gpu_polish_extended_kernel!(backend),
-        ext_item_ids_dev, ebuf, dev_H_ext, dev_H_lo,
-        params.max_residual, params.singular_accuracy, params.singular_cond, max_cond;
+        ext_item_ids_dev, ebuf, dev_H_ext, dev_H_lo, params, max_cond;
         ndrange = n_ext, workgroupsize = wg,
     )
     synchronize(backend)
@@ -63,7 +59,7 @@ function run_extended_polish_batch!(
                 v = ex_out[k, j]
                 xs_f64[p, j] = ComplexF64(Float64(real(v)), Float64(imag(v)))
             end
-            μ_host[p] = eacc[k]
+            μ_host[p] = max(eacc[k], eps(Float64))
             res_host[p] = eres[k]
             cond_host[p] = econd[k]
             st_host[p] = ST_CONVERGED
@@ -267,7 +263,7 @@ function run_f32_escalation_and_polish!(
 end
 
 run_f32_polyhedral_retries!(
-    ::Backend, ::HCN.GPUHomotopySpec, ::UnitRange{Int}, ::Vector{Int32},
+    ::Backend, ::HCN.GPUHomotopySpec, ::HCN.PathWork, ::UnitRange{Int}, ::Vector{Int32},
     ::Matrix{ComplexF64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64},
     ::Vector{Float64}, ::Vector{Float64}, ::Vector{Int32}, ::Vector{Int32},
     ::Vector{Int32}, ::AbstractDeviceHomotopy{Float64}, ::DeviceTrackerParams{Float64},
@@ -277,6 +273,7 @@ run_f32_polyhedral_retries!(
 function run_f32_polyhedral_retries!(
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         items::UnitRange{Int},
         item_ids_host::Vector{Int32},
         xs_f64::Matrix{ComplexF64},
@@ -309,10 +306,8 @@ function run_f32_polyhedral_retries!(
 
     _, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
     starts_f64 = Matrix{ComplexF64}(undef, nr, n)
-    has_sel = !isempty(spec.selected_idxs)
     @inbounds for (k, item) in enumerate(retry_items)
-        sidx = has_sel ? spec.selected_idxs[item] : item
-        x0 = spec.starts[sidx]
+        x0 = HCN.work_start_solution(work, item)
         for i in 1:n
             starts_f64[k, i] = x0[i]
         end
@@ -355,40 +350,41 @@ end
 
 function finish_f32_batch(
         backend::Backend,
-        maker::MK,
         dev_H_f32::AbstractDeviceHomotopy{Float32},
+        params_f32::DeviceTrackerParams{Float32},
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
         spec::HCN.GPUHomotopySpec,
+        ::HCN.PathWork,
         ::Tuple{},
         N::Int,
         n::Int,
         wg::Int,
-    ) where {MK}
+    )
     xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = download_f32_batch_full(
         backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, ws.x_host, N, wg,
     )
-    params_f64 = make_device_params(Float64, spec.tracker_options, spec.endgame_options)
     run_extended_polish_batch!(
-        DoubleF32, Float32, maker, backend, ws.buf.x,
+        DoubleF32, Float32, backend, ws.buf.x,
         xs, μs, residuals, conds, statuses, ws.item_ids_host,
-        spec, dev_H_f32, params_f64, wg, 1.0e5,
+        spec, dev_H_f32, params_f32, wg, 1.0f5,
     )
     return (xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings)
 end
 
 function finish_f32_batch(
         backend::Backend,
-        maker::MK,
-        dev_H_f32::AbstractDeviceHomotopy{Float32},
+        ::AbstractDeviceHomotopy{Float32},
+        ::DeviceTrackerParams{Float32},
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         polish::Tuple{DH64, DeviceTrackerParams{Float64}},
         N::Int,
         n::Int,
         wg::Int,
-    ) where {MK, DH64 <: AbstractDeviceHomotopy{Float64}}
+    ) where {DH64 <: AbstractDeviceHomotopy{Float64}}
     dev_H_f64, params_f64 = polish
     xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out, wind_out =
         download_f32_batch_scalars(
@@ -400,7 +396,7 @@ function finish_f32_batch(
         spec, dev_H_f64, params_f64, wg, trues(N),
     )
     run_f32_polyhedral_retries!(
-        backend, spec, items, ws.item_ids_host,
+        backend, spec, work, items, ws.item_ids_host,
         xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out,
         dev_H_f64, params_f64, wg,
     )
@@ -409,17 +405,17 @@ end
 
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float64, BUF},
-        maker::MK,
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         dev_H::AbstractDeviceHomotopy{Float64},
         params::DeviceTrackerParams{Float64},
         ::Tuple{},
         items::UnitRange{Int},
         wg::Int,
-    ) where {BUF <: PathBatchBuffers, MK}
+    ) where {BUF <: PathBatchBuffers}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_starts_soa!(ws.starts_host, spec, work, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
     copyto!(ws.buf.x, ws.starts_host)
     copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
@@ -437,7 +433,7 @@ function run_gpu_batch!(
     )
     if params.extended_precision
         run_extended_polish_batch!(
-            DoubleF64, Float64, maker, backend, ws.buf.x,
+            DoubleF64, Float64, backend, ws.buf.x,
             xs, μs, residuals, conds, statuses, ws.item_ids_host,
             spec, dev_H, params, wg, 1.0e12,
         )
@@ -452,17 +448,17 @@ end
 
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float32, BUF},
-        maker::MK,
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         dev_H::AbstractDeviceHomotopy{Float32},
         params::DeviceTrackerParams{Float32},
         polish::PF,
         items::UnitRange{Int},
         wg::Int,
-    ) where {BUF <: PathBatchBuffers, MK, PF}
+    ) where {BUF <: PathBatchBuffers, PF}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_starts_soa!(ws.starts_host, spec, work, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
     copyto!(ws.buf.x, ws.starts_host)
     copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
@@ -471,22 +467,22 @@ function run_gpu_batch!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
         dev_H, params, N, wg,
     )
-    return finish_f32_batch(backend, maker, dev_H, ws, items, spec, polish, N, spec.n, wg)
+    return finish_f32_batch(backend, dev_H, params, ws, items, spec, work, polish, N, spec.tracking.n, wg)
 end
 
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float64, BUF},
-        maker::MK,
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         dev_H64::AbstractDeviceHomotopy{Float64},
         params::DeviceTrackerParams{Float64},
         dev_H32::AbstractDeviceHomotopy{Float32},
         items::UnitRange{Int},
         wg::Int,
-    ) where {BUF <: MixedBatchBuffers, MK}
+    ) where {BUF <: MixedBatchBuffers}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_starts_soa!(ws.starts_host, spec, work, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
     copyto!(ws.buf.x, ws.starts_host)
     copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
@@ -534,7 +530,7 @@ function run_gpu_batch!(
     )
     if params.extended_precision
         run_extended_polish_batch!(
-            DoubleF64, Float64, maker, backend, ws.buf.x,
+            DoubleF64, Float64, backend, ws.buf.x,
             xs, μs, residuals, conds, statuses, ws.item_ids_host,
             spec, dev_H64, params, wg, 1.0e12,
         )

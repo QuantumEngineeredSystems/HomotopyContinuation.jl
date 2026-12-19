@@ -32,6 +32,11 @@ end
 Double-single floating-point number represented as the unevaluated sum of two
 `Float32` values (`hi` and `lo`), giving approximately 14 decimal digits of precision
 using only 32-bit floating-point hardware operations.
+
+`DoubleF32` keeps the exponent range of `Float32`: `lo` turns subnormal once
+`|hi|` falls below about `1e-31`, and the relative precision degrades from there
+to that of `Float32` and below. Mixing with `Float64` has no promotion, so arithmetic
+with a `Float64` operand throws; convert explicitly.
 """
 struct DoubleF32 <: AbstractFloat
     hi::Float32
@@ -67,7 +72,6 @@ Base.Float64(a::DoubleF32) = Float64(a.hi) + Float64(a.lo)
 
 Base.promote_rule(::Type{DoubleF32}, ::Type{Float32}) = DoubleF32
 Base.promote_rule(::Type{DoubleF32}, ::Type{<:Integer}) = DoubleF32
-Base.promote_rule(::Type{DoubleF32}, ::Type{Float64}) = Float64
 
 Base.isfinite(a::DoubleF32) = isfinite(a.hi) && isfinite(a.lo)
 Base.isnan(a::DoubleF32) = isnan(a.hi) || isnan(a.lo)
@@ -156,8 +160,10 @@ end
     x, y = reim(z)
     m = max(abs(x.hi), abs(y.hi))
     if iszero(m) || !isfinite(m)
-        w = inv(ComplexF32(x.hi, y.hi))
-        return ComplexDF32(DoubleF32(real(w), 0.0f0), DoubleF32(imag(w), 0.0f0))
+        r = isinf(m) ? 0.0f0 : NaN32
+        return ComplexDF32(
+            DoubleF32(copysign(r, x.hi), 0.0f0), DoubleF32(-copysign(r, y.hi), 0.0f0),
+        )
     end
     k = exponent(m)
     xs = DoubleF32(ldexp(x.hi, -k), ldexp(x.lo, -k))

@@ -1,26 +1,3 @@
-mutable struct ProgressStats
-    nonsingular::Int
-    singular::Int
-    nonsingular_real::Int
-    singular_real::Int
-end
-
-ProgressStats() = ProgressStats(0, 0, 0, 0)
-
-function record!(stats::ProgressStats, r::PathResult)::Nothing
-    if is_success(r)
-        rl = is_real(r)
-        if counts_as_singular(r)
-            stats.singular += 1
-            rl && (stats.singular_real += 1)
-        else
-            stats.nonsingular += 1
-            rl && (stats.nonsingular_real += 1)
-        end
-    end
-    return nothing
-end
-
 function progress_showvalues(
         nonsingular::Int, singular::Int, nonsingular_real::Int, singular_real::Int,
         ntracked::Int,
@@ -34,10 +11,6 @@ function progress_showvalues(
         ("# total solutions (real)", string(total, " (", total_real, ")")),
     )
 end
-
-progress_showvalues(stats::ProgressStats, ntracked::Int) = progress_showvalues(
-    stats.nonsingular, stats.singular, stats.nonsingular_real, stats.singular_real, ntracked,
-)
 
 # `stdout` has abstract type `IO`, so storing the stream behind `IO` keeps the meter
 # one concrete type.
@@ -85,17 +58,6 @@ function update_many_progress!(
             progress, nsolved;
             showvalues = (("# targets solved", nsolved), ("# paths tracked", ntracked)),
         )
-    end
-    return nothing
-end
-
-@inline update_progress!(::NoProgress, ntracked::Int, ::ProgressStats, ::PathResult)::Nothing = nothing
-function update_progress!(
-        progress::ProgressBar, ntracked::Int, stats::ProgressStats, r::PathResult,
-    )::Nothing
-    record!(stats, r)
-    if ntracked >= progress.n || time() >= progress.core.tlast + progress.core.dt
-        ProgressMeter.update!(progress, ntracked; showvalues = progress_showvalues(stats, ntracked))
     end
     return nothing
 end

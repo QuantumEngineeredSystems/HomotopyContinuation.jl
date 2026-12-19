@@ -9,6 +9,7 @@ using HomotopyContinuationCertification: HomotopyContinuationCertification as Ce
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry
 
 include(joinpath(dirname(dirname(@__DIR__)), "workloads.jl"))
+include(joinpath(dirname(dirname(@__DIR__)), "gpu_workloads.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "jet_analysis.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "quality", "exemptions.jl"))
 
@@ -23,23 +24,11 @@ include(joinpath(@__DIR__, "exemptions.jl"))
 
 const ALL_CERT_WORKLOADS = (
     CertificationWorkloads.workloads()...,
-    :certify_gpu,
-    :certify_gpu_extended,
+    CertificationGPUWorkloads.workloads()...,
 )
 
 function run_cert_workload(v::Val{N}) where {N}
-    if N === :certify_gpu || N === :certify_gpu_extended
-        F, result = CertificationWorkloads.circle_and_line()
-        exec = HomotopyContinuationCore.GPUExecutor(
-            KernelAbstractions.CPU();
-            fallback = HomotopyContinuationCore.SerialExecutor(),
-            min_gpu_paths = 1,
-            workgroup_size = 64,
-        )
-        alg = N === :certify_gpu_extended ?
-            Cert.Certification(; extended_certificate = true) : Cert.Certification()
-        return Cert.certify(F, result, alg; executor = exec, show_progress = false)
-    end
+    N in CertificationGPUWorkloads.workloads() && return CertificationGPUWorkloads.run(v)
     return CertificationWorkloads.run(v)
 end
 

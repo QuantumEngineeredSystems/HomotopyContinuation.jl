@@ -80,12 +80,17 @@ public AbstractSolutionResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
 public gpu_backend, gpu_precision, fallback_executor, workgroup_size, min_gpu_paths
-public GPUHomotopyKind, GPUPathStatus, GPUSLPData, GPULinearRows, GPUSubspaceData,
-    GPUHomotopySpec
+public GPUPathStatus, GPUSLPData, GPULinearRows, GPUSubspaceData, GPUHomotopySpec,
+    GPUUnsupportedSpec, GPUTrackingData, GPUTotalDegreeSpec, GPUStartTargetSpec,
+    GPUParameterSpec, GPUParameterSweepSpec, GPUPolyhedralSpec, GPUMonodromyLoopSpec,
+    GPUExtrinsicSubspaceSpec, GPUIntrinsicSubspaceSpec
 public gpu_homotopy_spec, lower_tracking_plan, gpu_polyhedral_spec, gpu_monodromy_spec
-public gpu_start_point, extract_endgame_tracker, finish_gpu_batch!
-public pack_monodromy_wave, finish_gpu_monodromy_wave!, gpu_monodromy_wave_target
+public gpu_start_point, work_start_solution, is_gpu_backend, extract_endgame_tracker
+public finish_gpu_batch!
+public pack_monodromy_wave, finish_gpu_monodromy_wave!
 public has_early_stop
+public newton_convergence_h, NewtonIterate, classify_newton_iterate, verify_newton, use_chord
+public chord_rejected, accepted_ω, trust_region_step, accepted_step_size, rejected_step_size
 public is_nested
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
 public map_queue!, with_queue_workers, path_worker, work_modules
@@ -162,6 +167,7 @@ include("core/homotopy_evaluator.jl")
 include("core/system_evaluate.jl")
 include("core/symbolic_homotopy.jl")
 
+include("tracking/step_control.jl")
 include("tracking/newton_corrector.jl")
 include("tracking/newton.jl")
 include("tracking/predictor.jl")

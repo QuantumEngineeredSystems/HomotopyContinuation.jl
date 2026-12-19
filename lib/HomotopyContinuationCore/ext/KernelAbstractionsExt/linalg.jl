@@ -130,31 +130,32 @@ end
     return nothing
 end
 
-# Record per-row scaled Jacobian norms ||J[p, i, :] * diag(w)||_1 into the real part of
-# `row_norms_out[p, i]` before in-place LU overwrites `J`, returning ||J * diag(w)||_inf.
+# Record per-row scaled Jacobian norms ||J[p, i, :] * diag(w)||_1 into `row_norms_out[p, i]`
+# before in-place LU overwrites `J`, returning ||J * diag(w)||_inf.
 @inline function record_scaled_jac_rows_soa!(
-        row_norms_out, J, w, p::Int32, n::Int32, ::Type{TL} = Float64,
-    )::Float64 where {TL <: AbstractFloat}
-    j_inf = 0.0
+        row_norms_out, J, w, p::Int32, n::Int32, ::Type{T} = Float64,
+    )::T where {T <: AbstractFloat}
+    j_inf = zero(T)
     @inbounds for i in Int32(1):n
-        row_scale = 0.0
+        row_scale = zero(T)
         for j in Int32(1):n
-            row_scale += Float64(sqrt(abs2(J[p, i, j]))) * Float64(w[p, j])
+            row_scale += T(sqrt(abs2(J[p, i, j]))) * w[p, j]
         end
-        row_norms_out[p, i] = Complex{TL}(TL(row_scale), zero(TL))
+        row_norms_out[p, i] = row_scale
         j_inf = max(j_inf, row_scale)
     end
     return j_inf
 end
 
 @inline function max_relative_residual_from_rows_soa(
-        r, row_norms, p::Int32, n::Int32,
-    )::Float64
-    worst_res = 0.0
+        r, row_norms, p::Int32, n::Int32, ::Type{T} = Float64,
+    )::T where {T <: AbstractFloat}
+    worst_res = zero(T)
     @inbounds for i in Int32(1):n
-        row_scale = Float64(real(row_norms[p, i]))
-        ri = sqrt(Float64(abs2(r[p, i])))
-        row_res = isfinite(row_scale) ? ri / max(row_scale, 1.0) : NaN
+        row_scale = T(real(row_norms[p, i]))
+        rv = r[p, i]
+        ri = sqrt(abs2(Complex{T}(T(real(rv)), T(imag(rv)))))
+        row_res = isfinite(row_scale) ? ri / max(row_scale, one(T)) : T(NaN)
         worst_res = max(worst_res, row_res)
     end
     return worst_res
@@ -162,24 +163,24 @@ end
 
 # Two-step column-scaled infinity-norm estimate of ||(J * diag(w))^{-1}||_inf * ||J * diag(w)||_inf.
 @inline function estimate_scaled_cond_soa!(
-        tmp_b, tmp_x, j_scaled_inf::Float64, J_lu, ipiv, row_scale, w, p::Int32, n::Int32,
-        ::Type{TL} = Float64,
-    )::Float64 where {TL <: AbstractFloat}
+        tmp_b, tmp_x, j_scaled_inf::T, J_lu, ipiv, row_scale, w, p::Int32, n::Int32,
+        ::Type{T} = Float64,
+    )::T where {T <: AbstractFloat}
     @inbounds begin
         for i in Int32(1):n
-            tmp_b[p, i] = one(Complex{TL})
+            tmp_b[p, i] = one(eltype(tmp_b))
         end
         lu_backsub_soa!(tmp_x, J_lu, ipiv, row_scale, tmp_b, p, n, false)
-        inv_est = Float64(weighted_norm_soa(tmp_x, w, p, n, TL))
-        isfinite(inv_est) || return NaN
+        inv_est = weighted_norm_soa(tmp_x, w, p, n, T)
+        isfinite(inv_est) || return T(NaN)
         for i in Int32(1):n
             xi = tmp_x[p, i]
             ax = sqrt(abs2(xi))
-            tmp_b[p, i] = ax > zero(TL) ? xi / ax : one(Complex{TL})
+            tmp_b[p, i] = ax > zero(ax) ? xi / ax : one(eltype(tmp_b))
         end
         lu_backsub_soa!(tmp_x, J_lu, ipiv, row_scale, tmp_b, p, n, false)
-        inv_est2 = Float64(weighted_norm_soa(tmp_x, w, p, n, TL))
-        isfinite(inv_est2) || return NaN
+        inv_est2 = weighted_norm_soa(tmp_x, w, p, n, T)
+        isfinite(inv_est2) || return T(NaN)
         return j_scaled_inf * max(inv_est, inv_est2)
     end
 end
