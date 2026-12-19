@@ -516,7 +516,10 @@ struct DeviceTrackerParams{T <: AbstractFloat}
     h_a::T
     sqrt_1m2ha::T
     h_a_step::T
+    β_a::T
     β_ω::T
+    β_τ::T
+    strict_β_τ::T
     max_step_size::T
     max_initial_step_size::T
     min_step_size::T
@@ -531,19 +534,16 @@ end
 function make_device_params(
         ::Type{T}, topts::HCN.TrackerOptions, eopts::HCN.EndgameOptions,
     )::DeviceTrackerParams{T} where {T <: AbstractFloat}
-    a = T(topts.a)
-    h_a = T(2) * a * (sqrt(T(4) * a * a + one(T)) - T(2) * a)
-    sqrt_1m2ha = sqrt(max(one(T) - T(2) * h_a, eps(T)))
-    beta_a = T(topts.β_a) * a
-    h_a_step = T(2) * beta_a * (sqrt(T(4) * beta_a * beta_a + one(T)) - T(2) * beta_a)
+    h_a = HCN.newton_convergence_h(topts.a)
+    h_a_step = sqrt(1 + 2 * HCN.newton_convergence_h(topts.β_a * topts.a)) - 1
     min_dt_floor = T === Float64 ? T(1.0e-7) : T(1.0e-4)
     min_dt = max(T(topts.min_step_size), min_dt_floor)
     max_dt = isfinite(topts.max_step_size) ? T(topts.max_step_size) : T(0.5)
     max_init_dt = isfinite(topts.max_initial_step_size) ?
         min(T(topts.max_initial_step_size), max_dt) : min(T(0.05), max_dt)
     return DeviceTrackerParams{T}(
-        a, h_a, sqrt_1m2ha, h_a_step,
-        T(topts.β_ω),
+        T(topts.a), T(h_a), T(sqrt(1 - 2 * h_a)), T(h_a_step),
+        T(topts.β_a), T(topts.β_ω), T(topts.β_τ), T(topts.strict_β_τ),
         max_dt,
         max_init_dt,
         min_dt,

@@ -100,15 +100,12 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
     max_dt = params.max_step_size
     min_dt = params.min_step_size
     eg_start = params.endgame_start
     max_steps = params.max_steps
     a5_ha = a * a * a * a * a * h_a
-    tol_conv = 1.0e-10
-    tol_loose = 1.0e-7
+    ω_floor = Float64(newton_ω_floor(Float32))
 
     done_chunk = Int32(0)
     @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
@@ -126,32 +123,36 @@ end
         prepare_step_params!(buf.tape32, p, item_idx, Float32(t_next), H32)
         prepare_eval_step_params!(buf.tape_res, p, item_idx, t_next, H64)
 
-        # In-kernel mixed-precision Newton-IR: factor J in FP32, evaluate residual in FP64,
-        # and reuse factored J32 for cheap chord-IR sweeps once inside the quadratic basin.
+        # FP64 residuals against an FP32 LU; the chord rule of the CPU corrector decides
+        # when the factored Jacobian of the previous iterate is reused.
         converged = false
         singular_lu = false
-        norm_dx0 = 0.0
-        norm_dx_prev = 0.0
         norm_dx = 0.0
-        ā = a
-        n_factor = Int32(0)
-        need_factor = true
+        lane = NewtonLane(ω, a)
+        niters = Int32(0)
 
-        for k in Int32(1):Int32(6)
-            if need_factor
-                if !factor_jac_f32_from_f64!(buf, buf.x_hat, t_next, p, item_idx, H32)
-                    singular_lu = true
-                    break
-                end
-                n_factor += Int32(1)
-                need_factor = false
-            end
+        for k in Int32(1):(GPU_NEWTON_MAX_ITERS + Int32(1))
+            niters = k
             eval_homotopy_res_soa!(
                 buf.r, buf.ht, buf.u_work, buf.tape_res, buf.x_hat, t_next, p, item_idx,
                 H64, has_fused_ht(H64),
             )
-            solve_f32_into_f64!(buf.Δx, buf.r, buf, p, n, false)
-            norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, Float64)
+            chord = !lane.verifying && HCN.use_chord(
+                k - Int32(1), !has_prev, lane.ω, lane.norm_dx_prev, lane.θ, lane.ā, a,
+            )
+            if chord
+                solve_f32_into_f64!(buf.Δx, buf.r, buf, p, n, false)
+                norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, Float64)
+                chord = !HCN.chord_rejected(norm_dx, lane.norm_dx_prev, lane.ā)
+            end
+            if !chord
+                if !factor_jac_f32_from_f64!(buf, buf.x_hat, t_next, p, item_idx, H32)
+                    singular_lu = true
+                    break
+                end
+                solve_f32_into_f64!(buf.Δx, buf.r, buf, p, n, false)
+                norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, Float64)
+            end
             if !isfinite(norm_dx)
                 singular_lu = true
                 break
@@ -159,42 +160,23 @@ end
             for i in Int32(1):n
                 buf.x_hat[p, i] = buf.x_hat[p, i] - buf.Δx[p, i]
             end
-            if k == Int32(1)
-                norm_dx0 = norm_dx
-                if (acc > Int32(0) && 0.125 * norm_dx0 * ω > h_a) || norm_dx0 > 0.25
-                    break
-                end
-                if norm_dx0 > 1.0e-3
-                    need_factor = true
-                end
-            else
-                ω = newton_update_ω(k, norm_dx, norm_dx_prev, ω, Float64)
-                θ = norm_dx_prev > eps(Float64) ? norm_dx / norm_dx_prev : 0.0
-                if θ > ā && norm_dx > tol_conv
-                    if n_factor < Int32(2) && θ < 0.8
-                        need_factor = true
-                    else
-                        break
-                    end
-                elseif θ > 0.2 && n_factor < Int32(2) && norm_dx > tol_conv
-                    need_factor = true
-                end
-            end
-            loose_ok = ω * norm_dx * norm_dx < 2.0 * μ * sqrt_1m2ha && norm_dx <= tol_loose
-            if loose_ok || norm_dx <= tol_conv
+            decision, lane = advance_newton(
+                lane, k, norm_dx, μ, h_a, sqrt_1m2ha, !has_prev, ω_floor,
+            )
+            if decision == NEWTON_CONVERGED
                 converged = true
                 break
-            end
-            norm_dx_prev = norm_dx
-            if k >= Int32(2)
-                ā = need_factor ? ā * ā : min(ā, 0.5)
+            elseif decision == NEWTON_ABORT
+                break
             end
         end
 
         if converged
             x_inf = inf_norm_soa(buf.x_hat, p, n, Float64)
             μ_next = max(norm_dx, eps(Float64))
-            if !isfinite(x_inf) || ω * μ_next > 1.0e-3 || ω > 500.0
+            ω_prev = ω
+            ω = HCN.accepted_ω(lane.ω, ω_prev)
+            if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, Float32)
                 st = ST_HANDOFF
                 break
             end
@@ -211,21 +193,21 @@ end
                 st = ST_NEEDS_POLISH
                 break
             end
-            if (params.extended_precision && ω * μ > a5_ha) || (t <= eg_start && x_inf > 1.0e5)
+            if t <= eg_start && x_inf > 1.0e5
                 st = ST_HANDOFF
                 break
             end
 
             eval_mixed_ht_soa!(buf, t, p, item_idx, H64)
             solve_f32_into_f64!(buf.dx, buf.ht, buf, p, n, true)
-            dt = compute_next_dt(
-                step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt,
-                prev_failed, used_order4, n_factor, 4.0, 0.0, 0.0, τ_pole, Float64,
+            dt = accepted_dt(
+                params, lane, ω_prev, step_dt, t, used_order4, prev_failed, τ_pole,
+                min_dt, max_dt,
             )
         else
             rej += Int32(1)
             consec_rej += Int32(1)
-            dt = step_dt * 0.5
+            dt = rejected_dt(params, lane, step_dt, niters, singular_lu, used_order4)
             if should_handoff_reject(singular_lu, dt, min_dt, consec_rej, t, eg_start)
                 st = ST_HANDOFF
                 break

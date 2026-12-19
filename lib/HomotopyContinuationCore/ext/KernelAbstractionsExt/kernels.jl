@@ -163,15 +163,11 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
     max_dt = params.max_step_size
     min_dt = params.min_step_size
     eg_start = params.endgame_start
     max_steps = params.max_steps
     a5_ha = a * a * a * a * a * h_a
-    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
-    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
 
     done_chunk = Int32(0)
     @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
@@ -187,15 +183,16 @@ end
         )
         update_weights_soa!(buf.w, buf.x_hat, p, n, T)
 
-        converged, singular_lu, ω, norm_dx0, norm_dx, niters = newton_correct_lane!(
+        converged, singular_lu, lane, norm_dx, niters = newton_correct_lane!(
             StandardPhase(), buf, p, item_idx, Int32(0), t_next, H,
-            a, h_a, sqrt_1m2ha, ω, μ, acc, tol_conv, tol_loose, T(0.25),
-            false, false, a5_ha, T,
+            a, h_a, sqrt_1m2ha, ω, μ, !has_prev, T,
         )
 
         if converged
             x_inf = inf_norm_soa(buf.x_hat, p, n, T)
             μ_next = max(norm_dx, eps(T))
+            ω_prev = ω
+            ω = HCN.accepted_ω(lane.ω, ω_prev)
             if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T)
                 st = ST_HANDOFF
                 break
@@ -232,14 +229,14 @@ end
             end
 
             eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
-            dt = compute_next_dt(
-                step_dt, norm_dx0, ω, h_a_step, β_ω, eff_min_dt, max_dt,
-                prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
+            dt = accepted_dt(
+                params, lane, ω_prev, step_dt, t, used_order4, prev_failed, τ_pole,
+                eff_min_dt, max_dt,
             )
         else
             rej += Int32(1)
             consec_rej += Int32(1)
-            dt = step_dt * T(0.5)
+            dt = rejected_dt(params, lane, step_dt, niters, singular_lu, used_order4)
             eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
             if should_handoff_reject(singular_lu, dt, eff_min_dt, consec_rej, t, eg_start)
                 st = ST_HANDOFF
@@ -312,15 +309,11 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
     max_dt_base = params.max_step_size
     min_dt_floor = T === Float64 ? T(1.0e-12) : T(1.0e-6)
     min_dt = max(min_dt_floor, min(params.min_step_size, T(1.0e-4) / max(w_max, one(T))))
     max_steps = params.max_steps
     a5_ha = a * a * a * a * a * h_a
-    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
-    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
 
     done_chunk = Int32(0)
     @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
@@ -345,15 +338,16 @@ end
         τ_pole = hermite_pade_predict_soa!(buf, p, n, has_prev, τ, τ_prev, -step_dt, false, T)
         update_weights_soa!(buf.w, buf.x_hat, p, n, T)
 
-        converged, singular_lu, ω, norm_dx0, norm_dx, niters = newton_correct_lane!(
+        converged, singular_lu, lane, norm_dx, niters = newton_correct_lane!(
             ToricPhase(), buf, p, item_idx, cell, τ_next, H,
-            a, h_a, sqrt_1m2ha, ω, μ, acc, tol_conv, tol_loose, T(0.1),
-            true, false, a5_ha, T,
+            a, h_a, sqrt_1m2ha, ω, μ, !has_prev, T,
         )
 
         if converged
             x_inf = inf_norm_soa(buf.x_hat, p, n, T)
             μ_next = max(norm_dx, eps(T))
+            ω_prev = ω
+            ω = HCN.accepted_ω(lane.ω, ω_prev)
             if !isfinite(x_inf) || x_inf > T(1.0e8) ||
                     (T === Float64 && params.extended_precision && ω * μ_next > a5_ha) ||
                     (T === Float32 && (ω * μ_next > T(0.005) || ω > T(250.0)))
@@ -379,14 +373,21 @@ end
             dx_n = weighted_norm_soa(buf.dx, buf.w, p, n, T)
 
             max_dt_toric = max(max_dt_base, T(0.25) * τ)
-            dt = compute_next_dt(
-                step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt_toric,
-                prev_failed, used_order4, niters, T(2.0), dx_n, T(0.15), τ_pole, T,
+            # Log-time growth is exponential: cap the step growth and the tangent increment.
+            dt_toric = isfinite(dx_n) && dx_n > zero(T) ?
+                min(T(2) * step_dt, T(0.15) / dx_n) : T(2) * step_dt
+            dt = max(
+                min(
+                    accepted_dt(
+                        params, lane, ω_prev, step_dt, τ, used_order4, prev_failed, τ_pole,
+                        min_dt, max_dt_toric,
+                    ), dt_toric,
+                ), min_dt,
             )
         else
             rej += Int32(1)
             consec_rej += Int32(1)
-            dt = step_dt * T(0.5)
+            dt = rejected_dt(params, lane, step_dt, niters, singular_lu, used_order4)
             if singular_lu || dt < min_dt || consec_rej >= Int32(4)
                 st = ST_RETRY_CPU
                 break
@@ -569,15 +570,12 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
     max_dt = params.max_step_size
     min_dt = params.min_step_size
     eg_start = params.endgame_start
     max_steps = params.max_steps
     a5_ha = a * a * a * a * a * h_a
-    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
-    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
+    ω_floor = newton_ω_floor(T)
 
     # Scalar state is owned by lane 1 of each path.
     st = Int32(0)
@@ -613,10 +611,9 @@ end
         τ_pole = T(Inf)
         converged = false
         singular_lu = false
-        norm_dx0 = zero(T)
-        norm_dx_prev = zero(T)
         norm_dx = zero(T)
-        ā = a
+        newton = NewtonLane(ω, a)
+        ω_prev = ω
         niters = Int32(0)
 
         if lane == Int32(1) && in_range && st == ST_TRACKING && (acc + rej) < max_steps
@@ -637,7 +634,7 @@ end
         @synchronize()
         any_flag_smem[1] == Int32(0) && break
 
-        for k in Int32(1):Int32(4)
+        for k in Int32(1):(GPU_NEWTON_MAX_ITERS + Int32(1))
             if lid == Int32(1)
                 any_flag_smem[1] = Int32(0)
             end
@@ -676,20 +673,14 @@ end
                         for i in Int32(1):n
                             buf.x_hat[p, i] = buf.x_hat[p, i] - buf.Δx[p, i]
                         end
-                        if k == Int32(1)
-                            norm_dx0 = norm_dx
-                        end
-                        decision, ω, ā = newton_step_decision(
-                            k, acc, norm_dx, norm_dx_prev, ω, μ, ā, h_a, sqrt_1m2ha,
-                            tol_conv, tol_loose, T(0.25), false, false, a5_ha, T,
+                        decision, newton = advance_newton(
+                            newton, k, norm_dx, μ, h_a, sqrt_1m2ha, !has_prev, ω_floor,
                         )
                         if decision == NEWTON_CONVERGED
                             converged = true
                             newton_active_smem[lp] = Int32(0)
                         elseif decision == NEWTON_ABORT
                             newton_active_smem[lp] = Int32(0)
-                        else
-                            norm_dx_prev = norm_dx
                         end
                     end
                 end
@@ -704,6 +695,7 @@ end
             if converged
                 x_inf = inf_norm_soa(buf.x_hat, p, n, T)
                 μ_next = max(norm_dx, eps(T))
+                ω = HCN.accepted_ω(newton.ω, ω_prev)
                 if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T)
                     st = ST_HANDOFF
                 else
@@ -731,7 +723,7 @@ end
             else
                 rej += Int32(1)
                 consec_rej += Int32(1)
-                dt = step_dt * T(0.5)
+                dt = rejected_dt(params, newton, step_dt, niters, singular_lu, used_order4)
                 eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
                 if should_handoff_reject(singular_lu, dt, eff_min_dt, consec_rej, t, eg_start)
                     st = ST_HANDOFF
@@ -752,9 +744,9 @@ end
                 st = ST_AT_INFINITY
             else
                 eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
-                dt = compute_next_dt(
-                    step_dt, norm_dx0, ω, h_a_step, β_ω, eff_min_dt, max_dt,
-                    prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
+                dt = accepted_dt(
+                    params, newton, ω_prev, step_dt, t, used_order4, prev_failed, τ_pole,
+                    eff_min_dt, max_dt,
                 )
             end
         end

@@ -273,15 +273,13 @@ function newton!(
         # (0.1 * ā <= 0.05) strictly below the singular multiplicity-m chord floor
         # ((m - 1)/m)^m >= 0.25 so singular roots always fall back to a fresh
         # factorization and preserve rejection/`ω` semantics.
-        used_chord = n >= 8 && !extended_precision && (
-            (!first_correction && k == 1 && isfinite(ω) && ω * norm_Δx_prev < 0.05 * a) ||
-                (k >= 2 && isfinite(θ) && θ < 0.05 * ā && norm_Δx_prev > eps())
-        )
+        used_chord = n >= 8 && !extended_precision &&
+            use_chord(k, first_correction, ω, norm_Δx_prev, θ, ā, a)
         fresh_jac = true
         if used_chord
             solve_newton_residual!(NC, H, x̄, t, J, norm, false, ā^2)
             norm_Δx = norm(Δx)
-            if !isfinite(norm_Δx) || (norm_Δx_prev > eps() && norm_Δx > 0.1 * ā * norm_Δx_prev)
+            if chord_rejected(norm_Δx, norm_Δx_prev, ā)
                 solve_newton_step!(NC, H, x̄, t, J, norm, false, ā^2)
                 norm_Δx = norm(Δx)
             else
@@ -306,35 +304,17 @@ function newton!(
             x̄_mem[i] = new
         end
 
-        if k == 0
-            norm_Δx₀ = norm_Δx
-            if !first_correction && 0.125 * norm_Δx₀ * ω > h_a
-                return NewtonCorrectorResult(
-                    CorrectorCode.NEWT_TERMINATED, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
-                )
-            end
-        else
-            # Update ω at k=1 only: later iterations have tiny corrections where
-            # numerical noise dominates the ratio ‖Δx_k‖/‖Δx_{k-1}‖²
-            if k == 1 && norm_Δx_prev > eps()
-                norm_Δx_prev_sq = norm_Δx_prev * norm_Δx_prev
-                ω = 2.0 * norm_Δx / norm_Δx_prev_sq
-            end
-            if norm_Δx_prev > eps()
-                θ = norm_Δx / norm_Δx_prev
-            else
-                θ = 0.0
-            end
-
-            if θ > ā
-                return NewtonCorrectorResult(
-                    CorrectorCode.NEWT_TERMINATED, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
-                )
-            end
+        k == 0 && (norm_Δx₀ = norm_Δx)
+        verdict, ω, θ, ā_next = newton_iterate(
+            k, norm_Δx, norm_Δx_prev, ω, ā, μ, h_a, sqrt_1m2ha, first_correction, eps(),
+        )
+        if verdict == NewtonIterate.DIVERGING
+            return NewtonCorrectorResult(
+                CorrectorCode.NEWT_TERMINATED, norm_Δx, k + 1, ω, θ, μ_low, norm_Δx₀,
+            )
         end
 
-        norm_Δx_sq = norm_Δx * norm_Δx
-        if ω * norm_Δx_sq < 2.0 * μ * sqrt_1m2ha
+        if verdict == NewtonIterate.CONTRACTED
             full_ext_branch = extended_precision && NC.full_extended_precision
             if full_ext_branch
                 # Probe whether Float64 precision has recovered so `update_precision!`
@@ -397,7 +377,8 @@ function newton!(
                 )
             end
 
-            if norm_Δx_next > sqrt(norm_Δx)
+            verified, ω_verified = verify_newton(k, norm_Δx, norm_Δx_next, ω)
+            if !verified
                 return NewtonCorrectorResult(
                     CorrectorCode.NEWT_TERMINATED,
                     norm_Δx_next,
@@ -442,20 +423,11 @@ function newton!(
                 )
             end
 
-            if k == 0 && norm_Δx_sq > eps()^2
-                ω_new = 2.0 * norm_Δx / (norm_Δx_next * norm_Δx_next)
-                if ω_new < ω
-                    ω = ω_new
-                else
-                    ω = max(0.25 * ω, 0.1)
-                end
-            end
-
             return NewtonCorrectorResult(
                 CorrectorCode.NEWT_CONVERGED,
                 max(μ, eps()),
                 k + 2,
-                ω,
+                ω_verified,
                 θ,
                 μ_low,
                 norm_Δx₀,
@@ -463,9 +435,7 @@ function newton!(
         end
 
         norm_Δx_prev = norm_Δx
-        if k >= 1
-            ā = ā * ā
-        end
+        ā = ā_next
     end
 
     return NewtonCorrectorResult(

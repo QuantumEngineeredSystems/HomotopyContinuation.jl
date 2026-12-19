@@ -119,14 +119,9 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
     max_dt = params.max_step_size
     min_dt = T === Float64 ? min(params.min_step_size, T(1.0e-10)) : min(params.min_step_size, T(1.0e-5))
     max_steps = params.max_steps * Int32(3)
-    a5_ha = a * a * a * a * a * h_a
-    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
-    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
 
     done_chunk = Int32(0)
     @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
@@ -138,15 +133,16 @@ end
         )
         update_weights_soa!(buf.w, buf.x_hat, p, n, T)
 
-        converged, singular_lu, ω, norm_dx0, norm_dx, niters = newton_correct_lane!(
+        converged, singular_lu, lane, norm_dx, niters = newton_correct_lane!(
             MonodromySegPhase(), buf, p, Int32(0), seg, t_next, H,
-            a, h_a, sqrt_1m2ha, ω, μ, acc, tol_conv, tol_loose, T(0.25),
-            false, T === Float64, a5_ha, T,
+            a, h_a, sqrt_1m2ha, ω, μ, !has_prev, T,
         )
 
         if converged
             x_inf = inf_norm_soa(buf.x_hat, p, n, T)
             μ_next = max(norm_dx, eps(T))
+            ω_prev = ω
+            ω = HCN.accepted_ω(lane.ω, ω_prev)
             if !isfinite(x_inf) || (T === Float32 && (ω * μ_next > T(0.02) || ω > T(500.0)))
                 st = (T === Float32 && seg == Int32(3)) ? ST_HANDOFF : ST_RETRY_CPU
                 break
@@ -193,15 +189,15 @@ end
                     buf.ht, buf.tape_res, buf.tape_d, buf.x, t, p, seg, H,
                 )
                 lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
-                dt = compute_next_dt(
-                    step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt,
-                    prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
+                dt = accepted_dt(
+                    params, lane, ω_prev, step_dt, t, used_order4, prev_failed, τ_pole,
+                    min_dt, max_dt,
                 )
             end
         else
             rej += Int32(1)
             consec_rej += Int32(1)
-            dt = step_dt * T(0.5)
+            dt = rejected_dt(params, lane, step_dt, niters, singular_lu, used_order4)
             # Monodromy loops scale parameters up to 1000x; allow up to 12 halvings
             # before escalating so smooth near-branch-point passes stay on device.
             if singular_lu || dt < min_dt || consec_rej >= Int32(12)
