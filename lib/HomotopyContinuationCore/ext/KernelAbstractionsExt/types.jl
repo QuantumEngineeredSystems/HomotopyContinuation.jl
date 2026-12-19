@@ -1,17 +1,16 @@
 struct AlgebraicOps end
 struct AllOps end
 
-struct DeviceSLP{T <: AbstractFloat, Ops, VI, VC <: AbstractVector{Complex{T}}, VR, VJ}
-    instructions::VI
+struct DeviceSLP{T <: AbstractFloat, Ops, VA, VRUN, VC <: AbstractVector{Complex{T}}, VR, VJ}
+    args::VA
+    runs::VRUN
     constants::VC
     u_rows::VR
     u_slots::VR
     U_assignments::VJ
-    const_offset::Int32
     param_offset::Int32
     var_offset::Int32
-    n_instr::Int32
-    n_consts::Int32
+    n_runs::Int32
     n_u::Int32
     n_U::Int32
     tape_len::Int32
@@ -23,15 +22,18 @@ struct DeviceSLP{T <: AbstractFloat, Ops, VI, VC <: AbstractVector{Complex{T}}, 
 end
 
 function Adapt.adapt_structure(to, s::DeviceSLP{T, Ops}) where {T <: AbstractFloat, Ops}
-    instrs = adapt(to, s.instructions)
+    args = adapt(to, s.args)
+    runs = adapt(to, s.runs)
     consts = adapt(to, s.constants)
     u_rows = adapt(to, s.u_rows)
     u_slots = adapt(to, s.u_slots)
     U_assg = adapt(to, s.U_assignments)
-    return DeviceSLP{T, Ops, typeof(instrs), typeof(consts), typeof(u_rows), typeof(U_assg)}(
-        instrs, consts, u_rows, u_slots, U_assg,
-        s.const_offset, s.param_offset, s.var_offset,
-        s.n_instr, s.n_consts, s.n_u, s.n_U, s.tape_len,
+    return DeviceSLP{
+        T, Ops, typeof(args), typeof(runs), typeof(consts), typeof(u_rows), typeof(U_assg),
+    }(
+        args, runs, consts, u_rows, u_slots, U_assg,
+        s.param_offset, s.var_offset,
+        s.n_runs, s.n_u, s.n_U, s.tape_len,
         s.m, s.n, s.np, s.all_u_assigned, s.all_U_assigned,
     )
 end
@@ -44,18 +46,18 @@ function make_host_slp(
         consts[i] = Complex{T}(s.constants[i])
     end
     return DeviceSLP{
-        T, Ops, typeof(s.instructions), typeof(consts), typeof(s.u_rows), typeof(s.U_assignments),
+        T, Ops, typeof(s.args), typeof(s.runs), typeof(consts),
+        typeof(s.u_rows), typeof(s.U_assignments),
     }(
-        s.instructions,
+        s.args,
+        s.runs,
         consts,
         s.u_rows,
         s.u_slots,
         s.U_assignments,
-        s.const_offset,
         s.param_offset,
         s.var_offset,
-        s.n_instr,
-        Int32(length(consts)),
+        s.n_runs,
         Int32(length(s.u_rows)),
         Int32(length(s.U_assignments)),
         s.tape_len,
@@ -540,12 +542,26 @@ function allocate_polish_buffers(
     )
 end
 
-mutable struct ReusableBatchWorkspace{T <: AbstractFloat, BUF <: PathBatchBuffers, VI}
+struct PathOutcome{T <: AbstractFloat}
+    t::T
+    ω::T
+    μ::T
+    residual::T
+    cond_est::T
+    acc::Int32
+    rej::Int32
+    status::Int32
+end
+
+mutable struct ReusableBatchWorkspace{T <: AbstractFloat, BUF <: PathBatchBuffers, VI, VO}
     cap::Int
     buf::BUF
     item_ids_dev::VI
     active_dev::VI
+    outcomes_dev::VO
     starts_host::Matrix{Complex{T}}
+    x_host::Matrix{Complex{T}}
+    outcomes_host::Vector{PathOutcome{T}}
     item_ids_host::Vector{Int32}
     st_host::Vector{Int32}
     active_host::Vector{Int32}
@@ -560,12 +576,16 @@ function allocate_reusable_workspace(
     )
     item_ids_dev = allocate(backend, Int32, cap)
     active_dev = allocate(backend, Int32, cap)
-    return ReusableBatchWorkspace{T, typeof(buf), typeof(item_ids_dev)}(
+    outcomes_dev = allocate(backend, PathOutcome{T}, cap)
+    return ReusableBatchWorkspace{T, typeof(buf), typeof(item_ids_dev), typeof(outcomes_dev)}(
         cap,
         buf,
         item_ids_dev,
         active_dev,
+        outcomes_dev,
         Matrix{Complex{T}}(undef, cap, n),
+        Matrix{Complex{T}}(undef, cap, n),
+        Vector{PathOutcome{T}}(undef, cap),
         Vector{Int32}(undef, cap),
         Vector{Int32}(undef, cap),
         Vector{Int32}(undef, cap),
@@ -590,7 +610,10 @@ function ensure_workspace_capacity!(
     )
     ws.item_ids_dev = allocate(backend, Int32, new_cap)
     ws.active_dev = allocate(backend, Int32, new_cap)
+    ws.outcomes_dev = allocate(backend, PathOutcome{T}, new_cap)
     ws.starts_host = Matrix{Complex{T}}(undef, new_cap, n)
+    ws.x_host = Matrix{Complex{T}}(undef, new_cap, n)
+    ws.outcomes_host = Vector{PathOutcome{T}}(undef, new_cap)
     ws.item_ids_host = Vector{Int32}(undef, new_cap)
     ws.st_host = Vector{Int32}(undef, new_cap)
     ws.active_host = Vector{Int32}(undef, new_cap)

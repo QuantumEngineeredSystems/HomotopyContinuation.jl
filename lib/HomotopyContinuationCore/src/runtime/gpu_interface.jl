@@ -33,7 +33,7 @@ Outcome recorded per path by the device kernels of [`GPUExecutor`](@ref):
   condition checks on device.
 * `NEEDS_POLISH`: reached `t = 0` on device, needs CPU `ComplexF64` refinement and
   endpoint verification.
-* `HANDOFF`: paused at `t > 0` for CPU `EndgameTracker` continuation via `resume_track!`.
+* `HANDOFF`: paused at `t > 0` for CPU `EndgameTracker` continuation via `track!`.
 * `RETRY_CPU`: track from the start solution on the CPU fallback executor.
 """
 @enumx GPUPathStatus::Int8 begin
@@ -52,15 +52,15 @@ Flat, serialization- and device-ready straight-line program extracted from a
 `m == 0`.
 """
 struct GPUSLPData
-    instructions::Vector{Instruction}
+    args::Vector{DeviceInstructionArgs}
+    runs::Vector{DeviceRun}
     constants::Vector{ComplexF64}
     u_rows::Vector{Int32}
     u_slots::Vector{Int32}
     U_assignments::Vector{JacobianAssignment}
-    const_offset::Int32
     param_offset::Int32
     var_offset::Int32
-    n_instr::Int32
+    n_runs::Int32
     tape_len::Int32
     m::Int32
     n::Int32
@@ -72,49 +72,31 @@ end
 
 function empty_gpu_slp()::GPUSLPData
     return GPUSLPData(
-        Instruction[], ComplexF64[], Int32[], Int32[], JacobianAssignment[],
-        Int32(0), Int32(0), Int32(0), Int32(0), Int32(0),
+        DeviceInstructionArgs[], DeviceRun[], ComplexF64[], Int32[], Int32[],
+        JacobianAssignment[], Int32(0), Int32(0), Int32(0), Int32(0),
         Int32(0), Int32(0), Int32(0), true, true, true,
     )
 end
 
 function build_gpu_slp(seq::InstructionSequence, n::Int, np::Int)::GPUSLPData
-    n_instr = length(seq.instructions)
-    while n_instr > 0 && seq.instructions[n_instr].op == OpType.OP_STOP
-        n_instr -= 1
-    end
-    instrs = Vector{Instruction}(undef, n_instr)
-    alg = true
-    @inbounds for i in 1:n_instr
-        ins = seq.instructions[i]
-        instrs[i] = ins
-        alg &= is_algebraic_op(ins.op)
-    end
-    n_u = length(seq.u_assignments)
-    u_rows = Vector{Int32}(undef, n_u)
-    u_slots = Vector{Int32}(undef, n_u)
-    @inbounds for i in 1:n_u
-        r, s = seq.u_assignments[i]
-        u_rows[i] = Int32(r)
-        u_slots[i] = Int32(s)
-    end
+    prog = compile_device_program(seq)
     return GPUSLPData(
-        instrs,
-        copy(seq.constants),
-        u_rows,
-        u_slots,
-        copy(seq.U_assignments),
-        Int32(first(seq.constants_range) - 1),
-        Int32(first(seq.parameters_range) - 1),
-        Int32(first(seq.variables_range) - 1),
-        Int32(n_instr),
-        Int32(seq.tape_space_needed),
+        prog.args,
+        prog.runs,
+        prog.constants,
+        prog.u_rows,
+        prog.u_slots,
+        prog.U_assignments,
+        prog.param_offset,
+        prog.var_offset,
+        Int32(length(prog.runs)),
+        prog.scratch_len,
         Int32(seq.output_dim),
         Int32(n),
         Int32(np),
         seq.all_u_assigned,
         seq.all_U_assigned,
-        alg,
+        prog.algebraic,
     )
 end
 
@@ -302,7 +284,7 @@ function lower_cloneable_system(F::CloneableSystem)::LoweredSystem
 end
 
 # Guard against huge systems whose per-path n x n Jacobian would thrash device memory.
-const MAX_GPU_VARS = 32
+const MAX_GPU_VARS = 64
 
 # Cap total cell x monomial weight-table entries for polyhedral GPU lowering (~32 MiB).
 const MAX_GPU_POLYHEDRAL_WEIGHTS = 4_000_000

@@ -23,48 +23,27 @@
     return neg ? op_inv(res) : res
 end
 
-@inline function load_slp_constants!(tape, p::Int32, slp::DeviceSLP)
-    coff = slp.const_offset
-    @inbounds for i in Int32(1):slp.n_consts
-        tape[p, coff + i] = slp.constants[i]
-    end
-    return nothing
-end
-
-@inline function zero_dual_nonparams!(tape_d, p::Int32, slp::DeviceSLP{T}) where {T}
+@inline function zero_dual_vars!(tape_d, p::Int32, slp::DeviceSLP{T}) where {T}
     z = zero(Complex{T})
-    coff = slp.const_offset
     voff = slp.var_offset
-    @inbounds begin
-        for i in Int32(1):slp.n_consts
-            tape_d[p, coff + i] = z
-        end
-        for i in Int32(1):slp.n
-            tape_d[p, voff + i] = z
-        end
+    @inbounds for i in Int32(1):slp.n
+        tape_d[p, voff + i] = z
     end
     return nothing
 end
 
-@inline function preload_homotopy_tapes!(
-        tape, tape_res, tape_d, p::Int32, H::DeviceTotalDegreeHomotopy,
-    )
-    load_slp_constants!(tape, p, H.target_jac)
-    return nothing
-end
+@inline preload_homotopy_tapes!(
+    tape, tape_res, tape_d, p::Int32, ::DeviceTotalDegreeHomotopy,
+) = nothing
 
-@inline function preload_homotopy_tapes!(
-        tape, tape_res, tape_d, p::Int32, H::DeviceStartTargetHomotopy,
-    )
-    return nothing
-end
+@inline preload_homotopy_tapes!(
+    tape, tape_res, tape_d, p::Int32, ::DeviceStartTargetHomotopy,
+) = nothing
 
 @inline function preload_homotopy_tapes!(
         tape, tape_res, tape_d, p::Int32, H::AbstractDeviceHomotopy,
     )
-    load_slp_constants!(tape, p, H.target_jac)
-    load_slp_constants!(tape_res, p, H.target_eval)
-    zero_dual_nonparams!(tape_d, p, H.target_eval)
+    zero_dual_vars!(tape_d, p, H.target_eval)
     return nothing
 end
 
@@ -73,12 +52,6 @@ end
     @inbounds for i in Int32(1):slp.n
         tape[p, voff + i] = x_in[p, i]
     end
-    return nothing
-end
-
-@inline function load_slp_inputs!(tape, x_in, p::Int32, slp::DeviceSLP, reload_consts::Bool)
-    reload_consts && load_slp_constants!(tape, p, slp)
-    load_slp_vars!(tape, x_in, p, slp)
     return nothing
 end
 
@@ -202,34 +175,30 @@ end
 end
 
 @inline function run_slp_tape!(tape, p::Int32, slp::DeviceSLP{T, AlgebraicOps}) where {T}
-    @inbounds for idx in Int32(1):slp.n_instr
-        execute_instruction_alg_soa!(tape, p, slp.instructions[idx]) || break
-    end
+    execute_runs_alg_soa!(tape, slp.constants, p, slp.args, slp.runs, slp.n_runs)
     return nothing
 end
 
 @inline function run_slp_tape!(tape, p::Int32, slp::DeviceSLP{T, AllOps}) where {T}
-    @inbounds for idx in Int32(1):slp.n_instr
-        execute_instruction_soa!(tape, p, slp.instructions[idx]) || break
-    end
+    execute_runs_soa!(tape, slp.constants, p, slp.args, slp.runs, slp.n_runs)
     return nothing
 end
 
 @inline function run_slp_dual_tape!(
         tape_v, tape_d, p::Int32, slp::DeviceSLP{T, AlgebraicOps},
     ) where {T}
-    @inbounds for idx in Int32(1):slp.n_instr
-        execute_instruction_alg_dual_soa!(tape_v, tape_d, p, slp.instructions[idx]) || break
-    end
+    execute_runs_alg_dual_soa!(
+        tape_v, tape_d, slp.constants, p, slp.args, slp.runs, slp.n_runs,
+    )
     return nothing
 end
 
 @inline function run_slp_dual_tape!(
         tape_v, tape_d, p::Int32, slp::DeviceSLP{T, AllOps},
     ) where {T}
-    @inbounds for idx in Int32(1):slp.n_instr
-        execute_instruction_dual_soa!(tape_v, tape_d, p, slp.instructions[idx]) || break
-    end
+    execute_runs_dual_soa!(
+        tape_v, tape_d, slp.constants, p, slp.args, slp.runs, slp.n_runs,
+    )
     return nothing
 end
 
@@ -241,7 +210,23 @@ end
             end
         end
         for idx in Int32(1):slp.n_u
-            u_out[p, slp.u_rows[idx]] = tape[p, slp.u_slots[idx]]
+            s = slp.u_slots[idx]
+            u_out[p, slp.u_rows[idx]] = s < Int32(0) ? slp.constants[-s] : tape[p, s]
+        end
+    end
+    return nothing
+end
+
+@inline function extract_slp_u_dual!(ht_out, tape_d, p::Int32, slp::DeviceSLP{T}) where {T}
+    @inbounds begin
+        if !slp.all_u_assigned
+            for i in Int32(1):slp.m
+                ht_out[p, i] = zero(Complex{T})
+            end
+        end
+        for idx in Int32(1):slp.n_u
+            s = slp.u_slots[idx]
+            ht_out[p, slp.u_rows[idx]] = s < Int32(0) ? zero(Complex{T}) : tape_d[p, s]
         end
     end
     return nothing
@@ -256,7 +241,8 @@ end
         end
         for idx in Int32(1):slp.n_U
             a = slp.U_assignments[idx]
-            J_out[p, a.row, a.col] = tape[p, a.slot]
+            s = a.slot
+            J_out[p, a.row, a.col] = s < Int32(0) ? slp.constants[-s] : tape[p, s]
         end
     end
     return nothing
@@ -349,10 +335,9 @@ end
 @inline function eval_target_jac_into!(
         r_dst, J_dst, u_work, J_work, tape, x_in, p::Int32,
         H::Union{DeviceTotalDegreeHomotopy{T}, DeviceStartTargetHomotopy{T}},
-        reload_consts::Bool,
     ) where {T}
     slp = H.target_jac
-    load_slp_inputs!(tape, x_in, p, slp, reload_consts)
+    load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
     if H.has_rand
         extract_slp_u!(u_work, tape, p, slp)
@@ -449,7 +434,7 @@ end
     ) where {T}
     n = H.n
     @inbounds begin
-        eval_target_jac_into!(r_out, J_out, u_work, J_work, tape, x_in, p, H, false)
+        eval_target_jac_into!(r_out, J_out, u_work, J_work, tape, x_in, p, H)
         t1 = one(T) - t
         γt = H.γ * t
         for j in Int32(1):n, i in Int32(1):n
@@ -478,9 +463,9 @@ end
     ) where {T}
     n = H.n
     @inbounds begin
-        eval_target_jac_into!(r_out, J_out, u_work, J_work, tape, x_in, p, H, true)
+        eval_target_jac_into!(r_out, J_out, u_work, J_work, tape, x_in, p, H)
         sslp = H.start_jac
-        load_slp_inputs!(tape, x_in, p, sslp, true)
+        load_slp_vars!(tape, x_in, p, sslp)
         run_slp_tape!(tape, p, sslp)
         extract_slp_u!(u_work, tape, p, sslp)
         extract_slp_J!(J_work, tape, p, sslp)
@@ -562,7 +547,7 @@ end
     load_slp_vars!(tape_res, x_in, p, ev_slp)
     load_homotopy_params_dual!(tape_res, tape_d, p, item_idx, t, H)
     run_slp_dual_tape!(tape_res, tape_d, p, ev_slp)
-    extract_slp_u!(ht_out, tape_d, p, ev_slp)
+    extract_slp_u_dual!(ht_out, tape_d, p, ev_slp)
     @inbounds for i in (ev_slp.m + Int32(1)):H.n
         ht_out[p, i] = zero(Complex{T})
     end
@@ -590,7 +575,7 @@ end
     load_slp_vars!(tape_res, x_in, p, ev_slp)
     load_params_toric_log_dual!(tape_res, tape_d, p, ev_slp, H.start_p, H.poly_w, cell, τ)
     run_slp_dual_tape!(tape_res, tape_d, p, ev_slp)
-    extract_slp_u!(ht_out, tape_d, p, ev_slp)
+    extract_slp_u_dual!(ht_out, tape_d, p, ev_slp)
     return nothing
 end
 
@@ -600,7 +585,7 @@ end
         H::DeviceTotalDegreeHomotopy{Float64},
     )
     slp = H.target_eval
-    load_slp_inputs!(tape, x_in, p, slp, true)
+    load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
     if H.has_rand
         extract_slp_u!(u_work, tape, p, slp)
@@ -618,7 +603,7 @@ end
         H::DeviceStartTargetHomotopy{Float64},
     )
     slp = H.target_eval
-    load_slp_inputs!(tape, x_in, p, slp, true)
+    load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
     if H.has_rand
         extract_slp_u!(u_work, tape, p, slp)
@@ -677,7 +662,7 @@ end
         },
     )
     slp = H.target_eval
-    load_slp_inputs!(tape, x_in, p, slp, true)
+    load_slp_vars!(tape, x_in, p, slp)
     load_target_eval_params_t0!(tape, p, item_idx, H)
     run_slp_tape!(tape, p, slp)
     extract_slp_u!(r_out, tape, p, slp)
@@ -692,7 +677,7 @@ end
         H::DevicePolyhedralHomotopy{Float64},
     )
     slp = H.target_eval
-    load_slp_inputs!(tape, x_in, p, slp, true)
+    load_slp_vars!(tape, x_in, p, slp)
     load_target_eval_params_t0!(tape, p, item_idx, H)
     run_slp_tape!(tape, p, slp)
     extract_slp_u!(r_out, tape, p, slp)
