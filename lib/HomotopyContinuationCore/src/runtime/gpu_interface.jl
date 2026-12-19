@@ -207,14 +207,11 @@ end
     GPUTotalDegreeSpec <: GPUHomotopySpec
 
 `H(x, t) = γ t G(x) + (1 - t) F(x)` with the total-degree start system
-`G_i(x) = scales[i] (x_i^{degrees[i]} - 1)`, tracked from `starts` (restricted to
-`selected_idxs` when non-empty). A non-empty `rand_perm` randomizes an overdetermined
-target by `rand_A`.
+`G_i(x) = scales[i] (x_i^{degrees[i]} - 1)`. A non-empty `rand_perm` randomizes an
+overdetermined target by `rand_A`.
 """
 struct GPUTotalDegreeSpec <: GPUHomotopySpec
     tracking::GPUTrackingData
-    starts::Vector{Vector{ComplexF64}}
-    selected_idxs::Vector{Int}
     degrees::Vector{Int32}
     scales::Vector{Float64}
     γ::ComplexF64
@@ -226,14 +223,11 @@ end
     GPUStartTargetSpec <: GPUHomotopySpec
 
 `H(x, t) = γ t G(x) + (1 - t) F(x)` with the start system `G` lowered to `start_jac`, the
-affine rows `homotopy_rows` appended to both, tracked from `starts` (restricted to
-`selected_idxs` when non-empty). A non-empty `rand_perm` randomizes an overdetermined
-target by `rand_A`.
+affine rows `homotopy_rows` appended to both. A non-empty `rand_perm` randomizes an
+overdetermined target by `rand_A`.
 """
 struct GPUStartTargetSpec <: GPUHomotopySpec
     tracking::GPUTrackingData
-    starts::Vector{Vector{ComplexF64}}
-    selected_idxs::Vector{Int}
     start_jac::GPUSLPData
     γ::ComplexF64
     homotopy_rows::GPULinearRows
@@ -244,13 +238,10 @@ end
 """
     GPUParameterSpec <: GPUHomotopySpec
 
-`H(x, t) = F(x; t start_p + (1 - t) target_p)` with the affine rows `homotopy_rows`,
-tracked from `starts` (restricted to `selected_idxs` when non-empty).
+`H(x, t) = F(x; t start_p + (1 - t) target_p)` with the affine rows `homotopy_rows`.
 """
 struct GPUParameterSpec <: GPUHomotopySpec
     tracking::GPUTrackingData
-    starts::Vector{Vector{ComplexF64}}
-    selected_idxs::Vector{Int}
     start_p::Vector{ComplexF64}
     target_p::Vector{ComplexF64}
     homotopy_rows::GPULinearRows
@@ -259,12 +250,11 @@ end
 """
     GPUParameterSweepSpec <: GPUHomotopySpec
 
-Parameter homotopy from `start_p` to each column of `target_ps`. Item `k` tracks start
-`mod1(k, n_starts)` towards target `cld(k, n_starts) - first_target + 1`.
+Parameter homotopy from `start_p` to each column of `target_ps`. Item `k` tracks towards
+target `cld(k, n_starts) - first_target + 1`.
 """
 struct GPUParameterSweepSpec <: GPUHomotopySpec
     tracking::GPUTrackingData
-    starts::Vector{Vector{ComplexF64}}
     n_starts::Int
     first_target::Int
     start_p::Vector{ComplexF64}
@@ -278,11 +268,11 @@ end
 Two-phase polyhedral homotopy: a log-time toric homotopy per mixed cell with the
 normalized lifting weights `w[:, c]`, their maximum `w_max[c]` and start time `tau0[c]`,
 followed by the coefficient homotopy from `start_p` to `target_p`. Start `i` lies in cell
-`cell_idx[i]`; `starts` is restricted to `selected_idxs` when non-empty.
+`cell_idx[i]`, and item `k` tracks start `selected_idxs[k]` (start `k` when
+`selected_idxs` is empty).
 """
 struct GPUPolyhedralSpec <: GPUHomotopySpec
     tracking::GPUTrackingData
-    starts::Vector{Vector{ComplexF64}}
     selected_idxs::Vector{Int}
     start_p::Vector{ComplexF64}
     target_p::Vector{ComplexF64}
@@ -308,12 +298,10 @@ end
     GPUExtrinsicSubspaceSpec <: GPUHomotopySpec
 
 Grassmannian geodesic `subspace` moving extrinsic affine slice rows, with the affine rows
-`homotopy_rows`, tracked from `starts` (restricted to `selected_idxs` when non-empty).
+`homotopy_rows`.
 """
 struct GPUExtrinsicSubspaceSpec <: GPUHomotopySpec
     tracking::GPUTrackingData
-    starts::Vector{Vector{ComplexF64}}
-    selected_idxs::Vector{Int}
     homotopy_rows::GPULinearRows
     subspace::GPUSubspaceData
 end
@@ -321,13 +309,11 @@ end
 """
     GPUIntrinsicSubspaceSpec <: GPUHomotopySpec
 
-Grassmannian geodesic `subspace` in intrinsic subspace coordinates, tracked from the
-ambient `starts` (restricted to `selected_idxs` when non-empty).
+Grassmannian geodesic `subspace` in intrinsic subspace coordinates; ambient starts are
+projected into those coordinates when packed.
 """
 struct GPUIntrinsicSubspaceSpec <: GPUHomotopySpec
     tracking::GPUTrackingData
-    starts::Vector{Vector{ComplexF64}}
-    selected_idxs::Vector{Int}
     subspace::GPUSubspaceData
 end
 
@@ -412,7 +398,7 @@ end
 
 """
     gpu_polyhedral_spec(f, support_system, start_p, target_p, w, w_max, tau0, cell_idx,
-                        starts, selected_idxs, tracker_options, endgame_options)
+                        selected_idxs, tracker_options, endgame_options)
 
 Call `f` with the [`GPUPolyhedralSpec`](@ref) of a two-phase polyhedral homotopy lowered
 by `PolyhedralHomotopy`, or with [`GPUUnsupportedSpec`](@ref) when its dimensions exceed
@@ -427,7 +413,6 @@ function gpu_polyhedral_spec(
         w_max::Vector{Float64},
         tau0::Vector{Float64},
         cell_idx::Vector{Int32},
-        starts::Vector{Vector{ComplexF64}},
         selected_idxs::Vector{Int},
         tracker_options::TrackerOptions,
         endgame_options::EndgameOptions,
@@ -444,7 +429,7 @@ function gpu_polyhedral_spec(
     )
     return f(
         GPUPolyhedralSpec(
-            tracking, starts, selected_idxs, start_p, target_p, w, w_max, tau0, cell_idx,
+            tracking, selected_idxs, start_p, target_p, w, w_max, tau0, cell_idx,
         ),
     )
 end
@@ -504,8 +489,7 @@ function lower_tracking_plan(
             length(td.degrees) == n || return f(GPUUnsupportedSpec())
             f(
                 GPUTotalDegreeSpec(
-                    tracking, start_points(plan.starts), selected_idxs,
-                    Int32.(td.degrees), Vector{Float64}(td.scales), r.γ, rand_A, rand_perm,
+                    tracking, Int32.(td.degrees), Vector{Float64}(td.scales), r.γ, rand_A, rand_perm,
                 ),
             )
         end
@@ -515,8 +499,7 @@ function lower_tracking_plan(
             seqs = instruction_sequences(EvaluatorKernels(ev))
             f(
                 GPUStartTargetSpec(
-                    tracking, start_points(plan.starts), selected_idxs,
-                    build_gpu_slp(seqs.jacobian, n, 0), r.γ, empty_gpu_linear_rows(),
+                    tracking, build_gpu_slp(seqs.jacobian, n, 0), r.γ, empty_gpu_linear_rows(),
                     rand_A, rand_perm,
                 ),
             )
@@ -548,7 +531,7 @@ function lower_tracking_plan(
     )
     return f(
         GPUStartTargetSpec(
-            tracking, plan.starts, selected_idxs, start_l.jac, r.γ, h_rows,
+            tracking, start_l.jac, r.γ, h_rows,
             Matrix{ComplexF64}(undef, 0, 0), Int32[],
         ),
     )
@@ -569,8 +552,7 @@ function lower_tracking_plan(
     tracking = tracking_data(sys_l, n, plan.tracker_options, plan.endgame_options)
     return f(
         GPUParameterSpec(
-            tracking, plan.starts, selected_idxs,
-            copy(r.start_parameters), copy(r.target_parameters), h_rows,
+            tracking, copy(r.start_parameters), copy(r.target_parameters), h_rows,
         ),
     )
 end
@@ -598,7 +580,7 @@ function lower_tracking_plan(
             Vector{ComplexF64}(H.a_minus_b), false,
         )
         tracking = tracking_data(sys_l, n, plan.tracker_options, plan.endgame_options)
-        return f(GPUExtrinsicSubspaceSpec(tracking, plan.starts, selected_idxs, h_rows, sub))
+        return f(GPUExtrinsicSubspaceSpec(tracking, h_rows, sub))
     else
         charted = isempty(r.chart) ? ev : SystemEvaluator(AffineChartSystem(ev, r.chart))
         sys_l = lower_system_evaluator(charted)
@@ -615,7 +597,7 @@ function lower_tracking_plan(
             Vector{ComplexF64}(H.a_minus_b), true,
         )
         tracking = tracking_data(sys_l, d, plan.tracker_options, plan.endgame_options)
-        return f(GPUIntrinsicSubspaceSpec(tracking, plan.starts, selected_idxs, sub))
+        return f(GPUIntrinsicSubspaceSpec(tracking, sub))
     end
 end
 
@@ -657,7 +639,7 @@ function gpu_homotopy_spec(
     tracking = tracking_data(sys_l, n, plan.tracker_options, plan.endgame_options)
     return f(
         GPUParameterSweepSpec(
-            tracking, plan.starts, w.npaths, w.first_target,
+            tracking, w.npaths, w.first_target,
             copy(r.start_parameters), target_ps, h_rows,
         ),
     )

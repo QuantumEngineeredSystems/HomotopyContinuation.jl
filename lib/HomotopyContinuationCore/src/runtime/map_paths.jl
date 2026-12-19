@@ -121,18 +121,18 @@ struct NoReport end
 
 (::NoReport)(::Int, _)::Nothing = nothing
 
-mutable struct PathReport{P}
-    const progress::P
-    const stats::ProgressStats
-    tracked::Int
-    const atomic_tracked::Threads.Atomic{Int}
-    const atomic_nonsingular::Threads.Atomic{Int}
-    const atomic_singular::Threads.Atomic{Int}
-    const atomic_nonsingular_real::Threads.Atomic{Int}
-    const atomic_singular_real::Threads.Atomic{Int}
-    const next_draw_ns::Threads.Atomic{UInt64}
-    const dt_ns::UInt64
-    const draw_lock::ReentrantLock
+# Ordered and unordered delivery share these counters, so a run that mixes both
+# counts every path once.
+struct PathReport
+    progress::ProgressBar
+    tracked::Threads.Atomic{Int}
+    nonsingular::Threads.Atomic{Int}
+    singular::Threads.Atomic{Int}
+    nonsingular_real::Threads.Atomic{Int}
+    singular_real::Threads.Atomic{Int}
+    next_draw_ns::Threads.Atomic{UInt64}
+    dt_ns::UInt64
+    draw_lock::ReentrantLock
 end
 
 function progress_dt_ns(progress::ProgressBar)::UInt64
@@ -140,12 +140,10 @@ function progress_dt_ns(progress::ProgressBar)::UInt64
 end
 progress_dt_ns(::Any)::UInt64 = UInt64(200_000_000)
 
-function PathReport(progress::P) where {P}
+function PathReport(progress::ProgressBar)
     dt_ns = progress_dt_ns(progress)
-    return PathReport{P}(
+    return PathReport(
         progress,
-        ProgressStats(),
-        0,
         Threads.Atomic{Int}(0),
         Threads.Atomic{Int}(0),
         Threads.Atomic{Int}(0),
@@ -158,8 +156,39 @@ function PathReport(progress::P) where {P}
 end
 
 function (r::PathReport)(::Int, pr::PathResult)::Nothing
-    r.tracked += 1
-    update_progress!(r.progress, r.tracked, r.stats, pr)
+    if is_success(pr)
+        rl = is_real(pr)
+        if counts_as_singular(pr)
+            Threads.atomic_add!(r.singular, 1)
+            rl && Threads.atomic_add!(r.singular_real, 1)
+        else
+            Threads.atomic_add!(r.nonsingular, 1)
+            rl && Threads.atomic_add!(r.nonsingular_real, 1)
+        end
+    end
+    # The counts are bumped before `tracked`, so whoever counts the last path sees
+    # them complete and draws the final state.
+    count = Threads.atomic_add!(r.tracked, 1) + 1
+    if count >= r.progress.n
+        @lock r.draw_lock draw_path_progress!(r, count)
+    elseif time_ns() >= r.next_draw_ns[] && trylock(r.draw_lock)
+        try
+            draw_path_progress!(r, min(r.tracked[], r.progress.n - 1))
+            r.next_draw_ns[] = time_ns() + r.dt_ns
+        finally
+            unlock(r.draw_lock)
+        end
+    end
+    return nothing
+end
+
+# Called with `r.draw_lock` held.
+function draw_path_progress!(r::PathReport, count::Int)::Nothing
+    count > r.progress.counter || return nothing
+    update_progress!(
+        r.progress, count, r.nonsingular[], r.singular[], r.nonsingular_real[],
+        r.singular_real[],
+    )
     return nothing
 end
 
@@ -193,7 +222,7 @@ function (r::StepReport)(::Int, _)::Nothing
 end
 
 path_report(::NoProgress)::NoReport = NoReport()
-path_report(progress::ProgressBar)::PathReport{ProgressBar} = PathReport(progress)
+path_report(progress::ProgressBar)::PathReport = PathReport(progress)
 
 struct NoStop end
 
@@ -225,53 +254,14 @@ stops_after(stop::S, r::PathResult) where {S} = is_success(r) && stop(r)::Bool
 # runs keep the strict-order `PathLedger`.
 is_unordered_report(::NoReport, ::NoStop)::Bool = true
 is_unordered_report(::StepReport{NoProgress}, ::NoStop)::Bool = true
-is_unordered_report(::PathReport{ProgressBar}, ::NoStop)::Bool = true
+is_unordered_report(::PathReport, ::NoStop)::Bool = true
 is_unordered_report(::StepReport{ProgressBar}, ::NoStop)::Bool = true
 is_unordered_report(_, _)::Bool = false
 
 report_unordered!(::NoReport, ::Int, _)::Nothing = nothing
 report_unordered!(::StepReport{NoProgress}, ::Int, _)::Nothing = nothing
 
-function draw_atomic_path_progress!(
-        r::PathReport{ProgressBar}, count::Int = r.atomic_tracked[],
-    )::Nothing
-    update_progress!(
-        r.progress, count,
-        r.atomic_nonsingular[],
-        r.atomic_singular[],
-        r.atomic_nonsingular_real[],
-        r.atomic_singular_real[],
-    )
-    return nothing
-end
-
-function report_unordered!(r::PathReport{ProgressBar}, ::Int, pr::PathResult)::Nothing
-    if is_success(pr)
-        rl = is_real(pr)
-        if counts_as_singular(pr)
-            Threads.atomic_add!(r.atomic_singular, 1)
-            rl && Threads.atomic_add!(r.atomic_singular_real, 1)
-        else
-            Threads.atomic_add!(r.atomic_nonsingular, 1)
-            rl && Threads.atomic_add!(r.atomic_nonsingular_real, 1)
-        end
-    end
-    Threads.atomic_add!(r.atomic_tracked, 1)
-    if time_ns() >= r.next_draw_ns[]
-        if trylock(r.draw_lock)
-            try
-                # Cap in-loop draws below `r.progress.n` so `flush_report!` performs the
-                # single authoritative final draw after all worker atomics have settled.
-                c = min(r.atomic_tracked[], r.progress.n - 1)
-                c > r.progress.counter && draw_atomic_path_progress!(r, c)
-                r.next_draw_ns[] = time_ns() + r.dt_ns
-            finally
-                unlock(r.draw_lock)
-            end
-        end
-    end
-    return nothing
-end
+report_unordered!(r::PathReport, i::Int, pr::PathResult)::Nothing = r(i, pr)
 
 function report_unordered!(r::StepReport{ProgressBar}, ::Int, _)::Nothing
     Threads.atomic_add!(r.count, 1)
@@ -290,11 +280,6 @@ function report_unordered!(r::StepReport{ProgressBar}, ::Int, _)::Nothing
 end
 
 flush_report!(_)::Nothing = nothing
-function flush_report!(r::PathReport{ProgressBar})::Nothing
-    ntracked = r.atomic_tracked[]
-    ntracked > 0 && r.progress.counter < ntracked && draw_atomic_path_progress!(r)
-    return nothing
-end
 function flush_report!(r::StepReport{ProgressBar})::Nothing
     c = r.count[]
     target = r.base + c

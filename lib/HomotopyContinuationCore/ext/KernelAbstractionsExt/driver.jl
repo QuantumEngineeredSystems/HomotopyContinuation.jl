@@ -42,12 +42,9 @@ function default_batch_cap(
     return max(1, div(DEFAULT_BATCH_BYTES, max(bytes_per_path, 1)))
 end
 
-start_index(spec::HCN.GPUHomotopySpec, item::Int)::Int =
-    isempty(spec.selected_idxs) ? item : spec.selected_idxs[item]
-start_index(spec::HCN.GPUParameterSweepSpec, item::Int)::Int = mod1(item, spec.n_starts)
-
 item_id(::HCN.GPUHomotopySpec, item::Int)::Int = item
-item_id(spec::HCN.GPUPolyhedralSpec, item::Int)::Int = start_index(spec, item)
+item_id(spec::HCN.GPUPolyhedralSpec, item::Int)::Int =
+    isempty(spec.selected_idxs) ? item : spec.selected_idxs[item]
 
 endpoint_subspace_args(::HCN.GPUHomotopySpec)::Tuple{} = ()
 endpoint_subspace_args(spec::HCN.GPUIntrinsicSubspaceSpec)::Tuple{HCN.GPUSubspaceData} =
@@ -56,11 +53,12 @@ endpoint_subspace_args(spec::HCN.GPUIntrinsicSubspaceSpec)::Tuple{HCN.GPUSubspac
 function pack_starts_soa!(
         starts_soa::Matrix{Complex{T}},
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         items::UnitRange{Int},
     )::Nothing where {T}
     n = spec.tracking.n
     @inbounds for (p, item) in enumerate(items)
-        x0 = spec.starts[start_index(spec, item)]
+        x0 = HCN.work_start_solution(work, item)
         for i in 1:n
             starts_soa[p, i] = Complex{T}(x0[i])
         end
@@ -71,6 +69,7 @@ end
 function pack_starts_soa!(
         starts_soa::Matrix{Complex{T}},
         spec::HCN.GPUIntrinsicSubspaceSpec,
+        work::HCN.PathWork,
         items::UnitRange{Int},
     )::Nothing where {T}
     n = spec.tracking.n
@@ -78,7 +77,7 @@ function pack_starts_soa!(
     a0 = spec.subspace.a0
     n_amb = size(γ1, 1)
     @inbounds for (p, item) in enumerate(items)
-        x0 = spec.starts[start_index(spec, item)]
+        x0 = HCN.work_start_solution(work, item)
         for j in 1:n
             acc = zero(ComplexF64)
             for i in 1:n_amb
@@ -98,6 +97,8 @@ function pack_item_ids!(
     end
     return nothing
 end
+
+HCN.is_gpu_backend(::Backend)::Bool = true
 
 backend_supports_float64(backend::Backend)::Bool =
     KernelAbstractions.KernelInterface.supports_float64(backend)
@@ -497,7 +498,7 @@ function run_gpu_batch_loop(
             hi = min(lo + bsize - 1, last_idx)
             batch_items = lo:hi
             xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = run_gpu_batch!(
-                ws, backend, spec, dev_H, params, aux, batch_items, wg,
+                ws, backend, spec, work, dev_H, params, aux, batch_items, wg,
             )
             batch_prs = HCN.finish_gpu_batch!(
                 fallback, pool, work, batch_items,
@@ -519,7 +520,7 @@ function run_gpu_batch_loop(
             hi = min(lo + bsize - 1, last_idx)
             batch_items = lo:hi
             xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = run_gpu_batch!(
-                ws, backend, spec, dev_H, params, aux, batch_items, wg,
+                ws, backend, spec, work, dev_H, params, aux, batch_items, wg,
             )
             if has_pending
                 wait(pending_task)

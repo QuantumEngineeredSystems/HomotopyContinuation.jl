@@ -13,7 +13,6 @@ function lower_tracking_plan(
     starts = plan.starts
     unique_cells = starts.cells
     cell_idx = starts.cell_index
-    starts_vec = start_points(starts)
 
     ncells = length(unique_cells)
     start_p = Vector{ComplexF64}(undef, np)
@@ -77,7 +76,7 @@ function lower_tracking_plan(
     return gpu_polyhedral_spec(
         f, r.support_system, start_p, target_p,
         poly_w, poly_w_max, poly_tau0, cell_idx,
-        starts_vec, selected_idxs, tracker_options(plan), endgame_options(plan),
+        selected_idxs, tracker_options(plan), endgame_options(plan),
     )
 end
 

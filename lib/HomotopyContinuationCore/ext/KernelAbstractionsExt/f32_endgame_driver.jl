@@ -263,7 +263,7 @@ function run_f32_escalation_and_polish!(
 end
 
 run_f32_polyhedral_retries!(
-    ::Backend, ::HCN.GPUHomotopySpec, ::UnitRange{Int}, ::Vector{Int32},
+    ::Backend, ::HCN.GPUHomotopySpec, ::HCN.PathWork, ::UnitRange{Int}, ::Vector{Int32},
     ::Matrix{ComplexF64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64},
     ::Vector{Float64}, ::Vector{Float64}, ::Vector{Int32}, ::Vector{Int32},
     ::Vector{Int32}, ::AbstractDeviceHomotopy{Float64}, ::DeviceTrackerParams{Float64},
@@ -273,6 +273,7 @@ run_f32_polyhedral_retries!(
 function run_f32_polyhedral_retries!(
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         items::UnitRange{Int},
         item_ids_host::Vector{Int32},
         xs_f64::Matrix{ComplexF64},
@@ -306,7 +307,7 @@ function run_f32_polyhedral_retries!(
     _, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
     starts_f64 = Matrix{ComplexF64}(undef, nr, n)
     @inbounds for (k, item) in enumerate(retry_items)
-        x0 = spec.starts[start_index(spec, item)]
+        x0 = HCN.work_start_solution(work, item)
         for i in 1:n
             starts_f64[k, i] = x0[i]
         end
@@ -354,6 +355,7 @@ function finish_f32_batch(
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
         spec::HCN.GPUHomotopySpec,
+        ::HCN.PathWork,
         ::Tuple{},
         N::Int,
         n::Int,
@@ -377,6 +379,7 @@ function finish_f32_batch(
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         polish::Tuple{DH64, DeviceTrackerParams{Float64}},
         N::Int,
         n::Int,
@@ -393,7 +396,7 @@ function finish_f32_batch(
         spec, dev_H_f64, params_f64, wg, trues(N),
     )
     run_f32_polyhedral_retries!(
-        backend, spec, items, ws.item_ids_host,
+        backend, spec, work, items, ws.item_ids_host,
         xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out,
         dev_H_f64, params_f64, wg,
     )
@@ -404,6 +407,7 @@ function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float64, BUF},
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         dev_H::AbstractDeviceHomotopy{Float64},
         params::DeviceTrackerParams{Float64},
         ::Tuple{},
@@ -411,7 +415,7 @@ function run_gpu_batch!(
         wg::Int,
     ) where {BUF <: PathBatchBuffers}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_starts_soa!(ws.starts_host, spec, work, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
     copyto!(ws.buf.x, ws.starts_host)
     copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
@@ -446,6 +450,7 @@ function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float32, BUF},
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         dev_H::AbstractDeviceHomotopy{Float32},
         params::DeviceTrackerParams{Float32},
         polish::PF,
@@ -453,7 +458,7 @@ function run_gpu_batch!(
         wg::Int,
     ) where {BUF <: PathBatchBuffers, PF}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_starts_soa!(ws.starts_host, spec, work, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
     copyto!(ws.buf.x, ws.starts_host)
     copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
@@ -462,13 +467,14 @@ function run_gpu_batch!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
         dev_H, params, N, wg,
     )
-    return finish_f32_batch(backend, dev_H, params, ws, items, spec, polish, N, spec.tracking.n, wg)
+    return finish_f32_batch(backend, dev_H, params, ws, items, spec, work, polish, N, spec.tracking.n, wg)
 end
 
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float64, BUF},
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         dev_H64::AbstractDeviceHomotopy{Float64},
         params::DeviceTrackerParams{Float64},
         dev_H32::AbstractDeviceHomotopy{Float32},
@@ -476,7 +482,7 @@ function run_gpu_batch!(
         wg::Int,
     ) where {BUF <: MixedBatchBuffers}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_starts_soa!(ws.starts_host, spec, work, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
     copyto!(ws.buf.x, ws.starts_host)
     copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)

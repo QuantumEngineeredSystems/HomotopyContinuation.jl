@@ -668,24 +668,15 @@ function start_jacobian_corank(A::FSMat{ComplexF64})::Int
     return size(M, 2) - LA.rank(M; rtol = 1.0e-14)
 end
 
-function init!(
-        tracker::Tracker,
-        x₀::AbstractVector{<:Number},
-        t₁::ComplexF64 = complex(1.0),
-        t₀::ComplexF64 = complex(0.0),
-        ω::Float64 = NaN,
-        μ::Float64 = NaN,
-        extended_precision::Bool = false,
-        max_initial_step_size::Float64 = Inf,
-        keep_steps::Bool = false,
-    )::TrackerCode.T
+# The state of a tracker that has not stepped from `x₀` at `t₁` towards `t₀`.
+function reset!(
+        tracker::Tracker, x₀::AbstractVector{<:Number}, t₁::ComplexF64, t₀::ComplexF64,
+        extended_precision::Bool, keep_steps::Bool,
+    )::Nothing
     state = tracker.state
-    pred = tracker.predictor
-    opts = tracker.options
-
     tracker.corrector.full_extended_precision = false
     updated!(tracker.corrector.extended)
-    extended_precision &= opts.extended_precision
+    extended_precision &= tracker.options.extended_precision
     reinit!(state.segment, t₁, t₀)
     copyto!(state.x, x₀)
     state.Δs_prev = 0.0
@@ -712,10 +703,26 @@ function init!(
     state.endpoint_refined_steps = 0
     state.endpoint_refined_stalled = false
 
-    reset_history!(pred)
+    reset_history!(tracker.predictor)
 
     init!(state.norm, state.x)
     init!(state.jacobian)
+    return nothing
+end
+
+function init!(
+        tracker::Tracker,
+        x₀::AbstractVector{<:Number},
+        t₁::ComplexF64 = complex(1.0),
+        t₀::ComplexF64 = complex(0.0),
+        ω::Float64 = NaN,
+        μ::Float64 = NaN,
+        extended_precision::Bool = false,
+        max_initial_step_size::Float64 = Inf,
+        keep_steps::Bool = false,
+    )::TrackerCode.T
+    state = tracker.state
+    reset!(tracker, x₀, t₁, t₀, extended_precision, keep_steps)
 
     # Either value alone may be given, so that a caller preserves a toric-phase μ while
     # ω is still derived at the handoff.
@@ -749,6 +756,27 @@ function init!(
     end
 
     return start_segment!(tracker, t₁, max_initial_step_size)
+end
+
+# The state of a tracker that reached `x` at `t` with Newton's contraction `ω` and
+# accuracy `μ` there, for a path tracked by other means. Such a point never had the
+# extended-precision refinement of an endpoint the tracker reaches, so it gets five
+# Newton steps here.
+function seed_endpoint!(
+        tracker::Tracker, x::AbstractVector{<:Number}, t::ComplexF64, ω::Float64, μ::Float64,
+    )::Nothing
+    reset!(tracker, x, t, t, false, false)
+    state = tracker.state
+    state.ω = ω
+    state.ω_prev = ω
+    state.μ = max(μ, eps())
+    state.accuracy = state.μ
+    state.code = TrackerCode.SUCCESS
+    if state.accuracy > 1.0e-13
+        state.accuracy = refine!(tracker, state.x, t, state.accuracy, 1.0e-14, 5)
+        state.μ = max(state.accuracy, eps())
+    end
+    return nothing
 end
 
 # Newton's contraction ω and accuracy μ at the tracker's point at `t₁`, in extended

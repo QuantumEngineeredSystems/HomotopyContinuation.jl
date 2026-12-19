@@ -51,6 +51,13 @@ const HC = HomotopyContinuation
         @test_throws ArgumentError GPUExecutor(backend; workgroup_size = 0)
         @test_throws ArgumentError GPUExecutor(backend; min_gpu_paths = 0)
         @test_throws ArgumentError GPUExecutor(backend; fallback = exec)
+        @test_throws ArgumentError GPUExecutor(backend; fallback = DistributedExecutor())
+        err = try
+            GPUExecutor(:not_a_backend)
+        catch e
+            e
+        end
+        @test err isa ArgumentError && !occursin("extension", err.msg)
     end
 
     F_sq = System([x^2 + y^2 - 5, x * y - 2])
@@ -238,6 +245,20 @@ const HC = HomotopyContinuation
         )
         r_overlap = solve(F_sq, TotalDegree(); executor = exec_overlap, seed = UInt32(42), show_progress = false)
         @test same_solution_set(solutions(r_overlap), solutions(ref_sq))
+
+        # Batches finished on device and batches handed to CPU tasks share one bar.
+        F_mixed = System([(x - 1)^2 * (x^2 + 3), x * y - 2 + y^3])
+        exec_mixed_batches = GPUExecutor(
+            backend; fallback = ThreadedExecutor(), min_gpu_paths = 1, batch_size = 2,
+        )
+        it_mixed = CommonSolve.init(
+            F_mixed, TotalDegree(); executor = exec_mixed_batches, seed = UInt32(42),
+            show_progress = false,
+        )
+        n_mixed = npaths(it_mixed)
+        progress = redirect_stdout(() -> HomotopyContinuationCore.make_progress(n_mixed), devnull)
+        HomotopyContinuationCore.track_paths(it_mixed.cache, collect(1:n_mixed), progress)
+        @test progress.counter == n_mixed
 
         C = System([x + y, x - 2]) ∘ System([y^2 + 2 * x + 3, x - 1])
         r_comp = solve(C, TotalDegree(); executor = exec_lo, seed = UInt32(17), show_progress = false)
