@@ -11,8 +11,13 @@ using HomotopyContinuationCore: HomotopyContinuationCore as HCN
 include("KernelAbstractionsExt/types.jl")
 include("KernelAbstractionsExt/linalg.jl")
 include("KernelAbstractionsExt/eval.jl")
+include("KernelAbstractionsExt/step_helpers.jl")
 include("KernelAbstractionsExt/kernels.jl")
-include("KernelAbstractionsExt/monodromy_endgame.jl")
+include("KernelAbstractionsExt/mixed_extended_kernels.jl")
+include("KernelAbstractionsExt/monodromy_kernels.jl")
+include("KernelAbstractionsExt/endgame_kernels.jl")
 include("KernelAbstractionsExt/driver.jl")
+include("KernelAbstractionsExt/f32_endgame_driver.jl")
+include("KernelAbstractionsExt/monodromy_driver.jl")
 
 end

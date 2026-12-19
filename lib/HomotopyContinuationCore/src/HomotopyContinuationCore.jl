@@ -197,6 +197,7 @@ include("solvers/multi_homogeneous.jl")
 include("solvers/subspace_solve.jl")
 include("solvers/sweep.jl")
 include("runtime/gpu_interface.jl")
+include("runtime/gpu_handoff.jl")
 
 include("precompile.jl")
 
