@@ -363,7 +363,3 @@ device. Returns `true` when `admit` requests termination. Implemented by
 `MonodromyHomotopy`.
 """
 function finish_gpu_monodromy_wave! end
-
-map_paths(::GPUExecutor, ::WorkerPool, ::PathWork, ::UnitRange{Int}, report, stop) =
-    gpu_ext_missing()
-with_queue_workers(::F, ::GPUExecutor, ::PathWork, ::Type) where {F} = gpu_ext_missing()

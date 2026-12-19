@@ -80,6 +80,8 @@ function pack_item_ids!(
     return nothing
 end
 
+HCN.is_gpu_backend(::Backend)::Bool = true
+
 backend_supports_float64(backend::Backend)::Bool =
     KernelAbstractions.KernelInterface.supports_float64(backend)
 
