@@ -2,7 +2,7 @@ using Test
 using DynamicPolynomials: @polyvar
 using Adapt: Adapt
 using KernelAbstractions: KernelAbstractions
-using HomotopyContinuationCore: System, TotalDegree, SerialExecutor,
+using HomotopyContinuationCore: @var, System, TotalDegree, SerialExecutor,
     GPUExecutor, solve, solutions, clusters, nsolutions, is_real, solution, statistics
 using HomotopyContinuationCertification: Certification, DistinctCertifiedSolutions,
     certify, certificates, enclosure, krawczyk_enclosure,
@@ -64,6 +64,16 @@ using HomotopyContinuationCertification: Certification, DistinctCertifiedSolutio
         @test nsolutions(gpu_res) == nsolutions(ref) == 2
         @test nsolutions(gpu_res; only_real = true) == 2
         @test all(c -> precision(c) == 128, certificates(gpu_res))
+    end
+
+    @testset "non-algebraic system" begin
+        @var x y
+        F = System([sin(x) - y / 2, x^2 + y^2 - 1]; variables = [x, y])
+        cands = [ComplexF64[0.4601, 0.8878], ComplexF64[-0.4601, -0.8878]]
+        ref = certify(F, cands; executor = SerialExecutor(), show_progress = false)
+        gpu_res = certify(F, cands; executor = exec, show_progress = false)
+        @test nsolutions(gpu_res) == nsolutions(ref) == 2
+        @test clusters(gpu_res) == clusters(ref)
     end
 
     @testset "DistinctCertifiedSolutions with GPUExecutor" begin

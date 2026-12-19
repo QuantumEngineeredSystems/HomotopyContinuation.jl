@@ -554,33 +554,8 @@ Base.isdisjoint(a::IComplex, b::IComplex) =
 Base.intersect(a::IComplex, b::IComplex) =
     IComplex(intersect(real(a), real(b)), intersect(imag(a), imag(b)))
 Base.in(x::Number, a::IComplex) = in(real(x), real(a)) && in(imag(x), imag(a))
-
-function inf_norm_bound!(
-        row_sums::Vector{T}, A::AbstractMatrix{IComplex{T}},
-    )::T where {T <: AbstractFloat}
-    # ||A|| = maxᵢ ∑ⱼ|Aᵢⱼ| ≤ √2 * maxᵢ ∑ⱼ max(|real(Aᵢⱼ)|,|imag(Aᵢⱼ)|)
-    m, n = size(A)
-    m == 0 && return zero(T)
-    fill!(row_sums, zero(T))
-    @inbounds for j in 1:n
-        for i in 1:m
-            s = row_sums[i] + mag(A[i, j])
-            row_sums[i] = isfinite(s) ? nextfloat(s) : s
-        end
-    end
-    bound = zero(T)
-    @inbounds for i in 1:m
-        si = row_sums[i]
-        if isnan(si)
-            return si
-        elseif si > bound
-            bound = si
-        end
-    end
-    # Upper bound √2 by 1.41422; `nextfloat` guarantees strict upward rounding even for `Float16`.
-    prod = T(1.41422) * bound
-    return isfinite(prod) ? nextfloat(prod) : prod
-end
+isbounded(a::Interval) = isfinite(a.lo) && isfinite(a.hi)
+isbounded(z::IComplex) = isbounded(real(z)) && isbounded(imag(z))
 
 function inf_norm_bound(A::AbstractMatrix{IComplex{T}}) where {T}
     m, n = size(A)
