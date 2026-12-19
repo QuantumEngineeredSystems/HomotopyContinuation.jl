@@ -219,6 +219,28 @@ end
     return (NEWTON_CONTINUE, ω, ā_next)
 end
 
+# Applies the solved update `buf.Δx` to `buf.x_hat`; a non-finite update aborts with a
+# non-finite `norm_dx`, which callers treat as a singular Jacobian.
+@inline function newton_update_lane!(
+        buf, p::Int32, n::Int32, k::Int32, acc::Int32, ω::T, μ::T, ā::T,
+        norm_dx0::T, norm_dx_prev::T, h_a::T, sqrt_1m2ha::T, tol_conv::T, tol_loose::T,
+        norm_dx0_cap::T, require_k2_loose::Bool, check_a5_ha::Bool, a5_ha::T, ::Type{T},
+    )::Tuple{Int8, T, T, T, T} where {T}
+    norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, T)
+    isfinite(norm_dx) || return (NEWTON_ABORT, ω, ā, norm_dx0, norm_dx)
+    @inbounds for i in Int32(1):n
+        buf.x_hat[p, i] = buf.x_hat[p, i] - buf.Δx[p, i]
+    end
+    if k == Int32(1)
+        norm_dx0 = norm_dx
+    end
+    decision, ω, ā = newton_step_decision(
+        k, acc, norm_dx, norm_dx_prev, ω, μ, ā, h_a, sqrt_1m2ha,
+        tol_conv, tol_loose, norm_dx0_cap, require_k2_loose, check_a5_ha, a5_ha, T,
+    )
+    return (decision, ω, ā, norm_dx0, norm_dx)
+end
+
 # Shared full-Newton corrector (max 4 iterations) for standard, toric, and monodromy phases.
 # Loads parameters once before the Newton loop since t_next / τ_next is constant across k = 1..4.
 @inline function newton_correct_lane!(
@@ -277,22 +299,14 @@ end
             break
         end
         lu_backsub_soa!(buf.Δx, buf.J, buf.ipiv, buf.row_scale, buf.r, p, n, false)
-        norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, T)
+        decision, ω, ā, norm_dx0, norm_dx = newton_update_lane!(
+            buf, p, n, k, acc, ω, μ, ā, norm_dx0, norm_dx_prev, h_a, sqrt_1m2ha,
+            tol_conv, tol_loose, norm_dx0_cap, require_k2_loose, check_a5_ha, a5_ha, T,
+        )
         if !isfinite(norm_dx)
             singular_lu = true
             break
-        end
-        for i in Int32(1):n
-            buf.x_hat[p, i] = buf.x_hat[p, i] - buf.Δx[p, i]
-        end
-        if k == Int32(1)
-            norm_dx0 = norm_dx
-        end
-        decision, ω, ā = newton_step_decision(
-            k, acc, norm_dx, norm_dx_prev, ω, μ, ā, h_a, sqrt_1m2ha,
-            tol_conv, tol_loose, norm_dx0_cap, require_k2_loose, check_a5_ha, a5_ha, T,
-        )
-        if decision == NEWTON_CONVERGED
+        elseif decision == NEWTON_CONVERGED
             converged = true
             break
         elseif decision == NEWTON_ABORT

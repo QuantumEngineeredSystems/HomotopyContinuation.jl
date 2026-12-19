@@ -134,6 +134,11 @@ function compact_active!(
     return w
 end
 
+# KernelAbstractions has no local-memory query. Metal lacks Float64 and caps threadgroup
+# memory at 32 KiB; among Float64 backends CUDA's 48 KiB static limit is the smallest.
+local_memory_budget(backend::Backend)::Int =
+    backend_supports_float64(backend) ? 48 * 1024 : 32 * 1024
+
 function launch_standard_chunk!(
         backend::Backend,
         active_dev,
@@ -146,50 +151,50 @@ function launch_standard_chunk!(
         wg::Int,
     )::Nothing where {T <: AbstractFloat}
     n = Int(dev_H.n)
-    if 17 <= n <= 32
-        p_wg = 2
-        g = 16
-        nd = cld(n_active, p_wg) * p_wg * g
-        launch_kernel!(
-            gpu_track_chunk_coop_kernel!(backend),
-            Val(16), Val(2), Val(2048), Val(64),
-            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
-            ndrange = nd, workgroupsize = p_wg * g,
-        )
+    args = (backend, active_dev, n_active, item_ids_dev, buf, dev_H, params, chunk_steps)
+    launched = if 17 <= n <= 32
+        launch_coop_chunk!(Val(16), Val(2), Val(32), args...)
     elseif 33 <= n <= 45
-        g = 32
-        launch_kernel!(
-            gpu_track_chunk_coop_kernel!(backend),
-            Val(32), Val(1), Val(2048), Val(64),
-            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
-            ndrange = n_active * g, workgroupsize = g,
-        )
-    elseif T === Float32 && 46 <= n <= 64
-        g = 32
-        launch_kernel!(
-            gpu_track_chunk_coop_kernel!(backend),
-            Val(32), Val(1), Val(4096), Val(64),
-            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
-            ndrange = n_active * g, workgroupsize = g,
-        )
+        launch_coop_chunk!(Val(32), Val(1), Val(45), args...)
+    elseif 46 <= n <= 64
+        launch_coop_chunk!(Val(32), Val(1), Val(64), args...)
     elseif 8 <= n <= 16 && n_active <= 512
-        p_wg = 8
-        g = 8
-        nd = cld(n_active, p_wg) * p_wg * g
-        launch_kernel!(
-            gpu_track_chunk_coop_kernel!(backend),
-            Val(8), Val(8), Val(2048), Val(128),
-            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
-            ndrange = nd, workgroupsize = p_wg * g,
-        )
+        launch_coop_chunk!(Val(8), Val(8), Val(16), args...)
     else
-        launch_kernel!(
-            gpu_track_chunk_kernel!(backend),
-            active_dev, item_ids_dev, buf, dev_H, params, chunk_steps;
-            ndrange = n_active, workgroupsize = wg,
-        )
+        false
     end
+    launched || launch_kernel!(
+        gpu_track_chunk_kernel!(backend),
+        active_dev, item_ids_dev, buf, dev_H, params, chunk_steps;
+        ndrange = n_active, workgroupsize = wg,
+    )
     return nothing
+end
+
+# Launches `G` work-items per path and `P_WG` paths of at most `N_MAX` variables per
+# workgroup, unless that tier's local memory exceeds the backend budget.
+function launch_coop_chunk!(
+        ::Val{G}, ::Val{P_WG}, ::Val{N_MAX},
+        backend::Backend,
+        active_dev,
+        n_active::Int,
+        item_ids_dev,
+        buf::PathBatchBuffers,
+        dev_H::AbstractDeviceHomotopy{T},
+        params::DeviceTrackerParams{T},
+        chunk_steps::Int32,
+    )::Bool where {G, P_WG, N_MAX, T <: AbstractFloat}
+    smem_cap = P_WG * N_MAX * N_MAX
+    vec_cap = P_WG * N_MAX
+    coop_local_memory_bytes(T, smem_cap, vec_cap, P_WG) <= local_memory_budget(backend) ||
+        return false
+    launch_kernel!(
+        gpu_track_chunk_coop_kernel!(backend),
+        Val(G), Val(P_WG), Val(smem_cap), Val(vec_cap),
+        active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
+        ndrange = cld(n_active, P_WG) * P_WG * G, workgroupsize = P_WG * G,
+    )
+    return true
 end
 
 function run_chunk_loop!(

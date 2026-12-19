@@ -26,8 +26,6 @@
     end
 end
 
-# Track one complex-time segment `t_from -> t_to` on lane `k` using tangential predictor
-# and full Newton, subdividing recursively (stack depth <= 4) if a single step fails.
 @inline function cauchy_step_single!(
         ebuf::EndgameBuffers,
         k::Int32,
@@ -42,37 +40,12 @@ end
         ebuf.x_hat[k, i] = ebuf.x[k, i] + Δt * ebuf.dx[k, i]
     end
     update_weights_soa!(ebuf.w, ebuf.x_hat, k, n, Float64)
-    prepare_step_params!(ebuf.tape, k, item_idx, t_to, H)
-
-    converged = false
-    @inbounds for iter in Int32(1):Int32(5)
-        eval_homotopy_jac_soa!(
-            ebuf.r, ebuf.J, ebuf.ht, ebuf.u_work, ebuf.J_work, ebuf.tape,
-            ebuf.x_hat, t_to, k, item_idx, H, has_fused_ht(H),
-        )
-        lu_factorize_soa!(ebuf.J, ebuf.ipiv, ebuf.row_scale, k, n, Float64) || return false
-        lu_backsub_soa!(ebuf.Δx, ebuf.J, ebuf.ipiv, ebuf.row_scale, ebuf.r, k, n, false)
-        ndx = weighted_norm_soa(ebuf.Δx, ebuf.w, k, n, Float64)
-        (!isfinite(ndx) || (iter == Int32(1) && ndx > 0.25)) && return false
-        for i in Int32(1):n
-            ebuf.x_hat[k, i] = ebuf.x_hat[k, i] - ebuf.Δx[k, i]
-        end
-        if ndx <= 1.0e-10
-            converged = true
-            break
-        end
-    end
+    converged, _ = correct_at_fixed_t!(ebuf, ebuf.x_hat, k, item_idx, t_to, H, Int32(5), 1.0e-10)
     converged || return false
     @inbounds for i in Int32(1):n
         ebuf.x[k, i] = ebuf.x_hat[k, i]
     end
-    if has_param_ht(H)
-        eval_homotopy_param_ht_soa!(
-            ebuf.ht, ebuf.tape_res, ebuf.tape_d, ebuf.x, t_to, k, item_idx, H,
-        )
-    end
-    lu_backsub_soa!(ebuf.dx, ebuf.J, ebuf.ipiv, ebuf.row_scale, ebuf.ht, k, n, true)
-    return isfinite(weighted_norm_soa(ebuf.dx, ebuf.w, k, n, Float64))
+    return solve_tangent_lane!(ebuf, k, item_idx, t_to, H)
 end
 
 @inline function cauchy_track_segment!(
@@ -83,7 +56,6 @@ end
         t_to::ComplexF64,
         H::AbstractDeviceHomotopy{Float64},
     )::Bool
-    # Adaptive step-halving loop along the straight complex segment `t_from -> t_to`.
     s = 0.0
     ds = 1.0
     sub_steps = Int32(0)
@@ -103,22 +75,22 @@ end
     return s >= 1.0
 end
 
-# Run circular Cauchy tracking at radius `r` (8 angular steps per turn).
-# If `fixed_c == 0`, determines winding number `c ∈ 1:6` by loop closure against `x_start`;
-# otherwise runs exactly `fixed_c` turns. Stores Cauchy integral mean in `ebuf.x_mean`.
+# Tracks at most `max_turns` turns around the circle |t| = r, starting from the current point,
+# and returns the winding number: the first turn after which the loop closes on its start
+# point, or 0 if it does not close. On closure `ebuf.x_mean` holds the Cauchy integral mean.
 @inline function cauchy_circle_pass!(
         ebuf::EndgameBuffers,
         k::Int32,
         item_idx::Int32,
         r::Float64,
-        fixed_c::Int32,
+        max_turns::Int32,
         H::AbstractDeviceHomotopy{Float64},
     )::Int32
     n = H.n
     @inbounds for i in Int32(1):n
         ebuf.x_mean[k, i] = zero(ComplexF64)
+        ebuf.x_start[k, i] = ebuf.x[k, i]
     end
-    max_turns = fixed_c > Int32(0) ? fixed_c : Int32(6)
     samples = Int32(0)
     # 8-step regular octagon on the circle |t| = r (cos/sin of multiples of π/4).
     inv_s2 = 0.7071067811865475
@@ -150,29 +122,19 @@ end
             end
             samples += Int32(1)
         end
-        if fixed_c == Int32(0)
-            # Check loop closure against `ebuf.x_start`.
-            err_close = 0.0
-            scale_s = 1.0
-            @inbounds for i in Int32(1):n
-                scale_s = max(scale_s, abs(ebuf.x_start[k, i]))
-                err_close = max(err_close, abs(ebuf.x[k, i] - ebuf.x_start[k, i]))
-            end
-            if isfinite(err_close) && err_close <= 1.0e-5 * scale_s
-                inv_s = inv(Float64(samples))
-                @inbounds for i in Int32(1):n
-                    ebuf.x_mean[k, i] = ebuf.x_mean[k, i] * inv_s
-                end
-                return turn
-            end
-        end
-    end
-    if fixed_c > Int32(0)
-        inv_s = inv(Float64(samples))
+        err_close = 0.0
+        scale_s = 1.0
         @inbounds for i in Int32(1):n
-            ebuf.x_mean[k, i] = ebuf.x_mean[k, i] * inv_s
+            scale_s = max(scale_s, abs(ebuf.x_start[k, i]))
+            err_close = max(err_close, abs(ebuf.x[k, i] - ebuf.x_start[k, i]))
         end
-        return fixed_c
+        if isfinite(err_close) && err_close <= 1.0e-5 * scale_s
+            inv_s = inv(Float64(samples))
+            @inbounds for i in Int32(1):n
+                ebuf.x_mean[k, i] = ebuf.x_mean[k, i] * inv_s
+            end
+            return turn
+        end
     end
     return Int32(0)
 end
@@ -238,7 +200,6 @@ end
     n_qr = Int32(2) * n
     m_qr = n_qr + Int32(1)
 
-    # Start from Cauchy estimate `ebuf.x_mean` copied into `ebuf.x_hat`.
     @inbounds for i in Int32(1):n
         ebuf.x_hat[k, i] = ebuf.x_mean[k, i]
     end
@@ -281,7 +242,6 @@ end
             ebuf.r, ebuf.J, ebuf.H_v, ebuf.u_work, ebuf.J_work, ebuf.H_work,
             ebuf.tape, ebuf.tape_d, ebuf.x_hat, ebuf.v_null, k, item_idx, H,
         )
-        # Assemble `(2n + 1) x 2n` augmented Jacobian `dg` and residual `-g_rhs`.
         @inbounds begin
             for j in Int32(1):n_qr, i in Int32(1):m_qr
                 ebuf.dg[k, i, j] = zero(ComplexF64)
@@ -330,7 +290,6 @@ end
     end
     ok_lvz || return (false, acc, NaN)
 
-    # Verify deflated root stays close to the Cauchy estimate and satisfies F(x) = 0, J(x)v = 0.
     drift = 0.0
     scale_m = 1.0
     @inbounds for i in Int32(1):n
@@ -386,44 +345,26 @@ end
 
     (isfinite(r1) && r1 > 1.0e-12) || return nothing
 
-    # Guard against clusters of regular roots before investing in Cauchy circles.
     if probe_regular_cluster_lane!(ebuf, k, item_idx, H)
         return nothing
     end
 
-    # Initialize tangent at `(x_start, r1)` for complex-time Cauchy circle tracking.
     preload_homotopy_tapes!(ebuf.tape, ebuf.tape_res, ebuf.tape_d, k, H)
     update_weights_soa!(ebuf.w, ebuf.x, k, n, Float64)
-    prepare_step_params!(ebuf.tape, k, item_idx, complex(r1, 0.0), H)
-    eval_homotopy_jac_soa!(
-        ebuf.r, ebuf.J, ebuf.ht, ebuf.u_work, ebuf.J_work, ebuf.tape,
-        ebuf.x, complex(r1, 0.0), k, item_idx, H, has_fused_ht(H),
-    )
-    lu_factorize_soa!(ebuf.J, ebuf.ipiv, ebuf.row_scale, k, n, Float64) || return nothing
-    if has_param_ht(H)
-        eval_homotopy_param_ht_soa!(
-            ebuf.ht, ebuf.tape_res, ebuf.tape_d, ebuf.x, complex(r1, 0.0), k, item_idx, H,
-        )
-    end
-    lu_backsub_soa!(ebuf.dx, ebuf.J, ebuf.ipiv, ebuf.row_scale, ebuf.ht, k, n, true)
-    isfinite(weighted_norm_soa(ebuf.dx, ebuf.w, k, n, Float64)) || return nothing
+    init_tangent_lane!(ebuf, k, item_idx, complex(r1, 0.0), H) || return nothing
 
-    # Pass 1 at radius r1: discover winding number c ∈ 1:6 and first Cauchy mean.
-    c = cauchy_circle_pass!(ebuf, k, item_idx, r1, Int32(0), H)
+    c = cauchy_circle_pass!(ebuf, k, item_idx, r1, Int32(6), H)
     c >= Int32(2) || return nothing
 
     @inbounds for i in Int32(1):n
         ebuf.x_est1[k, i] = ebuf.x_mean[k, i]
     end
 
-    # Track radially inward from r1 to r2 = 0.25 * r1 and compute second Cauchy mean.
     r2 = 0.25 * r1
     cauchy_track_segment!(ebuf, k, item_idx, complex(r1, 0.0), complex(r2, 0.0), H) ||
         return nothing
-    c2 = cauchy_circle_pass!(ebuf, k, item_idx, r2, c, H)
-    c2 == c || return nothing
+    cauchy_circle_pass!(ebuf, k, item_idx, r2, c, H) == c || return nothing
 
-    # Measure multi-radius Cauchy agreement.
     cauchy_err = 0.0
     scale_e = 1.0
     @inbounds for i in Int32(1):n
@@ -434,7 +375,6 @@ end
     rel_err = cauchy_err / scale_e
     (isfinite(rel_err) && rel_err <= 1.0e-5) || return nothing
 
-    # Attempt zero-recompile LVZ corank-1 deflation polish to machine precision.
     if can_lvz
         ok_lvz, lvz_acc, lvz_res = lvz_deflate_corank1_lane!(ebuf, k, item_idx, H, max_residual)
         if ok_lvz
