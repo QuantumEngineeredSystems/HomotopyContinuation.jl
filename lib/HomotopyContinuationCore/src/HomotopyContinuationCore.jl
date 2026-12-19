@@ -7,6 +7,7 @@ and endgame tracking, execution runtime, and isolated-solution solvers.
 module HomotopyContinuationCore
 
 using LinearAlgebra: LinearAlgebra
+using libblastrampoline_jll: libblastrampoline
 using Random: Random
 using Serialization: Serialization
 using Printf: Printf

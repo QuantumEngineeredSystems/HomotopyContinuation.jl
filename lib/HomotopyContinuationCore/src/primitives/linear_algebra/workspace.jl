@@ -84,7 +84,13 @@ function make_matrix_workspace(
     b_im = Memory{Float64}(undef, qr_m)
     qr_inv = Memory{Float64}(undef, qr_n)
     use_lapack_qr = m > n && n >= LAPACK_QR_MIN && HAS_INT64_BLASINT
-    qr_work = Memory{ComplexF64}(undef, use_lapack_qr ? zgeqrf_lwork(qr_factors, qr.τ) : 0)
+    lwork = 0
+    if use_lapack_qr
+        query = Memory{ComplexF64}(undef, 1)
+        zgeqrf!(qr_factors, qr.τ, query, -1)
+        lwork = max(n, Int(real(query[1])))
+    end
+    qr_work = Memory{ComplexF64}(undef, lwork)
 
     r = FSVec{ComplexF64}(zeros(ComplexF64, m))
     res_re_hi = Memory{Float64}(undef, m)

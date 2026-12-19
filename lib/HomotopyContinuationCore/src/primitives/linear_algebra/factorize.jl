@@ -564,7 +564,7 @@ function zgeqrf!(
     m, n = size(A)
     info = Ref{Int64}(0)
     ccall(
-        (LA.BLAS.@blasfunc(zgeqrf_), LA.BLAS.libblastrampoline), Cvoid,
+        (LA.BLAS.@blasfunc(zgeqrf_), libblastrampoline), Cvoid,
         (
             Ref{Int64}, Ref{Int64}, Ptr{ComplexF64}, Ref{Int64}, Ptr{ComplexF64},
             Ptr{ComplexF64}, Ref{Int64}, Ptr{Int64},
@@ -572,12 +572,6 @@ function zgeqrf!(
         m, n, A, max(1, m), τ, work, lwork, info,
     )
     return nothing
-end
-
-function zgeqrf_lwork(A::Matrix{ComplexF64}, τ::Vector{ComplexF64})::Int
-    query = Memory{ComplexF64}(undef, 1)
-    zgeqrf!(A, τ, query, -1)
-    return max(size(A, 2), Int(real(query[1])))
 end
 
 # `zgeqrf` stores the same reflectors as `split_qr_mem!`, H = I - τvvᴴ with v₁ = 1 and
