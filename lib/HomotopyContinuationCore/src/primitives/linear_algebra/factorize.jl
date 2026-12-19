@@ -558,10 +558,67 @@ end
     end
 end
 
+function zgeqrf!(
+        A::Matrix{ComplexF64}, τ::Vector{ComplexF64}, work::Memory{ComplexF64}, lwork::Int,
+    )::Nothing
+    m, n = size(A)
+    info = Ref{Int64}(0)
+    ccall(
+        (LA.BLAS.@blasfunc(zgeqrf_), LA.BLAS.libblastrampoline), Cvoid,
+        (
+            Ref{Int64}, Ref{Int64}, Ptr{ComplexF64}, Ref{Int64}, Ptr{ComplexF64},
+            Ptr{ComplexF64}, Ref{Int64}, Ptr{Int64},
+        ),
+        m, n, A, max(1, m), τ, work, lwork, info,
+    )
+    return nothing
+end
+
+function zgeqrf_lwork(A::Matrix{ComplexF64}, τ::Vector{ComplexF64})::Int
+    query = Memory{ComplexF64}(undef, 1)
+    zgeqrf!(A, τ, query, -1)
+    return max(size(A, 2), Int(real(query[1])))
+end
+
+# `zgeqrf` stores the same reflectors as `split_qr_mem!`, H = I - τvvᴴ with v₁ = 1 and
+# a real diagonal of R, so the split solves apply to its factors unchanged.
+function lapack_qr_mem!(WS::MatrixWorkspace, m::Int, n::Int)
+    Amem = WS.A.mem
+    F = WS.qr.factors
+    τ = WS.qr.τ
+    R = WS.qr_re
+    I = WS.qr_im
+    qr_inv = WS.qr_inv
+    mn = m * n
+    @inbounds @simd ivdep for idx in 1:mn
+        F[idx] = Amem[idx]
+    end
+    zgeqrf!(F, τ, WS.qr_work, length(WS.qr_work))
+    all_valid = true
+    @inbounds begin
+        @simd ivdep for idx in 1:mn
+            z = F[idx]
+            R[idx] = real(z)
+            I[idx] = imag(z)
+        end
+        for k in 1:n
+            WS.τ_re[k] = real(τ[k])
+            WS.τ_im[k] = imag(τ[k])
+            inv_r = inv(R[(k - 1) * m + k])
+            valid = isfinite(inv_r) && abs(inv_r) >= floatmin(Float64)
+            qr_inv[k] = valid ? inv_r : NaN
+            all_valid &= valid
+        end
+    end
+    WS.qr_all_inv_valid = all_valid
+    return WS
+end
+
 # Separate real and imaginary arrays keep Householder reductions and trailing
 # column updates contiguous for packed Float64 FMA vectorization; the diagonal
 # of R is real and mirrored into `qr.factors` for overdetermined condition checks.
 function split_qr_mem!(WS::MatrixWorkspace, m::Int, n::Int)
+    isempty(WS.qr_work) || return lapack_qr_mem!(WS, m, n)
     Amem = WS.A.mem
     R = WS.qr_re
     I = WS.qr_im
