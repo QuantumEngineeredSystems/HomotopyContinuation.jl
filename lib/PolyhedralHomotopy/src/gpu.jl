@@ -9,26 +9,25 @@ function lower_tracking_plan(
     m == n || return gpu_polyhedral_spec(
         r.support_system, ComplexF64[], ComplexF64[],
         Matrix{Float64}(undef, 0, 0), Float64[], Float64[], Int32[],
-        Vector{ComplexF64}[], selected_idxs, topts, eopts,
+        selected_idxs, topts, eopts,
     )
     np = sum(length, r.start_coeffs; init = 0)
     (np > 0 && np == sum(length, r.target_coeffs; init = 0)) || return gpu_polyhedral_spec(
         r.support_system, ComplexF64[], ComplexF64[],
         Matrix{Float64}(undef, 0, 0), Float64[], Float64[], Int32[],
-        Vector{ComplexF64}[], selected_idxs, topts, eopts,
+        selected_idxs, topts, eopts,
     )
 
     nstarts = length(plan.starts)
     nstarts == 0 && return gpu_polyhedral_spec(
         r.support_system, ComplexF64[], ComplexF64[],
         Matrix{Float64}(undef, 0, 0), Float64[], Float64[], Int32[],
-        Vector{ComplexF64}[], selected_idxs, topts, eopts,
+        selected_idxs, topts, eopts,
     )
 
     starts = plan.starts
     unique_cells = starts.cells
     cell_idx = starts.cell_index
-    starts_vec = start_points(starts)
 
     ncells = length(unique_cells)
     start_p = Vector{ComplexF64}(undef, np)
@@ -92,7 +91,7 @@ function lower_tracking_plan(
     return gpu_polyhedral_spec(
         r.support_system, start_p, target_p,
         poly_w, poly_w_max, poly_tau0, cell_idx,
-        starts_vec, selected_idxs, topts, eopts,
+        selected_idxs, topts, eopts,
     )
 end
 

@@ -58,7 +58,7 @@ end
     GPUSLPData
 
 Flat, serialization- and device-ready straight-line program extracted from a
-[`System`](@ref) for [`GPUExecutor`](@ref). An empty instance has `n_instr == 0` and
+[`System`](@ref) for [`GPUExecutor`](@ref). An empty instance has `n_runs == 0` and
 `m == 0`.
 """
 struct GPUSLPData
@@ -225,7 +225,6 @@ struct GPUHomotopySpec
     poly_tau0::Vector{Float64}
     poly_cell_idx::Vector{Int32}
     subspace::GPUSubspaceData
-    starts::Vector{Vector{ComplexF64}}
     selected_idxs::Vector{Int}
     chart::AffineChart
     tracker_options::TrackerOptions
@@ -256,7 +255,6 @@ function make_gpu_spec(
         poly_tau0::Vector{Float64} = Float64[],
         poly_cell_idx::Vector{Int32} = Int32[],
         subspace::GPUSubspaceData = EMPTY_GPU_SUBSPACE,
-        starts::Vector{Vector{ComplexF64}} = Vector{ComplexF64}[],
         selected_idxs::Vector{Int} = Int[],
         chart::AffineChart = AffineChart(),
         tracker_options::TrackerOptions = TrackerOptions(),
@@ -272,7 +270,7 @@ function make_gpu_spec(
         target_rows, homotopy_rows,
         rand_A, rand_perm,
         poly_w, poly_w_max, poly_tau0, poly_cell_idx,
-        subspace, starts, selected_idxs, chart,
+        subspace, selected_idxs, chart,
         tracker_options, endgame_options,
         n, m_target_full,
     )
@@ -352,7 +350,7 @@ const MAX_GPU_POLYHEDRAL_WEIGHTS = 4_000_000
 
 """
     gpu_polyhedral_spec(support_system, start_p, target_p, poly_w, poly_w_max, poly_tau0,
-                        poly_cell_idx, starts, selected_idxs, tracker_options,
+                        poly_cell_idx, selected_idxs, tracker_options,
                         endgame_options) -> GPUHomotopySpec
 
 Build a [`GPUHomotopySpec`](@ref) for a two-phase polyhedral homotopy lowered by
@@ -367,7 +365,6 @@ function gpu_polyhedral_spec(
         poly_w_max::Vector{Float64},
         poly_tau0::Vector{Float64},
         poly_cell_idx::Vector{Int32},
-        starts::Vector{Vector{ComplexF64}},
         selected_idxs::Vector{Int},
         tracker_options::TrackerOptions,
         endgame_options::EndgameOptions,
@@ -382,9 +379,9 @@ function gpu_polyhedral_spec(
         GPUHomotopyKind.POLYHEDRAL;
         target_jac = build_gpu_slp(seqs.jacobian, n, np),
         target_eval = build_gpu_slp(seqs.evaluate, n, np),
-        start_p, target_p, n_starts = length(starts),
+        start_p, target_p,
         poly_w, poly_w_max, poly_tau0, poly_cell_idx,
-        starts, selected_idxs, tracker_options, endgame_options,
+        selected_idxs, tracker_options, endgame_options,
         n, m_target_full = n,
     )
 end
@@ -445,14 +442,13 @@ function lower_tracking_plan(
     return @match r.start begin
         SystemBackend.TotalDegreeStart(td) => begin
             length(td.degrees) == n || return unsupported_gpu_spec()
-            starts_vec = start_points(plan.starts)
             make_gpu_spec(
                 GPUHomotopyKind.TOTAL_DEGREE;
                 target_jac = target.jac, target_eval = target.eval,
                 td_degrees = Int32.(td.degrees), td_scales = Vector{Float64}(td.scales),
-                γ = r.γ, n_starts = length(starts_vec),
+                γ = r.γ, n_starts = length(plan.starts),
                 target_rows = target.rows, rand_A, rand_perm,
-                starts = starts_vec, selected_idxs,
+                selected_idxs,
                 tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
                 n, m_target_full = target.m_full,
             )
@@ -461,14 +457,13 @@ function lower_tracking_plan(
             ms, ns = size(ev)
             (ms == n && ns == n && nparameters(ev) == 0) || return unsupported_gpu_spec()
             seqs = instruction_sequences(EvaluatorKernels(ev))
-            starts_vec = start_points(plan.starts)
             make_gpu_spec(
                 GPUHomotopyKind.START_TARGET;
                 target_jac = target.jac, target_eval = target.eval,
                 start_jac = build_gpu_slp(seqs.jacobian, n, 0),
-                γ = r.γ, n_starts = length(starts_vec),
+                γ = r.γ, n_starts = length(plan.starts),
                 target_rows = target.rows, rand_A, rand_perm,
-                starts = starts_vec, selected_idxs,
+                selected_idxs,
                 tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
                 n, m_target_full = target.m_full,
             )
@@ -499,7 +494,7 @@ function lower_tracking_plan(
         GPUHomotopyKind.START_TARGET;
         target_jac = target_l.jac, target_eval = target_l.eval, start_jac = start_l.jac,
         γ = r.γ, n_starts = length(plan.starts), homotopy_rows = h_rows,
-        starts = plan.starts, selected_idxs,
+        selected_idxs,
         tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
         n, m_target_full = Int(target_l.jac.m),
     )
@@ -522,7 +517,7 @@ function lower_tracking_plan(
         start_p = copy(r.start_parameters), target_p = copy(r.target_parameters),
         n_starts = length(plan.starts),
         target_rows = sys_l.rows, homotopy_rows = h_rows,
-        starts = plan.starts, selected_idxs,
+        selected_idxs,
         tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
         n, m_target_full = sys_l.m_full,
     )
@@ -554,7 +549,7 @@ function lower_tracking_plan(
             target_jac = sys_l.jac, target_eval = sys_l.eval,
             γ = r.gamma, n_starts = length(plan.starts),
             target_rows = sys_l.rows, homotopy_rows = h_rows,
-            subspace = sub, starts = plan.starts, selected_idxs, chart = r.chart,
+            subspace = sub, selected_idxs, chart = r.chart,
             tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
             n, m_target_full = sys_l.m_full,
         )
@@ -578,7 +573,7 @@ function lower_tracking_plan(
             target_jac = sys_l.jac, target_eval = sys_l.eval,
             γ = r.gamma, n_starts = length(plan.starts),
             target_rows = sys_l.rows,
-            subspace = sub, starts = plan.starts, selected_idxs, chart = r.chart,
+            subspace = sub, selected_idxs, chart = r.chart,
             tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
             n = d, m_target_full = sys_l.m_full,
         )
@@ -626,7 +621,6 @@ function gpu_homotopy_spec(
         start_p = copy(r.start_parameters), target_ps,
         n_starts = w.npaths, first_target = w.first_target,
         target_rows = sys_l.rows, homotopy_rows = h_rows,
-        starts = plan.starts,
         tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
         n, m_target_full = sys_l.m_full,
     )

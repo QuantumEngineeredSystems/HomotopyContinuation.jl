@@ -40,20 +40,17 @@ end
 function pack_starts_soa!(
         starts_soa::Matrix{Complex{T}},
         spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
         items::UnitRange{Int},
     )::Nothing where {T}
     n = spec.n
-    is_sweep = spec.kind == HCN.GPUHomotopyKind.PARAMETER_SWEEP
-    is_intr = spec.kind == HCN.GPUHomotopyKind.SUBSPACE_INTRINSIC
-    has_sel = !isempty(spec.selected_idxs)
-    if is_intr
+    if spec.kind == HCN.GPUHomotopyKind.SUBSPACE_INTRINSIC
         sub = spec.subspace
         γ1 = sub.γ1
         a0 = sub.a0
         n_amb = size(γ1, 1)
         @inbounds for (p, item) in enumerate(items)
-            sidx = has_sel ? spec.selected_idxs[item] : item
-            x0 = spec.starts[sidx]
+            x0 = HCN.work_start_solution(work, item)
             for j in 1:n
                 acc = zero(ComplexF64)
                 for i in 1:n_amb
@@ -65,14 +62,7 @@ function pack_starts_soa!(
         return nothing
     end
     @inbounds for (p, item) in enumerate(items)
-        sidx = if is_sweep
-            fldmod1(item, spec.n_starts)[2]
-        elseif has_sel
-            spec.selected_idxs[item]
-        else
-            item
-        end
-        x0 = spec.starts[sidx]
+        x0 = HCN.work_start_solution(work, item)
         for i in 1:n
             starts_soa[p, i] = Complex{T}(x0[i])
         end
@@ -484,7 +474,7 @@ function run_gpu_batch_loop(
             hi = min(lo + bsize - 1, last_idx)
             batch_items = lo:hi
             xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = run_gpu_batch!(
-                ws, maker, backend, spec, dev_H, params, aux, batch_items, wg,
+                ws, maker, backend, spec, work, dev_H, params, aux, batch_items, wg,
             )
             batch_prs = HCN.finish_gpu_batch!(
                 fallback, pool, work, batch_items,
@@ -506,7 +496,7 @@ function run_gpu_batch_loop(
             hi = min(lo + bsize - 1, last_idx)
             batch_items = lo:hi
             xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = run_gpu_batch!(
-                ws, maker, backend, spec, dev_H, params, aux, batch_items, wg,
+                ws, maker, backend, spec, work, dev_H, params, aux, batch_items, wg,
             )
             if has_pending
                 wait(pending_task)
