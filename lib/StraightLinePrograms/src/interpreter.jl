@@ -948,3 +948,124 @@ end
     end
     return K
 end
+
+let
+    branches = Tuple{Expr, Expr}[]
+    dual_branches = Tuple{Expr, Expr}[]
+    alg_branches = Tuple{Expr, Expr}[]
+    alg_dual_branches = Tuple{Expr, Expr}[]
+    for op in instances(OpType.T)
+        cond = :(op == $op)
+        is_alg = is_algebraic_op(op)
+        if op == OpType.OP_STOP
+            push!(branches, (cond, :(return false)))
+            push!(dual_branches, (cond, :(return false)))
+            push!(alg_branches, (cond, :(return false)))
+            push!(alg_dual_branches, (cond, :(return false)))
+            continue
+        end
+        args = Any[
+            should_use_index_not_reference(op, k) ? :(inp[$k]) : :(tape[row, inp[$k]])
+                for k in 1:arity(op)
+        ]
+        body = quote
+            tape[row, instr.output] = $(Expr(:call, op_call(op), args...))
+            return true
+        end
+        push!(branches, (cond, body))
+        is_alg && push!(alg_branches, (cond, body))
+
+        dargs = Any[]
+        for k in 1:arity(op)
+            if should_use_index_not_reference(op, k)
+                push!(dargs, :(inp[$k]))
+            else
+                push!(dargs, :(tape_v[row, inp[$k]]))
+                push!(dargs, :(tape_d[row, inp[$k]]))
+            end
+        end
+        dual_fn = Symbol(:dual_, op_call(op))
+        dbody = quote
+            v, d = $(Expr(:call, dual_fn, dargs...))
+            tape_v[row, instr.output] = v
+            tape_d[row, instr.output] = d
+            return true
+        end
+        push!(dual_branches, (cond, dbody))
+        is_alg && push!(alg_dual_branches, (cond, dbody))
+    end
+    dispatch = nested_ifs(branches, :(return false))
+    dual_dispatch = nested_ifs(dual_branches, :(return false))
+    alg_dispatch = nested_ifs(alg_branches, :(return false))
+    alg_dual_dispatch = nested_ifs(alg_dual_branches, :(return false))
+    @eval begin
+        """
+            execute_instruction_soa!(tape, row::Int32, instr::Instruction) -> Bool
+
+        Execute one straight-line program [`Instruction`](@ref) for lane `row` against a 2D
+        structure-of-arrays `tape` indexed as `tape[row, slot]`. Returns `false` on
+        `OpType.OP_STOP` and `true` otherwise.
+        """
+        @inline function execute_instruction_soa!(
+                tape::AbstractMatrix, row::Int32, instr::Instruction,
+            )::Bool
+            op = instr.op
+            inp = instr.input
+            return @inbounds begin
+                $dispatch
+            end
+        end
+
+        """
+            execute_instruction_dual_soa!(tape_v, tape_d, row::Int32, instr::Instruction) -> Bool
+
+        Execute one straight-line program [`Instruction`](@ref) in first-order forward mode
+        for lane `row` against paired 2D structure-of-arrays tapes `tape_v[row, slot]`
+        (primal) and `tape_d[row, slot]` (directional derivative). Returns `false` on
+        `OpType.OP_STOP` and `true` otherwise.
+        """
+        @inline function execute_instruction_dual_soa!(
+                tape_v::AbstractMatrix, tape_d::AbstractMatrix,
+                row::Int32, instr::Instruction,
+            )::Bool
+            op = instr.op
+            inp = instr.input
+            return @inbounds begin
+                $dual_dispatch
+            end
+        end
+
+        """
+            execute_instruction_alg_soa!(tape, row::Int32, instr::Instruction) -> Bool
+
+        Algebraic-only variant of [`execute_instruction_soa!`](@ref) restricted to opcodes
+        for which [`is_algebraic_op`](@ref) is `true`.
+        """
+        @inline function execute_instruction_alg_soa!(
+                tape::AbstractMatrix, row::Int32, instr::Instruction,
+            )::Bool
+            op = instr.op
+            inp = instr.input
+            return @inbounds begin
+                $alg_dispatch
+            end
+        end
+
+        """
+            execute_instruction_alg_dual_soa!(tape_v, tape_d, row::Int32, instr::Instruction) -> Bool
+
+        Algebraic-only variant of [`execute_instruction_dual_soa!`](@ref) restricted to
+        opcodes for which [`is_algebraic_op`](@ref) is `true`.
+        """
+        @inline function execute_instruction_alg_dual_soa!(
+                tape_v::AbstractMatrix, tape_d::AbstractMatrix,
+                row::Int32, instr::Instruction,
+            )::Bool
+            op = instr.op
+            inp = instr.input
+            return @inbounds begin
+                $alg_dual_dispatch
+            end
+        end
+    end
+end

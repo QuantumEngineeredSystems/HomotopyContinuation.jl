@@ -1,0 +1,1152 @@
+# Bound each kernel launch to avoid OS/driver watchdog resets and allow active-path
+# compaction between chunks. Use larger chunks once the active tail shrinks.
+const LAUNCH_STEPS_LARGE = Int32(64)
+const LAUNCH_STEPS_TAIL = Int32(128)
+const TAIL_COMPACT_THRESHOLD = 1024
+
+# Target ~512 MiB maximum per-batch workspace when the user leaves `batch_size` unbounded.
+const DEFAULT_BATCH_BYTES = 512 * 1024 * 1024
+
+function batch_buffer_dims(spec::HCN.GPUHomotopySpec)
+    n = spec.n
+    m_work = max(n, spec.m_target_full)
+    need_work = spec.kind == HCN.GPUHomotopyKind.START_TARGET || !isempty(spec.rand_perm)
+    tape_jac_len = max(
+        Int(spec.target_jac.tape_len),
+        Int(spec.start_jac.tape_len),
+        Int(spec.target_eval.tape_len),
+    )
+    tape_res_len = Int(spec.target_eval.tape_len)
+    need_dual = Int(spec.target_eval.np) > 0
+    return (n, m_work, tape_jac_len, tape_res_len, need_work, need_dual)
+end
+
+function default_batch_cap(
+        ::Type{T}, n::Int, m_work::Int, tape_jac_len::Int, tape_res_len::Int,
+        need_work::Bool, need_dual::Bool,
+    )::Int where {T}
+    csize = sizeof(Complex{T})
+    rsize = sizeof(T)
+    tape_total = max(tape_jac_len, 1) + (need_dual ? 2 * max(tape_res_len, 1) : 2)
+    bytes_per_path = csize * (8 * n + n * n + tape_total) +
+        rsize * (2 * n + 7) + sizeof(Int32) * (n + 5)
+    if need_work
+        bytes_per_path += csize * (m_work + m_work * n)
+    end
+    return max(1, div(DEFAULT_BATCH_BYTES, max(bytes_per_path, 1)))
+end
+
+function pack_starts_soa!(
+        starts_soa::Matrix{Complex{T}},
+        spec::HCN.GPUHomotopySpec,
+        items::UnitRange{Int},
+    )::Nothing where {T}
+    n = spec.n
+    is_sweep = spec.kind == HCN.GPUHomotopyKind.PARAMETER_SWEEP
+    has_sel = !isempty(spec.selected_idxs)
+    @inbounds for (p, item) in enumerate(items)
+        sidx = if is_sweep
+            fldmod1(item, spec.n_starts)[2]
+        elseif has_sel
+            spec.selected_idxs[item]
+        else
+            item
+        end
+        x0 = spec.starts[sidx]
+        for i in 1:n
+            starts_soa[p, i] = Complex{T}(x0[i])
+        end
+    end
+    return nothing
+end
+
+function pack_item_ids!(
+        ids::Vector{Int32}, spec::HCN.GPUHomotopySpec, items::UnitRange{Int},
+    )::Nothing
+    map_sel = !isempty(spec.selected_idxs) && spec.kind == HCN.GPUHomotopyKind.POLYHEDRAL
+    @inbounds for (p, item) in enumerate(items)
+        ids[p] = map_sel ? Int32(spec.selected_idxs[item]) : Int32(item)
+    end
+    return nothing
+end
+
+backend_supports_float64(backend::Backend)::Bool =
+    KernelAbstractions.KernelInterface.supports_float64(backend)
+
+function launch_kernel!(kernel, args...; ndrange::Int, workgroupsize::Int)::Nothing
+    kernel(args...; ndrange = ndrange, workgroupsize = workgroupsize)
+    return nothing
+end
+
+function collect_active_from_status!(
+        active_host::Vector{Int32}, st_host::Vector{Int32}, N::Int,
+    )::Int
+    w = 0
+    @inbounds for p in 1:N
+        if st_host[p] == ST_TRACKING
+            w += 1
+            active_host[w] = Int32(p)
+        end
+    end
+    return w
+end
+
+function compact_active!(
+        active_host::Vector{Int32}, st_host::Vector{Int32}, n_active::Int,
+    )::Int
+    w = 0
+    @inbounds for i in 1:n_active
+        p = active_host[i]
+        if st_host[p] == ST_TRACKING
+            w += 1
+            active_host[w] = p
+        end
+    end
+    return w
+end
+
+function run_chunk_loop!(
+        backend::Backend,
+        k_chunk,
+        buf::PathBatchBuffers,
+        item_ids_dev,
+        dev_H::AbstractDeviceHomotopy{T},
+        params::DeviceTrackerParams{T},
+        st_host::Vector{Int32},
+        active_host::Vector{Int32},
+        active_dev,
+        N::Int,
+        wg::Int,
+        status_synced::Bool = false,
+    )::Nothing where {T <: AbstractFloat}
+    if !status_synced
+        synchronize(backend)
+        copyto!(st_host, 1, buf.status, 1, N)
+    end
+    n_active = collect_active_from_status!(active_host, st_host, N)
+    max_chunks = cld(Int(params.max_steps), Int(LAUNCH_STEPS_LARGE)) + 1
+    for _ in 1:max_chunks
+        n_active == 0 && break
+        copyto!(active_dev, 1, active_host, 1, n_active)
+        chunk_steps = n_active > TAIL_COMPACT_THRESHOLD ? LAUNCH_STEPS_LARGE : LAUNCH_STEPS_TAIL
+        launch_kernel!(
+            k_chunk, active_dev, item_ids_dev, buf, dev_H, params, chunk_steps;
+            ndrange = n_active, workgroupsize = wg,
+        )
+        synchronize(backend)
+        copyto!(st_host, 1, buf.status, 1, N)
+        n_active = compact_active!(active_host, st_host, n_active)
+    end
+    return nothing
+end
+
+function run_fp64_polish_inplace!(
+        backend::Backend,
+        buf::PathBatchBuffers,
+        item_ids_dev,
+        st_host::Vector{Int32},
+        active_host::Vector{Int32},
+        active_dev,
+        dev_H_f64::AbstractDeviceHomotopy{Float64},
+        params_f64::DeviceTrackerParams{Float64},
+        N::Int,
+        wg::Int,
+        max_cond::Float64 = 1.0e6,
+    )::Nothing
+    np = 0
+    @inbounds for p in 1:N
+        if st_host[p] == ST_NEEDS_POLISH
+            np += 1
+            active_host[np] = Int32(p)
+        end
+    end
+    np == 0 && return nothing
+    copyto!(active_dev, 1, active_host, 1, np)
+    launch_kernel!(
+        gpu_polish_fp64_inplace_kernel!(backend),
+        active_dev, item_ids_dev, buf, dev_H_f64, params_f64, max_cond;
+        ndrange = np, workgroupsize = wg,
+    )
+    synchronize(backend)
+    copyto!(st_host, 1, buf.status, 1, N)
+    return nothing
+end
+
+function run_phase_bulk!(
+        backend::Backend,
+        buf::PathBatchBuffers,
+        item_ids_dev,
+        st_host::Vector{Int32},
+        active_host::Vector{Int32},
+        active_dev,
+        dev_H::DevicePolyhedralHomotopy{T},
+        params::DeviceTrackerParams{T},
+        N::Int,
+        wg::Int,
+    )::Nothing where {T <: AbstractFloat}
+    launch_kernel!(
+        gpu_toric_init_kernel!(backend), item_ids_dev, buf, dev_H, params;
+        ndrange = N, workgroupsize = wg,
+    )
+    run_chunk_loop!(
+        backend, gpu_toric_chunk_kernel!(backend), buf, item_ids_dev,
+        dev_H, params, st_host, active_host, active_dev, N, wg,
+    )
+    launch_kernel!(
+        gpu_continue_phase_init_kernel!(backend),
+        item_ids_dev, buf, dev_H, params, ST_RETRY_CPU;
+        ndrange = N, workgroupsize = wg,
+    )
+    run_chunk_loop!(
+        backend, gpu_track_chunk_kernel!(backend), buf, item_ids_dev,
+        dev_H, params, st_host, active_host, active_dev, N, wg,
+    )
+    return nothing
+end
+
+function run_phase_bulk!(
+        backend::Backend,
+        buf::PathBatchBuffers,
+        item_ids_dev,
+        st_host::Vector{Int32},
+        active_host::Vector{Int32},
+        active_dev,
+        dev_H::AbstractDeviceHomotopy{T},
+        params::DeviceTrackerParams{T},
+        N::Int,
+        wg::Int,
+    )::Nothing where {T <: AbstractFloat}
+    launch_kernel!(
+        gpu_init_kernel!(backend), item_ids_dev, buf, dev_H, params;
+        ndrange = N, workgroupsize = wg,
+    )
+    run_chunk_loop!(
+        backend, gpu_track_chunk_kernel!(backend), buf, item_ids_dev,
+        dev_H, params, st_host, active_host, active_dev, N, wg,
+    )
+    return nothing
+end
+
+function download_vec_prefix(::Type{T}, dev_vec, N::Int)::Vector{T} where {T}
+    out = Vector{T}(undef, N)
+    copyto!(out, 1, dev_vec, 1, N)
+    return out
+end
+
+function download_f64_batch(buf::PathBatchBuffers, st_host::Vector{Int32}, N::Int)
+    x_full = adapt(Array, buf.x)
+    xs = size(x_full, 1) == N ? x_full : x_full[1:N, :]
+    t_host = download_vec_prefix(Float64, buf.t, N)
+    ω_host = download_vec_prefix(Float64, buf.ω, N)
+    μ_host = download_vec_prefix(Float64, buf.μ, N)
+    res_host = download_vec_prefix(Float64, buf.residual, N)
+    cond_host = download_vec_prefix(Float64, buf.cond_est, N)
+    acc_host = download_vec_prefix(Int32, buf.acc, N)
+    rej_host = download_vec_prefix(Int32, buf.rej, N)
+    st_out = length(st_host) == N ? copy(st_host) : st_host[1:N]
+    return (xs, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
+end
+
+function download_f32_batch_full(buf32::PathBatchBuffers, st_host::Vector{Int32}, N::Int)
+    x_full = adapt(Array, buf32.x)
+    n = size(x_full, 2)
+    xs_f64 = Matrix{ComplexF64}(undef, N, n)
+    @inbounds for j in 1:n, p in 1:N
+        xs_f64[p, j] = ComplexF64(x_full[p, j])
+    end
+    t_host = Float64.(download_vec_prefix(Float32, buf32.t, N))
+    ω_host = Float64.(download_vec_prefix(Float32, buf32.ω, N))
+    μ_host = Float64.(download_vec_prefix(Float32, buf32.μ, N))
+    res_host = Float64.(download_vec_prefix(Float32, buf32.residual, N))
+    cond_host = Float64.(download_vec_prefix(Float32, buf32.cond_est, N))
+    acc_host = download_vec_prefix(Int32, buf32.acc, N)
+    rej_host = download_vec_prefix(Int32, buf32.rej, N)
+    st_out = length(st_host) == N ? copy(st_host) : st_host[1:N]
+    return (xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
+end
+
+function download_f32_batch_scalars(
+        buf32::PathBatchBuffers, st_host::Vector{Int32}, N::Int, n::Int,
+    )
+    xs_f64 = Matrix{ComplexF64}(undef, N, n)
+    t_host = Float64.(download_vec_prefix(Float32, buf32.t, N))
+    ω_host = Float64.(download_vec_prefix(Float32, buf32.ω, N))
+    μ_host = fill(NaN, N)
+    res_host = fill(NaN, N)
+    cond_host = fill(NaN, N)
+    acc_host = download_vec_prefix(Int32, buf32.acc, N)
+    rej_host = download_vec_prefix(Int32, buf32.rej, N)
+    st_out = length(st_host) == N ? copy(st_host) : st_host[1:N]
+    return (xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
+end
+
+function run_gpu_batch_f64!(
+        ws::ReusableBatchWorkspace{Float64},
+        backend::Backend,
+        spec::HCN.GPUHomotopySpec,
+        dev_H::AbstractDeviceHomotopy{Float64},
+        params::DeviceTrackerParams{Float64},
+        items::UnitRange{Int},
+        wg::Int,
+    )
+    N = length(items)
+    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_item_ids!(ws.item_ids_host, spec, items)
+
+    copyto!(ws.buf.x, ws.starts_host)
+    copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
+
+    run_phase_bulk!(
+        backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
+        dev_H, params, N, wg,
+    )
+    run_fp64_polish_inplace!(
+        backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
+        dev_H, params, N, wg,
+    )
+    return download_f64_batch(ws.buf, ws.st_host, N)
+end
+
+function run_f32_escalation_and_polish!(
+        backend::Backend,
+        buf32::PathBatchBuffers,
+        item_ids_host::Vector{Int32},
+        xs_f64::Matrix{ComplexF64},
+        t_host::Vector{Float64},
+        ω_host::Vector{Float64},
+        μ_host::Vector{Float64},
+        res_host::Vector{Float64},
+        cond_host::Vector{Float64},
+        acc_host::Vector{Int32},
+        rej_host::Vector{Int32},
+        st_host::Vector{Int32},
+        spec::HCN.GPUHomotopySpec,
+        dev_H_f64::AbstractDeviceHomotopy{Float64},
+        params_f64::DeviceTrackerParams{Float64},
+        wg::Int,
+        allow_escalate::BitVector,
+    )::Nothing
+    N, n = size(xs_f64)
+    _, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+
+    # Stage 2: on-device FP32 -> FP64 escalation for ST_HANDOFF paths at t > 0.
+    esc_ids = Int32[]
+    esc_item_ids = Int32[]
+    polish_ids = Int32[]
+    polish_item_ids = Int32[]
+    @inbounds for p in 1:N
+        st = st_host[p]
+        if st == ST_HANDOFF
+            if t_host[p] > 0.0 && allow_escalate[p]
+                push!(esc_ids, Int32(p))
+                push!(esc_item_ids, item_ids_host[p])
+            else
+                st_host[p] = ST_RETRY_CPU
+            end
+        elseif st == ST_NEEDS_POLISH
+            push!(polish_ids, Int32(p))
+            push!(polish_item_ids, item_ids_host[p])
+        end
+    end
+
+    n_esc = length(esc_ids)
+    if n_esc > 0
+        buf64 = allocate_batch_buffers(
+            backend, Float64, n_esc, n, m_work, tape_jac_len, tape_res_len,
+            need_work, need_dual,
+        )
+        esc_ids_dev = adapt(backend, esc_ids)
+        esc_item_ids_dev = adapt(backend, esc_item_ids)
+        launch_kernel!(
+            gpu_escalate_f32_to_f64_kernel!(backend),
+            esc_ids_dev, esc_item_ids_dev, buf32, buf64, dev_H_f64, params_f64;
+            ndrange = n_esc, workgroupsize = wg,
+        )
+        st64 = Vector{Int32}(undef, n_esc)
+        act64_host = Vector{Int32}(undef, n_esc)
+        act64_dev = allocate(backend, Int32, n_esc)
+        run_chunk_loop!(
+            backend, gpu_track_chunk_kernel!(backend), buf64, esc_item_ids_dev,
+            dev_H_f64, params_f64, st64, act64_host, act64_dev, n_esc, wg,
+        )
+        run_fp64_polish_inplace!(
+            backend, buf64, esc_item_ids_dev, st64, act64_host, act64_dev,
+            dev_H_f64, params_f64, n_esc, wg, 1.0e4,
+        )
+        x64, t64, ω64, μ64, res64, cond64, acc64, rej64, st64_out =
+            download_f64_batch(buf64, st64, n_esc)
+        @inbounds for (k, p) in enumerate(esc_ids)
+            for j in 1:n
+                xs_f64[p, j] = x64[k, j]
+            end
+            t_host[p] = t64[k]
+            ω_host[p] = ω64[k]
+            μ_host[p] = μ64[k]
+            res_host[p] = res64[k]
+            cond_host[p] = cond64[k]
+            acc_host[p] = acc64[k]
+            rej_host[p] = rej64[k]
+            # Any FP32-originated path that still needs CPU endgame or extended precision
+            # re-tracks cleanly from the start rather than inheriting a Float32 state.
+            st_host[p] = st64_out[k] == ST_CONVERGED ? ST_CONVERGED : ST_RETRY_CPU
+        end
+    end
+
+    # Stage 3: on-device gather + ComplexF64 polish for Stage 1 ST_NEEDS_POLISH endpoints.
+    np = length(polish_ids)
+    if np > 0
+        pbuf = allocate_polish_buffers(backend, np, n, m_work, tape_jac_len, need_work)
+        pids_dev = adapt(backend, polish_ids)
+        pitem_ids_dev = adapt(backend, polish_item_ids)
+        launch_kernel!(
+            gpu_gather_f32_to_polish_kernel!(backend), pids_dev, buf32, pbuf, Int32(n);
+            ndrange = np, workgroupsize = wg,
+        )
+        launch_kernel!(
+            gpu_polish_fp64_kernel!(backend), pitem_ids_dev, pbuf, dev_H_f64, params_f64;
+            ndrange = np, workgroupsize = wg,
+        )
+        synchronize(backend)
+        px_out = adapt(Array, pbuf.x)
+        pacc = adapt(Array, pbuf.accuracy)
+        pres = adapt(Array, pbuf.residual)
+        pcond = adapt(Array, pbuf.cond_est)
+        pst = adapt(Array, pbuf.status)
+        @inbounds for (k, p) in enumerate(polish_ids)
+            if pst[k] == ST_CONVERGED
+                for j in 1:n
+                    xs_f64[p, j] = px_out[k, j]
+                end
+                μ_host[p] = pacc[k]
+                res_host[p] = pres[k]
+                cond_host[p] = pcond[k]
+                st_host[p] = ST_CONVERGED
+            else
+                # Reject ill-conditioned or unpolished Float32 endpoints rather than
+                # refining a potentially path-jumped Float32 point at t = 0.
+                st_host[p] = ST_RETRY_CPU
+            end
+        end
+    end
+    return nothing
+end
+
+run_f32_polyhedral_retries!(
+    ::Backend, ::HCN.GPUHomotopySpec, ::UnitRange{Int}, ::Vector{Int32},
+    ::Matrix{ComplexF64}, ::Vector{Float64}, ::Vector{Float64}, ::Vector{Float64},
+    ::Vector{Float64}, ::Vector{Float64}, ::Vector{Int32}, ::Vector{Int32},
+    ::Vector{Int32}, ::AbstractDeviceHomotopy{Float64}, ::DeviceTrackerParams{Float64},
+    ::Int,
+)::Nothing = nothing
+
+function run_f32_polyhedral_retries!(
+        backend::Backend,
+        spec::HCN.GPUHomotopySpec,
+        items::UnitRange{Int},
+        item_ids_host::Vector{Int32},
+        xs_f64::Matrix{ComplexF64},
+        t_host::Vector{Float64},
+        ω_host::Vector{Float64},
+        μ_host::Vector{Float64},
+        res_host::Vector{Float64},
+        cond_host::Vector{Float64},
+        acc_host::Vector{Int32},
+        rej_host::Vector{Int32},
+        st_host::Vector{Int32},
+        dev_H_f64::DevicePolyhedralHomotopy{Float64},
+        params_f64::DeviceTrackerParams{Float64},
+        wg::Int,
+    )::Nothing
+    N, n = size(xs_f64)
+    retry_pos = Int[]
+    retry_items = Int[]
+    retry_ids = Int32[]
+    first_item = first(items)
+    @inbounds for p in 1:N
+        if st_host[p] == ST_RETRY_CPU
+            push!(retry_pos, p)
+            push!(retry_items, first_item + p - 1)
+            push!(retry_ids, item_ids_host[p])
+        end
+    end
+    nr = length(retry_pos)
+    nr == 0 && return nothing
+
+    _, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+    starts_f64 = Matrix{ComplexF64}(undef, nr, n)
+    has_sel = !isempty(spec.selected_idxs)
+    @inbounds for (k, item) in enumerate(retry_items)
+        sidx = has_sel ? spec.selected_idxs[item] : item
+        x0 = spec.starts[sidx]
+        for i in 1:n
+            starts_f64[k, i] = x0[i]
+        end
+    end
+
+    buf64 = allocate_batch_buffers(
+        backend, Float64, nr, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    copyto!(buf64.x, starts_f64)
+    rids_dev = adapt(backend, retry_ids)
+    st64 = Vector{Int32}(undef, nr)
+    act64_host = Vector{Int32}(undef, nr)
+    act64_dev = allocate(backend, Int32, nr)
+
+    run_phase_bulk!(
+        backend, buf64, rids_dev, st64, act64_host, act64_dev,
+        dev_H_f64, params_f64, nr, wg,
+    )
+    run_fp64_polish_inplace!(
+        backend, buf64, rids_dev, st64, act64_host, act64_dev,
+        dev_H_f64, params_f64, nr, wg,
+    )
+    x64, t64, ω64, μ64, res64, cond64, acc64, rej64, st64_out =
+        download_f64_batch(buf64, st64, nr)
+    @inbounds for (k, p) in enumerate(retry_pos)
+        for j in 1:n
+            xs_f64[p, j] = x64[k, j]
+        end
+        t_host[p] = t64[k]
+        ω_host[p] = ω64[k]
+        μ_host[p] = μ64[k]
+        res_host[p] = res64[k]
+        cond_host[p] = cond64[k]
+        acc_host[p] = acc64[k]
+        rej_host[p] = rej64[k]
+        st_host[p] = st64_out[k]
+    end
+    return nothing
+end
+
+function finish_f32_batch(
+        backend::Backend,
+        buf32::PathBatchBuffers,
+        items::UnitRange{Int},
+        item_ids_host::Vector{Int32},
+        st_host::Vector{Int32},
+        spec::HCN.GPUHomotopySpec,
+        ::Tuple{},
+        N::Int,
+        n::Int,
+        wg::Int,
+    )
+    return download_f32_batch_full(buf32, st_host, N)
+end
+
+function finish_f32_batch(
+        backend::Backend,
+        buf32::PathBatchBuffers,
+        items::UnitRange{Int},
+        item_ids_host::Vector{Int32},
+        st_host::Vector{Int32},
+        spec::HCN.GPUHomotopySpec,
+        polish::Tuple{DH64, DeviceTrackerParams{Float64}},
+        N::Int,
+        n::Int,
+        wg::Int,
+    ) where {DH64 <: AbstractDeviceHomotopy{Float64}}
+    dev_H_f64, params_f64 = polish
+    # Skip downloading buf32.x to host: Stage 2 and Stage 3 read buf32.x on-device and
+    # produce ComplexF64 endpoints directly (unpolished paths become ST_RETRY_CPU).
+    xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out =
+        download_f32_batch_scalars(buf32, st_host, N, n)
+    run_f32_escalation_and_polish!(
+        backend, buf32, item_ids_host,
+        xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out,
+        spec, dev_H_f64, params_f64, wg, trues(N),
+    )
+    run_f32_polyhedral_retries!(
+        backend, spec, items, item_ids_host,
+        xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out,
+        dev_H_f64, params_f64, wg,
+    )
+    return (xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
+end
+
+function run_gpu_batch_f32!(
+        ws::ReusableBatchWorkspace{Float32},
+        backend::Backend,
+        spec::HCN.GPUHomotopySpec,
+        dev_H::AbstractDeviceHomotopy{Float32},
+        params::DeviceTrackerParams{Float32},
+        polish::PF,
+        items::UnitRange{Int},
+        wg::Int,
+    ) where {PF}
+    N = length(items)
+    pack_starts_soa!(ws.starts_host, spec, items)
+    pack_item_ids!(ws.item_ids_host, spec, items)
+
+    copyto!(ws.buf.x, ws.starts_host)
+    copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
+
+    run_phase_bulk!(
+        backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
+        dev_H, params, N, wg,
+    )
+    return finish_f32_batch(
+        backend, ws.buf, items, ws.item_ids_host, ws.st_host, spec, polish, N, spec.n, wg,
+    )
+end
+
+function run_gpu_batch!(
+        ws::ReusableBatchWorkspace{Float64},
+        backend::Backend,
+        ::Type{Float64},
+        spec::HCN.GPUHomotopySpec,
+        dev_H::AbstractDeviceHomotopy{Float64},
+        params::DeviceTrackerParams{Float64},
+        ::Any,
+        items::UnitRange{Int},
+        wg::Int,
+    )
+    return run_gpu_batch_f64!(ws, backend, spec, dev_H, params, items, wg)
+end
+
+function run_gpu_batch!(
+        ws::ReusableBatchWorkspace{Float32},
+        backend::Backend,
+        ::Type{Float32},
+        spec::HCN.GPUHomotopySpec,
+        dev_H::AbstractDeviceHomotopy{Float32},
+        params::DeviceTrackerParams{Float32},
+        polish::PF,
+        items::UnitRange{Int},
+        wg::Int,
+    ) where {PF}
+    return run_gpu_batch_f32!(ws, backend, spec, dev_H, params, polish, items, wg)
+end
+
+function finish_batch_into!(
+        slot::Vector{Vector{HCN.PathResult}},
+        fallback::HCN.AbstractExecutor,
+        pool::HCN.WorkerPool,
+        work::W,
+        batch_items::UnitRange{Int},
+        xs::Matrix{ComplexF64},
+        ts::Vector{Float64},
+        ωs::Vector{Float64},
+        μs::Vector{Float64},
+        residuals::Vector{Float64},
+        conds::Vector{Float64},
+        accs::Vector{Int32},
+        rejs::Vector{Int32},
+        statuses::Vector{Int32},
+        report::P,
+        stop::S,
+    )::Nothing where {W <: HCN.PathWork{HCN.PathResult}, P, S}
+    slot[1] = HCN.finish_gpu_batch!(
+        fallback, pool, work, batch_items,
+        xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
+        report, stop,
+    )
+    return nothing
+end
+
+function run_gpu_precision_loop(
+        ::Type{T},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        dev_H::DH,
+        idxs::UnitRange{Int},
+        report::P,
+        stop::S,
+        polish::PF,
+    )::Vector{HCN.PathResult} where {
+        T <: AbstractFloat, B <: Backend, DH <: AbstractDeviceHomotopy{T},
+        W <: HCN.PathWork{HCN.PathResult}, P, S, PF,
+    }
+    backend = HCN.gpu_backend(exec)
+    fallback = HCN.fallback_executor(exec)
+    params = make_device_params(T, spec.tracker_options, spec.endgame_options)
+
+    n, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+    mem_cap = default_batch_cap(
+        T, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    bsize = min(HCN.batch_size(exec), mem_cap, length(idxs))
+    wg = HCN.workgroup_size(exec)
+
+    ws = allocate_reusable_workspace(
+        backend, T, bsize, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+
+    out = HCN.PathResult[]
+    sizehint!(out, length(idxs))
+    lo = first(idxs)
+    last_idx = last(idxs)
+
+    # Overlap CPU finishing of batch k with GPU execution of batch k + 1 when no early
+    # stop callback can cut the loop short.
+    overlap = !HCN.has_early_stop(stop) && bsize < length(idxs) && Threads.nthreads() > 1
+    if !overlap
+        while lo <= last_idx
+            hi = min(lo + bsize - 1, last_idx)
+            batch_items = lo:hi
+            xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses = run_gpu_batch!(
+                ws, backend, T, spec, dev_H, params, polish, batch_items, wg,
+            )
+            batch_prs = HCN.finish_gpu_batch!(
+                fallback, pool, work, batch_items,
+                xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
+                report, stop,
+            )
+            append!(out, batch_prs)
+            length(batch_prs) < length(batch_items) && break
+            lo = hi + 1
+        end
+        return out
+    end
+
+    pending_slot = Vector{Vector{HCN.PathResult}}(undef, 1)
+    has_pending = false
+    pending_task = @task nothing
+    try
+        while lo <= last_idx
+            hi = min(lo + bsize - 1, last_idx)
+            batch_items = lo:hi
+            xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses = run_gpu_batch!(
+                ws, backend, T, spec, dev_H, params, polish, batch_items, wg,
+            )
+            if has_pending
+                wait(pending_task)
+                append!(out, pending_slot[1])
+                has_pending = false
+            end
+            if hi < last_idx
+                pending_task = Threads.@spawn finish_batch_into!(
+                    pending_slot, fallback, pool, work, batch_items,
+                    xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
+                    report, stop,
+                )
+                has_pending = true
+            else
+                batch_prs = HCN.finish_gpu_batch!(
+                    fallback, pool, work, batch_items,
+                    xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
+                    report, stop,
+                )
+                append!(out, batch_prs)
+            end
+            lo = hi + 1
+        end
+        if has_pending
+            wait(pending_task)
+            append!(out, pending_slot[1])
+            has_pending = false
+        end
+    catch
+        if has_pending
+            try
+                wait(pending_task)
+            catch
+            end
+        end
+        rethrow()
+    end
+    return out
+end
+
+function run_gpu_for_maker(
+        maker::MK,
+        ::Type{T},
+        ::Type{Ops},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        idxs::UnitRange{Int},
+        report::P,
+        stop::S,
+    )::Vector{HCN.PathResult} where {
+        MK, T <: AbstractFloat, Ops, B <: Backend, W <: HCN.PathWork{HCN.PathResult}, P, S,
+    }
+    backend = HCN.gpu_backend(exec)
+    dev_H = adapt(backend, maker(T, Ops, spec))
+    if T === Float64
+        return run_gpu_precision_loop(
+            Float64, exec, pool, work, spec, dev_H, idxs, report, stop, (),
+        )
+    elseif backend_supports_float64(backend)
+        dev_H_f64 = adapt(backend, maker(Float64, Ops, spec))
+        params_f64 = make_device_params(Float64, spec.tracker_options, spec.endgame_options)
+        return run_gpu_precision_loop(
+            Float32, exec, pool, work, spec, dev_H, idxs, report, stop,
+            (dev_H_f64, params_f64),
+        )
+    else
+        return run_gpu_precision_loop(
+            Float32, exec, pool, work, spec, dev_H, idxs, report, stop, (),
+        )
+    end
+end
+
+function run_gpu_precision_ops(
+        ::Type{T},
+        ::Type{Ops},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        idxs::UnitRange{Int},
+        report::P,
+        stop::S,
+    )::Vector{HCN.PathResult} where {
+        T <: AbstractFloat, Ops, B <: Backend, W <: HCN.PathWork{HCN.PathResult}, P, S,
+    }
+    kind = spec.kind
+    if kind == HCN.GPUHomotopyKind.TOTAL_DEGREE
+        return run_gpu_for_maker(
+            make_host_total_degree, T, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    elseif kind == HCN.GPUHomotopyKind.START_TARGET
+        return run_gpu_for_maker(
+            make_host_start_target, T, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    elseif kind == HCN.GPUHomotopyKind.PARAMETER
+        return run_gpu_for_maker(
+            make_host_parameter, T, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    elseif kind == HCN.GPUHomotopyKind.PARAMETER_SWEEP
+        return run_gpu_for_maker(
+            make_host_parameter_sweep, T, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    else
+        return run_gpu_for_maker(
+            make_host_polyhedral, T, Ops, exec, pool, work, spec, idxs, report, stop,
+        )
+    end
+end
+
+@inline function all_algebraic_spec(spec::HCN.GPUHomotopySpec)::Bool
+    return spec.target_jac.algebraic && spec.target_eval.algebraic && spec.start_jac.algebraic
+end
+
+function run_gpu_precision(
+        ::Type{T},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        idxs::UnitRange{Int},
+        report::P,
+        stop::S,
+    )::Vector{HCN.PathResult} where {
+        T <: AbstractFloat, B <: Backend, W <: HCN.PathWork{HCN.PathResult}, P, S,
+    }
+    if all_algebraic_spec(spec)
+        return run_gpu_precision_ops(T, AlgebraicOps, exec, pool, work, spec, idxs, report, stop)
+    else
+        return run_gpu_precision_ops(T, AllOps, exec, pool, work, spec, idxs, report, stop)
+    end
+end
+
+function check_gpu_precision_supported(exec::HCN.GPUExecutor{B})::Nothing where {B <: Backend}
+    backend = HCN.gpu_backend(exec)
+    if HCN.gpu_precision(exec) == HCN.GPUPrecision.FLOAT64 && !backend_supports_float64(backend)
+        throw(
+            ArgumentError(
+                string(
+                    "backend ", nameof(typeof(backend)),
+                    " does not support Float64. Use `GPUExecutor(backend; precision = GPUPrecision.FLOAT32)` instead.",
+                ),
+            ),
+        )
+    end
+    return nothing
+end
+
+function HCN.map_paths(
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        idxs::UnitRange{Int},
+        report::P,
+        stop::S,
+    )::Vector{HCN.PathResult} where {B <: Backend, W <: HCN.PathWork{HCN.PathResult}, P, S}
+    fallback = HCN.fallback_executor(exec)
+    length(idxs) < HCN.min_gpu_paths(exec) &&
+        return HCN.map_paths(fallback, pool, work, idxs, report, stop)
+    spec = HCN.gpu_homotopy_spec(work)
+    spec.kind == HCN.GPUHomotopyKind.UNSUPPORTED &&
+        return HCN.map_paths(fallback, pool, work, idxs, report, stop)
+
+    check_gpu_precision_supported(exec)
+    if HCN.gpu_precision(exec) == HCN.GPUPrecision.FLOAT64
+        return run_gpu_precision(Float64, exec, pool, work, spec, idxs, report, stop)
+    else
+        return run_gpu_precision(Float32, exec, pool, work, spec, idxs, report, stop)
+    end
+end
+
+function HCN.map_paths(
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        idxs::UnitRange{Int},
+        report::P,
+        stop::S,
+    ) where {B <: Backend, R, W <: HCN.PathWork{R}, P, S}
+    return HCN.map_paths(HCN.fallback_executor(exec), pool, work, idxs, report, stop)
+end
+
+# Vector-parameter monodromy wave tracker with reusable device workspace.
+struct GPULoopTrackers{
+        B <: Backend,
+        F <: HCN.AbstractExecutor,
+        T <: AbstractFloat,
+        DH <: DeviceMonodromyHomotopy{T},
+        PF,
+        WS <: ReusableBatchWorkspace{T},
+    }
+    exec::HCN.GPUExecutor{B, F}
+    spec::HCN.GPUHomotopySpec
+    dev_H::DH
+    params::DeviceTrackerParams{T}
+    polish::PF
+    ws::WS
+end
+
+function run_with_gpu_loop_trackers_ops(
+        f::FN, ::Type{T}, ::Type{Ops}, exec::HCN.GPUExecutor{B, F}, spec::HCN.GPUHomotopySpec,
+    ) where {FN, T <: AbstractFloat, Ops, B <: Backend, F <: HCN.AbstractExecutor}
+    backend = HCN.gpu_backend(exec)
+    dev_H = adapt(backend, make_host_monodromy(T, Ops, spec))
+    params = make_device_params(T, spec.tracker_options, spec.endgame_options)
+    n, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+    mem_cap = default_batch_cap(
+        T, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    init_cap = min(max(HCN.min_gpu_paths(exec), 1), HCN.batch_size(exec), mem_cap)
+    ws = allocate_reusable_workspace(
+        backend, T, init_cap, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    if T === Float64
+        return f(GPULoopTrackers(exec, spec, dev_H, params, (), ws))
+    elseif backend_supports_float64(backend)
+        dev_H_f64 = adapt(backend, make_host_monodromy(Float64, Ops, spec))
+        params_f64 = make_device_params(Float64, spec.tracker_options, spec.endgame_options)
+        return f(GPULoopTrackers(exec, spec, dev_H, params, (dev_H_f64, params_f64), ws))
+    else
+        return f(GPULoopTrackers(exec, spec, dev_H, params, (), ws))
+    end
+end
+
+function run_with_gpu_loop_trackers(
+        f::FN, ::Type{T}, exec::HCN.GPUExecutor{B, F}, spec::HCN.GPUHomotopySpec,
+    ) where {FN, T <: AbstractFloat, B <: Backend, F <: HCN.AbstractExecutor}
+    if all_algebraic_spec(spec)
+        return run_with_gpu_loop_trackers_ops(f, T, AlgebraicOps, exec, spec)
+    else
+        return run_with_gpu_loop_trackers_ops(f, T, AllOps, exec, spec)
+    end
+end
+
+function HCN.with_queue_workers(
+        f::FN, exec::HCN.GPUExecutor{B, F}, work::HCN.PathWork, ::Type{J},
+    ) where {FN, B <: Backend, F <: HCN.AbstractExecutor, J}
+    spec = HCN.gpu_homotopy_spec(work)
+    if spec.kind != HCN.GPUHomotopyKind.MONODROMY_LOOP
+        return HCN.with_queue_workers(f, HCN.fallback_executor(exec), work, J)
+    end
+    check_gpu_precision_supported(exec)
+    if HCN.gpu_precision(exec) == HCN.GPUPrecision.FLOAT64
+        return run_with_gpu_loop_trackers(f, Float64, exec, spec)
+    else
+        return run_with_gpu_loop_trackers(f, Float32, exec, spec)
+    end
+end
+
+function finish_monodromy_f32_wave(
+        backend::Backend,
+        buf32::PathBatchBuffers,
+        item_ids_host::Vector{Int32},
+        st_host::Vector{Int32},
+        spec::HCN.GPUHomotopySpec,
+        ::Tuple{},
+        p2s::Matrix{ComplexF64},
+        p0s::Matrix{ComplexF64},
+        N::Int,
+        n::Int,
+        wg::Int,
+        seg3_started::BitVector,
+    )
+    xs, _, ωs, μs, _, _, accs, rejs, statuses = download_f32_batch_full(buf32, st_host, N)
+    return (xs, ωs, μs, accs, rejs, statuses)
+end
+
+function finish_monodromy_f32_wave(
+        backend::Backend,
+        buf32::PathBatchBuffers,
+        item_ids_host::Vector{Int32},
+        st_host::Vector{Int32},
+        spec::HCN.GPUHomotopySpec,
+        polish::Tuple{DH64, DeviceTrackerParams{Float64}},
+        p2s::Matrix{ComplexF64},
+        p0s::Matrix{ComplexF64},
+        N::Int,
+        n::Int,
+        wg::Int,
+        seg3_started::BitVector,
+    ) where {DH64 <: DeviceMonodromyHomotopy{Float64}}
+    dev_H_f64, params_f64 = polish
+    xs, ts, ωs, μs, res_host, cond_host, accs, rejs, statuses =
+        download_f32_batch_scalars(buf32, st_host, N, n)
+    H3_f64 = with_batch_params(dev_H_f64, adapt(backend, p2s), adapt(backend, p0s))
+    run_f32_escalation_and_polish!(
+        backend, buf32, item_ids_host,
+        xs, ts, ωs, μs, res_host, cond_host, accs, rejs, statuses,
+        spec, H3_f64, params_f64, wg, seg3_started,
+    )
+    return (xs, ωs, μs, accs, rejs, statuses)
+end
+
+function run_gpu_monodromy_wave(
+        trackers::GPULoopTrackers{B, F, T},
+        starts_x::Matrix{ComplexF64},
+        p0s::Matrix{ComplexF64},
+        p1s::Matrix{ComplexF64},
+        p2s::Matrix{ComplexF64},
+    ) where {B <: Backend, F <: HCN.AbstractExecutor, T <: AbstractFloat}
+    exec = trackers.exec
+    backend = HCN.gpu_backend(exec)
+    spec = trackers.spec
+    dev_H = trackers.dev_H
+    params = trackers.params
+    wg = HCN.workgroup_size(exec)
+
+    N = size(starts_x, 1)
+    n, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+
+    ws = trackers.ws
+    ensure_workspace_capacity!(
+        ws, backend, N, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+
+    @inbounds for j in 1:n, p in 1:N
+        ws.starts_host[p, j] = Complex{T}(starts_x[p, j])
+    end
+    @inbounds for p in 1:N
+        ws.item_ids_host[p] = Int32(p)
+    end
+    copyto!(ws.buf.x, ws.starts_host)
+    copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
+
+    d_p0 = adapt(backend, T === Float64 ? p0s : convert_cmat(T, p0s))
+    d_p1 = adapt(backend, T === Float64 ? p1s : convert_cmat(T, p1s))
+    d_p2 = adapt(backend, T === Float64 ? p2s : convert_cmat(T, p2s))
+    H1 = with_batch_params(dev_H, d_p0, d_p1)
+    H2 = with_batch_params(dev_H, d_p1, d_p2)
+    H3 = with_batch_params(dev_H, d_p2, d_p0)
+
+    k_track = gpu_track_chunk_kernel!(backend)
+    k_cont = gpu_continue_phase_init_kernel!(backend)
+
+    # Segment 1: p0 -> p1.
+    launch_kernel!(
+        gpu_init_kernel!(backend), ws.item_ids_dev, ws.buf, H1, params;
+        ndrange = N, workgroupsize = wg,
+    )
+    run_chunk_loop!(
+        backend, k_track, ws.buf, ws.item_ids_dev, H1, params,
+        ws.st_host, ws.active_host, ws.active_dev, N, wg,
+    )
+
+    # Segment 2: p1 -> p2 (only paths that finished Segment 1 continue).
+    launch_kernel!(
+        k_cont, ws.item_ids_dev, ws.buf, H2, params, ST_RETRY_CPU;
+        ndrange = N, workgroupsize = wg,
+    )
+    run_chunk_loop!(
+        backend, k_track, ws.buf, ws.item_ids_dev, H2, params,
+        ws.st_host, ws.active_host, ws.active_dev, N, wg,
+    )
+
+    # Segment 3: p2 -> p0.
+    launch_kernel!(
+        k_cont, ws.item_ids_dev, ws.buf, H3, params, ST_RETRY_CPU;
+        ndrange = N, workgroupsize = wg,
+    )
+    if T === Float64
+        run_chunk_loop!(
+            backend, k_track, ws.buf, ws.item_ids_dev, H3, params,
+            ws.st_host, ws.active_host, ws.active_dev, N, wg,
+        )
+        run_fp64_polish_inplace!(
+            backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
+            H3, params, N, wg,
+        )
+        xs, _, ωs, μs, _, _, accs, rejs, statuses = download_f64_batch(ws.buf, ws.st_host, N)
+        return (xs, ωs, μs, accs, rejs, statuses)
+    else
+        synchronize(backend)
+        copyto!(ws.st_host, 1, ws.buf.status, 1, N)
+        seg3_started = BitVector(undef, N)
+        @inbounds for p in 1:N
+            seg3_started[p] = ws.st_host[p] == ST_TRACKING
+        end
+        run_chunk_loop!(
+            backend, k_track, ws.buf, ws.item_ids_dev, H3, params,
+            ws.st_host, ws.active_host, ws.active_dev, N, wg, true,
+        )
+        return finish_monodromy_f32_wave(
+            backend, ws.buf, ws.item_ids_host, ws.st_host, spec,
+            trackers.polish, p2s, p0s, N, n, wg, seg3_started,
+        )
+    end
+end
+
+function HCN.map_queue!(
+        trackers::GPULoopTrackers{B, F, T},
+        pool::HCN.WorkerPool,
+        work::W,
+        jobs::Vector{J},
+        admit::A,
+    )::Nothing where {
+        B <: Backend, F <: HCN.AbstractExecutor, T <: AbstractFloat,
+        R, W <: HCN.PathWork{R}, J, A,
+    }
+    exec = trackers.exec
+    fallback = HCN.fallback_executor(exec)
+    spec = trackers.spec
+    min_p = HCN.min_gpu_paths(exec)
+
+    if length(jobs) < min_p
+        return HCN.map_queue!(fallback, pool, work, jobs, admit)
+    end
+
+    n, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+    mem_cap = default_batch_cap(
+        T, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    bsize = min(HCN.batch_size(exec), mem_cap)
+
+    k = 1
+    while k <= length(jobs)
+        n_avail = length(jobs) - k + 1
+        hi = min(k + bsize - 1, length(jobs))
+        rng = k:hi
+        stopped = if n_avail >= min_p
+            starts_x, p0s, p1s, p2s = HCN.pack_monodromy_wave(jobs, rng, spec)
+            xs, ωs, μs, accs, rejs, statuses =
+                run_gpu_monodromy_wave(trackers, starts_x, p0s, p1s, p2s)
+            HCN.finish_gpu_monodromy_wave!(
+                fallback, pool, work, spec, jobs, rng, admit,
+                xs, ωs, μs, accs, rejs, statuses,
+            )
+        else
+            N = length(rng)
+            HCN.finish_gpu_monodromy_wave!(
+                fallback, pool, work, spec, jobs, rng, admit,
+                Matrix{ComplexF64}(undef, N, n),
+                Float64[], Float64[], Int32[], Int32[],
+                fill(ST_RETRY_CPU, N),
+            )
+        end
+        stopped && return nothing
+        k = hi + 1
+    end
+    return nothing
+end

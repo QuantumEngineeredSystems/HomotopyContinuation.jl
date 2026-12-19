@@ -1,3 +1,9 @@
+"""
+    Instruction
+
+Single straight-line program operation with up to four `Int32` operand slots (`input`),
+an [`OpType`](@ref) opcode (`op`), and an `Int32` destination tape slot (`output`).
+"""
 struct Instruction
     input::NTuple{4, Int32}
     op::OpType.T
@@ -20,6 +26,12 @@ end
     )
 end
 
+"""
+    JacobianAssignment
+
+Mapping from a tape slot (`slot`) to a Jacobian entry (`row`, `col`) in an
+[`InstructionSequence`](@ref).
+"""
 struct JacobianAssignment
     linear::Int32
     row::Int32

@@ -8,7 +8,9 @@ using StraightLinePrograms: @var, Expression, CompileMode, Interpreter, execute!
     reset_tape!, check_tape_backend, op_sqr,
     Evaluator, BatchInterpreter, FSVec, FSMat,
     evaluate!, evaluate_and_jacobian!, execute_batch!,
-    constant_exact, compile_mode, variable, EMPTY_PARAMS
+    constant_exact, compile_mode, variable, EMPTY_PARAMS,
+    is_algebraic_op, execute_instruction_soa!, execute_instruction_dual_soa!,
+    execute_instruction_alg_soa!, execute_instruction_alg_dual_soa!
 import StraightLinePrograms: allocate_tape, tape_set!, tape_apply!
 
 struct RefBackend <: AbstractTapeBackend
@@ -317,4 +319,109 @@ end
     @test_throws DimensionMismatch execute_batch!(
         zeros(ComplexF64, 3, 5), BI_eval, zeros(ComplexF64, 2, 5), zeros(ComplexF64, 2),
     )
+end
+
+@testset "execute_instruction_dual_soa! matches directional derivative" begin
+    @var x y a b
+    exprs = [
+        x^3 * a + b * y^2 + sin(a * x) + atan(b * y) - exp(b) + inv(x + b),
+        x * y * a * b - a * x^2,
+    ]
+    seq = instruction_sequences(lower(SystemSpec(exprs, [x, y], [a, b]), CompileMode.INTERPRETED)).evaluate
+    xv = ComplexF64[1.3 + 0.2im, -0.7 + 0.4im]
+    pv = ComplexF64[0.5 - 0.1im, 0.8 + 0.3im]
+    dp = ComplexF64[0.4 + 0.2im, -0.3 + 0.1im]
+
+    tape_v = zeros(ComplexF64, 2, seq.tape_space_needed)
+    tape_d = zeros(ComplexF64, 2, seq.tape_space_needed)
+    coff = first(seq.constants_range) - 1
+    poff = first(seq.parameters_range) - 1
+    voff = first(seq.variables_range) - 1
+    for row in (Int32(1), Int32(2))
+        for (i, c) in enumerate(seq.constants)
+            tape_v[row, coff + i] = c
+        end
+        for i in 1:2
+            tape_v[row, voff + i] = xv[i]
+            tape_v[row, poff + i] = pv[i]
+            tape_d[row, poff + i] = dp[i]
+        end
+        for instr in seq.instructions
+            execute_instruction_dual_soa!(tape_v, tape_d, row, instr) || break
+        end
+    end
+
+    I = Interpreter(Vector{ComplexF64}, seq)
+    u0 = zeros(ComplexF64, 2)
+    u_plus = zeros(ComplexF64, 2)
+    u_minus = zeros(ComplexF64, 2)
+    δ = 1.0e-7
+    execute!(u0, I, xv, pv)
+    execute!(u_plus, I, xv, pv .+ δ .* dp)
+    execute!(u_minus, I, xv, pv .- δ .* dp)
+    fd = (u_plus .- u_minus) ./ (2 * δ)
+
+    got_v = zeros(ComplexF64, 2)
+    got_d = zeros(ComplexF64, 2)
+    for (r, s) in seq.u_assignments
+        got_v[r] = tape_v[2, s]
+        got_d[r] = tape_d[2, s]
+    end
+    @test isapprox(got_v, u0; rtol = 1.0e-14, atol = 1.0e-14)
+    @test isapprox(got_d, fd; rtol = 1.0e-8, atol = 1.0e-8)
+end
+
+@testset "algebraic SoA SLP dispatch matches full dispatch" begin
+    @var x y a b
+    exprs = [x^3 * a + b * y^2 - a * b * x * y + inv(x + b), x^2 - y^2 + a * y - b]
+    seq = instruction_sequences(lower(SystemSpec(exprs, [x, y], [a, b]), CompileMode.INTERPRETED)).evaluate
+    @test all(instr -> is_algebraic_op(instr.op), seq.instructions)
+
+    xv = ComplexF64[1.1 - 0.3im, -0.5 + 0.8im]
+    pv = ComplexF64[0.7 + 0.2im, -0.4 + 0.6im]
+    dp = ComplexF64[-0.2 + 0.5im, 0.3 - 0.1im]
+    coff = first(seq.constants_range) - 1
+    poff = first(seq.parameters_range) - 1
+    voff = first(seq.variables_range) - 1
+
+    tape_full = zeros(ComplexF64, 1, seq.tape_space_needed)
+    tape_alg = zeros(ComplexF64, 1, seq.tape_space_needed)
+    tape_dv = zeros(ComplexF64, 1, seq.tape_space_needed)
+    tape_dd = zeros(ComplexF64, 1, seq.tape_space_needed)
+    tape_av = zeros(ComplexF64, 1, seq.tape_space_needed)
+    tape_ad = zeros(ComplexF64, 1, seq.tape_space_needed)
+
+    for (i, c) in enumerate(seq.constants)
+        tape_full[1, coff + i] = c
+        tape_alg[1, coff + i] = c
+        tape_dv[1, coff + i] = c
+        tape_av[1, coff + i] = c
+    end
+    for i in 1:2
+        tape_full[1, voff + i] = xv[i]
+        tape_alg[1, voff + i] = xv[i]
+        tape_dv[1, voff + i] = xv[i]
+        tape_av[1, voff + i] = xv[i]
+        tape_full[1, poff + i] = pv[i]
+        tape_alg[1, poff + i] = pv[i]
+        tape_dv[1, poff + i] = pv[i]
+        tape_av[1, poff + i] = pv[i]
+        tape_dd[1, poff + i] = dp[i]
+        tape_ad[1, poff + i] = dp[i]
+    end
+    for instr in seq.instructions
+        execute_instruction_soa!(tape_full, Int32(1), instr) || break
+    end
+    for instr in seq.instructions
+        execute_instruction_alg_soa!(tape_alg, Int32(1), instr) || break
+    end
+    for instr in seq.instructions
+        execute_instruction_dual_soa!(tape_dv, tape_dd, Int32(1), instr) || break
+    end
+    for instr in seq.instructions
+        execute_instruction_alg_dual_soa!(tape_av, tape_ad, Int32(1), instr) || break
+    end
+    @test tape_alg == tape_full
+    @test tape_av == tape_dv
+    @test tape_ad == tape_dd
 end

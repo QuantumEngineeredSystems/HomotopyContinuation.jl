@@ -52,13 +52,14 @@ using HomotopyContinuationCore:
     total_degree_start_solutions,
     system, subspace, degrees,
     newton, NewtonResult, NewtonCache, NewtonCode,
-    SerialExecutor, ThreadedExecutor, DistributedExecutor,
+    SerialExecutor, ThreadedExecutor, DistributedExecutor, GPUExecutor, GPUPrecision,
     write_solutions, read_solutions, write_parameters, read_parameters,
     StraightLineHomotopy, SubspaceTracker, SlicedSystem, chart, AffineChart,
     TrackerCode, EndgameCode,
     AbstractSolutionResult, AbstractHomotopy,
     AbstractExecutor, DEFAULT_REAL_TOL,
-    RunSettings, executor, seed, show_progress,
+    RunSettings, executor, seed, show_progress, batch_size,
+    gpu_backend, gpu_precision, fallback_executor, workgroup_size, min_gpu_paths,
     residual_in_double_double, clone_homotopy, TrackSeed, track_seed,
     on_chart!, is_homogeneous, AbstractAlgorithm,
     AbstractStartSystemAlgorithm,
@@ -133,7 +134,7 @@ export slice
 export trace_test, TraceTestCode
 export system, subspace, degree
 export newton
-export SerialExecutor, ThreadedExecutor, DistributedExecutor
+export SerialExecutor, ThreadedExecutor, DistributedExecutor, GPUExecutor, GPUPrecision
 
 public SemialgebraicSetsHCSolver
 public fix_parameters, CompileMode, NewtonCode
@@ -144,6 +145,7 @@ public Projective, Affine, orbit, InfNorm, EuclideanNorm, SubspaceCoords
 public monodromy_permutations, trace_residual, base_point, trace_tol, incomplete_tol, ReuseLoops
 public AbstractAlgorithm, AbstractStartSystemAlgorithm, AbstractExecutor
 public RunSettings, executor, seed, show_progress, DEFAULT_REAL_TOL
+public batch_size, gpu_backend, gpu_precision, fallback_executor, workgroup_size, min_gpu_paths
 public init, solve!
 public AbstractHomotopy, clone_homotopy, residual_in_double_double
 public TaylorVector, evaluate!, evaluate_and_jacobian!, taylor!

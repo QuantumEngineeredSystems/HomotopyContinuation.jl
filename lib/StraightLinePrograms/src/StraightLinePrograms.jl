@@ -88,5 +88,8 @@ public BatchInterpreter, execute_batch!
 public AbstractTapeBackend, InPlaceInterpreter, execute_jacobian!
 public allocate_tape, allocate_element, reset_tape!, check_tape_backend
 public tape_set!, tape_constant!, tape_apply!
+public OpType, is_algebraic_op, Instruction, JacobianAssignment
+public execute_instruction_soa!, execute_instruction_dual_soa!
+public execute_instruction_alg_soa!, execute_instruction_alg_dual_soa!
 
 end # module
