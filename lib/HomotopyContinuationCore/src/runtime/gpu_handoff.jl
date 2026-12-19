@@ -361,7 +361,7 @@ function finish_gpu_batch!(
 end
 
 """
-    pack_monodromy_wave(jobs, rng::UnitRange{Int}, spec::GPUHomotopySpec)
+    pack_monodromy_wave(jobs, rng::UnitRange{Int}, spec::GPUMonodromyLoopSpec)
 
 Pack a contiguous wave `jobs[rng]` of vector-parameter monodromy loop jobs into flat
 host matrices `(starts_x, p0s, p1s, p2s)` of shape `(N, n)` and `(N, np)` (coalesced

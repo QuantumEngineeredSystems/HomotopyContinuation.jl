@@ -4,7 +4,6 @@
 function run_extended_polish_batch!(
         ::Type{TE},
         ::Type{TL},
-        maker::MK,
         backend::Backend,
         x_src_dev,
         xs_f64::Matrix{ComplexF64},
@@ -18,7 +17,7 @@ function run_extended_polish_batch!(
         params::DeviceTrackerParams{Float64},
         wg::Int,
         max_cond::Float64,
-    )::Nothing where {TE <: AbstractFloat, TL <: AbstractFloat, MK}
+    )::Nothing where {TE <: AbstractFloat, TL <: AbstractFloat}
     all_algebraic_spec(spec) || return nothing
     N, n = size(xs_f64)
     ext_ids = Int32[]
@@ -37,7 +36,7 @@ function run_extended_polish_batch!(
     ebuf = allocate_extended_polish_buffers(
         backend, TE, TL, n_ext, n, m_work, tape_jac_len, tape_eval_len, need_work,
     )
-    dev_H_ext = adapt(backend, maker(TE, AlgebraicOps, spec))
+    dev_H_ext = adapt(backend, device_homotopy(TE, AlgebraicOps, spec))
     ext_ids_dev = adapt(backend, ext_ids)
     ext_item_ids_dev = adapt(backend, ext_item_ids)
 
@@ -309,10 +308,8 @@ function run_f32_polyhedral_retries!(
 
     _, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
     starts_f64 = Matrix{ComplexF64}(undef, nr, n)
-    has_sel = !isempty(spec.selected_idxs)
     @inbounds for (k, item) in enumerate(retry_items)
-        sidx = has_sel ? spec.selected_idxs[item] : item
-        x0 = spec.starts[sidx]
+        x0 = spec.starts[start_index(spec, item)]
         for i in 1:n
             starts_f64[k, i] = x0[i]
         end
@@ -355,7 +352,6 @@ end
 
 function finish_f32_batch(
         backend::Backend,
-        maker::MK,
         dev_H_f32::AbstractDeviceHomotopy{Float32},
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
@@ -364,13 +360,13 @@ function finish_f32_batch(
         N::Int,
         n::Int,
         wg::Int,
-    ) where {MK}
+    )
     xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = download_f32_batch_full(
         backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, ws.x_host, N, wg,
     )
-    params_f64 = make_device_params(Float64, spec.tracker_options, spec.endgame_options)
+    params_f64 = make_device_params(Float64, spec.tracking.tracker_options, spec.tracking.endgame_options)
     run_extended_polish_batch!(
-        DoubleF32, Float32, maker, backend, ws.buf.x,
+        DoubleF32, Float32, backend, ws.buf.x,
         xs, μs, residuals, conds, statuses, ws.item_ids_host,
         spec, dev_H_f32, params_f64, wg, 1.0e5,
     )
@@ -379,7 +375,6 @@ end
 
 function finish_f32_batch(
         backend::Backend,
-        maker::MK,
         dev_H_f32::AbstractDeviceHomotopy{Float32},
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
@@ -388,7 +383,7 @@ function finish_f32_batch(
         N::Int,
         n::Int,
         wg::Int,
-    ) where {MK, DH64 <: AbstractDeviceHomotopy{Float64}}
+    ) where {DH64 <: AbstractDeviceHomotopy{Float64}}
     dev_H_f64, params_f64 = polish
     xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out, wind_out =
         download_f32_batch_scalars(
@@ -409,7 +404,6 @@ end
 
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float64, BUF},
-        maker::MK,
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
         dev_H::AbstractDeviceHomotopy{Float64},
@@ -417,7 +411,7 @@ function run_gpu_batch!(
         ::Tuple{},
         items::UnitRange{Int},
         wg::Int,
-    ) where {BUF <: PathBatchBuffers, MK}
+    ) where {BUF <: PathBatchBuffers}
     N = length(items)
     pack_starts_soa!(ws.starts_host, spec, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
@@ -437,7 +431,7 @@ function run_gpu_batch!(
     )
     if params.extended_precision
         run_extended_polish_batch!(
-            DoubleF64, Float64, maker, backend, ws.buf.x,
+            DoubleF64, Float64, backend, ws.buf.x,
             xs, μs, residuals, conds, statuses, ws.item_ids_host,
             spec, dev_H, params, wg, 1.0e12,
         )
@@ -452,7 +446,6 @@ end
 
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float32, BUF},
-        maker::MK,
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
         dev_H::AbstractDeviceHomotopy{Float32},
@@ -460,7 +453,7 @@ function run_gpu_batch!(
         polish::PF,
         items::UnitRange{Int},
         wg::Int,
-    ) where {BUF <: PathBatchBuffers, MK, PF}
+    ) where {BUF <: PathBatchBuffers, PF}
     N = length(items)
     pack_starts_soa!(ws.starts_host, spec, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
@@ -471,12 +464,11 @@ function run_gpu_batch!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
         dev_H, params, N, wg,
     )
-    return finish_f32_batch(backend, maker, dev_H, ws, items, spec, polish, N, spec.n, wg)
+    return finish_f32_batch(backend, dev_H, ws, items, spec, polish, N, spec.tracking.n, wg)
 end
 
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float64, BUF},
-        maker::MK,
         backend::Backend,
         spec::HCN.GPUHomotopySpec,
         dev_H64::AbstractDeviceHomotopy{Float64},
@@ -484,7 +476,7 @@ function run_gpu_batch!(
         dev_H32::AbstractDeviceHomotopy{Float32},
         items::UnitRange{Int},
         wg::Int,
-    ) where {BUF <: MixedBatchBuffers, MK}
+    ) where {BUF <: MixedBatchBuffers}
     N = length(items)
     pack_starts_soa!(ws.starts_host, spec, items)
     pack_item_ids!(ws.item_ids_host, spec, items)
@@ -534,7 +526,7 @@ function run_gpu_batch!(
     )
     if params.extended_precision
         run_extended_polish_batch!(
-            DoubleF64, Float64, maker, backend, ws.buf.x,
+            DoubleF64, Float64, backend, ws.buf.x,
             xs, μs, residuals, conds, statuses, ws.item_ids_host,
             spec, dev_H64, params, wg, 1.0e12,
         )

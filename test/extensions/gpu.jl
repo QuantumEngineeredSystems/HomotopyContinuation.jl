@@ -386,7 +386,7 @@ const HC = HomotopyContinuation
         end
         @test allequal(schedules)
 
-        # Symbolic Homotopy(h, t) lowers directly to ParameterRoute / GPUHomotopyKind.PARAMETER.
+        # Symbolic Homotopy(h, t) lowers directly to ParameterRoute / GPUParameterSpec.
         @var hx hy ht
         u_arc = (1 - ht) * (1 + (0.4 + 0.5im) * ht)
         H_sym = Homotopy(
