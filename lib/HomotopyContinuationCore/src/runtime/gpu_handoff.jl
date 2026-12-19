@@ -361,14 +361,6 @@ function finish_gpu_batch!(
 end
 
 """
-    gpu_monodromy_wave_target(trackers) -> Int
-
-Target wave size (in paths) for speculative multi-loop monodromy generation on `trackers`.
-Returns `0` for CPU trackers, which queue one loop per generation.
-"""
-gpu_monodromy_wave_target(::Any)::Int = 0
-
-"""
     pack_monodromy_wave(jobs, rng::UnitRange{Int}, spec::GPUHomotopySpec)
 
 Pack a contiguous wave `jobs[rng]` of vector-parameter monodromy loop jobs into flat

@@ -347,7 +347,6 @@ const HC = HomotopyContinuation
         @test count(is_at_infinity, path_results(r_inf64)) == count(is_at_infinity, path_results(ref_inf))
         @test same_solution_set(solutions(r_inf64), solutions(ref_inf); atol = 1.0e-4)
 
-        # Speculative multi-loop fused monodromy + spatial-hash dedup + double-buffered overlap.
         @var mw[1:4] mc[1:4] md[1:4]
         F_mono4 = System(
             [mw[i]^2 + mc[i] * mw[mod1(i + 1, 4)] - md[i] for i in 1:4];
@@ -370,6 +369,22 @@ const HC = HomotopyContinuation
             executor = exec_mono_wave, seed = UInt32(7), show_progress = false,
         )
         @test nsolutions(r_m4) == 16
+
+        loop_schedule(r) = (
+            nsolutions(r), return_code(r), statistics(r).generated_loops,
+            statistics(r).tracked_loops, statistics(r).fruitless_bound,
+        )
+        schedules = map(
+            (SerialExecutor(), ThreadedExecutor(; ntasks = 2), exec_mono_wave),
+        ) do e
+            loop_schedule(
+                solve(
+                    F_mono4, Monodromy([x_m4], p_m4; max_loops_no_progress = 5);
+                    executor = e, seed = UInt32(7), show_progress = false,
+                ),
+            )
+        end
+        @test allequal(schedules)
 
         # Symbolic Homotopy(h, t) lowers directly to ParameterRoute / GPUHomotopyKind.PARAMETER.
         @var hx hy ht

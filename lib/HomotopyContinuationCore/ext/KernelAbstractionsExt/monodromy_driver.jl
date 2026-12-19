@@ -23,11 +23,6 @@ const MonodromyWaveResult = Tuple{
     Vector{Int32}, Vector{Int32}, Vector{Int32}, Vector{Int32},
 }
 
-function HCN.gpu_monodromy_wave_target(trackers::GPULoopTrackers)::Int
-    exec = trackers.exec
-    return min(max(HCN.min_gpu_paths(exec), 2048), HCN.batch_size(exec))
-end
-
 function run_with_gpu_loop_trackers_ops(
         f::FN, ::Type{T}, ::Type{Ops}, exec::HCN.GPUExecutor{B, F}, spec::HCN.GPUHomotopySpec,
     ) where {FN, T <: AbstractFloat, Ops, B <: Backend, F <: HCN.AbstractExecutor}
