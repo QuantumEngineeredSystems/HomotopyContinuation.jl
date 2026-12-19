@@ -713,7 +713,6 @@ mutable struct CertificationCache
     const ipiv::Vector{BLAS_INT}
     const u_C64::Vector{ComplexF64}
     const Δx_C64::Vector{ComplexF64}
-    const row_sums::Vector{Float64}
     const r₀::Vector{IComplexF64}
     const Δx₀::Vector{IComplexF64}
     const ix̃₀::Vector{IComplexF64}
@@ -756,7 +755,6 @@ function CertificationCache(F::System)
         zeros(BLAS_INT, m),
         zeros(ComplexF64, m),
         zeros(ComplexF64, m),
-        zeros(Float64, m),
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
@@ -935,30 +933,28 @@ function sqr_mul_rump!(
     return M
 end
 
-function ε_inflation_krawczyk(
-        x̃₀::AbstractVector,
-        p::CertificationParameters,
-        C::Matrix{ComplexF64},
-        cert_cache::CertificationCache,
-    )
-    r₀ = cert_cache.r₀
-    Δx₀ = cert_cache.Δx₀
-    ix̃₀ = cert_cache.ix̃₀
-    J_x₀ = cert_cache.Jx₀
-    M = cert_cache.M
-    δx = cert_cache.δx
-    x₀ = cert_cache.x₀
-    x₁ = cert_cache.x₁
-    ip = complexF64_interval_params(p)
-
-    @inbounds for i in eachindex(ix̃₀, x̃₀)
-        ix̃₀[i] = IComplexF64(x̃₀[i])
-    end
-    execute!(r₀, cert_cache.eval_interpreter_F64, ix̃₀, ip)
+# The Float64 Krawczyk test of the ε-inflated box `x₀` around `x̃₀` with preconditioner
+# `C`, for the host and for one device lane. The caller supplies the interval
+# enclosures `enclose_residual!(r₀, x̃₀)` of `F(x̃₀)` and `enclose_jacobian!(J_x₀, x₀)`
+# of `J(x₀)`, and the interval product `precondition!(M, C, J_x₀)`. Returns
+# `(certified, is_real)`; `x₁` and `x₀` hold the boxes.
+@inline function krawczyk_test!(
+        enclose_residual!::R, enclose_jacobian!::JF, precondition!::P,
+        x₁::AbstractVector{IComplexF64}, x₀::AbstractVector{IComplexF64},
+        Δx₀::AbstractVector{IComplexF64}, r₀::AbstractVector{IComplexF64},
+        δx::AbstractVector{IComplexF64}, J_x₀::AbstractMatrix{IComplexF64},
+        M::AbstractMatrix{IComplexF64},
+        x̃₀::AbstractVector{ComplexF64}, C::AbstractMatrix{ComplexF64},
+    )::Tuple{Bool, Bool} where {R, JF, P}
+    # With bounded `r₀`, `x₀` and `J(x₀)` no endpoint below is NaN, so no decision
+    # depends on how a device backend's `min` and `max` treat NaN. An unbounded one
+    # fails the test anyway.
+    enclose_residual!(r₀, x̃₀)
+    all(isbounded, r₀) || return (false, false)
     sqr_mul!(Δx₀, C, r₀)
 
     # ε-inflation with a per-coordinate εᵢ (matches the weighted-norm strategy).
-    @inbounds for i in eachindex(x̃₀)
+    @inbounds for i in eachindex(x₀, x̃₀)
         x̃₀_i = x̃₀[i]
         εᵢ = 512 * max(mag(Δx₀[i]), eps())
         x₀[i] = complex(
@@ -966,30 +962,53 @@ function ε_inflation_krawczyk(
             Interval(imag(x̃₀_i) - εᵢ, imag(x̃₀_i) + εᵢ),
         )
     end
+    all(isbounded, x₀) || return (false, false)
 
-    execute!(cert_cache.u_scratch, J_x₀, cert_cache.jac_interpreter_F64, x₀, ip)
+    enclose_jacobian!(J_x₀, x₀)
+    all(isbounded, J_x₀) || return (false, false)
 
     # x₁ = (x̃₀ - Δx₀) - (C * J(x₀) - I) * (x₀ - x̃₀)
-    sqr_mul_rump!(M, C, J_x₀, cert_cache)
-    @inbounds for i in 1:size(M, 1)
+    precondition!(M, C, J_x₀)
+    @inbounds for i in axes(M, 1)
         M[i, i] -= 1
     end
     # Necessary condition ‖M‖ < 1/√2, lower-bounded by 0.7071.
-    if inf_norm_bound!(cert_cache.row_sums, M) < 0.7071
-        @inbounds for i in eachindex(x₀, x̃₀)
-            δx[i] = x₀[i] - x̃₀[i]
-        end
-        sqr_mul!(x₁, M, δx)
-        @inbounds for i in eachindex(x₁)
-            x₁[i] = (x̃₀[i] - Δx₀[i]) - x₁[i]
-        end
-        certified = all2(isinterior, x₁, x₀)
-        is_real =
-            certified ? all2((a, b) -> isinterior(conj(a), b), x₁, x₀) : false
-    else
-        certified = false
-        is_real = false
+    inf_norm_bound(M) < 0.7071 || return (false, false)
+    @inbounds for i in eachindex(δx, x₀, x̃₀)
+        δx[i] = x₀[i] - x̃₀[i]
     end
+    sqr_mul!(x₁, M, δx)
+    @inbounds for i in eachindex(x₁, x̃₀, Δx₀)
+        x₁[i] = (x̃₀[i] - Δx₀[i]) - x₁[i]
+    end
+    all2(isinterior, x₁, x₀) || return (false, false)
+    return (true, all2((a, b) -> isinterior(conj(a), b), x₁, x₀))
+end
+
+function ε_inflation_krawczyk(
+        x̃₀::AbstractVector,
+        p::CertificationParameters,
+        C::Matrix{ComplexF64},
+        cert_cache::CertificationCache,
+    )
+    ix̃₀ = cert_cache.ix̃₀
+    ip = complexF64_interval_params(p)
+    enclose_residual! = (r₀, x) -> begin
+        @inbounds for i in eachindex(ix̃₀, x)
+            ix̃₀[i] = IComplexF64(x[i])
+        end
+        execute!(r₀, cert_cache.eval_interpreter_F64, ix̃₀, ip)
+    end
+    enclose_jacobian! =
+        (J_x₀, x₀) -> execute!(cert_cache.u_scratch, J_x₀, cert_cache.jac_interpreter_F64, x₀, ip)
+    precondition! = (M, C, J_x₀) -> sqr_mul_rump!(M, C, J_x₀, cert_cache)
+    x₁ = cert_cache.x₁
+    x₀ = cert_cache.x₀
+    certified, is_real = krawczyk_test!(
+        enclose_residual!, enclose_jacobian!, precondition!,
+        x₁, x₀, cert_cache.Δx₀, cert_cache.r₀, cert_cache.δx, cert_cache.Jx₀, cert_cache.M,
+        x̃₀, C,
+    )
     return certified, x₁, x₀, is_real
 end
 
@@ -1082,8 +1101,8 @@ uncertified_certificate(::Type{ExtendedSolutionCertificate}, candidate::Vector{C
 @inline complex_inf_mag(z::ComplexF64)::Float64 = max(abs(real(z)), abs(imag(z)))
 
 # Allocation-free LU inversion of `J` (overwritten in place with its LU factors) into `C`.
-# Uses LAPACK `getrf!` + BLAS-3 `ldiv!(LU, I)` for `n >= LAPACK_INV_MIN`, and an unblocked
-# scalar kernel for smaller `n`. Returns `false` on a zero or non-finite pivot/entry.
+# Uses LAPACK `getrf!` + BLAS-3 `ldiv!(LU, I)` for `n >= LAPACK_INV_MIN`, and the unblocked
+# `lu_factor!` for smaller `n`. Returns `false` on a zero or non-finite pivot/entry.
 function invert_preconditioner!(
         C::Matrix{ComplexF64}, J::Matrix{ComplexF64}, ipiv::Vector{BLAS_INT},
     )::Bool
@@ -1104,6 +1123,13 @@ function invert_preconditioner!(
         end
         return true
     end
+    return lu_factor!(J, ipiv) && lu_inverse!(C, J, ipiv)
+end
+
+# Unblocked partial-pivoting LU of `J` in place, for one host matrix or one device lane.
+# Returns `false` on a zero or non-finite pivot.
+@inline function lu_factor!(J::AbstractMatrix{ComplexF64}, ipiv::AbstractVector)::Bool
+    n = size(J, 1)
     @inbounds for k in 1:n
         kp = k
         amax = complex_inf_mag(J[k, k])
@@ -1117,7 +1143,7 @@ function invert_preconditioner!(
             end
         end
         (iszero(amax) || !isfinite(amax)) && return false
-        ipiv[k] = BLAS_INT(kp)
+        ipiv[k] = kp
         if k != kp
             for col in 1:n
                 J[k, col], J[kp, col] = J[kp, col], J[k, col]
@@ -1135,30 +1161,49 @@ function invert_preconditioner!(
             end
         end
     end
-    fill!(C, zero(ComplexF64))
-    @inbounds for col in 1:n
-        C[col, col] = one(ComplexF64)
+    return true
+end
+
+# Solves `J x = b` in place on `b` with the factors of `lu_factor!`. Returns `false` on a
+# non-finite entry of `x`.
+@inline function lu_solve!(
+        b::AbstractVector{ComplexF64}, LU::AbstractMatrix{ComplexF64}, ipiv::AbstractVector,
+    )::Bool
+    n = length(b)
+    @inbounds begin
         for k in 1:n
-            kp = Int(ipiv[k])
+            kp = ipiv[k]
             if kp != k
-                C[k, col], C[kp, col] = C[kp, col], C[k, col]
+                b[k], b[kp] = b[kp], b[k]
             end
         end
         for j in 1:n
-            cj = C[j, col]
-            iszero(cj) && continue
+            bj = b[j]
+            iszero(bj) && continue
             for i in (j + 1):n
-                C[i, col] -= J[i, j] * cj
+                b[i] -= LU[i, j] * bj
             end
         end
         for j in n:-1:1
-            cj = C[j, col] / J[j, j]
-            isfinite(cj) || return false
-            C[j, col] = cj
+            bj = b[j] / LU[j, j]
+            isfinite(bj) || return false
+            b[j] = bj
             for i in 1:(j - 1)
-                C[i, col] -= J[i, j] * cj
+                b[i] -= LU[i, j] * bj
             end
         end
+    end
+    return true
+end
+
+@inline function lu_inverse!(
+        C::AbstractMatrix{ComplexF64}, LU::AbstractMatrix{ComplexF64}, ipiv::AbstractVector,
+    )::Bool
+    @inbounds for col in axes(C, 2)
+        c = view(C, :, col)
+        fill!(c, zero(ComplexF64))
+        c[col] = one(ComplexF64)
+        lu_solve!(c, LU, ipiv) || return false
     end
     return true
 end
@@ -1296,16 +1341,19 @@ function certify_candidates(
     check_cache(cache, F)
 
     N = length(solution_candidates)
+    candidates = solution_candidates isa Vector{Vector{ComplexF64}} ?
+        solution_candidates :
+        Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in solution_candidates]
     certs = Vector{CertT}(undef, N)
     # The progress branch is taken once, so each call compiles against one
     # concrete progress type instead of a union.
     if show_progress
         certify_all!(
-            certs, F, solution_candidates, p, cache, alg, exec,
+            certs, F, candidates, p, cache, alg, exec,
             make_progress(N, "Certifying $N solutions... "),
         )
     else
-        certify_all!(certs, F, solution_candidates, p, cache, alg, exec, NoProgress())
+        certify_all!(certs, F, candidates, p, cache, alg, exec, NoProgress())
     end
 
     distinct_sols = DistinctSolutionCertificates{CertT}(default_reference_point(n))
@@ -1357,54 +1405,18 @@ function (w::CertifySolutionsWork{CertT})(cache::CertificationCache, i::Int)::Ce
     )
 end
 
-function certify_all_gpu!(
+function certify_all!(
         certs::Vector{CertT},
         F::System,
         candidates::Vector{Vector{ComplexF64}},
         p::CertificationParameters,
         cache::CertificationCache,
         alg::Certification{CertT},
-        exec::GPUExecutor,
-        progress::Progress,
-    )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
-    return certify_all!(
-        certs, F, candidates, p, cache, alg, fallback_executor(exec), progress,
-    )
-end
-
-function certify_all!(
-        certs::Vector{CertT},
-        F::System,
-        solution_candidates::AbstractVector{<:AbstractVector{<:Number}},
-        p::CertificationParameters,
-        cache::CertificationCache,
-        alg::Certification{CertT},
-        exec::GPUExecutor,
-        progress::Progress,
-    )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
-    N = length(solution_candidates)
-    N == 0 && return nothing
-    candidates = solution_candidates isa Vector{Vector{ComplexF64}} ?
-        solution_candidates :
-        Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in solution_candidates]
-    return certify_all_gpu!(certs, F, candidates, p, cache, alg, exec, progress)
-end
-
-function certify_all!(
-        certs::Vector{CertT},
-        F::System,
-        solution_candidates::AbstractVector{<:AbstractVector{<:Number}},
-        p::CertificationParameters,
-        cache::CertificationCache,
-        alg::Certification{CertT},
         exec::Union{SerialExecutor, ThreadedExecutor},
         progress::Progress,
     )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
-    N = length(solution_candidates)
+    N = length(candidates)
     N == 0 && return nothing
-    candidates = solution_candidates isa Vector{Vector{ComplexF64}} ?
-        solution_candidates :
-        Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in solution_candidates]
     work = CertifySolutionsWork{CertT}(
         F, candidates, p, p.is_real_problem, alg.max_precision, alg.refine,
     )
@@ -1444,8 +1456,10 @@ coefficients are already-rounded `ComplexF64` products of `p`.
 
 See [`Certification`](@ref) for the options. The `executor` is a
 [`SerialExecutor`](@ref), a [`ThreadedExecutor`](@ref) (the default), or a
-[`GPUExecutor`](@ref) (which runs the `Float64` Krawczyk pass on device and falls back to
-its CPU executor for any uncertified candidates);
+[`GPUExecutor`](@ref) (which runs the `Float64` Krawczyk pass of a system of arithmetic
+operations on device and falls back to its CPU executor for any uncertified candidates,
+and for every candidate of a system with other functions such as `sin` or `sqrt`, whose
+device math libraries have no rigorous error bound);
 certificates hold Arb data, which does not cross processes, so a
 `DistributedExecutor` is an `ArgumentError`.
 `show_progress = true` draws a progress bar.
@@ -1918,7 +1932,7 @@ function add_all!(
     N == 0 && return nothing
     candidates = Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in S]
     certs = Vector{C}(undef, N)
-    certify_all_gpu!(certs, d.system, candidates, d.parameters, cache, d.alg, exec, NoProgress())
+    certify_all!(certs, d.system, candidates, d.parameters, cache, d.alg, exec, NoProgress())
     for i in 1:N
         file_offered!(d, candidates[i], certs[i], next + i - 1, cache)
         next_progress!(progress)

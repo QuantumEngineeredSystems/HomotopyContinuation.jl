@@ -97,7 +97,7 @@ ttfx: ## Measure first-call latency per workload in fresh Julia sessions
 	$(JULIA) --project=benchmark benchmark/ttfx/runttfx.jl $(WORKLOADS)
 
 format: ## Format Julia sources, tests, benchmarks, and quality scripts with Runic
-	runic --inplace src/ ext/ test/ benchmark/ workloads/ $(DD)/src/ $(DD)/test/ $(SLP)/src/ $(SLP)/test/ $(CORE)/src/ $(CORE)/ext/ $(CORE)/test/ $(POLY)/src/ $(POLY)/test/ $(MONO)/src/ $(MONO)/test/ $(CERT)/src/ $(CERT)/ext/ $(CERT)/test/ $(CERT)/workloads.jl $(NAG)/src/ $(NAG)/test/ $(NAG)/workloads.jl $(SAGBI)/src/ $(SAGBI)/test/ $(SAGBI)/workloads.jl
+	runic --inplace src/ ext/ test/ benchmark/ workloads/ $(DD)/src/ $(DD)/test/ $(SLP)/src/ $(SLP)/test/ $(CORE)/src/ $(CORE)/ext/ $(CORE)/test/ $(POLY)/src/ $(POLY)/test/ $(MONO)/src/ $(MONO)/test/ $(CERT)/src/ $(CERT)/ext/ $(CERT)/test/ $(CERT)/workloads.jl $(CERT)/gpu_workloads.jl $(NAG)/src/ $(NAG)/test/ $(NAG)/workloads.jl $(SAGBI)/src/ $(SAGBI)/test/ $(SAGBI)/workloads.jl
 
 deps: ## Instantiate all development environments
 	$(JULIA) --project -e 'using Pkg; Pkg.instantiate()'
