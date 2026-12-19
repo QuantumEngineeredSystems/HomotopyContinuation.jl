@@ -94,7 +94,8 @@ end
     op_inv(x)
 
 Reciprocal of `x`, using the windowed `ComplexF64` inverse when `abs2(x)` lies in
-`[2^-996, 2^996)` and `inv(x)` otherwise.
+`[2^-996, 2^996)` and `inv(x)` otherwise. A `ComplexF32` argument is inverted in
+`Float32` arithmetic only.
 """
 @inline op_inv(x) = inv(x)
 # The in-window inverse `conj(z) / abs2(z)` forms `abs2(z)`, which overflows or flushes
@@ -126,11 +127,21 @@ const FAST_WINDOW_SPAN_F32 = reinterpret(UInt32, Float32(0x1p110)) - FAST_WINDOW
     reinterpret(UInt32, d) - FAST_WINDOW_LOW_F32 < FAST_WINDOW_SPAN_F32
 @inline inverse_in_window(z::ComplexF32, d::Float32)::ComplexF32 =
     Complex(real(z) / d, -imag(z) / d)
+# `Base.inv(::ComplexF32)` widens to `ComplexF64`, which FP32-only devices cannot compile.
+# Outside the window, scaling by a power of two brings `abs2` back into range instead.
 @inline function op_inv(z::ComplexF32)
     d = abs2(z)
-    in_fast_window(d) || return inv(z)
-    return inverse_in_window(z, d)
+    in_fast_window(d) && return inverse_in_window(z, d)
+    m = max(abs(real(z)), abs(imag(z)))
+    isfinite(m) && !iszero(m) || return inverse_out_of_range(z, m)
+    k = exponent(m)
+    zs = Complex(ldexp(real(z), -k), ldexp(imag(z), -k))
+    w = inverse_in_window(zs, abs2(zs))
+    return Complex(ldexp(real(w), -k), ldexp(imag(w), -k))
 end
+@inline inverse_out_of_range(z::ComplexF32, m::Float32)::ComplexF32 =
+    isinf(m) ? Complex(copysign(0.0f0, real(z)), -copysign(0.0f0, imag(z))) :
+    Complex(NaN32, NaN32)
 
 @inline op_neg(x) = -x
 @inline op_sin(x) = sin(x)
