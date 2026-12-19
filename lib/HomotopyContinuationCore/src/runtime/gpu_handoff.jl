@@ -95,12 +95,13 @@ function gpu_path_result(
         path_num::Int,
         proj::Vector{Vector{Int}},
     )::PathResult
-    pr = PathResult(
-        code, x, t, μ, ω, μ, res, cond_est, winding, singular,
-        acc, rej, eg_steps, false, copy(x), t, path_num, copy(x₀),
-        Float64[], 1, Vector{Int}[],
+    return PathResult(
+        code, x;
+        t, accuracy = μ, ω, μ, residual = res, condition_jacobian = cond_est,
+        winding_number = winding, singular, accepted_steps = acc, rejected_steps = rej,
+        endgame_steps = eg_steps, path_number = path_num, start_solution = copy(x₀),
+        projective_groups = proj,
     )
-    return with_projective_groups(pr, proj)
 end
 
 function finish_gpu_device_outcome(
@@ -164,56 +165,28 @@ function finish_one_gpu_path(
     prepare_worker_for_item!(worker, work, item)
     eg = extract_endgame_tracker(worker)
 
-    if status == GPUPathStatus.NEEDS_POLISH && all(isfinite, x)
-        tr = eg.tracker
-        ts = tr.state
-        reset_state!(eg.state)
-        eg.state.target = complex(0.0)
-        init!(eg.val)
-        reinit!(ts.segment, complex(0.0), complex(0.0))
-        copyto!(ts.x, x)
-        init!(ts.norm, ts.x)
-        init!(ts.jacobian)
-        ts.code = TrackerCode.SUCCESS
-        ts.accuracy = isfinite(μ) ? max(μ, eps()) : 1.0e-4
-        ts.ω = isfinite(ω) && ω > 0.0 ? ω : 1.0
-        ts.μ = ts.accuracy
-        ts.accepted_steps = acc
-        ts.rejected_steps = rej
-        ts.ext_accepted_steps = 0
-        ts.ext_rejected_steps = 0
-        ts.used_extended_prec = false
-        ts.extended_prec = false
-        ts.keep_extended_prec = false
-        eg.state.endpoint_linearized = false
-        if ts.accuracy > 1.0e-13
-            ts.accuracy = refine!(tr, ts.x, complex(0.0), ts.accuracy, 1.0e-14, 5)
-            ts.μ = max(ts.accuracy, eps())
-        end
-        tracking_stopped!(eg)
-        if eg.state.code == EndgameCode.SUCCESS &&
-                eg.state.accuracy <= max(1.0e-10, eg.options.singular_accuracy)
-            pr = PathResult(eg; path_number = pnum, start_solution = copy(x₀))
-            return with_projective_groups(finalize_gpu_handoff_result(worker, pr), proj)
-        end
-        return work(worker, item)
-    end
-
-    if status == GPUPathStatus.HANDOFF && t > 0.0 && all(isfinite, x)
+    finished = if status == GPUPathStatus.NEEDS_POLISH && all(isfinite, x)
+        code = finish_endpoint!(
+            eg, x, complex(0.0), isfinite(ω) && ω > 0.0 ? ω : 1.0,
+            isfinite(μ) ? μ : 1.0e-4,
+        )
+        code == EndgameCode.SUCCESS &&
+            eg.state.accuracy <= max(1.0e-10, eg.options.singular_accuracy)
+    elseif status == GPUPathStatus.HANDOFF && t > 0.0 && all(isfinite, x)
         code = track!(eg, x, complex(t) => complex(0.0), TrackSeed())
-        if code == EndgameCode.SUCCESS || code == EndgameCode.AT_INFINITY ||
-                code == EndgameCode.AT_ZERO
-            pr = PathResult(eg; path_number = pnum, start_solution = copy(x₀))
-            pr = update_path_result(
-                pr;
-                accepted_steps = accepted_steps(pr) + acc,
-                rejected_steps = rejected_steps(pr) + rej,
-            )
-            return with_projective_groups(finalize_gpu_handoff_result(worker, pr), proj)
-        end
+        code == EndgameCode.SUCCESS || code == EndgameCode.AT_INFINITY ||
+            code == EndgameCode.AT_ZERO
+    else
+        false
     end
-
-    return work(worker, item)
+    finished || return work(worker, item)
+    pr = PathResult(eg; path_number = pnum, start_solution = copy(x₀))
+    pr = update_path_result(
+        pr;
+        accepted_steps = accepted_steps(pr) + acc,
+        rejected_steps = rejected_steps(pr) + rej,
+    )
+    return with_projective_groups(finalize_gpu_handoff_result(worker, pr), proj)
 end
 
 struct GPUFinishWork{W <: PathWork{PathResult}} <: PathWork{PathResult}

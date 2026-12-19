@@ -152,6 +152,16 @@ function finish_regular_endpoint!(
     return eg.state.code
 end
 
+# Concludes, as `track!` concludes a path it tracked, a path that reached `x` at `t₀`
+# by other means, with Newton's contraction `ω` and accuracy `μ` there.
+function finish_endpoint!(
+        eg::EndgameTracker, x::AbstractVector{<:Number}, t₀::ComplexF64, ω::Float64,
+        μ::Float64,
+    )::EndgameCode.T
+    seed_endpoint!(eg.tracker, x, t₀, ω, μ)
+    return finish_regular_endpoint!(eg, t₀)
+end
+
 # A prediction's accuracy estimates its extrapolation error, which Newton at `t = 0`
 # replaces with the size of its last update. The prediction can start outside the
 # region where Newton converges quadratically, where an update need not shrink, so
