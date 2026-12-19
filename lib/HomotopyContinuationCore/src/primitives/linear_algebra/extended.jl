@@ -248,27 +248,18 @@ end
         arh::Float64, arl::Float64, aih::Float64, ail::Float64,
         brh::Float64, brl::Float64, bih::Float64, bil::Float64,
     )::NTuple{4, Float64}
-    p1 = arh * brh
-    e1 = fma(arh, brh, -p1) + muladd(arh, brl, arl * brh)
-    p2 = aih * bih
-    e2 = fma(aih, bih, -p2) + muladd(aih, bil, ail * bih)
-    pr = p1 - p2
-    vp = pr - p1
-    per = (p1 - (pr - vp)) - (p2 + vp) + (e1 - e2)
-    rh = pr + per
-    vr = rh - pr
-    rl = (pr - (rh - vr)) + (per - vr)
-
-    q1 = arh * bih
-    f1 = fma(arh, bih, -q1) + muladd(arh, bil, arl * bih)
-    q2 = aih * brh
-    f2 = fma(aih, brh, -q2) + muladd(aih, brl, ail * brh)
-    pi_ = q1 + q2
-    up = pi_ - q1
-    pei = (q1 - (pi_ - up)) + (q2 - up) + (f1 + f2)
-    ih = pi_ + pei
-    vi = ih - pi_
-    il = (pi_ - (ih - vi)) + (pei - vi)
+    p1, e1 = two_prod(arh, brh)
+    p2, e2 = two_prod(aih, bih)
+    pr, dr = two_diff(p1, p2)
+    rh, rl = two_sum(
+        pr, dr + ((e1 + muladd(arh, brl, arl * brh)) - (e2 + muladd(aih, bil, ail * bih))),
+    )
+    q1, f1 = two_prod(arh, bih)
+    q2, f2 = two_prod(aih, brh)
+    pi_, di = two_sum(q1, q2)
+    ih, il = two_sum(
+        pi_, di + ((f1 + muladd(arh, bil, arl * bih)) + (f2 + muladd(aih, brl, ail * brh))),
+    )
     return (rh, rl, ih, il)
 end
 
@@ -279,19 +270,10 @@ end
         brh::Float64, brl::Float64, bih::Float64, bil::Float64,
     )::NTuple{4, Float64}
     prh, prl, pih, pil = dd_cmul_soa(arh, arl, aih, ail, brh, brl, bih, bil)
-    s = crh - prh
-    vs = s - crh
-    es = (crh - (s - vs)) - (prh + vs) + (crl - prl)
-    nh = s + es
-    vnh = nh - s
-    nl = (s - (nh - vnh)) + (es - vnh)
-
-    t = cih - pih
-    vt = t - cih
-    et = (cih - (t - vt)) - (pih + vt) + (cil - pil)
-    mh = t + et
-    vmh = mh - t
-    ml = (t - (mh - vmh)) + (et - vmh)
+    s, es = two_diff(crh, prh)
+    nh, nl = two_sum(s, es + (crl - prl))
+    t, et = two_diff(cih, pih)
+    mh, ml = two_sum(t, et + (cil - pil))
     return (nh, nl, mh, ml)
 end
 
@@ -299,19 +281,10 @@ end
         crh::Float64, crl::Float64, cih::Float64, cil::Float64,
         arh::Float64, arl::Float64, aih::Float64, ail::Float64,
     )::NTuple{4, Float64}
-    s = crh + arh
-    vs = s - crh
-    es = (crh - (s - vs)) + (arh - vs) + (crl + arl)
-    nh = s + es
-    vnh = nh - s
-    nl = (s - (nh - vnh)) + (es - vnh)
-
-    t = cih + aih
-    vt = t - cih
-    et = (cih - (t - vt)) + (aih - vt) + (cil + ail)
-    mh = t + et
-    vmh = mh - t
-    ml = (t - (mh - vmh)) + (et - vmh)
+    s, es = two_sum(crh, arh)
+    nh, nl = two_sum(s, es + (crl + arl))
+    t, et = two_sum(cih, aih)
+    mh, ml = two_sum(t, et + (cil + ail))
     return (nh, nl, mh, ml)
 end
 

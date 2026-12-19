@@ -100,7 +100,7 @@ public system_evaluator
 const MP = MultivariatePolynomials
 const LA = LinearAlgebra
 
-using DoubleDoubles: DoubleF64, ComplexDF64
+using DoubleDoubles: DoubleF64, ComplexDF64, quick_two_sum, two_sum, two_diff, two_prod
 using StraightLinePrograms: @var, Expression, subs,
     expand, is_polynomial,
     TaylorVector, InstructionSequence, CompileMode,
