@@ -579,11 +579,11 @@ end
     return nothing
 end
 
-# Residual-only evaluation of target system H(x, 0) using `target_eval` SLP (reusing `tape`).
+# Residual-only evaluation of target system H(x, 0) using `target_eval` SLP (any precision T).
 @inline function eval_target_res_only_soa!(
         r_out, u_work, tape, x_in, p::Int32, item_idx::Int32,
-        H::DeviceTotalDegreeHomotopy{Float64},
-    )
+        H::DeviceTotalDegreeHomotopy{T},
+    ) where {T}
     slp = H.target_eval
     load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
@@ -600,8 +600,8 @@ end
 
 @inline function eval_target_res_only_soa!(
         r_out, u_work, tape, x_in, p::Int32, item_idx::Int32,
-        H::DeviceStartTargetHomotopy{Float64},
-    )
+        H::DeviceStartTargetHomotopy{T},
+    ) where {T}
     slp = H.target_eval
     load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
@@ -620,8 +620,8 @@ end
 
 @inline function load_target_eval_params_t0!(
         tape, p::Int32, item_idx::Int32,
-        H::Union{DeviceParameterHomotopy{Float64}, DevicePolyhedralHomotopy{Float64}},
-    )
+        H::Union{DeviceParameterHomotopy{T}, DevicePolyhedralHomotopy{T}},
+    ) where {T}
     slp = H.target_eval
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
@@ -631,8 +631,8 @@ end
 end
 
 @inline function load_target_eval_params_t0!(
-        tape, p::Int32, item_idx::Int32, H::DeviceParameterSweepHomotopy{Float64},
-    )
+        tape, p::Int32, item_idx::Int32, H::DeviceParameterSweepHomotopy{T},
+    ) where {T}
     slp = H.target_eval
     col = cld(item_idx, H.n_starts) - H.first_target + Int32(1)
     poff = slp.param_offset
@@ -643,8 +643,8 @@ end
 end
 
 @inline function load_target_eval_params_t0!(
-        tape, p::Int32, item_idx::Int32, H::DeviceMonodromyHomotopy{Float64},
-    )
+        tape, p::Int32, item_idx::Int32, H::DeviceMonodromyHomotopy{T},
+    ) where {T}
     slp = H.target_eval
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
@@ -656,11 +656,11 @@ end
 @inline function eval_target_res_only_soa!(
         r_out, u_work, tape, x_in, p::Int32, item_idx::Int32,
         H::Union{
-            DeviceParameterHomotopy{Float64},
-            DeviceParameterSweepHomotopy{Float64},
-            DeviceMonodromyHomotopy{Float64},
+            DeviceParameterHomotopy{T},
+            DeviceParameterSweepHomotopy{T},
+            DeviceMonodromyHomotopy{T},
         },
-    )
+    ) where {T}
     slp = H.target_eval
     load_slp_vars!(tape, x_in, p, slp)
     load_target_eval_params_t0!(tape, p, item_idx, H)
@@ -674,11 +674,159 @@ end
 
 @inline function eval_target_res_only_soa!(
         r_out, u_work, tape, x_in, p::Int32, item_idx::Int32,
-        H::DevicePolyhedralHomotopy{Float64},
-    )
+        H::DevicePolyhedralHomotopy{T},
+    ) where {T}
     slp = H.target_eval
     load_slp_vars!(tape, x_in, p, slp)
     load_target_eval_params_t0!(tape, p, item_idx, H)
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    return nothing
+end
+
+# Load time-dependent parameters at `t` into `tape_res` for residual-only `target_eval`
+# (used by mixed-precision Newton-IR).
+@inline prepare_eval_step_params!(
+    tape, p::Int32, item_idx::Int32, t::T, ::DeviceTotalDegreeHomotopy{T},
+) where {T} = nothing
+
+@inline prepare_eval_step_params!(
+    tape, p::Int32, item_idx::Int32, t::T, ::DeviceStartTargetHomotopy{T},
+) where {T} = nothing
+
+@inline function prepare_eval_step_params!(
+        tape, p::Int32, item_idx::Int32, t::T, H::DeviceParameterHomotopy{T},
+    ) where {T}
+    load_params_linear!(tape, p, H.target_eval, H.start_p, H.target_p, t)
+    return nothing
+end
+
+@inline function prepare_eval_step_params!(
+        tape, p::Int32, item_idx::Int32, t::T, H::DeviceParameterSweepHomotopy{T},
+    ) where {T}
+    col = cld(item_idx, H.n_starts) - H.first_target + Int32(1)
+    load_params_sweep!(tape, p, H.target_eval, H.start_p, H.target_ps, col, t)
+    return nothing
+end
+
+@inline function prepare_eval_step_params!(
+        tape, p::Int32, item_idx::Int32, t::T, H::DevicePolyhedralHomotopy{T},
+    ) where {T}
+    load_params_linear!(tape, p, H.target_eval, H.start_p, H.target_p, t)
+    return nothing
+end
+
+@inline function prepare_eval_step_params!(
+        tape, p::Int32, item_idx::Int32, t::T, H::DeviceMonodromyHomotopy{T},
+    ) where {T}
+    load_params_batch!(tape, p, H.target_eval, H.start_ps, H.target_ps, item_idx, t)
+    return nothing
+end
+
+# Residual-only evaluation of H(x_in, t) (plus optional `ht_out` when `compute_ht`) in
+# precision `T` using `target_eval`, assuming `prepare_eval_step_params!` was called for `t`.
+@inline function eval_homotopy_res_soa!(
+        r_out, ht_out, u_work, tape, x_in, t::T,
+        p::Int32, item_idx::Int32, H::DeviceTotalDegreeHomotopy{T}, compute_ht::Bool,
+    ) where {T}
+    n = H.n
+    slp = H.target_eval
+    load_slp_vars!(tape, x_in, p, slp)
+    run_slp_tape!(tape, p, slp)
+    @inbounds begin
+        if H.has_rand
+            extract_slp_u!(u_work, tape, p, slp)
+            append_linear_rows_res_soa!(u_work, x_in, p, H.target_rows, slp.m)
+            fold_randomized_res_soa!(r_out, u_work, H.rand_A, H.rand_perm, p, n, H.m_target_full)
+        else
+            extract_slp_u!(r_out, tape, p, slp)
+            append_linear_rows_res_soa!(r_out, x_in, p, H.target_rows, slp.m)
+        end
+        t1 = one(T) - t
+        γt = H.γ * t
+        for i in Int32(1):n
+            xi = x_in[p, i]
+            di = H.td_degrees[i]
+            si = H.td_scales[i]
+            gi = si * (gpu_pow_int(xi, di) - one(Complex{T}))
+            fi = r_out[p, i]
+            r_out[p, i] = γt * gi + t1 * fi
+            if compute_ht
+                ht_out[p, i] = H.γ * gi - fi
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function eval_homotopy_res_soa!(
+        r_out, ht_out, u_work, tape, x_in, t::T,
+        p::Int32, item_idx::Int32, H::DeviceStartTargetHomotopy{T}, compute_ht::Bool,
+    ) where {T}
+    n = H.n
+    slp = H.target_eval
+    load_slp_vars!(tape, x_in, p, slp)
+    run_slp_tape!(tape, p, slp)
+    @inbounds begin
+        if H.has_rand
+            extract_slp_u!(u_work, tape, p, slp)
+            append_linear_rows_res_soa!(u_work, x_in, p, H.target_rows, slp.m)
+            fold_randomized_res_soa!(r_out, u_work, H.rand_A, H.rand_perm, p, n, H.m_target_full)
+        else
+            extract_slp_u!(r_out, tape, p, slp)
+            append_linear_rows_res_soa!(r_out, x_in, p, H.target_rows, slp.m)
+        end
+        sslp = H.start_jac
+        load_slp_vars!(tape, x_in, p, sslp)
+        run_slp_tape!(tape, p, sslp)
+        extract_slp_u!(u_work, tape, p, sslp)
+        m_hom = sslp.m
+        t1 = one(T) - t
+        γt = H.γ * t
+        for i in Int32(1):m_hom
+            gi = u_work[p, i]
+            fi = r_out[p, i]
+            r_out[p, i] = γt * gi + t1 * fi
+            if compute_ht
+                ht_out[p, i] = H.γ * gi - fi
+            end
+        end
+        append_linear_rows_res_soa!(r_out, x_in, p, H.homotopy_rows, m_hom)
+        if compute_ht
+            for i in (m_hom + Int32(1)):n
+                ht_out[p, i] = zero(Complex{T})
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function eval_homotopy_res_soa!(
+        r_out, ht_out, u_work, tape, x_in, t::T,
+        p::Int32, item_idx::Int32,
+        H::Union{
+            DeviceParameterHomotopy{T},
+            DeviceParameterSweepHomotopy{T},
+            DeviceMonodromyHomotopy{T},
+        },
+        compute_ht::Bool,
+    ) where {T}
+    slp = H.target_eval
+    load_slp_vars!(tape, x_in, p, slp)
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    append_linear_rows_res_soa!(r_out, x_in, p, H.target_rows, slp.m)
+    m_hom = slp.m + H.target_rows.nrows
+    append_linear_rows_res_soa!(r_out, x_in, p, H.homotopy_rows, m_hom)
+    return nothing
+end
+
+@inline function eval_homotopy_res_soa!(
+        r_out, ht_out, u_work, tape, x_in, t::T,
+        p::Int32, item_idx::Int32, H::DevicePolyhedralHomotopy{T}, compute_ht::Bool,
+    ) where {T}
+    slp = H.target_eval
+    load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
     extract_slp_u!(r_out, tape, p, slp)
     return nothing

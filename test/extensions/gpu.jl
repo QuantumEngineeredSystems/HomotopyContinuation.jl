@@ -99,7 +99,9 @@ const HC = HomotopyContinuation
         ),
     )
 
-    @testset "precision = $prec" for prec in (GPUPrecision.FLOAT64, GPUPrecision.FLOAT32)
+    @testset "precision = $prec" for prec in (
+            GPUPrecision.FLOAT64, GPUPrecision.MIXED, GPUPrecision.FLOAT32,
+        )
         exec = GPUExecutor(
             backend;
             precision = prec,
@@ -313,6 +315,23 @@ const HC = HomotopyContinuation
             @test same_solution_set(solutions(r_coop64), solutions(ref_coop))
             @test same_solution_set(solutions(r_coop32), solutions(ref_coop))
         end
+
+        # Ill-conditioned algebraic roots exercise compacted on-device ComplexDF64 IR polish.
+        F_ill = System([(x - 1.0)^2 - 1.0e-14, (y - 2.0)^2 - 1.0e-14])
+        ref_ill = solve(F_ill, TotalDegree(); executor = SerialExecutor(), seed = UInt32(7), show_progress = false)
+        r_ill64 = solve(F_ill, TotalDegree(); executor = exec_lo, seed = UInt32(7), show_progress = false)
+        exec_mixed = GPUExecutor(
+            backend;
+            precision = GPUPrecision.MIXED,
+            fallback = SerialExecutor(),
+            min_gpu_paths = 1,
+            workgroup_size = 64,
+        )
+        r_ill_mix = solve(F_ill, TotalDegree(); executor = exec_mixed, seed = UInt32(7), show_progress = false)
+        @test nsolutions(r_ill64) == nsolutions(ref_ill) == 4
+        @test nsolutions(r_ill_mix) == nsolutions(ref_ill) == 4
+        @test same_solution_set(solutions(r_ill64), solutions(ref_ill); atol = 1.0e-6)
+        @test same_solution_set(solutions(r_ill_mix), solutions(ref_ill); atol = 1.0e-6)
 
         it = CommonSolve.init(F_sq, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
         @test_throws ArgumentError HomotopyContinuationCore.replay_ntasks(it)

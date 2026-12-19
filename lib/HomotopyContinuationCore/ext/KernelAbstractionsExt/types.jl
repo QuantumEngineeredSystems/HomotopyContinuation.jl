@@ -620,3 +620,144 @@ function ensure_workspace_capacity!(
     ws.cap = new_cap
     return nothing
 end
+
+# Mixed-precision buffers: FP64 path state / residual / tangent paired with FP32 Jacobian / LU.
+struct MixedBatchBuffers{M2C64, M2R64, V1R64, M2C32, M3C32, M2R32, M2I, V1I}
+    x::M2C64
+    x_prev::M2C64
+    dx::M2C64
+    dx_prev::M2C64
+    x_hat::M2C64
+    r::M2C64
+    ht::M2C64
+    Δx::M2C64
+    u_work::M2C64
+    w::M2R64
+    tape_res::M2C64
+    tape_d::M2C64
+    x32::M2C32
+    r32::M2C32
+    ht32::M2C32
+    Δx32::M2C32
+    u_work32::M2C32
+    row_scale32::M2R32
+    J32::M3C32
+    J_work32::M3C32
+    ipiv::M2I
+    tape32::M2C32
+    t::V1R64
+    t_prev::V1R64
+    dt::V1R64
+    ω::V1R64
+    μ::V1R64
+    residual::V1R64
+    cond_est::V1R64
+    acc::V1I
+    rej::V1I
+    consec_rej::V1I
+    has_prev::V1I
+    status::V1I
+end
+
+Adapt.@adapt_structure MixedBatchBuffers
+
+function allocate_mixed_batch_buffers(
+        backend::Backend, N::Int, n::Int, m_work::Int,
+        tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
+    )
+    mw = need_work ? m_work : 1
+    nw = need_work ? n : 1
+    tr_len = need_work ? max(tape_res_len, tape_jac_len, 1) : max(tape_res_len, 1)
+    td_len = need_dual ? tr_len : 1
+    return MixedBatchBuffers(
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, n),
+        allocate(backend, ComplexF64, N, mw),
+        allocate(backend, Float64, N, n),
+        allocate(backend, ComplexF64, N, tr_len),
+        allocate(backend, ComplexF64, N, td_len),
+        allocate(backend, ComplexF32, N, n),
+        allocate(backend, ComplexF32, N, n),
+        allocate(backend, ComplexF32, N, n),
+        allocate(backend, ComplexF32, N, n),
+        allocate(backend, ComplexF32, N, mw),
+        allocate(backend, Float32, N, n),
+        allocate(backend, ComplexF32, N, n, n),
+        allocate(backend, ComplexF32, N, mw, nw),
+        allocate(backend, Int32, N, n),
+        allocate(backend, ComplexF32, N, max(tape_jac_len, 1)),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+    )
+end
+
+# Compacted extended-precision IR polish buffers: `(TE, T)` is `(DoubleF64, Float64)` on
+# FP64-capable GPUs or `(DoubleF32, Float32)` on FP32-only backends.
+struct ExtendedPolishBuffers{M2CE, M2CL, M3CL, M2RL, M2I, V1R64, V1I}
+    x_ext::M2CE
+    r_ext::M2CE
+    u_work_ext::M2CE
+    tape_ext::M2CE
+    x_lo::M2CL
+    r_lo::M2CL
+    ht_lo::M2CL
+    Δx_lo::M2CL
+    u_work_lo::M2CL
+    w_lo::M2RL
+    row_scale_lo::M2RL
+    J_lo::M3CL
+    J_work_lo::M3CL
+    ipiv::M2I
+    tape_lo::M2CL
+    accuracy::V1R64
+    residual::V1R64
+    cond_est::V1R64
+    status::V1I
+end
+
+Adapt.@adapt_structure ExtendedPolishBuffers
+
+function allocate_extended_polish_buffers(
+        backend::Backend, ::Type{TE}, ::Type{TL}, N::Int, n::Int, m_work::Int,
+        tape_jac_len::Int, tape_eval_len::Int, need_work::Bool,
+    ) where {TE <: AbstractFloat, TL <: AbstractFloat}
+    mw = need_work ? m_work : 1
+    nw = need_work ? n : 1
+    return ExtendedPolishBuffers(
+        allocate(backend, Complex{TE}, N, n),
+        allocate(backend, Complex{TE}, N, n),
+        allocate(backend, Complex{TE}, N, mw),
+        allocate(backend, Complex{TE}, N, max(tape_eval_len, 1)),
+        allocate(backend, Complex{TL}, N, n),
+        allocate(backend, Complex{TL}, N, n),
+        allocate(backend, Complex{TL}, N, n),
+        allocate(backend, Complex{TL}, N, n),
+        allocate(backend, Complex{TL}, N, mw),
+        allocate(backend, TL, N, n),
+        allocate(backend, TL, N, n),
+        allocate(backend, Complex{TL}, N, n, n),
+        allocate(backend, Complex{TL}, N, mw, nw),
+        allocate(backend, Int32, N, n),
+        allocate(backend, Complex{TL}, N, max(tape_jac_len, 1)),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Int32, N),
+    )
+end

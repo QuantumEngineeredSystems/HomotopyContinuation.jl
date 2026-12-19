@@ -23,8 +23,10 @@ end
 
 const WORKLOADS = (
     :total_degree_gpu_fp64,
+    :total_degree_gpu_mixed,
     :total_degree_gpu_fp32,
     :parameter_sweep_gpu_fp64,
+    :parameter_sweep_gpu_mixed,
     :polyhedral_gpu_fp64,
     :polyhedral_gpu_fp32,
     :monodromy_gpu_fp64,
@@ -39,6 +41,20 @@ function run(::Val{:total_degree_gpu_fp64})
     exec = GPUExecutor(
         KernelAbstractions.CPU();
         precision = GPUPrecision.FLOAT64,
+        fallback = SerialExecutor(),
+        min_gpu_paths = 1,
+        workgroup_size = 64,
+    )
+    return solve(
+        square_system(), TotalDegree();
+        executor = exec, seed = SEED, show_progress = false,
+    )
+end
+
+function run(::Val{:total_degree_gpu_mixed})
+    exec = GPUExecutor(
+        KernelAbstractions.CPU();
+        precision = GPUPrecision.MIXED,
         fallback = SerialExecutor(),
         min_gpu_paths = 1,
         workgroup_size = 64,
@@ -76,6 +92,29 @@ function run(::Val{:parameter_sweep_gpu_fp64})
     exec = GPUExecutor(
         KernelAbstractions.CPU();
         precision = GPUPrecision.FLOAT64,
+        fallback = SerialExecutor(),
+        min_gpu_paths = 1,
+        workgroup_size = 64,
+    )
+    return solve(
+        F, ParameterSweep(starts, p0 => targets);
+        executor = exec, seed = SEED, show_progress = false,
+    )
+end
+
+function run(::Val{:parameter_sweep_gpu_mixed})
+    F = param_system()
+    p0 = [5.0 + 0im, 2.0 + 0im]
+    starts = solutions(
+        solve(
+            fix_parameters(F, p0), TotalDegree();
+            executor = SerialExecutor(), seed = SEED, show_progress = false,
+        ),
+    )
+    targets = [[6.0 + 0im, 2.5 + 0im], [7.0 + 0im, 3.0 + 0im]]
+    exec = GPUExecutor(
+        KernelAbstractions.CPU();
+        precision = GPUPrecision.MIXED,
         fallback = SerialExecutor(),
         min_gpu_paths = 1,
         workgroup_size = 64,
