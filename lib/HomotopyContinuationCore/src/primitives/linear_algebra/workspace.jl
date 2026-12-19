@@ -4,6 +4,8 @@ const QRFact = LA.QR{ComplexF64, Matrix{ComplexF64}, Vector{ComplexF64}}
 const HAS_INT64_BLASINT = eltype(LA.lu!(Matrix{ComplexF64}(undef, 0, 0); check = false).ipiv) === Int64
 # Blocked LAPACK `zgetrf!` wins over split rank-2 LU from n = 160 upward.
 const LAPACK_LU_MIN = 160
+# Blocked LAPACK `zgeqrf` wins over split Householder QR from n = LAPACK_QR_MIN upward.
+const LAPACK_QR_MIN = 160
 mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const A::FSMat{ComplexF64}
     factorized::Bool
@@ -25,6 +27,7 @@ mutable struct MatrixWorkspace <: AbstractMatrix{ComplexF64}
     const b_re::Memory{Float64}
     const b_im::Memory{Float64}
     const qr_inv::Memory{Float64}
+    const qr_work::Memory{ComplexF64}
     qr_all_inv_valid::Bool
     const row_scaling::FSVec{Float64}
     scaled::Bool
@@ -80,6 +83,14 @@ function make_matrix_workspace(
     b_re = Memory{Float64}(undef, qr_m)
     b_im = Memory{Float64}(undef, qr_m)
     qr_inv = Memory{Float64}(undef, qr_n)
+    use_lapack_qr = m > n && n >= LAPACK_QR_MIN && HAS_INT64_BLASINT
+    lwork = 0
+    if use_lapack_qr
+        query = Memory{ComplexF64}(undef, 1)
+        zgeqrf!(qr_factors, qr.τ, query, -1)
+        lwork = max(n, Int(real(query[1])))
+    end
+    qr_work = Memory{ComplexF64}(undef, lwork)
 
     r = FSVec{ComplexF64}(zeros(ComplexF64, m))
     res_re_hi = Memory{Float64}(undef, m)
@@ -92,7 +103,7 @@ function make_matrix_workspace(
 
     return MatrixWorkspace(
         A, false, lu, lu_re, lu_im, x_re, x_im, inv_re, inv_im, false, false, false,
-        qr, qr_re, qr_im, τ_re, τ_im, b_re, b_im, qr_inv, false,
+        qr, qr_re, qr_im, τ_re, τ_im, b_re, b_im, qr_inv, qr_work, false,
         row_scaling, false,
         r, res_re_hi, res_re_lo, res_im_hi, res_im_lo, δx,
         inf_norm_est_work, inf_norm_est_rwork,

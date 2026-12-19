@@ -12,5 +12,6 @@ using Printf: Printf
 include("double_f64.jl")
 
 export DoubleF64, ComplexDF64
+public quick_two_sum, two_sum, two_diff, two_prod
 
 end

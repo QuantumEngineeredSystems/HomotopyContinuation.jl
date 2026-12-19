@@ -702,22 +702,34 @@ function Base.:^(a::Expression, b::Expression)::Expression
 end
 
 # Laplace expansion along the first row: the generic `det` needs `abs` to pick a
-# pivot, which a symbolic entry has no method for.
+# pivot, which a symbolic entry has no method for. A minor on the last `k` rows is
+# fixed by its columns, so each one is expanded once and shared: O(n 2^n) instead of
+# O(n!) work.
 function LinearAlgebra.det(A::AbstractMatrix{Expression})::Expression
     m, n = size(A)
     m == n || throw(DimensionMismatch("matrix is not square: dimensions are $(size(A))"))
     n == 0 && return one(Expression)
-    n == 1 && return @inbounds A[1, 1]
-    if n == 2
-        @inbounds return A[1, 1] * A[2, 2] - A[2, 1] * A[1, 2]
+    return laplace_minor!(Dict{Vector{Int}, Expression}(), A, collect(1:n))
+end
+
+function laplace_minor!(
+        minors::Dict{Vector{Int}, Expression}, A::AbstractMatrix{Expression},
+        cols::Vector{Int},
+    )::Expression
+    k = length(cols)
+    r = size(A, 1) - k + 1
+    k == 1 && return @inbounds A[r, cols[1]]
+    if k == 2
+        @inbounds return A[r, cols[1]] * A[r + 1, cols[2]] -
+            A[r + 1, cols[1]] * A[r, cols[2]]
     end
     terms = SymExprT[]
-    rows = 2:n
-    for j in 1:n
-        @inbounds a = A[1, j]
+    for j in 1:k
+        @inbounds a = A[r, cols[j]]
         iszero(a) && continue
-        cols = [k for k in 1:n if k != j]
-        minor = LinearAlgebra.det(@view A[rows, cols])
+        sub = deleteat!(copy(cols), j)
+        minor = haskey(minors, sub) ? minors[sub] :
+            (minors[sub] = laplace_minor!(minors, A, sub))
         push!(terms, (isodd(j) ? a * minor : -(a * minor)).node)
     end
     isempty(terms) && return zero(Expression)
