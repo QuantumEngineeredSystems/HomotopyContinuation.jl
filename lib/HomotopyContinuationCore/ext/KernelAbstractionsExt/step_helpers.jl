@@ -198,7 +198,7 @@ end
 @inline NewtonLane(ω::T, a::T) where {T} =
     NewtonLane{T}(ω, zero(T), a, zero(T), zero(T), zero(T), Int32(0), false)
 
-# Drives `HCN.newton_iterate` and, after a contraction, `HCN.verify_newton` on the next
+# Drives `HCN.classify_newton_iterate` and, after a contraction, `HCN.verify_newton` on the next
 # correction, which is computed with a Jacobian evaluated at the contracted iterate.
 @inline function advance_newton(
         s::NewtonLane{T}, k::Int32, norm_dx::T, μ::T, h_a::T, sqrt_1m2ha::T,
@@ -213,7 +213,7 @@ end
     end
     k0 = k - Int32(1)
     norm_dx0 = k0 == Int32(0) ? norm_dx : s.norm_dx0
-    verdict, ω, θ, ā = HCN.newton_iterate(
+    verdict, ω, θ, ā = HCN.classify_newton_iterate(
         k0, norm_dx, s.norm_dx_prev, s.ω, s.ā, μ, h_a, sqrt_1m2ha, first_correction, ω_floor,
     )
     contracted = verdict == HCN.NewtonIterate.CONTRACTED
@@ -350,9 +350,8 @@ end
 # measures the predictor error: order 4 for the two-point Hermite-Pade predictor and order 2
 # for the first-step Euler predictor.
 @inline function accepted_dt(
-        params::DeviceTrackerParams{T}, lane::NewtonLane{T}, ω_prev::T, step_dt::T,
-        dist_to_target::T, used_order4::Bool, prev_failed::Bool, τ_pole::T,
-        min_dt::T, max_dt::T,
+        params::DeviceTrackerParams{T}, lane::NewtonLane{T}, ω::T, ω_prev::T, step_dt::T,
+        dist_to_target::T, used_order4::Bool, τ_pole::T, min_dt::T, max_dt::T,
     )::T where {T}
     s2 = step_dt * step_dt
     e = lane.norm_dx0 / (used_order4 ? s2 * s2 : s2)
@@ -360,8 +359,8 @@ end
         τ_pole, dist_to_target, params.β_τ, params.strict_β_τ, max_dt,
     )
     dt = HCN.accepted_step_size(
-        lane.ω, ω_prev, e, used_order4 ? Int32(4) : Int32(2), τ_step, step_dt, prev_failed,
-        params.h_a_step, params.β_ω,
+        ω, ω_prev, e, used_order4 ? Int32(4) : Int32(2), τ_step, step_dt, params.h_a_step,
+        params.β_ω,
     )
     return max(dt, min_dt)
 end

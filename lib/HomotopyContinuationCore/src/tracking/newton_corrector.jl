@@ -305,7 +305,7 @@ function newton!(
         end
 
         k == 0 && (norm_Δx₀ = norm_Δx)
-        verdict, ω, θ, ā_next = newton_iterate(
+        verdict, ω, θ, ā_next = classify_newton_iterate(
             k, norm_Δx, norm_Δx_prev, ω, ā, μ, h_a, sqrt_1m2ha, first_correction, eps(),
         )
         if verdict == NewtonIterate.DIVERGING

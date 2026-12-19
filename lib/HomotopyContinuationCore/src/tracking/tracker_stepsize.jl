@@ -34,8 +34,7 @@ function update_stepsize!(
     Δs = if result.return_code == CorrectorCode.NEWT_CONVERGED
         accepted_step_size(
             state.ω, state.ω_prev, pred.local_error, pred.order,
-            trust_region_step(state, opts), state.Δs_prev, state.last_steps_failed > 0,
-            consts.h_a_step, opts.β_ω,
+            trust_region_step(state, opts), state.Δs_prev, consts.h_a_step, opts.β_ω,
         )
     else
         singular = result.return_code == CorrectorCode.NEWT_SINGULARITY ||

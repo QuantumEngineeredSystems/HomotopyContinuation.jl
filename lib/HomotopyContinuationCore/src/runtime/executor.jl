@@ -302,7 +302,12 @@ function Base.show(io::IO, exec::GPUExecutor)
     return nothing
 end
 
-# The KernelAbstractions extension adds the method for `KernelAbstractions.Backend`.
+"""
+    is_gpu_backend(backend) -> Bool
+
+Whether `backend` is a device backend that a [`GPUExecutor`](@ref) can launch kernels on.
+The KernelAbstractions extension returns `true` for every `KernelAbstractions.Backend`.
+"""
 is_gpu_backend(::Any)::Bool = false
 
 function check_gpu_backend(backend)::Nothing

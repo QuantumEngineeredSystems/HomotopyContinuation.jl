@@ -170,7 +170,7 @@ end
         converged::Bool, singular_lu::Bool, newton::NewtonLane{T}, niters::Int32,
         used_order4::Bool, norm_dx::T, step_dt::T, t_next::T, t::T, t_prev::T, dt::T, ω::T,
         μ::T, acc::Int32, rej::Int32, consec_rej::Int32, has_prev::Bool,
-    )::Tuple{Int32, T, T, T, T, T, Int32, Int32, Int32, Bool, Bool} where {T}
+    )::Tuple{Int32, T, T, T, T, T, Int32, Int32, Int32, Bool} where {T}
     eg_start = params.endgame_start
     if !converged
         rej += Int32(1)
@@ -179,7 +179,7 @@ end
         eff_min_dt = effective_min_dt(params.min_step_size, t, eg_start, buf.val_streak[p], T)
         st = should_handoff_reject(singular_lu, dt, eff_min_dt, consec_rej, t, eg_start) ?
             ST_HANDOFF : ST_TRACKING
-        return (st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev, false)
+        return (st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev)
     end
     a = params.a
     a5_ha = a * a * a * a * a * params.h_a
@@ -187,10 +187,9 @@ end
     μ_next = max(norm_dx, eps(T))
     ω = HCN.accepted_ω(newton.ω, ω)
     if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T)
-        return (ST_HANDOFF, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev, false)
+        return (ST_HANDOFF, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev)
     end
     commit_accepted_point!(buf, p, n)
-    prev_failed = consec_rej > Int32(0)
     st = if t_next <= zero(T)
         ST_NEEDS_POLISH
     elseif t_next <= eg_start && x_inf > (T === Float64 ? T(1.0e12) : T(1.0e5))
@@ -199,13 +198,13 @@ end
         ST_TRACKING
     end
     st == ST_TRACKING && prepare_tangent_rhs!(buf, p, item_idx, t_next, H)
-    return (st, t_next, t, dt, ω, μ_next, acc + Int32(1), rej, Int32(0), true, prev_failed)
+    return (st, t_next, t, dt, ω, μ_next, acc + Int32(1), rej, Int32(0), true)
 end
 
 @inline function next_step_dt!(
         buf::PathBatchBuffers, p::Int32, n::Int32, params::DeviceTrackerParams{T},
-        newton::NewtonLane{T}, ω_prev::T, t::T, dt::T, step_dt::T, prev_failed::Bool,
-        used_order4::Bool, τ_pole::T,
+        newton::NewtonLane{T}, ω::T, ω_prev::T, t::T, dt::T, step_dt::T, used_order4::Bool,
+        τ_pole::T,
     )::Tuple{Int32, T} where {T}
     eg_start = params.endgame_start
     if T === Float64 && eg_start > zero(T) && t <= eg_start && t > zero(T) &&
@@ -214,8 +213,8 @@ end
     end
     @inbounds eff_min_dt = effective_min_dt(params.min_step_size, t, eg_start, buf.val_streak[p], T)
     dt = accepted_dt(
-        params, newton, ω_prev, step_dt, t, used_order4, prev_failed, τ_pole,
-        eff_min_dt, params.max_step_size,
+        params, newton, ω, ω_prev, step_dt, t, used_order4, τ_pole, eff_min_dt,
+        params.max_step_size,
     )
     return (ST_TRACKING, dt)
 end
@@ -257,7 +256,7 @@ end
             a, h_a, params.sqrt_1m2ha, ω, μ, !has_prev, T,
         )
         ω_prev = ω
-        st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev, prev_failed =
+        st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev =
             accept_or_reject_step!(
             buf, p, n, item_idx, H, params, converged, singular_lu, newton, niters, used_order4,
             norm_dx, step_dt, t_next, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev,
@@ -265,8 +264,7 @@ end
         if converged && st == ST_TRACKING
             lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
             st, dt = next_step_dt!(
-                buf, p, n, params, newton, ω_prev, t, dt, step_dt, prev_failed, used_order4,
-                τ_pole,
+                buf, p, n, params, newton, ω, ω_prev, t, dt, step_dt, used_order4, τ_pole,
             )
         end
     end
@@ -384,7 +382,6 @@ end
             τ = τ_next
             has_prev = true
             acc += Int32(1)
-            prev_failed = consec_rej > Int32(0)
             consec_rej = Int32(0)
             μ = μ_next
 
@@ -404,7 +401,7 @@ end
             dt = max(
                 min(
                     accepted_dt(
-                        params, lane, ω_prev, step_dt, τ, used_order4, prev_failed, τ_pole,
+                        params, lane, ω, ω_prev, step_dt, τ, used_order4, τ_pole,
                         min_dt, max_dt_toric,
                     ), dt_toric,
                 ), min_dt,
@@ -708,9 +705,8 @@ end
             @synchronize()
         end
 
-        prev_failed = false
         if lane == Int32(1) && in_range && st == ST_TRACKING && niters > Int32(0)
-            st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev, prev_failed =
+            st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev =
                 accept_or_reject_step!(
                 buf, p, n, item_idx, H, params, converged, singular_lu, newton, niters,
                 used_order4, norm_dx, step_dt, t_next, t, t_prev, dt, ω, μ, acc, rej,
@@ -729,8 +725,7 @@ end
         )
         if lane == Int32(1) && nd
             st, dt = next_step_dt!(
-                buf, p, n, params, newton, ω_prev, t, dt, step_dt, prev_failed, used_order4,
-                τ_pole,
+                buf, p, n, params, newton, ω, ω_prev, t, dt, step_dt, used_order4, τ_pole,
             )
         end
         @synchronize()

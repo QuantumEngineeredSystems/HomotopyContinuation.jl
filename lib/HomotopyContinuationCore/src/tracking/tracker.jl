@@ -604,7 +604,7 @@ function step!(tracker::Tracker, skip_done_predictor::Bool = false)::Bool
         state.accuracy = result.accuracy
         state.μ = max(result.accuracy, eps())
         state.ω_prev = state.ω
-        state.ω = max(result.ω, 0.5 * state.ω, 0.1)
+        state.ω = accepted_ω(result.ω, state.ω)
         update_precision!(tracker, result.μ_low)
         state.cond_J_ẋ = pred.cond_H_x
 

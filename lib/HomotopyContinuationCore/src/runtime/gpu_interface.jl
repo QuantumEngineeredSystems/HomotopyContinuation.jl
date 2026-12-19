@@ -157,13 +157,11 @@ struct GPUSubspaceData
     a0::Vector{ComplexF64}
     b0::Vector{ComplexF64}
     a_minus_b::Vector{ComplexF64}
-    intrinsic::Bool
 end
 
 const EMPTY_GPU_SUBSPACE = GPUSubspaceData(
     Matrix{ComplexF64}(undef, 0, 0), Matrix{ComplexF64}(undef, 0, 0),
     Matrix{ComplexF64}(undef, 0, 0), Float64[], ComplexF64[], ComplexF64[], ComplexF64[],
-    false,
 )
 
 """
@@ -577,7 +575,7 @@ function lower_tracking_plan(
         sub = GPUSubspaceData(
             H.path.Q, H.path.Q_cos, H.path.γ1, H.path.Θ,
             Vector{ComplexF64}(H.a0), Vector{ComplexF64}(H.b0),
-            Vector{ComplexF64}(H.a_minus_b), false,
+            Vector{ComplexF64}(H.a_minus_b),
         )
         tracking = tracking_data(sys_l, n, plan.tracker_options, plan.endgame_options)
         return f(GPUExtrinsicSubspaceSpec(tracking, h_rows, sub))
@@ -594,7 +592,7 @@ function lower_tracking_plan(
         sub = GPUSubspaceData(
             H.path.Q, H.path.Q_cos, H.path.γ1, H.path.Θ,
             copy(intrinsic(H.start).b), copy(intrinsic(H.target).b),
-            Vector{ComplexF64}(H.a_minus_b), true,
+            Vector{ComplexF64}(H.a_minus_b),
         )
         tracking = tracking_data(sys_l, d, plan.tracker_options, plan.endgame_options)
         return f(GPUIntrinsicSubspaceSpec(tracking, sub))

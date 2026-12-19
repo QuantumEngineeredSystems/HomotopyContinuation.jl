@@ -119,6 +119,7 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
+    a5_ha = a * a * a * a * a * h_a
     max_dt = params.max_step_size
     min_dt = T === Float64 ? min(params.min_step_size, T(1.0e-10)) : min(params.min_step_size, T(1.0e-5))
     max_steps = params.max_steps * Int32(3)
@@ -143,12 +144,8 @@ end
             μ_next = max(norm_dx, eps(T))
             ω_prev = ω
             ω = HCN.accepted_ω(lane.ω, ω_prev)
-            if !isfinite(x_inf) || (T === Float32 && (ω * μ_next > T(0.02) || ω > T(500.0)))
+            if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T)
                 st = (T === Float32 && seg == Int32(3)) ? ST_HANDOFF : ST_RETRY_CPU
-                break
-            end
-            if T === Float64 && ω * μ_next > T(0.02)
-                st = ST_RETRY_CPU
                 break
             end
 
@@ -157,7 +154,6 @@ end
             t = t_next
             has_prev = true
             acc += Int32(1)
-            prev_failed = consec_rej > Int32(0)
             consec_rej = Int32(0)
             μ = μ_next
 
@@ -190,7 +186,7 @@ end
                 )
                 lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
                 dt = accepted_dt(
-                    params, lane, ω_prev, step_dt, t, used_order4, prev_failed, τ_pole,
+                    params, lane, ω, ω_prev, step_dt, t, used_order4, τ_pole,
                     min_dt, max_dt,
                 )
             end

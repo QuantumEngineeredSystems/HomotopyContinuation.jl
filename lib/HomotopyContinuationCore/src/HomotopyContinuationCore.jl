@@ -85,10 +85,11 @@ public GPUPathStatus, GPUSLPData, GPULinearRows, GPUSubspaceData, GPUHomotopySpe
     GPUParameterSpec, GPUParameterSweepSpec, GPUPolyhedralSpec, GPUMonodromyLoopSpec,
     GPUExtrinsicSubspaceSpec, GPUIntrinsicSubspaceSpec
 public gpu_homotopy_spec, lower_tracking_plan, gpu_polyhedral_spec, gpu_monodromy_spec
-public gpu_start_point, extract_endgame_tracker, finish_gpu_batch!
+public gpu_start_point, work_start_solution, is_gpu_backend, extract_endgame_tracker
+public finish_gpu_batch!
 public pack_monodromy_wave, finish_gpu_monodromy_wave!
 public has_early_stop
-public newton_convergence_h, NewtonIterate, newton_iterate, verify_newton, use_chord
+public newton_convergence_h, NewtonIterate, classify_newton_iterate, verify_newton, use_chord
 public chord_rejected, accepted_ω, trust_region_step, accepted_step_size, rejected_step_size
 public is_nested
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after

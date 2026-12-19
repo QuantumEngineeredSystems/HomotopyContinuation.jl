@@ -20,7 +20,7 @@ has `CONTRACTED` so that one verification correction decides acceptance.
 end
 
 """
-    newton_iterate(k, norm_Δx, norm_Δx_prev, ω, ā, μ, h_a, sqrt_1m2ha, first_correction,
+    classify_newton_iterate(k, norm_Δx, norm_Δx_prev, ω, ā, μ, h_a, sqrt_1m2ha, first_correction,
         ω_floor) -> (verdict::NewtonIterate.T, ω, θ, ā)
 
 Classify the Newton correction of norm `norm_Δx` at the zero-based iteration `k`, given
@@ -30,7 +30,7 @@ accuracy target `μ`, `h_a = newton_convergence_h(a)` and `sqrt_1m2ha = √(1 - 
 precision of the correction makes the estimate noise. Returns the updated `ω`, the
 contraction ratio `θ` and the bound `ā` for the next iteration.
 """
-@inline function newton_iterate(
+@inline function classify_newton_iterate(
         k::Integer, norm_Δx::T, norm_Δx_prev::T, ω::T, ā::T, μ::T, h_a::T, sqrt_1m2ha::T,
         first_correction::Bool, ω_floor::T,
     )::Tuple{NewtonIterate.T, T, T, T} where {T <: AbstractFloat}
@@ -115,21 +115,19 @@ target lies within `β_τ τ`.
 end
 
 """
-    accepted_step_size(ω, ω_prev, e, p, τ_step, Δs_prev, last_failed, h_a_step, β_ω)
+    accepted_step_size(ω, ω_prev, e, p, τ_step, Δs_prev, h_a_step, β_ω)
 
 The next step after an accepted step of length `Δs_prev`, from the curvature `ω` (extrapolated
-from `ω_prev`), the local error coefficient `e` of the order-`p` predictor, the trust-region
-step `τ_step` and whether the steps before the accepted one failed.
+from `ω_prev`), the local error coefficient `e` of the order-`p` predictor and the trust-region
+step `τ_step`.
 """
 @inline function accepted_step_size(
-        ω::T, ω_prev::T, e::T, p::Integer, τ_step::T, Δs_prev::T, last_failed::Bool,
-        h_a_step::T, β_ω::T,
+        ω::T, ω_prev::T, e::T, p::Integer, τ_step::T, Δs_prev::T, h_a_step::T, β_ω::T,
     )::T where {T <: AbstractFloat}
     ω̂ = clamp(ω + 2 * (ω - ω_prev), ω, 8 * ω)
     Δs₁ = isfinite(e) && e > 0 && isfinite(ω̂) ? nthroot(h_a_step / (ω̂ * e), p) / β_ω : T(Inf)
     Δs = nanmin(Δs₁, τ_step)
     Δs_prev > 0 && (Δs = min(Δs, 10 * Δs_prev))
-    last_failed && (Δs = min(Δs, Δs_prev))
     return Δs
 end
 

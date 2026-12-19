@@ -185,7 +185,6 @@ end
             t = t_next
             has_prev = true
             acc += Int32(1)
-            prev_failed = consec_rej > Int32(0)
             consec_rej = Int32(0)
             μ = μ_next
 
@@ -201,7 +200,7 @@ end
             eval_mixed_ht_soa!(buf, t, p, item_idx, H64)
             solve_f32_into_f64!(buf.dx, buf.ht, buf, p, n, true)
             dt = accepted_dt(
-                params, lane, ω_prev, step_dt, t, used_order4, prev_failed, τ_pole,
+                params, lane, ω, ω_prev, step_dt, t, used_order4, τ_pole,
                 min_dt, max_dt,
             )
         else

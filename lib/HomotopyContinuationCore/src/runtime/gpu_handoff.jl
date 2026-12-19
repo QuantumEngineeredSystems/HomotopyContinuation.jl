@@ -5,6 +5,12 @@ Extract the coordinate vector from a start-solution entry of a [`TrackingPlan`](
 """
 @inline gpu_start_point(x::Vector{ComplexF64})::Vector{ComplexF64} = x
 
+"""
+    work_start_solution(work, item::Int) -> Vector{ComplexF64}
+
+The start coordinates of the path that the work item `item` of `work` tracks, read when the
+item is tracked.
+"""
 @inline work_start_solution(plan::TrackingPlan, i::Int)::Vector{ComplexF64} =
     gpu_start_point(plan.starts[i])
 @inline work_start_solution(w::SelectedPaths, k::Int)::Vector{ComplexF64} =
@@ -41,7 +47,7 @@ Extract the [`EndgameTracker`](@ref) held by a worker state for CPU handoff from
 function subspace_endpoint_to_ambient(
         sub::GPUSubspaceData, u::Vector{ComplexF64}, t::Float64,
     )::Vector{ComplexF64}
-    sub.intrinsic || return u
+    isempty(sub.Θ) && return u
     n_amb, d = size(sub.Q_cos)
     x = Vector{ComplexF64}(undef, n_amb)
     if t == 0.0
