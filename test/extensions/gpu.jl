@@ -396,7 +396,7 @@ const HC = HomotopyContinuation
             statistics(r).tracked_loops, statistics(r).fruitless_bound,
         )
         schedules = map(
-            (SerialExecutor(), ThreadedExecutor(; ntasks = 2), exec_mono_wave),
+            (SerialExecutor(), ThreadedExecutor(), exec_mono_wave),
         ) do e
             loop_schedule(
                 solve(

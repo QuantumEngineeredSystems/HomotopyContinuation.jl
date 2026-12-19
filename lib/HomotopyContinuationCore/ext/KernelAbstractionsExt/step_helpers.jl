@@ -177,72 +177,72 @@ end
     return τ_min
 end
 
-# Guards the k = 2 curvature estimate ω_est against the precision roundoff floor so healthy
-# Float32 paths do not experience spurious ω blowup.
-@inline function newton_update_ω(
-        k::Int32, norm_dx::T, norm_dx_prev::T, ω::T, ::Type{T},
-    )::T where {T}
-    ω_dx_floor = T === Float64 ? T(1.0e-7) : T(2.0e-3)
-    ω_res_floor = T(32) * eps(T)
-    if k == Int32(2) && norm_dx_prev > ω_dx_floor && norm_dx > ω_res_floor
-        ω_est = T(2) * norm_dx / (norm_dx_prev * norm_dx_prev)
-        if isfinite(ω_est) && ω_est > zero(T)
-            return max(ω_est, T(0.5) * ω, T(0.1))
-        end
-    end
-    return ω
+@inline newton_ω_floor(::Type{Float64}) = eps(Float64)
+# A Float32 correction carries a relative error of order κ eps(Float32); below this size it
+# masks the quadratic term of the curvature estimate for κ up to about 1e4.
+@inline newton_ω_floor(::Type{Float32}) = 2.0f-3
+
+const GPU_NEWTON_MAX_ITERS = Int32(4)
+
+struct NewtonLane{T}
+    ω::T
+    θ::T
+    ā::T
+    norm_dx_prev::T
+    norm_dx0::T
+    norm_contracted::T
+    k_contracted::Int32
+    verifying::Bool
 end
 
-@inline function newton_step_decision(
-        k::Int32, acc::Int32, norm_dx::T, norm_dx_prev::T, ω::T, μ::T, ā::T,
-        h_a::T, sqrt_1m2ha::T, tol_conv::T, tol_loose::T, norm_dx0_cap::T,
-        require_k2_loose::Bool, check_a5_ha::Bool, a5_ha::T, ::Type{T},
-    )::Tuple{Int8, T, T} where {T}
-    if k == Int32(1)
-        if (acc > Int32(0) && T(0.125) * norm_dx * ω > h_a) || norm_dx > norm_dx0_cap
-            return (NEWTON_ABORT, ω, ā)
-        end
-    else
-        ω = newton_update_ω(k, norm_dx, norm_dx_prev, ω, T)
-        θ = norm_dx_prev > eps(T) ? norm_dx / norm_dx_prev : zero(T)
-        if θ > ā && norm_dx > tol_conv
-            return (NEWTON_ABORT, ω, ā)
-        end
+@inline NewtonLane(ω::T, a::T) where {T} =
+    NewtonLane{T}(ω, zero(T), a, zero(T), zero(T), zero(T), Int32(0), false)
+
+# Drives `HCN.newton_iterate` and, after a contraction, `HCN.verify_newton` on the next
+# correction, which is computed with a Jacobian evaluated at the contracted iterate.
+@inline function advance_newton(
+        s::NewtonLane{T}, k::Int32, norm_dx::T, μ::T, h_a::T, sqrt_1m2ha::T,
+        first_correction::Bool, ω_floor::T,
+    )::Tuple{Int8, NewtonLane{T}} where {T}
+    if s.verifying
+        verified, ω = HCN.verify_newton(s.k_contracted, s.norm_contracted, norm_dx, s.ω)
+        s_next = NewtonLane{T}(
+            ω, s.θ, s.ā, s.norm_dx_prev, s.norm_dx0, s.norm_contracted, s.k_contracted, true,
+        )
+        return (verified ? NEWTON_CONVERGED : NEWTON_ABORT, s_next)
     end
-    loose_ok = (!require_k2_loose || k >= Int32(2)) &&
-        ω * norm_dx * norm_dx < T(2) * μ * sqrt_1m2ha && norm_dx <= tol_loose &&
-        (!check_a5_ha || ω * norm_dx <= a5_ha)
-    if loose_ok || norm_dx <= tol_conv
-        return (NEWTON_CONVERGED, ω, ā)
-    end
-    ā_next = k >= Int32(2) ? ā * ā : ā
-    return (NEWTON_CONTINUE, ω, ā_next)
+    k0 = k - Int32(1)
+    norm_dx0 = k0 == Int32(0) ? norm_dx : s.norm_dx0
+    verdict, ω, θ, ā = HCN.newton_iterate(
+        k0, norm_dx, s.norm_dx_prev, s.ω, s.ā, μ, h_a, sqrt_1m2ha, first_correction, ω_floor,
+    )
+    contracted = verdict == HCN.NewtonIterate.CONTRACTED
+    s_next = NewtonLane{T}(
+        ω, θ, ā, norm_dx, norm_dx0, contracted ? norm_dx : zero(T),
+        contracted ? k0 : Int32(0), contracted,
+    )
+    stop = verdict == HCN.NewtonIterate.DIVERGING ||
+        (verdict == HCN.NewtonIterate.CONTINUE && k >= GPU_NEWTON_MAX_ITERS)
+    return (stop ? NEWTON_ABORT : NEWTON_CONTINUE, s_next)
 end
 
 # Applies the solved update `buf.Δx` to `buf.x_hat`; a non-finite update aborts with a
 # non-finite `norm_dx`, which callers treat as a singular Jacobian.
 @inline function newton_update_lane!(
-        buf, p::Int32, n::Int32, k::Int32, acc::Int32, ω::T, μ::T, ā::T,
-        norm_dx0::T, norm_dx_prev::T, h_a::T, sqrt_1m2ha::T, tol_conv::T, tol_loose::T,
-        norm_dx0_cap::T, require_k2_loose::Bool, check_a5_ha::Bool, a5_ha::T, ::Type{T},
-    )::Tuple{Int8, T, T, T, T} where {T}
+        buf, p::Int32, n::Int32, k::Int32, newton::NewtonLane{T}, μ::T, h_a::T,
+        sqrt_1m2ha::T, first_correction::Bool, ω_floor::T,
+    )::Tuple{Int8, NewtonLane{T}, T} where {T}
     norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, T)
-    isfinite(norm_dx) || return (NEWTON_ABORT, ω, ā, norm_dx0, norm_dx)
+    isfinite(norm_dx) || return (NEWTON_ABORT, newton, norm_dx)
     @inbounds for i in Int32(1):n
         buf.x_hat[p, i] = buf.x_hat[p, i] - buf.Δx[p, i]
     end
-    if k == Int32(1)
-        norm_dx0 = norm_dx
-    end
-    decision, ω, ā = newton_step_decision(
-        k, acc, norm_dx, norm_dx_prev, ω, μ, ā, h_a, sqrt_1m2ha,
-        tol_conv, tol_loose, norm_dx0_cap, require_k2_loose, check_a5_ha, a5_ha, T,
+    decision, newton = advance_newton(
+        newton, k, norm_dx, μ, h_a, sqrt_1m2ha, first_correction, ω_floor,
     )
-    return (decision, ω, ā, norm_dx0, norm_dx)
+    return (decision, newton, norm_dx)
 end
 
-# Shared full-Newton corrector (max 4 iterations) for standard, toric, and monodromy phases.
-# Loads parameters once before the Newton loop since t_next / τ_next is constant across k = 1..4.
 @inline function newton_correct_lane!(
         phase::Union{StandardPhase, ToricPhase, MonodromySegPhase},
         buf::PathBatchBuffers,
@@ -256,15 +256,9 @@ end
         sqrt_1m2ha::T,
         ω::T,
         μ::T,
-        acc::Int32,
-        tol_conv::T,
-        tol_loose::T,
-        norm_dx0_cap::T,
-        require_k2_loose::Bool,
-        check_a5_ha::Bool,
-        a5_ha::T,
+        first_correction::Bool,
         ::Type{T},
-    )::Tuple{Bool, Bool, T, T, T, Int32} where {T}
+    )::Tuple{Bool, Bool, NewtonLane{T}, T, Int32} where {T}
     n = H.n
     if phase isa StandardPhase
         prepare_step_params!(buf.tape, p, item_idx, t_next, H)
@@ -276,13 +270,12 @@ end
 
     converged = false
     singular_lu = false
-    norm_dx0 = zero(T)
-    norm_dx_prev = zero(T)
     norm_dx = zero(T)
-    ā = a
+    lane = NewtonLane(ω, a)
+    ω_floor = newton_ω_floor(T)
     niters = Int32(0)
 
-    @inbounds for k in Int32(1):Int32(4)
+    @inbounds for k in Int32(1):(GPU_NEWTON_MAX_ITERS + Int32(1))
         niters = k
         if phase isa StandardPhase
             eval_homotopy_jac_soa!(
@@ -299,9 +292,8 @@ end
             break
         end
         lu_backsub_soa!(buf.Δx, buf.J, buf.ipiv, buf.row_scale, buf.r, p, n, false)
-        decision, ω, ā, norm_dx0, norm_dx = newton_update_lane!(
-            buf, p, n, k, acc, ω, μ, ā, norm_dx0, norm_dx_prev, h_a, sqrt_1m2ha,
-            tol_conv, tol_loose, norm_dx0_cap, require_k2_loose, check_a5_ha, a5_ha, T,
+        decision, lane, norm_dx = newton_update_lane!(
+            buf, p, n, k, lane, μ, h_a, sqrt_1m2ha, first_correction, ω_floor,
         )
         if !isfinite(norm_dx)
             singular_lu = true
@@ -312,16 +304,16 @@ end
         elseif decision == NEWTON_ABORT
             break
         end
-        norm_dx_prev = norm_dx
     end
-    return (converged, singular_lu, ω, norm_dx0, norm_dx, niters)
+    return (converged, singular_lu, lane, norm_dx, niters)
 end
 
+# `Tc` is the precision of the Newton correction, `T` that of the path state.
 @inline function step_quality_abort(
-        x_inf::T, ω::T, μ_next::T, extended_precision::Bool, a5_ha::T, ::Type{T},
-    )::Bool where {T}
+        x_inf::T, ω::T, μ_next::T, extended_precision::Bool, a5_ha::T, ::Type{Tc},
+    )::Bool where {T, Tc}
     !isfinite(x_inf) && return true
-    if T === Float32 && (ω * μ_next > T(0.02) || ω > T(500.0))
+    if Tc === Float32 && (ω * μ_next > T(0.02) || ω > T(500.0))
         return true
     end
     if T === Float64 && extended_precision && ω * μ_next > a5_ha
@@ -354,45 +346,34 @@ end
     return isfinite(cond_est) && cond_est <= cond_cap && acc <= acc_cap
 end
 
-# Order-matched adaptive step-size controller: order 4 (sqrt∘sqrt) for two-point
-# Hermite-Pade [2/1], order 2 (sqrt) for first-step Euler, bounded by pole trust region τ.
-@inline function compute_next_dt(
-        step_dt::T,
-        norm_dx0::T,
-        ω::T,
-        h_a_step::T,
-        β_ω::T,
-        min_dt::T,
-        max_dt::T,
-        prev_failed::Bool,
-        used_order4::Bool,
-        niters::Int32,
-        growth_cap::T,
-        dx_n::T,
-        trust_ratio::T,
-        τ_pole::T,
-        ::Type{T},
+# The local error coefficient comes from the first Newton correction of the step, which
+# measures the predictor error: order 4 for the two-point Hermite-Pade predictor and order 2
+# for the first-step Euler predictor.
+@inline function accepted_dt(
+        params::DeviceTrackerParams{T}, lane::NewtonLane{T}, ω_prev::T, step_dt::T,
+        dist_to_target::T, used_order4::Bool, prev_failed::Bool, τ_pole::T,
+        min_dt::T, max_dt::T,
     )::T where {T}
-    dt_new = if isfinite(norm_dx0) && norm_dx0 > eps(T) && isfinite(ω) && ω > zero(T)
-        ratio = h_a_step / (ω * norm_dx0)
-        scale = used_order4 ? sqrt(sqrt(ratio)) : sqrt(ratio)
-        step_dt * scale / β_ω
-    else
-        step_dt * T(2.0)
-    end
-    dt_cap = prev_failed ? step_dt : min(max_dt, step_dt * growth_cap)
-    if isfinite(τ_pole) && τ_pole > zero(T)
-        # Never shrink an easy 1-iteration step due to a Pade pole estimate; only cap growth.
-        pole_cap = niters >= Int32(2) ? T(0.5) * τ_pole : max(step_dt, T(0.5) * τ_pole)
-        dt_cap = min(dt_cap, pole_cap)
-    end
-    if trust_ratio > zero(T) && isfinite(dx_n) && dx_n > zero(T)
-        dt_cap = min(dt_cap, trust_ratio / dx_n)
-    end
-    if niters >= Int32(3)
-        dt_cap = min(dt_cap, step_dt * T(0.75))
-    end
-    return min(max(dt_new, min_dt), dt_cap)
+    s2 = step_dt * step_dt
+    e = lane.norm_dx0 / (used_order4 ? s2 * s2 : s2)
+    τ_step = HCN.trust_region_step(
+        τ_pole, dist_to_target, params.β_τ, params.strict_β_τ, max_dt,
+    )
+    dt = HCN.accepted_step_size(
+        lane.ω, ω_prev, e, used_order4 ? Int32(4) : Int32(2), τ_step, step_dt, prev_failed,
+        params.h_a_step, params.β_ω,
+    )
+    return max(dt, min_dt)
+end
+
+@inline function rejected_dt(
+        params::DeviceTrackerParams{T}, lane::NewtonLane{T}, step_dt::T, niters::Int32,
+        singular_lu::Bool, used_order4::Bool,
+    )::T where {T}
+    return HCN.rejected_step_size(
+        step_dt, lane.θ, niters, singular_lu, used_order4 ? Int32(4) : Int32(2),
+        params.a, params.β_a,
+    )
 end
 
 # Power-series valuation detector for diverging paths in the endgame (Float64 only).
