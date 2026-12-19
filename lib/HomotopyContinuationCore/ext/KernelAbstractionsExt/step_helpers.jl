@@ -345,12 +345,11 @@ end
 end
 
 @inline function endpoint_polish_passes(
-        res::Float64, cond_est::Float64, acc::Float64,
-        max_residual::Float64, singular_accuracy::Float64,
-        singular_cond::Float64, max_cond::Float64,
-    )::Bool
+        res::T, cond_est::T, acc::T, max_residual::T, singular_accuracy::T,
+        singular_cond::T, max_cond::T,
+    )::Bool where {T <: AbstractFloat}
     isfinite(res) && res <= max_residual || return false
-    acc_cap = min(1.0e-10, singular_accuracy)
+    acc_cap = min(T(1.0e-10), singular_accuracy)
     cond_cap = min(max_cond, singular_cond)
     return isfinite(cond_est) && cond_est <= cond_cap && acc <= acc_cap
 end

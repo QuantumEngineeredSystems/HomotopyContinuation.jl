@@ -15,4 +15,6 @@ using DoubleDoubles: DoubleF32, ComplexDF32
     @test abs(Float64(real(w)) - 1.0) < 1.0e-13
     @test abs(Float64(imag(w))) < 1.0e-13
     @test isnan(real(inv(ComplexDF32(DoubleF32(NaN), DoubleF32(0.0)))))
+
+    @test_throws ErrorException DoubleF32(1.0f0) + 1.0
 end

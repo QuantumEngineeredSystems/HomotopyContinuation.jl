@@ -1,6 +1,4 @@
-# Compacted extended-precision IR polish: `(TE, TL)` is `(DoubleF64, Float64)` on FP64
-# GPUs or `(DoubleF32, Float32)` on FP32-only backends. Allocates nothing when no path
-# remains in `ST_NEEDS_POLISH`.
+# Allocates nothing when no path remains in `ST_NEEDS_POLISH`.
 function run_extended_polish_batch!(
         ::Type{TE},
         ::Type{TL},
@@ -14,9 +12,9 @@ function run_extended_polish_batch!(
         item_ids_host::Vector{Int32},
         spec::HCN.GPUHomotopySpec,
         dev_H_lo::AbstractDeviceHomotopy{TL},
-        params::DeviceTrackerParams{Float64},
+        params::DeviceTrackerParams{TL},
         wg::Int,
-        max_cond::Float64,
+        max_cond::TL,
     )::Nothing where {TE <: AbstractFloat, TL <: AbstractFloat}
     all_algebraic_spec(spec) || return nothing
     N, n = size(xs_f64)
@@ -46,8 +44,7 @@ function run_extended_polish_batch!(
     )
     launch_kernel!(
         gpu_polish_extended_kernel!(backend),
-        ext_item_ids_dev, ebuf, dev_H_ext, dev_H_lo,
-        params.max_residual, params.singular_accuracy, params.singular_cond, max_cond;
+        ext_item_ids_dev, ebuf, dev_H_ext, dev_H_lo, params, max_cond;
         ndrange = n_ext, workgroupsize = wg,
     )
     synchronize(backend)
@@ -62,7 +59,7 @@ function run_extended_polish_batch!(
                 v = ex_out[k, j]
                 xs_f64[p, j] = ComplexF64(Float64(real(v)), Float64(imag(v)))
             end
-            μ_host[p] = eacc[k]
+            μ_host[p] = max(eacc[k], eps(Float64))
             res_host[p] = eres[k]
             cond_host[p] = econd[k]
             st_host[p] = ST_CONVERGED
@@ -353,6 +350,7 @@ end
 function finish_f32_batch(
         backend::Backend,
         dev_H_f32::AbstractDeviceHomotopy{Float32},
+        params_f32::DeviceTrackerParams{Float32},
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
         spec::HCN.GPUHomotopySpec,
@@ -364,18 +362,18 @@ function finish_f32_batch(
     xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = download_f32_batch_full(
         backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, ws.x_host, N, wg,
     )
-    params_f64 = make_device_params(Float64, spec.tracking.tracker_options, spec.tracking.endgame_options)
     run_extended_polish_batch!(
         DoubleF32, Float32, backend, ws.buf.x,
         xs, μs, residuals, conds, statuses, ws.item_ids_host,
-        spec, dev_H_f32, params_f64, wg, 1.0e5,
+        spec, dev_H_f32, params_f32, wg, 1.0f5,
     )
     return (xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings)
 end
 
 function finish_f32_batch(
         backend::Backend,
-        dev_H_f32::AbstractDeviceHomotopy{Float32},
+        ::AbstractDeviceHomotopy{Float32},
+        ::DeviceTrackerParams{Float32},
         ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
         spec::HCN.GPUHomotopySpec,
@@ -464,7 +462,7 @@ function run_gpu_batch!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
         dev_H, params, N, wg,
     )
-    return finish_f32_batch(backend, dev_H, ws, items, spec, polish, N, spec.tracking.n, wg)
+    return finish_f32_batch(backend, dev_H, params, ws, items, spec, polish, N, spec.tracking.n, wg)
 end
 
 function run_gpu_batch!(

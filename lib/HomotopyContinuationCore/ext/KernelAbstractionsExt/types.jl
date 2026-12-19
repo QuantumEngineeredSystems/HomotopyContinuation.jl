@@ -872,9 +872,7 @@ function allocate_mixed_batch_buffers(
     )
 end
 
-# Compacted extended-precision IR polish buffers: `(TE, T)` is `(DoubleF64, Float64)` on
-# FP64-capable GPUs or `(DoubleF32, Float32)` on FP32-only backends.
-struct ExtendedPolishBuffers{M2CE, M2CL, M3CL, M2RL, M2I, V1R64, V1I}
+struct ExtendedPolishBuffers{M2CE, M2CL, M3CL, M2RL, M2I, V1RL, V1I}
     x_ext::M2CE
     r_ext::M2CE
     u_work_ext::M2CE
@@ -890,9 +888,9 @@ struct ExtendedPolishBuffers{M2CE, M2CL, M3CL, M2RL, M2I, V1R64, V1I}
     J_work_lo::M3CL
     ipiv::M2I
     tape_lo::M2CL
-    accuracy::V1R64
-    residual::V1R64
-    cond_est::V1R64
+    accuracy::V1RL
+    residual::V1RL
+    cond_est::V1RL
     status::V1I
 end
 
@@ -920,9 +918,9 @@ function allocate_extended_polish_buffers(
         allocate(backend, Complex{TL}, N, mw, nw),
         allocate(backend, Int32, N, n),
         allocate(backend, Complex{TL}, N, max(tape_jac_len, 1)),
-        allocate(backend, Float64, N),
-        allocate(backend, Float64, N),
-        allocate(backend, Float64, N),
+        allocate(backend, TL, N),
+        allocate(backend, TL, N),
+        allocate(backend, TL, N),
         allocate(backend, Int32, N),
     )
 end

@@ -453,3 +453,39 @@ const HC = HomotopyContinuation
         @test_throws ArgumentError HomotopyContinuationCore.foreach_path((s, k, pr) -> nothing, () -> nothing, it)
     end
 end
+
+# No FP32-only device is available here, so the FP32-only route runs on the CPU backend with
+# its Float64 support switched off, and every kernel it launches is compiled again for a
+# SPIR-V target without Float64, the way FP32-only devices compile it.
+@testset "FP32-only backend launches no Float64 device code" begin
+    KAExt = Base.get_extension(HomotopyContinuationCore, :KernelAbstractionsExt)
+    GPUCompiler = KernelAbstractions.POCL.GPUCompiler
+    backend = KernelAbstractions.CPU()
+    @var x y
+    F = System([x^2 + y^2 - 5, x * y - 2])
+    exec = GPUExecutor(
+        backend; precision = GPUPrecision.FLOAT32, fallback = SerialExecutor(), min_gpu_paths = 1,
+    )
+    jobs = Set{GPUCompiler.CompilerJob}()
+    @eval KAExt backend_supports_float64(::$(typeof(backend))) = false
+    result = try
+        GPUCompiler.with_compile_hook(job -> push!(jobs, job)) do
+            solve(F, TotalDegree(); executor = exec, seed = UInt32(1), show_progress = false)
+        end
+    finally
+        Base.delete_method(which(KAExt.backend_supports_float64, (typeof(backend),)))
+    end
+    @test nsolutions(result) == 4
+    polish_kernel = typeof(KAExt.gpu_polish_extended_kernel!(backend).f)
+    @test any(job -> job.source.specTypes.parameters[1] === polish_kernel, jobs)
+    for job in jobs
+        target = job.config.target
+        no_fp64 = typeof(target)(;
+            (f => getfield(target, f) for f in fieldnames(typeof(target)))..., supports_fp64 = false,
+        )
+        config = GPUCompiler.CompilerConfig(job.config; target = no_fp64)
+        @test GPUCompiler.compile(
+            (_, _) -> true, :llvm, GPUCompiler.CompilerJob(job.source, config, job.world),
+        )
+    end
+end
