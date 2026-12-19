@@ -56,9 +56,9 @@ end
 end
 
 @inline function load_params_linear!(
-        tape, p::Int32, slp::DeviceSLP{T}, start_p, target_p, t::T,
-    ) where {T}
-    t1 = one(T) - t
+        tape, p::Int32, slp::DeviceSLP{T}, start_p, target_p, t::TC,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    t1 = one(TC) - t
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
         tape[p, poff + i] = t * start_p[i] + t1 * target_p[i]
@@ -67,9 +67,9 @@ end
 end
 
 @inline function load_params_linear_dual!(
-        tape_v, tape_d, p::Int32, slp::DeviceSLP{T}, start_p, target_p, t::T,
-    ) where {T}
-    t1 = one(T) - t
+        tape_v, tape_d, p::Int32, slp::DeviceSLP{T}, start_p, target_p, t::TC,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    t1 = one(TC) - t
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
         sp = start_p[i]
@@ -81,9 +81,9 @@ end
 end
 
 @inline function load_params_sweep!(
-        tape, p::Int32, slp::DeviceSLP{T}, start_p, target_ps, col::Int32, t::T,
-    ) where {T}
-    t1 = one(T) - t
+        tape, p::Int32, slp::DeviceSLP{T}, start_p, target_ps, col::Int32, t::TC,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    t1 = one(TC) - t
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
         tape[p, poff + i] = t * start_p[i] + t1 * target_ps[i, col]
@@ -92,9 +92,9 @@ end
 end
 
 @inline function load_params_sweep_dual!(
-        tape_v, tape_d, p::Int32, slp::DeviceSLP{T}, start_p, target_ps, col::Int32, t::T,
-    ) where {T}
-    t1 = one(T) - t
+        tape_v, tape_d, p::Int32, slp::DeviceSLP{T}, start_p, target_ps, col::Int32, t::TC,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    t1 = one(TC) - t
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
         sp = start_p[i]
@@ -107,9 +107,9 @@ end
 
 # Coalesced SoA batch parameter loads: start_ps/target_ps have shape (N, np).
 @inline function load_params_batch!(
-        tape, p::Int32, slp::DeviceSLP{T}, start_ps, target_ps, row::Int32, t::T,
-    ) where {T}
-    t1 = one(T) - t
+        tape, p::Int32, slp::DeviceSLP{T}, start_ps, target_ps, row::Int32, t::TC,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    t1 = one(TC) - t
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
         tape[p, poff + i] = t * start_ps[row, i] + t1 * target_ps[row, i]
@@ -118,9 +118,9 @@ end
 end
 
 @inline function load_params_batch_dual!(
-        tape_v, tape_d, p::Int32, slp::DeviceSLP{T}, start_ps, target_ps, row::Int32, t::T,
-    ) where {T}
-    t1 = one(T) - t
+        tape_v, tape_d, p::Int32, slp::DeviceSLP{T}, start_ps, target_ps, row::Int32, t::TC,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    t1 = one(TC) - t
     poff = slp.param_offset
     @inbounds for i in Int32(1):slp.np
         sp = start_ps[row, i]
@@ -355,38 +355,38 @@ end
 # Load time-dependent parameters into `tape` once per continuation step (outside the
 # Newton loop, since `t` or `τ` is constant across all Newton iterations of a step).
 @inline prepare_step_params!(
-    tape, p::Int32, item_idx::Int32, t::T, ::DeviceTotalDegreeHomotopy{T},
-) where {T} = nothing
+    tape, p::Int32, item_idx::Int32, t::TC, ::DeviceTotalDegreeHomotopy{T},
+) where {T, TC <: Union{T, Complex{T}}} = nothing
 
 @inline prepare_step_params!(
-    tape, p::Int32, item_idx::Int32, t::T, ::DeviceStartTargetHomotopy{T},
-) where {T} = nothing
+    tape, p::Int32, item_idx::Int32, t::TC, ::DeviceStartTargetHomotopy{T},
+) where {T, TC <: Union{T, Complex{T}}} = nothing
 
 @inline function prepare_step_params!(
-        tape, p::Int32, item_idx::Int32, t::T, H::DeviceParameterHomotopy{T},
-    ) where {T}
+        tape, p::Int32, item_idx::Int32, t::TC, H::DeviceParameterHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     load_params_linear!(tape, p, H.target_jac, H.start_p, H.target_p, t)
     return nothing
 end
 
 @inline function prepare_step_params!(
-        tape, p::Int32, item_idx::Int32, t::T, H::DeviceParameterSweepHomotopy{T},
-    ) where {T}
+        tape, p::Int32, item_idx::Int32, t::TC, H::DeviceParameterSweepHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     col = cld(item_idx, H.n_starts) - H.first_target + Int32(1)
     load_params_sweep!(tape, p, H.target_jac, H.start_p, H.target_ps, col, t)
     return nothing
 end
 
 @inline function prepare_step_params!(
-        tape, p::Int32, item_idx::Int32, t::T, H::DevicePolyhedralHomotopy{T},
-    ) where {T}
+        tape, p::Int32, item_idx::Int32, t::TC, H::DevicePolyhedralHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     load_params_linear!(tape, p, H.target_jac, H.start_p, H.target_p, t)
     return nothing
 end
 
 @inline function prepare_step_params!(
-        tape, p::Int32, item_idx::Int32, t::T, H::DeviceMonodromyHomotopy{T},
-    ) where {T}
+        tape, p::Int32, item_idx::Int32, t::TC, H::DeviceMonodromyHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     load_params_batch!(tape, p, H.target_jac, H.start_ps, H.target_ps, item_idx, t)
     return nothing
 end
@@ -399,43 +399,43 @@ end
 end
 
 @inline function load_homotopy_params_dual!(
-        tape_v, tape_d, p::Int32, item_idx::Int32, t::T, H::DeviceParameterHomotopy{T},
-    ) where {T}
+        tape_v, tape_d, p::Int32, item_idx::Int32, t::TC, H::DeviceParameterHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     load_params_linear_dual!(tape_v, tape_d, p, H.target_eval, H.start_p, H.target_p, t)
     return nothing
 end
 
 @inline function load_homotopy_params_dual!(
-        tape_v, tape_d, p::Int32, item_idx::Int32, t::T, H::DeviceParameterSweepHomotopy{T},
-    ) where {T}
+        tape_v, tape_d, p::Int32, item_idx::Int32, t::TC, H::DeviceParameterSweepHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     col = cld(item_idx, H.n_starts) - H.first_target + Int32(1)
     load_params_sweep_dual!(tape_v, tape_d, p, H.target_eval, H.start_p, H.target_ps, col, t)
     return nothing
 end
 
 @inline function load_homotopy_params_dual!(
-        tape_v, tape_d, p::Int32, item_idx::Int32, t::T, H::DevicePolyhedralHomotopy{T},
-    ) where {T}
+        tape_v, tape_d, p::Int32, item_idx::Int32, t::TC, H::DevicePolyhedralHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     load_params_linear_dual!(tape_v, tape_d, p, H.target_eval, H.start_p, H.target_p, t)
     return nothing
 end
 
 @inline function load_homotopy_params_dual!(
-        tape_v, tape_d, p::Int32, item_idx::Int32, t::T, H::DeviceMonodromyHomotopy{T},
-    ) where {T}
+        tape_v, tape_d, p::Int32, item_idx::Int32, t::TC, H::DeviceMonodromyHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
     load_params_batch_dual!(tape_v, tape_d, p, H.target_eval, H.start_ps, H.target_ps, item_idx, t)
     return nothing
 end
 
 # Residual + Jacobian at (x_in, t) assuming `prepare_step_params!` was already called for `t`.
 @inline function eval_homotopy_jac_soa!(
-        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::T,
+        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::TC,
         p::Int32, item_idx::Int32, H::DeviceTotalDegreeHomotopy{T}, compute_ht::Bool,
-    ) where {T}
+    ) where {T, TC <: Union{T, Complex{T}}}
     n = H.n
     @inbounds begin
         eval_target_jac_into!(r_out, J_out, u_work, J_work, tape, x_in, p, H)
-        t1 = one(T) - t
+        t1 = one(TC) - t
         γt = H.γ * t
         for j in Int32(1):n, i in Int32(1):n
             J_out[p, i, j] = t1 * J_out[p, i, j]
@@ -458,9 +458,9 @@ end
 end
 
 @inline function eval_homotopy_jac_soa!(
-        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::T,
+        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::TC,
         p::Int32, item_idx::Int32, H::DeviceStartTargetHomotopy{T}, compute_ht::Bool,
-    ) where {T}
+    ) where {T, TC <: Union{T, Complex{T}}}
     n = H.n
     @inbounds begin
         eval_target_jac_into!(r_out, J_out, u_work, J_work, tape, x_in, p, H)
@@ -470,7 +470,7 @@ end
         extract_slp_u!(u_work, tape, p, sslp)
         extract_slp_J!(J_work, tape, p, sslp)
         m_hom = sslp.m
-        t1 = one(T) - t
+        t1 = one(TC) - t
         γt = H.γ * t
         for i in Int32(1):m_hom
             gi = u_work[p, i]
@@ -508,7 +508,7 @@ end
 end
 
 @inline function eval_homotopy_jac_soa!(
-        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::T,
+        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::TC,
         p::Int32, item_idx::Int32,
         H::Union{
             DeviceParameterHomotopy{T},
@@ -516,15 +516,15 @@ end
             DeviceMonodromyHomotopy{T},
         },
         compute_ht::Bool,
-    ) where {T}
+    ) where {T, TC <: Union{T, Complex{T}}}
     eval_param_homotopy_jac_common!(r_out, J_out, tape, x_in, p, H)
     return nothing
 end
 
 @inline function eval_homotopy_jac_soa!(
-        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::T,
+        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::TC,
         p::Int32, item_idx::Int32, H::DevicePolyhedralHomotopy{T}, compute_ht::Bool,
-    ) where {T}
+    ) where {T, TC <: Union{T, Complex{T}}}
     slp = H.target_jac
     load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
@@ -535,14 +535,14 @@ end
 
 # Exact ∂H/∂t for parameter-driven homotopies via forward-mode dual SLP evaluation.
 @inline eval_homotopy_param_ht_soa!(
-    ht_out, tape_res, tape_d, x_in, t::T, p::Int32, item_idx::Int32,
+    ht_out, tape_res, tape_d, x_in, t::TC, p::Int32, item_idx::Int32,
     ::Union{DeviceTotalDegreeHomotopy{T}, DeviceStartTargetHomotopy{T}},
-) where {T} = nothing
+) where {T, TC <: Union{T, Complex{T}}} = nothing
 
 @inline function eval_homotopy_param_ht_soa!(
-        ht_out, tape_res, tape_d, x_in, t::T,
+        ht_out, tape_res, tape_d, x_in, t::TC,
         p::Int32, item_idx::Int32, H::AbstractDeviceHomotopy{T},
-    ) where {T}
+    ) where {T, TC <: Union{T, Complex{T}}}
     ev_slp = H.target_eval
     load_slp_vars!(tape_res, x_in, p, ev_slp)
     load_homotopy_params_dual!(tape_res, tape_d, p, item_idx, t, H)
@@ -829,5 +829,136 @@ end
     load_slp_vars!(tape, x_in, p, slp)
     run_slp_tape!(tape, p, slp)
     extract_slp_u!(r_out, tape, p, slp)
+    return nothing
+end
+
+# Fused 3-segment monodromy loop evaluators (seg 1: p0->p1, seg 2: p1->p2, seg 3: p2->p0).
+@inline function prepare_monodromy_seg_params!(
+        tape, p::Int32, seg::Int32, t::T, H::DeviceMonodromyLoop{T},
+    ) where {T}
+    if seg == Int32(1)
+        load_params_batch!(tape, p, H.target_jac, H.p0s, H.p1s, p, t)
+    elseif seg == Int32(2)
+        load_params_batch!(tape, p, H.target_jac, H.p1s, H.p2s, p, t)
+    else
+        load_params_batch!(tape, p, H.target_jac, H.p2s, H.p0s, p, t)
+    end
+    return nothing
+end
+
+@inline function eval_monodromy_seg_ht_soa!(
+        ht_out, tape_res, tape_d, x_in, t::T, p::Int32, seg::Int32,
+        H::DeviceMonodromyLoop{T},
+    ) where {T}
+    ev_slp = H.target_eval
+    load_slp_vars!(tape_res, x_in, p, ev_slp)
+    if seg == Int32(1)
+        load_params_batch_dual!(tape_res, tape_d, p, ev_slp, H.p0s, H.p1s, p, t)
+    elseif seg == Int32(2)
+        load_params_batch_dual!(tape_res, tape_d, p, ev_slp, H.p1s, H.p2s, p, t)
+    else
+        load_params_batch_dual!(tape_res, tape_d, p, ev_slp, H.p2s, H.p0s, p, t)
+    end
+    run_slp_dual_tape!(tape_res, tape_d, p, ev_slp)
+    extract_slp_u_dual!(ht_out, tape_d, p, ev_slp)
+    @inbounds for i in (ev_slp.m + Int32(1)):H.n
+        ht_out[p, i] = zero(Complex{T})
+    end
+    return nothing
+end
+
+# Dual Jacobian extraction for zero-recompile LVZ corank-1 deflation:
+# evaluates `F(x)`, `J(x)`, and `H_v(x) = D_x(J(x) * v)` in a single dual pass over
+# `H.target_jac` at `t = 0`.
+@inline function extract_slp_J_dual!(H_out, tape_d, p::Int32, slp::DeviceSLP{T}) where {T}
+    @inbounds begin
+        for j in Int32(1):slp.n, i in Int32(1):slp.m
+            H_out[p, i, j] = zero(Complex{T})
+        end
+        for idx in Int32(1):slp.n_U
+            a = slp.U_assignments[idx]
+            s = a.slot
+            if s > Int32(0)
+                H_out[p, a.row, a.col] = tape_d[p, s]
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function zero_dual_params!(tape_d, p::Int32, slp::DeviceSLP{T}) where {T}
+    z = zero(Complex{T})
+    poff = slp.param_offset
+    @inbounds for i in Int32(1):slp.np
+        tape_d[p, poff + i] = z
+    end
+    return nothing
+end
+
+@inline function fold_randomized_mat_soa!(
+        M_out, M_full, A, perm, p::Int32, n::Int32, m_full::Int32,
+    )
+    extra = m_full - n
+    @inbounds for j in Int32(1):n, i in Int32(1):n
+        acc = M_full[p, perm[i], j]
+        for q in Int32(1):extra
+            acc += A[i, q] * M_full[p, perm[n + q], j]
+        end
+        M_out[p, i, j] = acc
+    end
+    return nothing
+end
+
+@inline function eval_target_jac_dual_soa!(
+        r_out, J_out, H_v_out, u_work, J_work, H_work, tape_v, tape_d, x_in, v_in,
+        p::Int32, item_idx::Int32, H::AbstractDeviceHomotopy{T},
+    ) where {T}
+    slp = H.target_jac
+    n = H.n
+    prepare_step_params!(tape_v, p, item_idx, zero(T), H)
+    zero_dual_params!(tape_d, p, slp)
+    voff = slp.var_offset
+    @inbounds for i in Int32(1):n
+        tape_v[p, voff + i] = x_in[p, i]
+        tape_d[p, voff + i] = v_in[p, i]
+    end
+    run_slp_dual_tape!(tape_v, tape_d, p, slp)
+
+    if (H isa DeviceTotalDegreeHomotopy || H isa DeviceStartTargetHomotopy) && H.has_rand
+        extract_slp_u!(u_work, tape_v, p, slp)
+        extract_slp_J!(J_work, tape_v, p, slp)
+        extract_slp_J_dual!(H_work, tape_d, p, slp)
+        append_linear_rows_soa!(u_work, J_work, x_in, p, H.target_rows, slp.m, n, true)
+        @inbounds for r in Int32(1):H.target_rows.nrows, j in Int32(1):n
+            H_work[p, slp.m + r, j] = zero(Complex{T})
+        end
+        fold_randomized_soa!(r_out, J_out, u_work, J_work, H.rand_A, H.rand_perm, p, n, H.m_target_full)
+        fold_randomized_mat_soa!(H_v_out, H_work, H.rand_A, H.rand_perm, p, n, H.m_target_full)
+        if H isa DeviceStartTargetHomotopy
+            m_hom = H.start_jac.m
+            append_linear_rows_soa!(r_out, J_out, x_in, p, H.homotopy_rows, m_hom, n, true)
+            @inbounds for r in Int32(1):H.homotopy_rows.nrows, j in Int32(1):n
+                H_v_out[p, m_hom + r, j] = zero(Complex{T})
+            end
+        end
+    else
+        extract_slp_u!(r_out, tape_v, p, slp)
+        extract_slp_J!(J_out, tape_v, p, slp)
+        extract_slp_J_dual!(H_v_out, tape_d, p, slp)
+        if H isa DevicePolyhedralHomotopy
+            return nothing
+        end
+        append_linear_rows_soa!(r_out, J_out, x_in, p, H.target_rows, slp.m, n, true)
+        @inbounds for r in Int32(1):H.target_rows.nrows, j in Int32(1):n
+            H_v_out[p, slp.m + r, j] = zero(Complex{T})
+        end
+        if !(H isa DeviceTotalDegreeHomotopy)
+            m_hom = H isa DeviceStartTargetHomotopy ? H.start_jac.m : slp.m + H.target_rows.nrows
+            append_linear_rows_soa!(r_out, J_out, x_in, p, H.homotopy_rows, m_hom, n, true)
+            @inbounds for r in Int32(1):H.homotopy_rows.nrows, j in Int32(1):n
+                H_v_out[p, m_hom + r, j] = zero(Complex{T})
+            end
+        end
+    end
     return nothing
 end
