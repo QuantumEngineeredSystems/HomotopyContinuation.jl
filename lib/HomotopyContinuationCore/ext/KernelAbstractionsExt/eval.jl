@@ -40,6 +40,14 @@ end
     tape, tape_res, tape_d, p::Int32, ::DeviceStartTargetHomotopy,
 ) = nothing
 
+@inline preload_homotopy_tapes!(
+    tape, tape_res, tape_d, p::Int32, ::DeviceExtrinsicSubspaceHomotopy,
+) = nothing
+
+@inline preload_homotopy_tapes!(
+    tape, tape_res, tape_d, p::Int32, ::DeviceIntrinsicSubspaceHomotopy,
+) = nothing
+
 @inline function preload_homotopy_tapes!(
         tape, tape_res, tape_d, p::Int32, H::AbstractDeviceHomotopy,
     )
@@ -362,6 +370,14 @@ end
     tape, p::Int32, item_idx::Int32, t::TC, ::DeviceStartTargetHomotopy{T},
 ) where {T, TC <: Union{T, Complex{T}}} = nothing
 
+@inline prepare_step_params!(
+    tape, p::Int32, item_idx::Int32, t::TC, ::DeviceExtrinsicSubspaceHomotopy{T},
+) where {T, TC <: Union{T, Complex{T}}} = nothing
+
+@inline prepare_step_params!(
+    tape, p::Int32, item_idx::Int32, t::TC, ::DeviceIntrinsicSubspaceHomotopy{T},
+) where {T, TC <: Union{T, Complex{T}}} = nothing
+
 @inline function prepare_step_params!(
         tape, p::Int32, item_idx::Int32, t::TC, H::DeviceParameterHomotopy{T},
     ) where {T, TC <: Union{T, Complex{T}}}
@@ -533,11 +549,201 @@ end
     return nothing
 end
 
+@inline gpu_sincos(x::T) where {T <: AbstractFloat} = sincos(x)
+@inline function gpu_sincos(z::Complex{T}) where {T <: AbstractFloat}
+    a, b = reim(z)
+    sa, ca = sincos(a)
+    sh = sinh(b)
+    ch = cosh(b)
+    return (Complex{T}(sa * ch, ca * sh), Complex{T}(ca * ch, -sa * sh))
+end
+
+@inline function append_linear_rows_from_tape_soa!(
+        u_out, J_out, tape, voff::Int32, p::Int32, rows::DeviceLinearRows{T},
+        row_offset::Int32, n_amb::Int32, write_jac::Bool,
+    ) where {T}
+    nrows = rows.nrows
+    nrows == Int32(0) && return nothing
+    @inbounds for r in Int32(1):nrows
+        row = row_offset + r
+        if write_jac
+            for j in Int32(1):n_amb
+                J_out[p, row, j] = zero(Complex{T})
+            end
+        end
+        acc = -rows.rhs[r]
+        lo = rows.offsets[r]
+        hi = rows.offsets[r + Int32(1)] - Int32(1)
+        for idx in lo:hi
+            v = rows.vars[idx]
+            c = rows.coeffs[idx]
+            acc += c * tape[p, voff + v]
+            if write_jac
+                J_out[p, row, v] = c
+            end
+        end
+        u_out[p, row] = acc
+    end
+    return nothing
+end
+
+@inline function load_intrinsic_x!(
+        tape, x_in, t::TC, p::Int32, slp::DeviceSLP{T},
+        H::DeviceIntrinsicSubspaceHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
+    voff = slp.var_offset
+    n_amb = H.n_amb
+    d = H.n
+    @inbounds begin
+        for i in Int32(1):n_amb
+            tape[p, voff + i] = H.b0[i] + t * H.a_minus_b[i]
+        end
+        for j in Int32(1):d
+            s, c = gpu_sincos(t * H.Θ[j])
+            uj = x_in[p, j]
+            for i in Int32(1):n_amb
+                tape[p, voff + i] += (H.Q_cos[i, j] * c + H.Q[i, j] * s) * uj
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function eval_homotopy_jac_soa!(
+        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::TC,
+        p::Int32, item_idx::Int32, H::DeviceExtrinsicSubspaceHomotopy{T}, compute_ht::Bool,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    slp = H.target_jac
+    n = H.n
+    load_slp_vars!(tape, x_in, p, slp)
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    extract_slp_J!(J_out, tape, p, slp)
+    append_linear_rows_soa!(r_out, J_out, x_in, p, H.target_rows, slp.m, n, true)
+    row0 = slp.m + H.target_rows.nrows
+    @inbounds begin
+        if compute_ht
+            for i in Int32(1):row0
+                ht_out[p, i] = zero(Complex{T})
+            end
+        end
+        for j in Int32(1):H.k
+            row = row0 + j
+            θ = H.Θ[j]
+            s, c = gpu_sincos(t * θ)
+            acc = -(H.b0[j] + t * H.a_minus_b[j])
+            if compute_ht
+                ċ = -s * θ
+                ṡ = c * θ
+                ht_acc = -H.a_minus_b[j]
+                for i in Int32(1):n
+                    qci = H.Q_cos[i, j]
+                    qi = H.Q[i, j]
+                    g = qci * c + qi * s
+                    xi = x_in[p, i]
+                    acc += g * xi
+                    J_out[p, row, i] = g
+                    ht_acc += (qci * ċ + qi * ṡ) * xi
+                end
+                ht_out[p, row] = ht_acc
+            else
+                for i in Int32(1):n
+                    g = H.Q_cos[i, j] * c + H.Q[i, j] * s
+                    acc += g * x_in[p, i]
+                    J_out[p, row, i] = g
+                end
+            end
+            r_out[p, row] = acc
+        end
+        m_hom = row0 + H.k
+        append_linear_rows_soa!(r_out, J_out, x_in, p, H.homotopy_rows, m_hom, n, true)
+        if compute_ht
+            for i in (m_hom + Int32(1)):n
+                ht_out[p, i] = zero(Complex{T})
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function eval_homotopy_jac_soa!(
+        r_out, J_out, ht_out, u_work, J_work, tape, x_in, t::TC,
+        p::Int32, item_idx::Int32, H::DeviceIntrinsicSubspaceHomotopy{T}, compute_ht::Bool,
+    ) where {T, TC <: Union{T, Complex{T}}}
+    slp = H.target_jac
+    d = H.n
+    n_amb = H.n_amb
+    load_intrinsic_x!(tape, x_in, t, p, slp, H)
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    extract_slp_J!(J_work, tape, p, slp)
+    append_linear_rows_from_tape_soa!(
+        r_out, J_work, tape, slp.var_offset, p, H.target_rows, slp.m, n_amb, true,
+    )
+    @inbounds for j in Int32(1):d
+        s, c = gpu_sincos(t * H.Θ[j])
+        for row in Int32(1):d
+            acc = zero(Complex{T})
+            for i in Int32(1):n_amb
+                acc += J_work[p, row, i] * (H.Q_cos[i, j] * c + H.Q[i, j] * s)
+            end
+            J_out[p, row, j] = acc
+        end
+    end
+    return nothing
+end
+
 # Exact ∂H/∂t for parameter-driven homotopies via forward-mode dual SLP evaluation.
 @inline eval_homotopy_param_ht_soa!(
     ht_out, tape_res, tape_d, x_in, t::TC, p::Int32, item_idx::Int32,
-    ::Union{DeviceTotalDegreeHomotopy{T}, DeviceStartTargetHomotopy{T}},
+    ::Union{
+        DeviceTotalDegreeHomotopy{T},
+        DeviceStartTargetHomotopy{T},
+        DeviceExtrinsicSubspaceHomotopy{T},
+    },
 ) where {T, TC <: Union{T, Complex{T}}} = nothing
+
+@inline function eval_homotopy_param_ht_soa!(
+        ht_out, tape_res, tape_d, x_in, t::TC,
+        p::Int32, item_idx::Int32, H::DeviceIntrinsicSubspaceHomotopy{T},
+    ) where {T, TC <: Union{T, Complex{T}}}
+    ev_slp = H.target_eval
+    voff = ev_slp.var_offset
+    n_amb = H.n_amb
+    d = H.n
+    @inbounds begin
+        for i in Int32(1):n_amb
+            tape_res[p, voff + i] = H.b0[i] + t * H.a_minus_b[i]
+            tape_d[p, voff + i] = H.a_minus_b[i]
+        end
+        for j in Int32(1):d
+            θ = H.Θ[j]
+            s, c = gpu_sincos(t * θ)
+            ċ = -s * θ
+            ṡ = c * θ
+            uj = x_in[p, j]
+            for i in Int32(1):n_amb
+                qci = H.Q_cos[i, j]
+                qi = H.Q[i, j]
+                tape_res[p, voff + i] += (qci * c + qi * s) * uj
+                tape_d[p, voff + i] += (qci * ċ + qi * ṡ) * uj
+            end
+        end
+    end
+    run_slp_dual_tape!(tape_res, tape_d, p, ev_slp)
+    extract_slp_u_dual!(ht_out, tape_d, p, ev_slp)
+    rows = H.target_rows
+    @inbounds for r in Int32(1):rows.nrows
+        acc = zero(Complex{T})
+        lo = rows.offsets[r]
+        hi = rows.offsets[r + Int32(1)] - Int32(1)
+        for idx in lo:hi
+            acc += rows.coeffs[idx] * tape_d[p, voff + rows.vars[idx]]
+        end
+        ht_out[p, ev_slp.m + r] = acc
+    end
+    return nothing
+end
 
 @inline function eval_homotopy_param_ht_soa!(
         ht_out, tape_res, tape_d, x_in, t::TC,
@@ -684,6 +890,53 @@ end
     return nothing
 end
 
+@inline function eval_target_res_only_soa!(
+        r_out, u_work, tape, x_in, p::Int32, item_idx::Int32,
+        H::DeviceExtrinsicSubspaceHomotopy{T},
+    ) where {T}
+    slp = H.target_eval
+    n = H.n
+    load_slp_vars!(tape, x_in, p, slp)
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    append_linear_rows_res_soa!(r_out, x_in, p, H.target_rows, slp.m)
+    row0 = slp.m + H.target_rows.nrows
+    @inbounds for j in Int32(1):H.k
+        acc = -H.b0[j]
+        for i in Int32(1):n
+            acc += H.Q_cos[i, j] * x_in[p, i]
+        end
+        r_out[p, row0 + j] = acc
+    end
+    append_linear_rows_res_soa!(r_out, x_in, p, H.homotopy_rows, row0 + H.k)
+    return nothing
+end
+
+@inline function eval_target_res_only_soa!(
+        r_out, u_work, tape, x_in, p::Int32, item_idx::Int32,
+        H::DeviceIntrinsicSubspaceHomotopy{T},
+    ) where {T}
+    slp = H.target_eval
+    voff = slp.var_offset
+    n_amb = H.n_amb
+    d = H.n
+    @inbounds begin
+        for i in Int32(1):n_amb
+            acc = H.b0[i]
+            for j in Int32(1):d
+                acc += H.Q_cos[i, j] * x_in[p, j]
+            end
+            tape[p, voff + i] = acc
+        end
+    end
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    append_linear_rows_from_tape_soa!(
+        r_out, r_out, tape, voff, p, H.target_rows, slp.m, n_amb, false,
+    )
+    return nothing
+end
+
 # Load time-dependent parameters at `t` into `tape_res` for residual-only `target_eval`
 # (used by mixed-precision Newton-IR).
 @inline prepare_eval_step_params!(
@@ -692,6 +945,14 @@ end
 
 @inline prepare_eval_step_params!(
     tape, p::Int32, item_idx::Int32, t::T, ::DeviceStartTargetHomotopy{T},
+) where {T} = nothing
+
+@inline prepare_eval_step_params!(
+    tape, p::Int32, item_idx::Int32, t::T, ::DeviceExtrinsicSubspaceHomotopy{T},
+) where {T} = nothing
+
+@inline prepare_eval_step_params!(
+    tape, p::Int32, item_idx::Int32, t::T, ::DeviceIntrinsicSubspaceHomotopy{T},
 ) where {T} = nothing
 
 @inline function prepare_eval_step_params!(
@@ -832,6 +1093,72 @@ end
     return nothing
 end
 
+@inline function eval_homotopy_res_soa!(
+        r_out, ht_out, u_work, tape, x_in, t::T,
+        p::Int32, item_idx::Int32, H::DeviceExtrinsicSubspaceHomotopy{T}, compute_ht::Bool,
+    ) where {T}
+    slp = H.target_eval
+    n = H.n
+    load_slp_vars!(tape, x_in, p, slp)
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    append_linear_rows_res_soa!(r_out, x_in, p, H.target_rows, slp.m)
+    row0 = slp.m + H.target_rows.nrows
+    @inbounds begin
+        if compute_ht
+            for i in Int32(1):row0
+                ht_out[p, i] = zero(Complex{T})
+            end
+        end
+        for j in Int32(1):H.k
+            row = row0 + j
+            θ = H.Θ[j]
+            s, c = gpu_sincos(t * θ)
+            acc = -(H.b0[j] + t * H.a_minus_b[j])
+            if compute_ht
+                ċ = -s * θ
+                ṡ = c * θ
+                ht_acc = -H.a_minus_b[j]
+                for i in Int32(1):n
+                    qci = H.Q_cos[i, j]
+                    qi = H.Q[i, j]
+                    xi = x_in[p, i]
+                    acc += (qci * c + qi * s) * xi
+                    ht_acc += (qci * ċ + qi * ṡ) * xi
+                end
+                ht_out[p, row] = ht_acc
+            else
+                for i in Int32(1):n
+                    acc += (H.Q_cos[i, j] * c + H.Q[i, j] * s) * x_in[p, i]
+                end
+            end
+            r_out[p, row] = acc
+        end
+        m_hom = row0 + H.k
+        append_linear_rows_res_soa!(r_out, x_in, p, H.homotopy_rows, m_hom)
+        if compute_ht
+            for i in (m_hom + Int32(1)):n
+                ht_out[p, i] = zero(Complex{T})
+            end
+        end
+    end
+    return nothing
+end
+
+@inline function eval_homotopy_res_soa!(
+        r_out, ht_out, u_work, tape, x_in, t::T,
+        p::Int32, item_idx::Int32, H::DeviceIntrinsicSubspaceHomotopy{T}, compute_ht::Bool,
+    ) where {T}
+    slp = H.target_eval
+    load_intrinsic_x!(tape, x_in, t, p, slp, H)
+    run_slp_tape!(tape, p, slp)
+    extract_slp_u!(r_out, tape, p, slp)
+    append_linear_rows_from_tape_soa!(
+        r_out, r_out, tape, slp.var_offset, p, H.target_rows, slp.m, H.n_amb, false,
+    )
+    return nothing
+end
+
 # Fused 3-segment monodromy loop evaluators (seg 1: p0->p1, seg 2: p1->p2, seg 3: p2->p0).
 @inline function prepare_monodromy_seg_params!(
         tape, p::Int32, seg::Int32, t::T, H::DeviceMonodromyLoop{T},
@@ -905,6 +1232,83 @@ end
             acc += A[i, q] * M_full[p, perm[n + q], j]
         end
         M_out[p, i, j] = acc
+    end
+    return nothing
+end
+
+@inline function eval_target_jac_dual_soa!(
+        r_out, J_out, H_v_out, u_work, J_work, H_work, tape_v, tape_d, x_in, v_in,
+        p::Int32, item_idx::Int32, H::DeviceExtrinsicSubspaceHomotopy{T},
+    ) where {T}
+    slp = H.target_jac
+    n = H.n
+    voff = slp.var_offset
+    @inbounds for i in Int32(1):n
+        tape_v[p, voff + i] = x_in[p, i]
+        tape_d[p, voff + i] = v_in[p, i]
+    end
+    run_slp_dual_tape!(tape_v, tape_d, p, slp)
+    extract_slp_u!(r_out, tape_v, p, slp)
+    extract_slp_J!(J_out, tape_v, p, slp)
+    extract_slp_J_dual!(H_v_out, tape_d, p, slp)
+    append_linear_rows_soa!(r_out, J_out, x_in, p, H.target_rows, slp.m, n, true)
+    row0 = slp.m + H.target_rows.nrows
+    @inbounds for j in Int32(1):H.k
+        row = row0 + j
+        acc = -H.b0[j]
+        for i in Int32(1):n
+            g = H.Q_cos[i, j]
+            acc += g * x_in[p, i]
+            J_out[p, row, i] = g
+        end
+        r_out[p, row] = acc
+    end
+    append_linear_rows_soa!(r_out, J_out, x_in, p, H.homotopy_rows, row0 + H.k, n, true)
+    @inbounds for row in (slp.m + Int32(1)):n, j in Int32(1):n
+        H_v_out[p, row, j] = zero(Complex{T})
+    end
+    return nothing
+end
+
+@inline function eval_target_jac_dual_soa!(
+        r_out, J_out, H_v_out, u_work, J_work, H_work, tape_v, tape_d, x_in, v_in,
+        p::Int32, item_idx::Int32, H::DeviceIntrinsicSubspaceHomotopy{T},
+    ) where {T}
+    slp = H.target_jac
+    d = H.n
+    n_amb = H.n_amb
+    voff = slp.var_offset
+    @inbounds for i in Int32(1):n_amb
+        acc_x = H.b0[i]
+        acc_v = zero(Complex{T})
+        for j in Int32(1):d
+            q = H.Q_cos[i, j]
+            acc_x += q * x_in[p, j]
+            acc_v += q * v_in[p, j]
+        end
+        tape_v[p, voff + i] = acc_x
+        tape_d[p, voff + i] = acc_v
+    end
+    run_slp_dual_tape!(tape_v, tape_d, p, slp)
+    extract_slp_u!(r_out, tape_v, p, slp)
+    extract_slp_J!(J_work, tape_v, p, slp)
+    extract_slp_J_dual!(H_work, tape_d, p, slp)
+    append_linear_rows_from_tape_soa!(
+        r_out, J_work, tape_v, voff, p, H.target_rows, slp.m, n_amb, true,
+    )
+    @inbounds for row in (slp.m + Int32(1)):d, i in Int32(1):n_amb
+        H_work[p, row, i] = zero(Complex{T})
+    end
+    @inbounds for j in Int32(1):d, row in Int32(1):d
+        acc_J = zero(Complex{T})
+        acc_H = zero(Complex{T})
+        for i in Int32(1):n_amb
+            q = H.Q_cos[i, j]
+            acc_J += J_work[p, row, i] * q
+            acc_H += H_work[p, row, i] * q
+        end
+        J_out[p, row, j] = acc_J
+        H_v_out[p, row, j] = acc_H
     end
     return nothing
 end

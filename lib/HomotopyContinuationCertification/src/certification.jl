@@ -1288,7 +1288,7 @@ function certify_candidates(
         p::CertificationParameters,
         cache::CertificationCache,
         alg::Certification{CertT},
-        exec::Union{SerialExecutor, ThreadedExecutor},
+        exec::Union{SerialExecutor, ThreadedExecutor, GPUExecutor},
         show_progress::Bool,
     ) where {CertT <: AbstractSolutionCertificate}
     m, n = size(F)
@@ -1357,6 +1357,39 @@ function (w::CertifySolutionsWork{CertT})(cache::CertificationCache, i::Int)::Ce
     )
 end
 
+function certify_all_gpu!(
+        certs::Vector{CertT},
+        F::System,
+        candidates::Vector{Vector{ComplexF64}},
+        p::CertificationParameters,
+        cache::CertificationCache,
+        alg::Certification{CertT},
+        exec::GPUExecutor,
+        progress::Progress,
+    )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
+    return certify_all!(
+        certs, F, candidates, p, cache, alg, fallback_executor(exec), progress,
+    )
+end
+
+function certify_all!(
+        certs::Vector{CertT},
+        F::System,
+        solution_candidates::AbstractVector{<:AbstractVector{<:Number}},
+        p::CertificationParameters,
+        cache::CertificationCache,
+        alg::Certification{CertT},
+        exec::GPUExecutor,
+        progress::Progress,
+    )::Nothing where {CertT <: AbstractSolutionCertificate, Progress}
+    N = length(solution_candidates)
+    N == 0 && return nothing
+    candidates = solution_candidates isa Vector{Vector{ComplexF64}} ?
+        solution_candidates :
+        Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in solution_candidates]
+    return certify_all_gpu!(certs, F, candidates, p, cache, alg, exec, progress)
+end
+
 function certify_all!(
         certs::Vector{CertT},
         F::System,
@@ -1410,7 +1443,9 @@ enclosure of `p`. This is a stronger statement than
 coefficients are already-rounded `ComplexF64` products of `p`.
 
 See [`Certification`](@ref) for the options. The `executor` is a
-[`SerialExecutor`](@ref) or a [`ThreadedExecutor`](@ref), the default;
+[`SerialExecutor`](@ref), a [`ThreadedExecutor`](@ref) (the default), or a
+[`GPUExecutor`](@ref) (which runs the `Float64` Krawczyk pass on device and falls back to
+its CPU executor for any uncertified candidates);
 certificates hold Arb data, which does not cross processes, so a
 `DistributedExecutor` is an `ArgumentError`.
 `show_progress = true` draws a progress bar.
@@ -1480,12 +1515,12 @@ function certify(
 end
 
 # Certificates hold Arb data, which does not cross processes.
-local_executor(exec::Union{SerialExecutor, ThreadedExecutor}) = exec
+local_executor(exec::Union{SerialExecutor, ThreadedExecutor, GPUExecutor}) = exec
 local_executor(exec::AbstractExecutor) = throw(
     ArgumentError(
-        "certification runs on a `SerialExecutor` or a `ThreadedExecutor`, not a " *
-            "$(nameof(typeof(exec))): certificates hold Arb data, which does not " *
-            "cross processes.",
+        "certification runs on a `SerialExecutor`, a `ThreadedExecutor`, or a " *
+            "`GPUExecutor`, not a $(nameof(typeof(exec))): certificates hold Arb data, " *
+            "which does not cross processes.",
     ),
 )
 
@@ -1868,6 +1903,26 @@ end
 function (r::FileDistinctReport)(i::Int, cert)::Nothing
     file_offered!(r.distinct, r.candidates[i], cert, r.next + i - 1, r.cache)
     next_progress!(r.progress)
+    return nothing
+end
+
+function add_all!(
+        d::DistinctCertifiedSolutions{T, C},
+        S::AbstractVector{<:AbstractVector{<:Number}},
+        next::Int,
+        cache::CertificationCache,
+        exec::GPUExecutor,
+        progress::Progress,
+    )::Nothing where {T, C, Progress}
+    N = length(S)
+    N == 0 && return nothing
+    candidates = Vector{ComplexF64}[convert(Vector{ComplexF64}, s) for s in S]
+    certs = Vector{C}(undef, N)
+    certify_all_gpu!(certs, d.system, candidates, d.parameters, cache, d.alg, exec, NoProgress())
+    for i in 1:N
+        file_offered!(d, candidates[i], certs[i], next + i - 1, cache)
+        next_progress!(progress)
+    end
     return nothing
 end
 

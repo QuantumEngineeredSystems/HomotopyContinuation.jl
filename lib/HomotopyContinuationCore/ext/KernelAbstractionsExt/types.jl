@@ -268,6 +268,62 @@ Adapt.@adapt_structure DeviceMonodromyHomotopy
 @inline has_param_ht(::DevicePolyhedralHomotopy)::Bool = true
 @inline has_param_ht(::DeviceMonodromyHomotopy)::Bool = true
 
+struct DeviceExtrinsicSubspaceHomotopy{T <: AbstractFloat, SLPJ, SLPE, MC, VR, VC, LR1, LR2} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    Q::MC
+    Q_cos::MC
+    Θ::VR
+    b0::VC
+    a_minus_b::VC
+    target_rows::LR1
+    homotopy_rows::LR2
+    n::Int32
+    k::Int32
+end
+
+function DeviceExtrinsicSubspaceHomotopy(
+        target_jac::DeviceSLP{T}, target_eval, Q, Q_cos, Θ, b0, a_minus_b,
+        target_rows, homotopy_rows, n::Int32, k::Int32,
+    ) where {T <: AbstractFloat}
+    return DeviceExtrinsicSubspaceHomotopy{
+        T, typeof(target_jac), typeof(target_eval), typeof(Q), typeof(Θ), typeof(b0),
+        typeof(target_rows), typeof(homotopy_rows),
+    }(target_jac, target_eval, Q, Q_cos, Θ, b0, a_minus_b, target_rows, homotopy_rows, n, k)
+end
+
+Adapt.@adapt_structure DeviceExtrinsicSubspaceHomotopy
+
+struct DeviceIntrinsicSubspaceHomotopy{T <: AbstractFloat, SLPJ, SLPE, MC, VR, VC, LR} <:
+    AbstractDeviceHomotopy{T}
+    target_jac::SLPJ
+    target_eval::SLPE
+    Q::MC
+    Q_cos::MC
+    Θ::VR
+    b0::VC
+    a_minus_b::VC
+    target_rows::LR
+    n::Int32
+    n_amb::Int32
+end
+
+function DeviceIntrinsicSubspaceHomotopy(
+        target_jac::DeviceSLP{T}, target_eval, Q, Q_cos, Θ, b0, a_minus_b,
+        target_rows, n::Int32, n_amb::Int32,
+    ) where {T <: AbstractFloat}
+    return DeviceIntrinsicSubspaceHomotopy{
+        T, typeof(target_jac), typeof(target_eval), typeof(Q), typeof(Θ), typeof(b0),
+        typeof(target_rows),
+    }(target_jac, target_eval, Q, Q_cos, Θ, b0, a_minus_b, target_rows, n, n_amb)
+end
+
+Adapt.@adapt_structure DeviceIntrinsicSubspaceHomotopy
+
+@inline has_fused_ht(::DeviceExtrinsicSubspaceHomotopy)::Bool = true
+@inline has_param_ht(::DeviceIntrinsicSubspaceHomotopy)::Bool = true
+
 function make_host_total_degree(
         ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
     ) where {T <: AbstractFloat, Ops}
@@ -347,6 +403,43 @@ function make_host_polyhedral(
         convert_rvec(T, spec.poly_tau0),
         spec.poly_cell_idx,
         Int32(spec.n),
+    )
+end
+
+function make_host_subspace_extrinsic(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    sub = spec.subspace
+    return DeviceExtrinsicSubspaceHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        convert_cmat(T, sub.Q),
+        convert_cmat(T, sub.Q_cos),
+        convert_rvec(T, sub.Θ),
+        convert_cvec(T, sub.b0),
+        convert_cvec(T, sub.a_minus_b),
+        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, spec.homotopy_rows),
+        Int32(spec.n),
+        Int32(length(sub.Θ)),
+    )
+end
+
+function make_host_subspace_intrinsic(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+    ) where {T <: AbstractFloat, Ops}
+    sub = spec.subspace
+    return DeviceIntrinsicSubspaceHomotopy(
+        make_host_slp(T, Ops, spec.target_jac),
+        make_host_slp(T, Ops, spec.target_eval),
+        convert_cmat(T, sub.Q),
+        convert_cmat(T, sub.Q_cos),
+        convert_rvec(T, sub.Θ),
+        convert_cvec(T, sub.b0),
+        convert_cvec(T, sub.a_minus_b),
+        make_host_linear_rows(T, spec.target_rows),
+        Int32(spec.n),
+        Int32(spec.target_jac.n),
     )
 end
 
@@ -507,7 +600,7 @@ function allocate_batch_buffers(
         tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
     ) where {T <: AbstractFloat}
     mw = need_work ? m_work : 1
-    nw = need_work ? n : 1
+    nw = need_work ? m_work : 1
     tr_len = need_dual ? max(tape_res_len, 1) : 1
     return PathBatchBuffers(
         allocate(backend, Complex{T}, N, n),
@@ -571,7 +664,7 @@ function allocate_polish_buffers(
         backend::Backend, N::Int, n::Int, m_work::Int, tape_jac_len::Int, need_work::Bool,
     )
     mw = need_work ? m_work : 1
-    nw = need_work ? n : 1
+    nw = need_work ? m_work : 1
     return PolishBuffers(
         allocate(backend, ComplexF64, N, n),
         allocate(backend, ComplexF64, N, n),
@@ -716,7 +809,7 @@ function allocate_mixed_batch_buffers(
         tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
     )
     mw = need_work ? m_work : 1
-    nw = need_work ? n : 1
+    nw = need_work ? m_work : 1
     tr_len = need_work ? max(tape_res_len, tape_jac_len, 1) : max(tape_res_len, 1)
     td_len = need_dual ? tr_len : 1
     return MixedBatchBuffers(
@@ -788,7 +881,7 @@ function allocate_extended_polish_buffers(
         tape_jac_len::Int, tape_eval_len::Int, need_work::Bool,
     ) where {TE <: AbstractFloat, TL <: AbstractFloat}
     mw = need_work ? m_work : 1
-    nw = need_work ? n : 1
+    nw = need_work ? m_work : 1
     return ExtendedPolishBuffers(
         allocate(backend, Complex{TE}, N, n),
         allocate(backend, Complex{TE}, N, n),
@@ -856,7 +949,7 @@ function allocate_endgame_buffers(
         tape_jac_len::Int, tape_res_len::Int, need_work::Bool,
     )
     mw = need_work ? m_work : 1
-    nw = need_work ? n : 1
+    nw = need_work ? m_work : 1
     tlen = max(tape_jac_len, tape_res_len, 1)
     can_lvz = n <= MAX_LVZ_VARS
     n_qr = can_lvz ? 2 * n : 1

@@ -12,6 +12,8 @@ Classification of a work unit lowered for [`GPUExecutor`](@ref):
 * `POLYHEDRAL`: two-phase polyhedral homotopy (Phase 1 log-time toric homotopy per mixed
   cell followed by Phase 2 coefficient homotopy).
 * `MONODROMY_LOOP`: 3-segment vector-parameter monodromy loop `p -> p₁ -> p₂ -> p`.
+* `SUBSPACE_EXTRINSIC`: Grassmannian geodesic moving extrinsic affine slice rows.
+* `SUBSPACE_INTRINSIC`: Grassmannian geodesic in intrinsic subspace coordinates.
 """
 @enumx GPUHomotopyKind::Int8 begin
     UNSUPPORTED
@@ -21,6 +23,8 @@ Classification of a work unit lowered for [`GPUExecutor`](@ref):
     PARAMETER_SWEEP
     POLYHEDRAL
     MONODROMY_LOOP
+    SUBSPACE_EXTRINSIC
+    SUBSPACE_INTRINSIC
 end
 
 """
@@ -169,6 +173,30 @@ function chart_linear_rows(chart::AffineChart)::GPULinearRows
 end
 
 """
+    GPUSubspaceData
+
+Grassmannian geodesic data for [`GPUHomotopyKind`](@ref)`.SUBSPACE_EXTRINSIC` and
+`SUBSPACE_INTRINSIC`. Empty when `isempty(Θ)`.
+"""
+struct GPUSubspaceData
+    Q::Matrix{ComplexF64}
+    Q_cos::Matrix{ComplexF64}
+    γ1::Matrix{ComplexF64}
+    Θ::Vector{Float64}
+    a0::Vector{ComplexF64}
+    b0::Vector{ComplexF64}
+    a_minus_b::Vector{ComplexF64}
+    intrinsic::Bool
+end
+
+const EMPTY_F64_MAT = Matrix{Float64}(undef, 0, 0)
+const EMPTY_CF64_MAT = Matrix{ComplexF64}(undef, 0, 0)
+const EMPTY_GPU_SUBSPACE = GPUSubspaceData(
+    EMPTY_CF64_MAT, EMPTY_CF64_MAT, EMPTY_CF64_MAT,
+    Float64[], ComplexF64[], ComplexF64[], ComplexF64[], false,
+)
+
+"""
     GPUHomotopySpec
 
 Concrete lowered description of a [`PathWork`](@ref) unit for [`GPUExecutor`](@ref).
@@ -196,6 +224,7 @@ struct GPUHomotopySpec
     poly_w_max::Vector{Float64}
     poly_tau0::Vector{Float64}
     poly_cell_idx::Vector{Int32}
+    subspace::GPUSubspaceData
     starts::Vector{Vector{ComplexF64}}
     selected_idxs::Vector{Int}
     chart::AffineChart
@@ -204,9 +233,6 @@ struct GPUHomotopySpec
     n::Int
     m_target_full::Int
 end
-
-const EMPTY_F64_MAT = Matrix{Float64}(undef, 0, 0)
-const EMPTY_CF64_MAT = Matrix{ComplexF64}(undef, 0, 0)
 
 function unsupported_gpu_spec()::GPUHomotopySpec
     eslp = empty_gpu_slp()
@@ -219,6 +245,7 @@ function unsupported_gpu_spec()::GPUHomotopySpec
         0, 1, erows, erows,
         EMPTY_CF64_MAT, Int32[],
         EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+        EMPTY_GPU_SUBSPACE,
         Vector{ComplexF64}[], Int[], AffineChart(),
         TrackerOptions(), EndgameOptions(), 0, 0,
     )
@@ -334,6 +361,7 @@ function gpu_polyhedral_spec(
         empty_gpu_linear_rows(), empty_gpu_linear_rows(),
         EMPTY_CF64_MAT, Int32[],
         poly_w, poly_w_max, poly_tau0, poly_cell_idx,
+        EMPTY_GPU_SUBSPACE,
         starts, selected_idxs, AffineChart(),
         tracker_options, endgame_options,
         n, n,
@@ -369,6 +397,7 @@ function gpu_monodromy_spec(
         sys_l.rows, h_rows,
         EMPTY_CF64_MAT, Int32[],
         EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+        EMPTY_GPU_SUBSPACE,
         Vector{ComplexF64}[], Int[], chart,
         tracker_options, endgame_options,
         n, sys_l.m_full,
@@ -411,6 +440,7 @@ function lower_tracking_plan(
                 target.rows, empty_gpu_linear_rows(),
                 rand_A, rand_perm,
                 EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+                EMPTY_GPU_SUBSPACE,
                 starts_vec, selected_idxs, AffineChart(),
                 plan.tracker_options, plan.endgame_options,
                 n, target.m_full,
@@ -431,6 +461,7 @@ function lower_tracking_plan(
                 target.rows, empty_gpu_linear_rows(),
                 rand_A, rand_perm,
                 EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+                EMPTY_GPU_SUBSPACE,
                 starts_vec, selected_idxs, AffineChart(),
                 plan.tracker_options, plan.endgame_options,
                 n, target.m_full,
@@ -467,6 +498,7 @@ function lower_tracking_plan(
         empty_gpu_linear_rows(), h_rows,
         EMPTY_CF64_MAT, Int32[],
         EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+        EMPTY_GPU_SUBSPACE,
         plan.starts, selected_idxs, AffineChart(),
         plan.tracker_options, plan.endgame_options,
         n, Int(target_l.jac.m),
@@ -493,10 +525,78 @@ function lower_tracking_plan(
         sys_l.rows, h_rows,
         EMPTY_CF64_MAT, Int32[],
         EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+        EMPTY_GPU_SUBSPACE,
         plan.starts, selected_idxs, AffineChart(),
         plan.tracker_options, plan.endgame_options,
         n, sys_l.m_full,
     )
+end
+
+function lower_tracking_plan(
+        plan::TrackingPlan{SubspaceRoute, Vector{ComplexF64}},
+        selected_idxs::Vector{Int},
+    )::GPUHomotopySpec
+    r = plan.route
+    ev = system_evaluator(r.system)
+    if r.coords == SubspaceCoords.EXTRINSIC
+        sys_l = lower_system_evaluator(ev)
+        sys_l.ok || return unsupported_gpu_spec()
+        n = sys_l.n
+        (1 <= n <= MAX_GPU_VARS) || return unsupported_gpu_spec()
+        h_rows = chart_linear_rows(r.chart)
+        k = codim(r.start)
+        (k >= 1 && sys_l.m_full + k + length(h_rows.rhs) == n) ||
+            return unsupported_gpu_spec()
+        H = ExtrinsicSubspaceHomotopy(ev, r.start => r.target; gamma = r.gamma)
+        sub = GPUSubspaceData(
+            H.path.Q, H.path.Q_cos, H.path.γ1, H.path.Θ,
+            Vector{ComplexF64}(H.a0), Vector{ComplexF64}(H.b0),
+            Vector{ComplexF64}(H.a_minus_b), false,
+        )
+        return GPUHomotopySpec(
+            GPUHomotopyKind.SUBSPACE_EXTRINSIC,
+            sys_l.jac, sys_l.eval, empty_gpu_slp(),
+            Int32[], Float64[], r.gamma,
+            ComplexF64[], ComplexF64[], EMPTY_CF64_MAT,
+            length(plan.starts), 1,
+            sys_l.rows, h_rows,
+            EMPTY_CF64_MAT, Int32[],
+            EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+            sub,
+            plan.starts, selected_idxs, r.chart,
+            plan.tracker_options, plan.endgame_options,
+            n, sys_l.m_full,
+        )
+    else
+        charted = isempty(r.chart) ? ev : SystemEvaluator(AffineChartSystem(ev, r.chart))
+        sys_l = lower_system_evaluator(charted)
+        sys_l.ok || return unsupported_gpu_spec()
+        n_amb = sys_l.n
+        d = dim(r.start)
+        (1 <= d <= MAX_GPU_VARS && 1 <= n_amb <= MAX_GPU_VARS) ||
+            return unsupported_gpu_spec()
+        sys_l.m_full == d || return unsupported_gpu_spec()
+        H = IntrinsicSubspaceHomotopy(charted, r.start => r.target; gamma = r.gamma)
+        sub = GPUSubspaceData(
+            H.path.Q, H.path.Q_cos, H.path.γ1, H.path.Θ,
+            copy(intrinsic(H.start).b), copy(intrinsic(H.target).b),
+            Vector{ComplexF64}(H.a_minus_b), true,
+        )
+        return GPUHomotopySpec(
+            GPUHomotopyKind.SUBSPACE_INTRINSIC,
+            sys_l.jac, sys_l.eval, empty_gpu_slp(),
+            Int32[], Float64[], r.gamma,
+            ComplexF64[], ComplexF64[], EMPTY_CF64_MAT,
+            length(plan.starts), 1,
+            sys_l.rows, empty_gpu_linear_rows(),
+            EMPTY_CF64_MAT, Int32[],
+            EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+            sub,
+            plan.starts, selected_idxs, r.chart,
+            plan.tracker_options, plan.endgame_options,
+            d, sys_l.m_full,
+        )
+    end
 end
 
 """
@@ -543,6 +643,7 @@ function gpu_homotopy_spec(
         sys_l.rows, h_rows,
         EMPTY_CF64_MAT, Int32[],
         EMPTY_F64_MAT, Float64[], Float64[], Int32[],
+        EMPTY_GPU_SUBSPACE,
         plan.starts, Int[], AffineChart(),
         plan.tracker_options, plan.endgame_options,
         n, sys_l.m_full,
@@ -581,8 +682,42 @@ Extract the [`EndgameTracker`](@ref) held by a worker state for CPU handoff from
 """
 @inline extract_endgame_tracker(eg::EndgameTracker)::EndgameTracker = eg
 @inline extract_endgame_tracker(ws::AmbientWorkerState)::EndgameTracker = ws.tracker
+@inline extract_endgame_tracker(ws::SubspaceTracker)::EndgameTracker = ws.tracker
 @inline extract_endgame_tracker(st::SweepState)::EndgameTracker =
     extract_endgame_tracker(st.worker)
+
+@inline finalize_gpu_handoff_result(::Any, pr::PathResult)::PathResult = pr
+@inline finalize_gpu_handoff_result(ws::SubspaceTracker, pr::PathResult)::PathResult =
+    ws.coords == SubspaceCoords.INTRINSIC ? to_ambient(pr, ws.intrinsic) : pr
+
+function subspace_endpoint_to_ambient(
+        sub::GPUSubspaceData, u::Vector{ComplexF64}, t::Float64,
+    )::Vector{ComplexF64}
+    sub.intrinsic || return u
+    n_amb, d = size(sub.Q_cos)
+    x = Vector{ComplexF64}(undef, n_amb)
+    if t == 0.0
+        @inbounds for i in 1:n_amb
+            acc = sub.b0[i]
+            for j in 1:d
+                acc += sub.Q_cos[i, j] * u[j]
+            end
+            x[i] = acc
+        end
+    else
+        @inbounds for i in 1:n_amb
+            x[i] = sub.b0[i] + t * sub.a_minus_b[i]
+        end
+        @inbounds for j in 1:d
+            s, c = sincos(t * sub.Θ[j])
+            uj = u[j]
+            for i in 1:n_amb
+                x[i] += (sub.Q_cos[i, j] * c + sub.Q[i, j] * s) * uj
+            end
+        end
+    end
+    return x
+end
 
 function prepare_worker_for_item!(worker, ::TrackingPlan, ::Int)::Nothing
     return nothing
@@ -721,18 +856,22 @@ function finish_one_gpu_path(
         x::Vector{ComplexF64}, t::Float64, ω::Float64, μ::Float64,
         res::Float64, cond_est::Float64, acc::Int, rej::Int,
         status::GPUPathStatus.T, winding::Int = 1,
+        subspace::GPUSubspaceData = EMPTY_GPU_SUBSPACE,
     )::PathResult
     x₀ = work_start_solution(work, item)
     pnum = work_path_number(work, item)
     proj = work_projective_groups(work)
 
     if status == GPUPathStatus.CONVERGED && all(isfinite, x)
-        return gpu_converged_path_result(x, x₀, ω, μ, res, cond_est, acc, rej, pnum, proj)
+        xa = subspace_endpoint_to_ambient(subspace, x, 0.0)
+        return gpu_converged_path_result(xa, x₀, ω, μ, res, cond_est, acc, rej, pnum, proj)
     elseif status == GPUPathStatus.AT_INFINITY
-        return gpu_at_infinity_path_result(x, x₀, t, ω, μ, cond_est, acc, rej, pnum, proj)
+        xa = subspace_endpoint_to_ambient(subspace, x, t)
+        return gpu_at_infinity_path_result(xa, x₀, t, ω, μ, cond_est, acc, rej, pnum, proj)
     elseif status == GPUPathStatus.SINGULAR_CONVERGED && all(isfinite, x)
+        xa = subspace_endpoint_to_ambient(subspace, x, 0.0)
         return gpu_singular_path_result(
-            x, x₀, ω, μ, res, cond_est, max(winding, 2), acc, rej, pnum, proj,
+            xa, x₀, ω, μ, res, cond_est, max(winding, 2), acc, rej, pnum, proj,
         )
     end
 
@@ -769,7 +908,7 @@ function finish_one_gpu_path(
         if eg.state.code == EndgameCode.SUCCESS &&
                 eg.state.accuracy <= max(1.0e-10, eg.options.singular_accuracy)
             pr = PathResult(eg; path_number = pnum, start_solution = copy(x₀))
-            return with_projective_groups(pr, proj)
+            return with_projective_groups(finalize_gpu_handoff_result(worker, pr), proj)
         end
         return work(worker, item)
     end
@@ -783,9 +922,8 @@ function finish_one_gpu_path(
                 pr;
                 accepted_steps = accepted_steps(pr) + acc,
                 rejected_steps = rejected_steps(pr) + rej,
-                projective_groups = proj,
             )
-            return pr
+            return with_projective_groups(finalize_gpu_handoff_result(worker, pr), proj)
         end
     end
 
@@ -805,6 +943,7 @@ struct GPUFinishWork{W <: PathWork{PathResult}} <: PathWork{PathResult}
     rejs::Vector{Int32}
     statuses::Vector{Int32}
     windings::Vector{Int32}
+    subspace::GPUSubspaceData
 end
 
 path_worker(fw::GPUFinishWork) = path_worker(fw.work)
@@ -822,7 +961,7 @@ function (fw::GPUFinishWork)(worker, item::Int)::PathResult
     return finish_one_gpu_path(
         worker, fw.work, item, x,
         fw.ts[k], fw.ωs[k], fw.μs[k], fw.residuals[k], fw.conds[k],
-        Int(fw.accs[k]), Int(fw.rejs[k]), st, w,
+        Int(fw.accs[k]), Int(fw.rejs[k]), st, w, fw.subspace,
     )
 end
 
@@ -859,6 +998,7 @@ function finish_gpu_batch_fast!(
         rejs::Vector{Int32},
         statuses::Vector{Int32},
         windings::Vector{Int32},
+        subspace::GPUSubspaceData,
         report::P,
         stop::S,
     )::Vector{PathResult} where {P, S}
@@ -881,18 +1021,21 @@ function finish_gpu_batch_fast!(
         pnum = work_path_number(work, item)
         st = statuses[k]
         pr = if st == st_inf
+            xa = subspace_endpoint_to_ambient(subspace, x, ts[k])
             gpu_at_infinity_path_result(
-                x, x₀, ts[k], ωs[k], μs[k], conds[k], Int(accs[k]), Int(rejs[k]), pnum, proj,
+                xa, x₀, ts[k], ωs[k], μs[k], conds[k], Int(accs[k]), Int(rejs[k]), pnum, proj,
             )
         elseif st == st_sing
             w = has_w ? max(Int(windings[k]), 2) : 2
+            xa = subspace_endpoint_to_ambient(subspace, x, 0.0)
             gpu_singular_path_result(
-                x, x₀, ωs[k], μs[k], residuals[k], conds[k], w,
+                xa, x₀, ωs[k], μs[k], residuals[k], conds[k], w,
                 Int(accs[k]), Int(rejs[k]), pnum, proj,
             )
         else
+            xa = subspace_endpoint_to_ambient(subspace, x, 0.0)
             gpu_converged_path_result(
-                x, x₀, ωs[k], μs[k], residuals[k], conds[k],
+                xa, x₀, ωs[k], μs[k], residuals[k], conds[k],
                 Int(accs[k]), Int(rejs[k]), pnum, proj,
             )
         end
@@ -932,15 +1075,17 @@ function finish_gpu_batch!(
         report::P,
         stop::S,
         windings::Vector{Int32} = EMPTY_INT32_VEC,
+        subspace::GPUSubspaceData = EMPTY_GPU_SUBSPACE,
     )::Vector{PathResult} where {W <: PathWork{PathResult}, P, S}
     if all_gpu_finished(xs, statuses)
         return finish_gpu_batch_fast!(
             work, items, xs, ts, ωs, μs, residuals, conds, accs, rejs,
-            statuses, windings, report, stop,
+            statuses, windings, subspace, report, stop,
         )
     end
     fw = GPUFinishWork(
-        work, first(items), xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings,
+        work, first(items), xs, ts, ωs, μs, residuals, conds, accs, rejs,
+        statuses, windings, subspace,
     )
     return map_paths(local_ntasks(fallback), pool, fw, items, report, stop)
 end

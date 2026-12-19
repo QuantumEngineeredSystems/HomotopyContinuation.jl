@@ -94,9 +94,30 @@ function solve_cache(
     return SolveCache(run, plan, alg)
 end
 
-solve_cache(
-    H::Homotopy, alg::Continuation{HomotopyEnds}, run::RunSettings{E},
-) where {E <: AbstractExecutor} = solve_cache(as_homotopy(H), alg, run)
+function solve_cache(
+        H::Homotopy, alg::Continuation{HomotopyEnds}, run::RunSettings{E},
+    )::SolveCache{E} where {E <: AbstractExecutor}
+    np = nparameters(H)
+    np == 0 || throw(
+        ArgumentError(
+            "tracking requires a parameter-free homotopy, but this one has $np " *
+                "parameter(s). Fix them first with `fix_parameters(H, p)`.",
+        ),
+    )
+    m, n = size(H)
+    m >= n || throw(
+        ArgumentError(
+            "the homotopy has $m equation(s) in $n variables. The solution set is " *
+                "positive-dimensional; only square or overdetermined homotopies with " *
+                "finitely many solutions are supported.",
+        ),
+    )
+    points = tracked_starts(alg)
+    check_start_length(points, n)
+    route = ParameterRoute(H.system, ComplexF64[1], ComplexF64[0])
+    plan = TrackingPlan(route, points, projective_groups(H.system), alg.common, run)
+    return SolveCache(run, plan, alg)
+end
 
 function solve_cache(::HomotopyLike, ::Continuation, ::RunSettings)
     throw(
