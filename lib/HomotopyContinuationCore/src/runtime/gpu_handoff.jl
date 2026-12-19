@@ -369,7 +369,7 @@ Returns `0` for CPU trackers, which queue one loop per generation.
 gpu_monodromy_wave_target(::Any)::Int = 0
 
 """
-    pack_monodromy_wave(jobs, rng::UnitRange{Int}, spec::GPUHomotopySpec)
+    pack_monodromy_wave(jobs, rng::UnitRange{Int}, spec::GPUMonodromyLoopSpec)
 
 Pack a contiguous wave `jobs[rng]` of vector-parameter monodromy loop jobs into flat
 host matrices `(starts_x, p0s, p1s, p2s)` of shape `(N, n)` and `(N, np)` (coalesced

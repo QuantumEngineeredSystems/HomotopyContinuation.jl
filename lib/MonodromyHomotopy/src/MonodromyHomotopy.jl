@@ -22,7 +22,7 @@ using HomotopyContinuationCore:
     AffineChart, AffineChartHomotopy, AffineSubspace,
     CloneableSystem, CommonOptions, CompositionSystem, Continuation,
     EndgameCode, EndgameOptions, EndgameTracker,
-    FixedParameterSystem, GPUHomotopySpec, GPUPathStatus, GroupActions, InfNorm,
+    FixedParameterSystem, GPUMonodromyLoopSpec, GPUPathStatus, GroupActions, InfNorm,
     NewtonCache, NoProgress,
     ParameterHomotopy, PathCode, PathResult, PathWork,
     Result, ResultIterator, RunSettings, SerialExecutor, Singularity, SlicedSystem,

@@ -324,137 +324,145 @@ Adapt.@adapt_structure DeviceIntrinsicSubspaceHomotopy
 @inline has_fused_ht(::DeviceIntrinsicSubspaceHomotopy)::Bool = false
 @inline has_param_ht(H::AbstractDeviceHomotopy)::Bool = !has_fused_ht(H)
 
-function make_host_total_degree(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUTotalDegreeSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     return DeviceTotalDegreeHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
-        spec.td_degrees,
-        convert_rvec(T, spec.td_scales),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
+        spec.degrees,
+        convert_rvec(T, spec.scales),
         Complex{T}(spec.γ),
-        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, tr.target_rows),
         convert_cmat(T, spec.rand_A),
         spec.rand_perm,
         !isempty(spec.rand_perm),
-        Int32(spec.n),
-        Int32(spec.m_target_full),
+        Int32(tr.n),
+        Int32(tr.m_target_full),
     )
 end
 
-function make_host_start_target(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUStartTargetSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     return DeviceStartTargetHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
         make_host_slp(T, Ops, spec.start_jac),
         Complex{T}(spec.γ),
-        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, tr.target_rows),
         make_host_linear_rows(T, spec.homotopy_rows),
         convert_cmat(T, spec.rand_A),
         spec.rand_perm,
         !isempty(spec.rand_perm),
-        Int32(spec.n),
-        Int32(spec.m_target_full),
+        Int32(tr.n),
+        Int32(tr.m_target_full),
     )
 end
 
-function make_host_parameter(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUParameterSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     return DeviceParameterHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
         convert_cvec(T, spec.start_p),
         convert_cvec(T, spec.target_p),
-        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, tr.target_rows),
         make_host_linear_rows(T, spec.homotopy_rows),
-        Int32(spec.n),
+        Int32(tr.n),
     )
 end
 
-function make_host_parameter_sweep(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUParameterSweepSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     return DeviceParameterSweepHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
         convert_cvec(T, spec.start_p),
         convert_cmat(T, spec.target_ps),
         Int32(spec.n_starts),
         Int32(spec.first_target),
-        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, tr.target_rows),
         make_host_linear_rows(T, spec.homotopy_rows),
-        Int32(spec.n),
+        Int32(tr.n),
     )
 end
 
-function make_host_polyhedral(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUPolyhedralSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     return DevicePolyhedralHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
         convert_cvec(T, spec.start_p),
         convert_cvec(T, spec.target_p),
-        convert_rmat(T, spec.poly_w),
-        convert_rvec(T, spec.poly_w_max),
-        convert_rvec(T, spec.poly_tau0),
-        spec.poly_cell_idx,
-        Int32(spec.n),
+        convert_rmat(T, spec.w),
+        convert_rvec(T, spec.w_max),
+        convert_rvec(T, spec.tau0),
+        spec.cell_idx,
+        Int32(tr.n),
     )
 end
 
-function make_host_subspace_extrinsic(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUExtrinsicSubspaceSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     sub = spec.subspace
     return DeviceExtrinsicSubspaceHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
         convert_cmat(T, sub.Q),
         convert_cmat(T, sub.Q_cos),
         convert_rvec(T, sub.Θ),
         convert_cvec(T, sub.b0),
         convert_cvec(T, sub.a_minus_b),
-        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, tr.target_rows),
         make_host_linear_rows(T, spec.homotopy_rows),
-        Int32(spec.n),
+        Int32(tr.n),
         Int32(length(sub.Θ)),
     )
 end
 
-function make_host_subspace_intrinsic(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUIntrinsicSubspaceSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     sub = spec.subspace
     return DeviceIntrinsicSubspaceHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
         convert_cmat(T, sub.Q),
         convert_cmat(T, sub.Q_cos),
         convert_rvec(T, sub.Θ),
         convert_cvec(T, sub.b0),
         convert_cvec(T, sub.a_minus_b),
-        make_host_linear_rows(T, spec.target_rows),
-        Int32(spec.n),
-        Int32(spec.target_jac.n),
+        make_host_linear_rows(T, tr.target_rows),
+        Int32(tr.n),
+        Int32(tr.target_jac.n),
     )
 end
 
-function make_host_monodromy(
-        ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
+function device_homotopy(
+        ::Type{T}, ::Type{Ops}, spec::HCN.GPUMonodromyLoopSpec,
     ) where {T <: AbstractFloat, Ops}
+    tr = spec.tracking
     empty_ps = Matrix{Complex{T}}(undef, 0, 0)
     return DeviceMonodromyHomotopy(
-        make_host_slp(T, Ops, spec.target_jac),
-        make_host_slp(T, Ops, spec.target_eval),
+        make_host_slp(T, Ops, tr.target_jac),
+        make_host_slp(T, Ops, tr.target_eval),
         empty_ps,
         empty_ps,
-        make_host_linear_rows(T, spec.target_rows),
+        make_host_linear_rows(T, tr.target_rows),
         make_host_linear_rows(T, spec.homotopy_rows),
-        Int32(spec.n),
+        Int32(tr.n),
     )
 end
 
