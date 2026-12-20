@@ -155,14 +155,20 @@ end
 Bulk tracking precision used on device by [`GPUExecutor`](@ref):
 
 * `GPUPrecision.FLOAT64`: track paths in `ComplexF64` on device and polish endpoints in
-  `ComplexF64`.
+  `ComplexF64` (with compacted on-device `ComplexDF64` iterative refinement for
+  ill-conditioned algebraic endpoints).
+* `GPUPrecision.MIXED`: in-kernel mixed-precision Newton iterative refinement keeping path
+  state and residuals in `ComplexF64` while evaluating and factoring Jacobians in
+  `ComplexF32` with cached-LU refinement sweeps, followed by `ComplexF64`/`ComplexDF64`
+  endpoint polish.
 * `GPUPrecision.FLOAT32`: track the bulk in `ComplexF32` on device (halves per-path
   device memory footprint and is required on FP32-only backends such as Metal), then
-  escalate ill-conditioned paths and polish converged endpoints in `ComplexF64` (on device
-  when `Float64` is supported, or on CPU otherwise).
+  escalate ill-conditioned paths and polish converged endpoints in `ComplexF64` (or in
+  `ComplexDF32` on FP32-only backends).
 """
 @enumx GPUPrecision::Int8 begin
     FLOAT64
+    MIXED
     FLOAT32
 end
 
