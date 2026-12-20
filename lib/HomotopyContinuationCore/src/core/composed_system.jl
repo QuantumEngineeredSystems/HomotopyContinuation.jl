@@ -140,26 +140,27 @@ end
     return buf
 end
 
-@inline function inner_series!(
-        C::ComposedSystem, ::Val{0}, tx::TaylorVector{N, ComplexF64}, p,
+@inline function stage_series!(
+        C::ComposedSystem, S, ::Val{0}, tx::TaylorVector{N, ComplexF64},
+        x0::FSVec{ComplexF64}, p,
     )::Nothing where {N}
-    x0 = C.x0
     d = tx.data
     @inbounds for i in eachindex(x0)
         x0[i] = d[1, i]
     end
-    evaluate!(C.f_u, C.f, x0, order0_parameters(p, C.p0))
+    evaluate!(C.f_u, S, x0, order0_parameters(p, C.p0))
     C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
     store_taylor_order!(C.tu, 0, C.f_u)
     return nothing
 end
 
-@inline function inner_series!(
-        C::ComposedSystem, ::Val{K}, tx::TaylorVector{N, ComplexF64}, p,
+@inline function stage_series!(
+        C::ComposedSystem, S, ::Val{K}, tx::TaylorVector{N, ComplexF64},
+        x0::FSVec{ComplexF64}, p,
     )::Nothing where {K, N}
-    inner_series!(C, Val(K - 1), tx, p)
+    stage_series!(C, S, Val(K - 1), tx, x0, p)
     taylor!(
-        C.f_u, Val(K), C.f, truncate_series(tx, Val(K + 1)),
+        C.f_u, Val(K), S, truncate_series(tx, Val(K + 1)),
         truncated_parameters(p, Val(K + 1)),
     )
     C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
@@ -167,16 +168,24 @@ end
     return nothing
 end
 
+@inline function stage_series!(
+        C::ComposedSystem, S, v::Val{1}, x::FSVec{ComplexF64},
+        ::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
+    )::Nothing
+    evaluate!(C.f_u, S, x, order0_parameters(tp, C.p0))
+    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
+    store_taylor_order!(C.tu, 0, C.f_u)
+    taylor!(C.f_u, v, S, x, tp)
+    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
+    store_taylor_order!(C.tu, 1, C.f_u)
+    return nothing
+end
+
 function taylor!(
         u::FSVec{ComplexF64}, v::Val{1}, C::ComposedSystem,
         x::FSVec{ComplexF64}, tp::TaylorVector{2, ComplexF64},
     )::Nothing
-    evaluate!(C.f_u, C.f, x, order0_parameters(tp, C.p0))
-    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
-    store_taylor_order!(C.tu, 0, C.f_u)
-    taylor!(C.f_u, v, C.f, x, tp)
-    C.has_unit_scale || unscale_values!(C.f_u, C.f_scale)
-    store_taylor_order!(C.tu, 1, C.f_u)
+    inner_series!(C, v, x, tp)
     taylor!(u, v, C.g, truncate_series(C.tu, Val(2)), tp)
     return nothing
 end
