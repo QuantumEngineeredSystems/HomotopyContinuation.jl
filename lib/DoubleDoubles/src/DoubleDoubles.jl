@@ -14,5 +14,6 @@ include("double_f32.jl")
 
 export DoubleF64, ComplexDF64
 public DoubleF32, ComplexDF32
+public quick_two_sum, two_sum, two_diff, two_prod
 
 end
