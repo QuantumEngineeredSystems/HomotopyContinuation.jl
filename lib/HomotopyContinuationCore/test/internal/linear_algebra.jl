@@ -506,10 +506,22 @@ end
     c = cond(WS)
     @test isfinite(c) && c > 1.0
 
-    Aqr = randn(rng, ComplexF64, 60, 41)
-    bqr = cvec(randn(rng, ComplexF64, 60))
+    Aqr = randn(rng, ComplexF64, 200, 164)
+    bqr = cvec(randn(rng, ComplexF64, 200))
     WSqr = workspace(Aqr)
-    xqr = cvec(41)
+    xqr = cvec(164)
     ldiv!(xqr, WSqr, bqr)
     @test collect(xqr) ≈ Aqr \ collect(bqr) rtol = 1.0e-12
+
+    for σ in (1.0e-200, 1.0e200, 1.0e-310, 1.0e305)
+        x_true = randn(rng, ComplexF64, 164)
+        @test solve(workspace(σ .* Aqr), σ .* (Aqr * x_true)) ≈ x_true rtol = 1.0e-10
+    end
+
+    A0 = copy(Aqr)
+    A0[:, 80] .= 0.0
+    @test !all(isfinite, solve(workspace(A0), collect(bqr)))
+    Anan = copy(Aqr)
+    Anan[7, 90] = complex(NaN, 0.0)
+    @test !all(isfinite, solve(workspace(Anan), collect(bqr)))
 end

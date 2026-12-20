@@ -63,6 +63,22 @@ composition_evaluator(
     g::SystemEvaluator, f::SystemEvaluator, f_scale::AbstractVector{Float64},
 )::SystemEvaluator = SystemEvaluator(ComposedSystem(g, f, f_scale))
 
+# A nested composition hands over its whole series; asking it order by order would
+# rebuild that series at every order, so the cost would grow polynomially in depth.
+# The nested series is truncated to the caller's order so the stage call keeps the
+# caller's signature; with the full buffer inference widens the recursion to a
+# dynamic call.
+function inner_series!(C::ComposedSystem{SystemEvaluator}, v::Val{K}, tx, p)::Nothing where {K}
+    @match C.f begin
+        SystemBackend.Composed(F) => begin
+            inner_series!(F, v, tx, p)
+            stage_series!(C, F.g, v, truncate_series(F.tu, Val(K + 1)), F.f_u, p)
+        end
+        _ => stage_series!(C, C.f, v, tx, C.x0, p)
+    end
+    return nothing
+end
+
 """
     system_evaluator(F) -> SystemEvaluator
 
