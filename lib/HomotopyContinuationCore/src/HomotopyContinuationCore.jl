@@ -84,7 +84,8 @@ public gpu_backend, gpu_precision, fallback_executor, workgroup_size, min_gpu_pa
 public GPUHomotopyKind, GPUPathStatus, GPUSLPData, GPULinearRows, GPUHomotopySpec
 public gpu_homotopy_spec, lower_tracking_plan, gpu_polyhedral_spec, gpu_monodromy_spec
 public gpu_start_point, extract_endgame_tracker, finish_gpu_batch!
-public pack_monodromy_wave, finish_gpu_monodromy_wave!, has_early_stop
+public pack_monodromy_wave, finish_gpu_monodromy_wave!, gpu_monodromy_wave_target
+public has_early_stop
 public is_nested
 public PathWork, WorkerPool, with_worker_state, map_paths, stops_after
 public map_queue!, with_queue_workers, path_worker, work_modules

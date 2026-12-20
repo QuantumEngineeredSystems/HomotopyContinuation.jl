@@ -107,13 +107,14 @@ struct MonodromyJobResult
     rejected_steps::Int
     steps_eg::Int
     extended_precision_used::Bool
+    validated::Bool
     trace::Matrix{ComplexF64}
 end
 
 failed_job_result(job::MonodromyJob, trace::Matrix{ComplexF64})::MonodromyJobResult =
     MonodromyJobResult(
     job.id, job.loop_id, false, false, ComplexF64[], NaN, NaN, NaN, NaN, NaN,
-    0, 0, 0, false, trace,
+    0, 0, 0, false, false, trace,
 )
 
 solution(r::MonodromyJobResult)::Vector{ComplexF64} = r.solution

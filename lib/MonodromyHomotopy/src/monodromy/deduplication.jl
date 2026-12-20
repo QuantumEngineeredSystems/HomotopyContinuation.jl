@@ -50,8 +50,8 @@ function file_endpoint!(
     return (id, true, accepted)
 end
 
-# `ws` is an idle worker state, used only as fallback if the tracked endpoint residual
-# was not already small at the base.
+# `ws` is an idle worker state, which validates a new endpoint at the base unless it was
+# already verified to target accuracy.
 function add_tracked_result!(
         MS::HeuristicMonodromySolver, ws::MonodromyWorker,
         results::Vector{PathResult}, r::MonodromyJobResult,
@@ -61,14 +61,14 @@ function add_tracked_result!(
     existing = find_match(MS.unique_points, x, atol, rtol)
     iszero(existing) || return (existing, false)
 
-    validated = if isfinite(r.residual) && r.residual <= 1.0e-6
+    validated = if r.validated
         to_path_result(r)
     else
-        v = track_start!(ws, x)
-        if !is_success(v) || is_singular(v)
+        res = track_start!(ws, x)
+        if !is_success(res) || is_singular(res)
             return (0, false)
         end
-        v
+        res
     end
     found, added, accepted = add_endpoint!(MS, validated, length(results) + 1)
     added && push!(results, accepted)
@@ -78,7 +78,7 @@ end
 function admit_endpoint!(
         MS::HeuristicMonodromySolver, ws::MonodromyWorker,
         results::Vector{PathResult}, r::MonodromyJobResult,
-    )::Bool
+    )::Tuple{Int, Bool}
     opts = MS.options
     stats = MS.statistics
     # An interrupt lands before or after this block, never between the stored
@@ -87,14 +87,14 @@ function admit_endpoint!(
         slot, added = add_tracked_result!(MS, ws, results, r)
         opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
         slot != 0 && count_track!(stats, r.loop_id, r.id, slot)
-        added
+        (slot, added)
     end
 end
 
 function admit_endpoint!(
         MS::MonodromySolver, ::MonodromyWorker,
         results::Vector{PathResult}, r::MonodromyJobResult,
-    )::Bool
+    )::Tuple{Int, Bool}
     opts = MS.options
     stats = MS.statistics
     # Preparing a candidate for an orbit image of a stored solution is wasted work.
@@ -104,7 +104,7 @@ function admit_endpoint!(
             opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, orbit)
             count_track!(stats, r.loop_id, r.id, orbit)
         end
-        return false
+        return (orbit, false)
     end
     Threads.atomic_add!(stats.certification_attempts, 1)
     candidate = prepare_candidate(MS.duplicate_store, solution(r))
@@ -117,7 +117,7 @@ function admit_endpoint!(
         added && push!(results, accepted)
         opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
         slot != 0 && count_track!(stats, r.loop_id, r.id, slot)
-        added
+        (slot, added)
     end
 end
 
@@ -125,7 +125,7 @@ function admit_endpoint!(
         MS::MonodromySolver, ::MonodromyWorker,
         results::Vector{PathResult}, r::MonodromyJobResult,
         prepared::Vector{Cand},
-    )::Bool where {Cand}
+    )::Tuple{Int, Bool} where {Cand}
     opts = MS.options
     stats = MS.statistics
     # Preparing a candidate for an orbit image of a stored solution is wasted work.
@@ -135,7 +135,7 @@ function admit_endpoint!(
             opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, orbit)
             count_track!(stats, r.loop_id, r.id, orbit)
         end
-        return false
+        return (orbit, false)
     end
     Threads.atomic_add!(stats.certification_attempts, 1)
     candidate = isempty(prepared) ?
@@ -150,7 +150,7 @@ function admit_endpoint!(
         added && push!(results, accepted)
         opts.record_permutations && add_permutation!(stats, r.loop_id, r.id, slot)
         slot != 0 && count_track!(stats, r.loop_id, r.id, slot)
-        added
+        (slot, added)
     end
 end
 

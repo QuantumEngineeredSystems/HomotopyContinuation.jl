@@ -416,12 +416,14 @@ function monodromy_job_result(
     is_singular(tracker) && return MonodromyJobResult(
         job.id, job.loop_id, true, true, ComplexF64[], acc,
         sd.ω, sd.μ, NaN, κ, accepted_steps(tracker), rejected_steps(tracker),
-        endgame_steps(tracker), used_extended_precision(tracker), trace,
+        endgame_steps(tracker), used_extended_precision(tracker), false, trace,
     )
+    res = residual(tracker)
     return MonodromyJobResult(
         job.id, job.loop_id, true, false, copy(x), acc, sd.ω, sd.μ,
-        residual(tracker), κ, accepted_steps(tracker), rejected_steps(tracker),
-        endgame_steps(tracker), used_extended_precision(tracker), trace,
+        res, κ, accepted_steps(tracker), rejected_steps(tracker),
+        endgame_steps(tracker), used_extended_precision(tracker),
+        isfinite(res) && res <= 1.0e-6, trace,
     )
 end
 

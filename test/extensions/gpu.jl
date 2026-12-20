@@ -333,6 +333,43 @@ const HC = HomotopyContinuation
         @test same_solution_set(solutions(r_ill64), solutions(ref_ill); atol = 1.0e-6)
         @test same_solution_set(solutions(r_ill_mix), solutions(ref_ill); atol = 1.0e-6)
 
+        # On-device singular endgame (Cauchy circle + zero-recompile LVZ corank-1 deflation)
+        # and valuation AT_INFINITY detection.
+        r_sing64 = solve(F_sing, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
+        sing_prs = filter(is_success, path_results(r_sing64))
+        @test length(sing_prs) == 2
+        @test all(is_singular, sing_prs)
+        @test all(pr -> residual(pr) < 1.0e-12, sing_prs)
+        @test all(pr -> maximum(abs.(solution(pr) .- ComplexF64[1.0, 2.0])) < 1.0e-10, sing_prs)
+
+        r_inf64 = solve(F_inf, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
+        @test count(is_at_infinity, path_results(r_inf64)) == count(is_at_infinity, path_results(ref_inf))
+        @test same_solution_set(solutions(r_inf64), solutions(ref_inf); atol = 1.0e-4)
+
+        # Speculative multi-loop fused monodromy + spatial-hash dedup + double-buffered overlap.
+        @var mw[1:4] mc[1:4] md[1:4]
+        F_mono4 = System(
+            [mw[i]^2 + mc[i] * mw[mod1(i + 1, 4)] - md[i] for i in 1:4];
+            variables = collect(mw),
+            parameters = vcat(collect(mc), collect(md)),
+        )
+        x_m4 = ComplexF64[1.1 + 0.2im, -0.7 + 0.4im, 0.5 - 0.9im, -1.2 - 0.3im]
+        c_m4 = ComplexF64[0.3 + 0.1im, -0.4 + 0.2im, 0.2 - 0.5im, 0.6 + 0.3im]
+        d_m4 = ComplexF64[x_m4[i]^2 + c_m4[i] * x_m4[mod1(i + 1, 4)] for i in 1:4]
+        p_m4 = vcat(c_m4, d_m4)
+        exec_mono_wave = GPUExecutor(
+            backend;
+            fallback = SerialExecutor(),
+            min_gpu_paths = 8,
+            batch_size = 64,
+            workgroup_size = 64,
+        )
+        r_m4 = solve(
+            F_mono4, Monodromy([x_m4], p_m4; target_solutions_count = 16);
+            executor = exec_mono_wave, seed = UInt32(7), show_progress = false,
+        )
+        @test nsolutions(r_m4) == 16
+
         it = CommonSolve.init(F_sq, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
         @test_throws ArgumentError HomotopyContinuationCore.replay_ntasks(it)
         @test_throws ArgumentError HomotopyContinuationCore.foreach_path((s, k, pr) -> nothing, () -> nothing, it)
