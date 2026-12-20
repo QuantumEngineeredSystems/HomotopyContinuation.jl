@@ -229,7 +229,8 @@ function solve(S::SagbiSystem, alg::Sagbi, run::RunSettings)::SagbiResult
         end
         nnz_linear += alg.vary_linear_part ? length(S.coefficients[r]) : count(!iszero, S.coefficients[r])
     end
-    use_direct_homotopy = nnz_linear <= 6 * length(uniq_basis)
+    use_direct_homotopy = nnz_linear <= 6 * length(uniq_basis) ||
+        (executor(run) isa GPUExecutor && n <= 64)
 
     lead_cache = Dict{Expression, Expression}()
     start_eqs = Expression[]

@@ -81,7 +81,8 @@ public AbstractSolutionResult, AbstractHomotopy
 public AbstractExecutor, DEFAULT_REAL_TOL
 public RunSettings, executor, seed, show_progress, ntasks, worker_ids, batch_size
 public gpu_backend, gpu_precision, fallback_executor, workgroup_size, min_gpu_paths
-public GPUHomotopyKind, GPUPathStatus, GPUSLPData, GPULinearRows, GPUHomotopySpec
+public GPUHomotopyKind, GPUPathStatus, GPUSLPData, GPULinearRows, GPUSubspaceData,
+    GPUHomotopySpec
 public gpu_homotopy_spec, lower_tracking_plan, gpu_polyhedral_spec, gpu_monodromy_spec
 public gpu_start_point, extract_endgame_tracker, finish_gpu_batch!
 public pack_monodromy_wave, finish_gpu_monodromy_wave!, gpu_monodromy_wave_target

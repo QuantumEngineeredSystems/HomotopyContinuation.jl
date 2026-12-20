@@ -16,10 +16,13 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StraightLinePrograms = "5231aeee-04f4-4fcd-bc42-195721b33047"
 
 [weakdeps]
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 MonodromyHomotopy = "64b1f89b-9cf3-42f8-aaf4-c4a38d604982"
 NumericalAlgebraicGeometry = "93180191-5297-4537-963c-9118d4f8ff76"
 
 [extensions]
+KernelAbstractionsExt = ["Adapt", "KernelAbstractions"]
 MonodromyHomotopyExt = "MonodromyHomotopy"
 NumericalAlgebraicGeometryExt = "NumericalAlgebraicGeometry"
 
@@ -28,11 +31,13 @@ StraightLinePrograms = {path = "../StraightLinePrograms"}
 HomotopyContinuationCore = {path = "../HomotopyContinuationCore"}
 
 [compat]
+Adapt = "4"
 HomotopyContinuationCore = "0.1"
 MonodromyHomotopy = "0.1"
 Arblib = "1"
 EnumX = "1"
 IntervalTrees = "1"
+KernelAbstractions = "0.10"
 LinearAlgebra = "1"
 NumericalAlgebraicGeometry = "0.1"
 PrecompileTools = "1"

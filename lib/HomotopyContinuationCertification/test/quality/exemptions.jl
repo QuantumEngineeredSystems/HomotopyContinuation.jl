@@ -10,4 +10,8 @@ const CERTIFICATION_EXEMPTIONS = Dict(
     (:add_certificate!, "lib/HomotopyContinuationCertification/src/certification.jl", "IntervalTrees.setindex!") => INTERVAL_TREES,
     (:guaranteed_duplicate_certificate, "lib/HomotopyContinuationCertification/src/certification.jl", "IntervalTrees.iterate") => INTERVAL_TREES,
     (:show, "lib/HomotopyContinuationCertification/src/certification.jl", "Arblib.string") => "Arblib formats a ball through a keyword `string`",
+    (
+        :launch_cert_kernel!, "lib/HomotopyContinuationCertification/ext/KernelAbstractionsExt.jl",
+        "KernelAbstractions.Kernel",
+    ) => KERNEL_LAUNCH,
 )

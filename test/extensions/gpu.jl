@@ -4,7 +4,8 @@ using DynamicPolynomials: @polyvar
 using Adapt: Adapt
 using KernelAbstractions: KernelAbstractions
 using HomotopyContinuation
-using HomotopyContinuation: fix_parameters, npaths, path_number, restrict, select_paths
+using HomotopyContinuation: SubspaceCoords, fix_parameters, npaths, path_number, restrict,
+    select_paths
 using HomotopyContinuationCore: HomotopyContinuationCore
 
 include("../helpers/solution_sets.jl")
@@ -369,6 +370,68 @@ const HC = HomotopyContinuation
             executor = exec_mono_wave, seed = UInt32(7), show_progress = false,
         )
         @test nsolutions(r_m4) == 16
+
+        # Symbolic Homotopy(h, t) lowers directly to ParameterRoute / GPUHomotopyKind.PARAMETER.
+        @var hx hy ht
+        u_arc = (1 - ht) * (1 + (0.4 + 0.5im) * ht)
+        H_sym = Homotopy(
+            [hx^2 + u_arc * hy - 1, hy^2 + u_arc * hx - 4], ht;
+            variables = [hx, hy],
+        )
+        starts_sym = [
+            ComplexF64[1.0, 2.0], ComplexF64[1.0, -2.0],
+            ComplexF64[-1.0, 2.0], ComplexF64[-1.0, -2.0],
+        ]
+        ref_sym = solve(
+            H_sym, Continuation(starts_sym);
+            executor = SerialExecutor(), seed = UInt32(19), show_progress = false,
+        )
+        r_sym64 = solve(
+            H_sym, Continuation(starts_sym);
+            executor = exec_lo, seed = UInt32(19), show_progress = false,
+        )
+        r_sym_mix = solve(
+            H_sym, Continuation(starts_sym);
+            executor = exec_mixed, seed = UInt32(19), show_progress = false,
+        )
+        r_sym32 = solve(
+            H_sym, Continuation(starts_sym);
+            executor = exec_f32, seed = UInt32(19), show_progress = false,
+        )
+        @test nsolutions(r_sym64) == nsolutions(ref_sym) == 4
+        @test nsolutions(r_sym_mix) == nsolutions(ref_sym) == 4
+        @test nsolutions(r_sym32) == nsolutions(ref_sym) == 4
+        @test same_solution_set(solutions(r_sym64), solutions(ref_sym))
+        @test same_solution_set(solutions(r_sym_mix), solutions(ref_sym))
+        @test same_solution_set(solutions(r_sym32), solutions(ref_sym))
+
+        # SubspaceRoute (intrinsic and extrinsic Grassmannian geodesic) across precisions.
+        F_curve = System([x^2 + y^2 + z^2 - 1, x * y - z + 0.25]; variables = [x, y, z])
+        L1 = rand_subspace(3; dim = 2)
+        L2 = rand_subspace(3; dim = 2)
+        slice_res = solve(
+            slice(F_curve, L1), TotalDegree();
+            executor = SerialExecutor(), seed = UInt32(23), show_progress = false,
+        )
+        curve_starts = solutions(slice_res)
+        ref_sub_in = solve(
+            F_curve, Continuation(curve_starts, L1 => L2; coords = SubspaceCoords.INTRINSIC);
+            executor = SerialExecutor(), seed = UInt32(23), show_progress = false,
+        )
+        for ex in (exec_lo, exec_mixed, exec_f32)
+            r_in = solve(
+                F_curve, Continuation(curve_starts, L1 => L2; coords = SubspaceCoords.INTRINSIC);
+                executor = ex, seed = UInt32(23), show_progress = false,
+            )
+            r_ex = solve(
+                F_curve, Continuation(curve_starts, L1 => L2; coords = SubspaceCoords.EXTRINSIC);
+                executor = ex, seed = UInt32(23), show_progress = false,
+            )
+            @test nsolutions(r_in) == nsolutions(ref_sub_in) == 4
+            @test nsolutions(r_ex) == nsolutions(ref_sub_in) == 4
+            @test same_solution_set(solutions(r_in), solutions(ref_sub_in))
+            @test same_solution_set(solutions(r_ex), solutions(ref_sub_in))
+        end
 
         it = CommonSolve.init(F_sq, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
         @test_throws ArgumentError HomotopyContinuationCore.replay_ntasks(it)
