@@ -258,16 +258,6 @@ end
 
 Adapt.@adapt_structure DeviceMonodromyHomotopy
 
-@inline has_fused_ht(::AbstractDeviceHomotopy)::Bool = false
-@inline has_fused_ht(::DeviceTotalDegreeHomotopy)::Bool = true
-@inline has_fused_ht(::DeviceStartTargetHomotopy)::Bool = true
-
-@inline has_param_ht(::AbstractDeviceHomotopy)::Bool = false
-@inline has_param_ht(::DeviceParameterHomotopy)::Bool = true
-@inline has_param_ht(::DeviceParameterSweepHomotopy)::Bool = true
-@inline has_param_ht(::DevicePolyhedralHomotopy)::Bool = true
-@inline has_param_ht(::DeviceMonodromyHomotopy)::Bool = true
-
 struct DeviceExtrinsicSubspaceHomotopy{T <: AbstractFloat, SLPJ, SLPE, MC, VR, VC, LR1, LR2} <:
     AbstractDeviceHomotopy{T}
     target_jac::SLPJ
@@ -321,8 +311,18 @@ end
 
 Adapt.@adapt_structure DeviceIntrinsicSubspaceHomotopy
 
+# Every concrete `AbstractDeviceHomotopy` must declare whether ∂H/∂t is fused inside
+# `eval_homotopy_jac_soa!` (`true`) or computed via forward-mode dual `eval_homotopy_param_ht_soa!`
+# (`false`). No fallback on `AbstractDeviceHomotopy` so a new subtype cannot silently run with ht = 0.
+@inline has_fused_ht(::DeviceTotalDegreeHomotopy)::Bool = true
+@inline has_fused_ht(::DeviceStartTargetHomotopy)::Bool = true
 @inline has_fused_ht(::DeviceExtrinsicSubspaceHomotopy)::Bool = true
-@inline has_param_ht(::DeviceIntrinsicSubspaceHomotopy)::Bool = true
+@inline has_fused_ht(::DeviceParameterHomotopy)::Bool = false
+@inline has_fused_ht(::DeviceParameterSweepHomotopy)::Bool = false
+@inline has_fused_ht(::DevicePolyhedralHomotopy)::Bool = false
+@inline has_fused_ht(::DeviceMonodromyHomotopy)::Bool = false
+@inline has_fused_ht(::DeviceIntrinsicSubspaceHomotopy)::Bool = false
+@inline has_param_ht(H::AbstractDeviceHomotopy)::Bool = !has_fused_ht(H)
 
 function make_host_total_degree(
         ::Type{T}, ::Type{Ops}, spec::HCN.GPUHomotopySpec,
@@ -696,7 +696,7 @@ struct PathOutcome{T <: AbstractFloat}
     winding::Int32
 end
 
-mutable struct ReusableBatchWorkspace{T <: AbstractFloat, BUF <: PathBatchBuffers, VI, VO}
+mutable struct ReusableBatchWorkspace{T <: AbstractFloat, BUF, VI, VO}
     cap::Int
     buf::BUF
     item_ids_dev::VI
@@ -710,13 +710,7 @@ mutable struct ReusableBatchWorkspace{T <: AbstractFloat, BUF <: PathBatchBuffer
     active_host::Vector{Int32}
 end
 
-function allocate_reusable_workspace(
-        backend::Backend, ::Type{T}, cap::Int, n::Int, m_work::Int,
-        tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
-    ) where {T <: AbstractFloat}
-    buf = allocate_batch_buffers(
-        backend, T, cap, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
-    )
+function wrap_reusable_workspace(backend::Backend, ::Type{T}, buf, cap::Int, n::Int) where {T <: AbstractFloat}
     item_ids_dev = allocate(backend, Int32, cap)
     active_dev = allocate(backend, Int32, cap)
     outcomes_dev = allocate(backend, PathOutcome{T}, cap)
@@ -733,6 +727,26 @@ function allocate_reusable_workspace(
         Vector{Int32}(undef, cap),
         Vector{Int32}(undef, cap),
     )
+end
+
+function allocate_reusable_workspace(
+        backend::Backend, ::Type{T}, cap::Int, n::Int, m_work::Int,
+        tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
+    ) where {T <: AbstractFloat}
+    buf = allocate_batch_buffers(
+        backend, T, cap, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    return wrap_reusable_workspace(backend, T, buf, cap, n)
+end
+
+function allocate_mixed_workspace(
+        backend::Backend, cap::Int, n::Int, m_work::Int,
+        tape_jac_len::Int, tape_res_len::Int, need_work::Bool, need_dual::Bool,
+    )
+    buf = allocate_mixed_batch_buffers(
+        backend, cap, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    return wrap_reusable_workspace(backend, Float64, buf, cap, n)
 end
 
 function ensure_workspace_capacity!(
