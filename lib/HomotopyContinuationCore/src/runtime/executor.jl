@@ -195,14 +195,16 @@ lowering (such as custom Julia homotopies or subspace monodromy) or batches smal
 ## Options
 
 * `precision = GPUPrecision.FLOAT64`: device bulk precision ([`GPUPrecision`](@ref)).
-* `fallback = ThreadedExecutor()`: CPU executor for endgame handoff and unsupported routes.
+* `fallback = ThreadedExecutor()`: the `SerialExecutor` or `ThreadedExecutor` that
+  finishes handed-off paths and tracks unsupported routes and small batches. The device
+  is driven from one process, so its fallback runs on that process too.
 * `batch_size = typemax(Int)`: maximum paths per device batch (automatically capped to fit
   device workspace memory when unbounded). At least `1`.
 * `workgroup_size = 64`: KernelAbstractions workgroup size. At least `1`.
 * `min_gpu_paths = 512`: path count below which tracking delegates directly to `fallback`
   to avoid kernel-launch overhead on tiny solves. At least `1`.
 """
-struct GPUExecutor{B, F <: AbstractExecutor} <: AbstractExecutor
+struct GPUExecutor{B, F <: Union{SerialExecutor, ThreadedExecutor}} <: AbstractExecutor
     backend::B
     fallback::F
     precision::GPUPrecision.T
@@ -217,7 +219,11 @@ struct GPUExecutor{B, F <: AbstractExecutor} <: AbstractExecutor
             workgroup_size::Int = 64,
             min_gpu_paths::Int = 512,
         ) where {B, F <: AbstractExecutor}
-        check_option(!(fallback isa GPUExecutor), :fallback, fallback, "not a GPUExecutor")
+        check_gpu_backend(backend)
+        check_option(
+            fallback isa Union{SerialExecutor, ThreadedExecutor}, :fallback, fallback,
+            "a SerialExecutor or a ThreadedExecutor",
+        )
         check_option(batch_size >= 1, :batch_size, batch_size, "at least 1")
         check_option(workgroup_size >= 1, :workgroup_size, workgroup_size, "at least 1")
         check_option(min_gpu_paths >= 1, :min_gpu_paths, min_gpu_paths, "at least 1")
@@ -294,6 +300,25 @@ function Base.show(io::IO, exec::GPUExecutor)
     end
     print(io, ")")
     return nothing
+end
+
+"""
+    is_gpu_backend(backend) -> Bool
+
+Whether `backend` is a device backend that a [`GPUExecutor`](@ref) can launch kernels on.
+The KernelAbstractions extension returns `true` for every `KernelAbstractions.Backend`.
+"""
+is_gpu_backend(::Any)::Bool = false
+
+function check_gpu_backend(backend)::Nothing
+    is_gpu_backend(backend) && return nothing
+    Base.get_extension(@__MODULE__, :KernelAbstractionsExt) === nothing && gpu_ext_missing()
+    throw(
+        ArgumentError(
+            "`GPUExecutor` needs a `KernelAbstractions.Backend` such as " *
+                "`CUDA.CUDABackend()` or `KernelAbstractions.CPU()`, got `$(repr(backend))`.",
+        ),
+    )
 end
 
 @noinline function gpu_ext_missing()

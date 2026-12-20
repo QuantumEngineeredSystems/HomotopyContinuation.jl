@@ -88,6 +88,7 @@ const NOT_KERNELS = Dict(
         :as_homotopy => "argument conversion for the allocating `evaluate` and `jacobian`",
         :evaluation_arguments => "argument conversion for the allocating `evaluate` and `jacobian`",
         :path_parameters => "argument conversion for the allocating `evaluate` and `jacobian`",
+        :path_system => "argument conversion for `solve` and `as_homotopy` on a symbolic homotopy",
         :Homotopy => "the symbolic constructor builds its system through the dispatch exemptions",
         :ParameterHomotopy => CONSTRUCTION,
         :ExtendedPredictorWorkspace => CONSTRUCTION,

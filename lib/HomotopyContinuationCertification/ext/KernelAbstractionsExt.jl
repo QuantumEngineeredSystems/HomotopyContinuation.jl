@@ -7,18 +7,14 @@ using HomotopyContinuationCore:
     gpu_backend, fallback_executor, min_gpu_paths, batch_size, workgroup_size,
     next_progress!
 import HomotopyContinuationCore: path_worker
-using StraightLinePrograms:
-    compile_device_program, execute_runs_soa!, execute_runs_alg_soa!
+using StraightLinePrograms: compile_device_program, execute_runs_alg_soa!
 using HomotopyContinuationCertification:
     HomotopyContinuationCertification as HCC,
     ExtendedSolutionCertificate, Certification, CertificationCache
 
 const MAX_CERT_GPU_VARS = 64
 
-struct CertAlgOps end
-struct CertAllOps end
-
-struct CertDeviceSLP{Ops, VA, VRUN, VC, VR, VJ}
+struct CertDeviceSLP{VA, VRUN, VC, VR, VJ}
     args::VA
     runs::VRUN
     constants::VC
@@ -31,14 +27,13 @@ struct CertDeviceSLP{Ops, VA, VRUN, VC, VR, VJ}
     n_u::Int32
     n_U::Int32
     tape_len::Int32
-    m::Int32
     n::Int32
     np::Int32
     all_u_assigned::Bool
     all_U_assigned::Bool
 end
 
-function Adapt.adapt_structure(to, s::CertDeviceSLP{Ops}) where {Ops}
+function Adapt.adapt_structure(to, s::CertDeviceSLP)
     args = adapt(to, s.args)
     runs = adapt(to, s.runs)
     consts = adapt(to, s.constants)
@@ -46,19 +41,17 @@ function Adapt.adapt_structure(to, s::CertDeviceSLP{Ops}) where {Ops}
     u_slots = adapt(to, s.u_slots)
     U_assg = adapt(to, s.U_assignments)
     return CertDeviceSLP{
-        Ops, typeof(args), typeof(runs), typeof(consts), typeof(u_rows), typeof(U_assg),
+        typeof(args), typeof(runs), typeof(consts), typeof(u_rows), typeof(U_assg),
     }(
         args, runs, consts, u_rows, u_slots, U_assg,
         s.param_offset, s.var_offset, s.n_runs, s.n_u, s.n_U,
-        s.tape_len, s.m, s.n, s.np, s.all_u_assigned, s.all_U_assigned,
+        s.tape_len, s.n, s.np, s.all_u_assigned, s.all_U_assigned,
     )
 end
 
-function build_cert_slp(
-        ::Type{Ops}, seq, prog, constants::Vector{C}, n::Int, np::Int,
-    ) where {Ops, C}
+function build_cert_slp(seq, prog, constants::Vector{C}, n::Int, np::Int) where {C}
     return CertDeviceSLP{
-        Ops, typeof(prog.args), typeof(prog.runs), typeof(constants),
+        typeof(prog.args), typeof(prog.runs), typeof(constants),
         typeof(prog.u_rows), typeof(prog.U_assignments),
     }(
         prog.args,
@@ -73,7 +66,6 @@ function build_cert_slp(
         Int32(length(prog.u_rows)),
         Int32(length(prog.U_assignments)),
         prog.scratch_len,
-        Int32(seq.output_dim),
         Int32(n),
         Int32(np),
         seq.all_u_assigned,
@@ -81,186 +73,42 @@ function build_cert_slp(
     )
 end
 
-@inline function run_cert_tape!(
-        tape, p::Int32, slp::CertDeviceSLP{CertAlgOps},
-    )::Nothing
+@inline function evaluate_cert_tape!(tape, x, params, p::Int32, slp::CertDeviceSLP)::Nothing
+    poff = slp.param_offset
+    voff = slp.var_offset
+    @inbounds begin
+        for i in Int32(1):slp.np
+            tape[p, poff + i] = params[i]
+        end
+        for i in Int32(1):slp.n
+            tape[p, voff + i] = x[i]
+        end
+    end
     execute_runs_alg_soa!(tape, slp.constants, p, slp.args, slp.runs, slp.n_runs)
     return nothing
 end
 
-@inline function run_cert_tape!(
-        tape, p::Int32, slp::CertDeviceSLP{CertAllOps},
-    )::Nothing
-    execute_runs_soa!(tape, slp.constants, p, slp.args, slp.runs, slp.n_runs)
-    return nothing
-end
-
-@inline function load_cert_params!(tape, params, p::Int32, slp::CertDeviceSLP)::Nothing
-    poff = slp.param_offset
-    @inbounds for i in Int32(1):slp.np
-        tape[p, poff + i] = params[i]
-    end
-    return nothing
-end
-
-@inline function load_cert_vars_c64!(tape, x_buf, p::Int32, slp::CertDeviceSLP)::Nothing
-    voff = slp.var_offset
-    @inbounds for i in Int32(1):slp.n
-        tape[p, voff + i] = x_buf[p, i]
-    end
-    return nothing
-end
-
-@inline function load_cert_vars_ic_from_c64!(tape, x_buf, p::Int32, slp::CertDeviceSLP)::Nothing
-    voff = slp.var_offset
-    @inbounds for i in Int32(1):slp.n
-        tape[p, voff + i] = HCC.IComplexF64(x_buf[p, i])
-    end
-    return nothing
-end
-
-@inline function load_cert_vars_ic!(tape, x_ic, p::Int32, slp::CertDeviceSLP)::Nothing
-    voff = slp.var_offset
-    @inbounds for i in Int32(1):slp.n
-        tape[p, voff + i] = x_ic[p, i]
-    end
-    return nothing
-end
-
-@inline function extract_cert_u!(u_out, tape, p::Int32, slp::CertDeviceSLP)::Nothing
-    Z = zero(eltype(u_out))
+@inline function extract_cert_u!(u, tape, p::Int32, slp::CertDeviceSLP)::Nothing
     @inbounds begin
-        if !slp.all_u_assigned
-            for i in Int32(1):slp.m
-                u_out[p, i] = Z
-            end
-        end
+        slp.all_u_assigned || fill!(u, zero(eltype(u)))
         for idx in Int32(1):slp.n_u
             s = slp.u_slots[idx]
-            u_out[p, slp.u_rows[idx]] = s < Int32(0) ? slp.constants[-s] : tape[p, s]
+            u[slp.u_rows[idx]] = s < Int32(0) ? slp.constants[-s] : tape[p, s]
         end
     end
     return nothing
 end
 
-@inline function extract_cert_J!(J_out, tape, p::Int32, slp::CertDeviceSLP)::Nothing
-    Z = zero(eltype(J_out))
+@inline function extract_cert_J!(J, tape, p::Int32, slp::CertDeviceSLP)::Nothing
     @inbounds begin
-        if !slp.all_U_assigned
-            for j in Int32(1):slp.n, i in Int32(1):slp.m
-                J_out[p, i, j] = Z
-            end
-        end
+        slp.all_U_assigned || fill!(J, zero(eltype(J)))
         for idx in Int32(1):slp.n_U
             a = slp.U_assignments[idx]
             s = a.slot
-            J_out[p, a.row, a.col] = s < Int32(0) ? slp.constants[-s] : tape[p, s]
+            J[a.row, a.col] = s < Int32(0) ? slp.constants[-s] : tape[p, s]
         end
     end
     return nothing
-end
-
-@inline c64_inf_mag(z::ComplexF64)::Float64 = max(abs(real(z)), abs(imag(z)))
-
-@inline function cert_lu_factor!(J_buf, ipiv_buf, p::Int32, n::Int32)::Bool
-    @inbounds for k in Int32(1):n
-        kp = k
-        amax = c64_inf_mag(J_buf[p, k, k])
-        for i in (k + Int32(1)):n
-            absi = c64_inf_mag(J_buf[p, i, k])
-            if isnan(absi)
-                return false
-            elseif absi > amax
-                kp = i
-                amax = absi
-            end
-        end
-        (iszero(amax) || !isfinite(amax)) && return false
-        ipiv_buf[p, k] = kp
-        if kp != k
-            for col in Int32(1):n
-                tmp = J_buf[p, k, col]
-                J_buf[p, k, col] = J_buf[p, kp, col]
-                J_buf[p, kp, col] = tmp
-            end
-        end
-        inv_piv = inv(J_buf[p, k, k])
-        isfinite(inv_piv) || return false
-        for i in (k + Int32(1)):n
-            J_buf[p, i, k] *= inv_piv
-        end
-        for col in (k + Int32(1)):n
-            jkc = J_buf[p, k, col]
-            for i in (k + Int32(1)):n
-                J_buf[p, i, col] -= J_buf[p, i, k] * jkc
-            end
-        end
-    end
-    return true
-end
-
-@inline function cert_lu_solve_vec!(u_buf, J_buf, ipiv_buf, p::Int32, n::Int32)::Bool
-    @inbounds begin
-        for k in Int32(1):n
-            kp = ipiv_buf[p, k]
-            if kp != k
-                tmp = u_buf[p, k]
-                u_buf[p, k] = u_buf[p, kp]
-                u_buf[p, kp] = tmp
-            end
-        end
-        for j in Int32(1):n
-            uj = u_buf[p, j]
-            iszero(uj) && continue
-            for i in (j + Int32(1)):n
-                u_buf[p, i] -= J_buf[p, i, j] * uj
-            end
-        end
-        for j in n:Int32(-1):Int32(1)
-            uj = u_buf[p, j] / J_buf[p, j, j]
-            isfinite(uj) || return false
-            u_buf[p, j] = uj
-            for i in Int32(1):(j - Int32(1))
-                u_buf[p, i] -= J_buf[p, i, j] * uj
-            end
-        end
-    end
-    return true
-end
-
-@inline function cert_lu_invert!(C_buf, J_buf, ipiv_buf, p::Int32, n::Int32)::Bool
-    cert_lu_factor!(J_buf, ipiv_buf, p, n) || return false
-    z0 = zero(ComplexF64)
-    z1 = one(ComplexF64)
-    @inbounds for col in Int32(1):n
-        for i in Int32(1):n
-            C_buf[p, i, col] = i == col ? z1 : z0
-        end
-        for k in Int32(1):n
-            kp = ipiv_buf[p, k]
-            if kp != k
-                tmp = C_buf[p, k, col]
-                C_buf[p, k, col] = C_buf[p, kp, col]
-                C_buf[p, kp, col] = tmp
-            end
-        end
-        for j in Int32(1):n
-            cj = C_buf[p, j, col]
-            iszero(cj) && continue
-            for i in (j + Int32(1)):n
-                C_buf[p, i, col] -= J_buf[p, i, j] * cj
-            end
-        end
-        for j in n:Int32(-1):Int32(1)
-            cj = C_buf[p, j, col] / J_buf[p, j, j]
-            isfinite(cj) || return false
-            C_buf[p, j, col] = cj
-            for i in Int32(1):(j - Int32(1))
-                C_buf[p, i, col] -= J_buf[p, i, j] * cj
-            end
-        end
-    end
-    return true
 end
 
 @kernel function gpu_certify_krawczyk_kernel!(
@@ -276,6 +124,7 @@ end
         ipiv_buf,
         r0_ic,
         dx0_ic,
+        δx_ic,
         J_ic,
         M_ic,
         jac_c64::SLPJ64,
@@ -283,7 +132,6 @@ end
         jac_ic::SLPJIC,
         params_c64,
         params_ic,
-        n::Int32,
         refine::Bool,
         is_real_system::Bool,
     ) where {SLPJ64, SLPEIC, SLPJIC}
@@ -291,127 +139,60 @@ end
 
     @inbounds begin
         flags[p] = UInt8(0)
-        load_cert_params!(tape_c64, params_c64, p, jac_c64)
+        x̃ = view(x_buf, p, :)
+        C = view(C_buf, p, :, :)
+        u = view(u_c64, p, :)
+        J = view(J_c64, p, :, :)
+        ipiv = view(ipiv_buf, p, :)
 
         if refine
-            for _ in Int32(1):Int32(8)
-                load_cert_vars_c64!(tape_c64, x_buf, p, jac_c64)
-                run_cert_tape!(tape_c64, p, jac_c64)
-                extract_cert_u!(u_c64, tape_c64, p, jac_c64)
-                extract_cert_J!(J_c64, tape_c64, p, jac_c64)
-                cert_lu_factor!(J_c64, ipiv_buf, p, n) || break
-                cert_lu_solve_vec!(u_c64, J_c64, ipiv_buf, p, n) || break
+            for _ in 1:8
+                evaluate_cert_tape!(tape_c64, x̃, params_c64, p, jac_c64)
+                extract_cert_u!(u, tape_c64, p, jac_c64)
+                extract_cert_J!(J, tape_c64, p, jac_c64)
+                HCC.lu_factor!(J, ipiv) || break
+                HCC.lu_solve!(u, J, ipiv) || break
                 norm_dx = 0.0
                 norm_x = 0.0
                 ok = true
-                for i in Int32(1):n
-                    xi = x_buf[p, i]
-                    di = u_c64[p, i]
-                    xnew = xi - di
+                for i in eachindex(x̃, u)
+                    xnew = x̃[i] - u[i]
                     if !isfinite(xnew)
                         ok = false
                         break
                     end
-                    norm_dx = max(norm_dx, c64_inf_mag(di))
-                    norm_x = max(norm_x, c64_inf_mag(xnew))
+                    norm_dx = max(norm_dx, HCC.complex_inf_mag(u[i]))
+                    norm_x = max(norm_x, HCC.complex_inf_mag(xnew))
                 end
                 ok || break
-                for i in Int32(1):n
-                    x_buf[p, i] -= u_c64[p, i]
+                for i in eachindex(x̃, u)
+                    x̃[i] -= u[i]
                 end
-                if norm_dx <= 8.0 * eps(Float64) * max(1.0, norm_x)
-                    break
-                end
+                norm_dx <= 8 * eps() * max(1.0, norm_x) && break
             end
         end
 
-        # Evaluate J(x̃₀) and invert in place into C_buf.
-        load_cert_vars_c64!(tape_c64, x_buf, p, jac_c64)
-        run_cert_tape!(tape_c64, p, jac_c64)
-        extract_cert_J!(J_c64, tape_c64, p, jac_c64)
-        cert_lu_invert!(C_buf, J_c64, ipiv_buf, p, n) || return
+        evaluate_cert_tape!(tape_c64, x̃, params_c64, p, jac_c64)
+        extract_cert_J!(J, tape_c64, p, jac_c64)
+        (HCC.lu_factor!(J, ipiv) && HCC.lu_inverse!(C, J, ipiv)) || return
 
-        # Evaluate r₀ = F(x̃₀) in interval arithmetic.
-        load_cert_params!(tape_ic, params_ic, p, eval_ic)
-        load_cert_vars_ic_from_c64!(tape_ic, x_buf, p, eval_ic)
-        run_cert_tape!(tape_ic, p, eval_ic)
-        extract_cert_u!(r0_ic, tape_ic, p, eval_ic)
-
-        # Δx₀ = C * r₀ and ε-inflated box x₀ around x̃₀.
-        z_ic = zero(HCC.IComplexF64)
-        for i in Int32(1):n
-            acc = z_ic
-            for k in Int32(1):n
-                acc = muladd(C_buf[p, i, k], r0_ic[p, k], acc)
-            end
-            dx0_ic[p, i] = acc
-            xi = x_buf[p, i]
-            εi = 512.0 * max(HCC.mag(acc), eps(Float64))
-            rlo = real(xi) - εi
-            rhi = real(xi) + εi
-            ilo = imag(xi) - εi
-            ihi = imag(xi) + εi
-            if !(isfinite(rlo) && isfinite(rhi) && isfinite(ilo) && isfinite(ihi))
-                return
-            end
-            x0_buf[p, i] = HCC.IComplexF64(HCC.Interval(rlo, rhi), HCC.Interval(ilo, ihi))
+        enclose_residual! = (r₀, x) -> begin
+            evaluate_cert_tape!(tape_ic, x, params_ic, p, eval_ic)
+            extract_cert_u!(r₀, tape_ic, p, eval_ic)
         end
-
-        # Evaluate J(x₀) in interval arithmetic.
-        load_cert_params!(tape_ic, params_ic, p, jac_ic)
-        load_cert_vars_ic!(tape_ic, x0_buf, p, jac_ic)
-        run_cert_tape!(tape_ic, p, jac_ic)
-        extract_cert_J!(J_ic, tape_ic, p, jac_ic)
-
-        # M = C * J(x₀) - I and operator infinity-norm contraction bound.
-        bound = 0.0
-        for i in Int32(1):n
-            bi = HCC.Interval(0.0, 0.0)
-            for j in Int32(1):n
-                acc = z_ic
-                for k in Int32(1):n
-                    acc = muladd(C_buf[p, i, k], J_ic[p, k, j], acc)
-                end
-                if i == j
-                    acc = acc - 1.0
-                end
-                M_ic[p, i, j] = acc
-                bi = bi + HCC.mag(acc)
-            end
-            mbi = HCC.mag(bi)
-            if !isfinite(mbi)
-                return
-            end
-            bound = max(bound, mbi)
+        enclose_jacobian! = (J_x₀, x₀) -> begin
+            evaluate_cert_tape!(tape_ic, x₀, params_ic, p, jac_ic)
+            extract_cert_J!(J_x₀, tape_ic, p, jac_ic)
         end
-        1.41422 * bound < 0.7071 || return
-
-        # Krawczyk image x₁ = (x̃₀ - Δx₀) - M * (x₀ - x̃₀).
-        certified = true
-        is_real = is_real_system
-        is_complex_sol = false
-        for i in Int32(1):n
-            acc = z_ic
-            for j in Int32(1):n
-                δxj = x0_buf[p, j] - HCC.IComplexF64(x_buf[p, j])
-                acc = muladd(M_ic[p, i, j], δxj, acc)
-            end
-            x1i = (HCC.IComplexF64(x_buf[p, i]) - dx0_ic[p, i]) - acc
-            x1_buf[p, i] = x1i
-            x0i = x0_buf[p, i]
-            if !HCC.isinterior(x1i, x0i)
-                certified = false
-                break
-            end
-            if is_real && !HCC.isinterior(conj(x1i), x0i)
-                is_real = false
-            end
-            if !(0.0 in imag(x1i))
-                is_complex_sol = true
-            end
-        end
+        x₁ = view(x1_buf, p, :)
+        certified, is_real = HCC.krawczyk_test!(
+            enclose_residual!, enclose_jacobian!, HCC.sqr_mul!,
+            x₁, view(x0_buf, p, :), view(dx0_ic, p, :), view(r0_ic, p, :), view(δx_ic, p, :),
+            view(J_ic, p, :, :), view(M_ic, p, :, :), x̃, C,
+        )
         if certified
-            is_complex_sol && (is_real = false)
+            is_complex_sol = any(xi -> !(0.0 in imag(xi)), x₁)
+            is_real = is_real && is_real_system && !is_complex_sol
             flags[p] =
                 UInt8(1) |
                 (is_real ? UInt8(2) : UInt8(0)) |
@@ -470,7 +251,7 @@ function run_cert_gpu_batches!(
 
     tape_c64_len = max(Int(jac_c64_h.tape_len), 1)
     tape_ic_len = max(Int(eval_ic_h.tape_len), Int(jac_ic_h.tape_len), 1)
-    bytes_per_lane = 16 * tape_c64_len + 32 * tape_ic_len + 96 * n * n + 144 * n + 4 * n + 1
+    bytes_per_lane = 16 * tape_c64_len + 32 * tape_ic_len + 96 * n * n + 200 * n + 1
     bsize = clamp(min(batch_size(exec), max(1, 128_000_000 ÷ max(bytes_per_lane, 1))), 1, N)
 
     x_d = KA.allocate(backend, ComplexF64, (bsize, n))
@@ -482,9 +263,10 @@ function run_cert_gpu_batches!(
     tape_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, tape_ic_len))
     u_c64_d = KA.allocate(backend, ComplexF64, (bsize, n))
     J_c64_d = KA.allocate(backend, ComplexF64, (bsize, n, n))
-    ipiv_d = KA.allocate(backend, Int32, (bsize, n))
+    ipiv_d = KA.allocate(backend, Int, (bsize, n))
     r0_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
     dx0_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
+    δx_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
     J_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n, n))
     M_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n, n))
 
@@ -521,9 +303,9 @@ function run_cert_gpu_batches!(
             kern,
             x_d, C_d, x0_d, x1_d, flags_d,
             tape_c64_d, tape_ic_d, u_c64_d, J_c64_d, ipiv_d,
-            r0_ic_d, dx0_ic_d, J_ic_d, M_ic_d,
+            r0_ic_d, dx0_ic_d, δx_ic_d, J_ic_d, M_ic_d,
             jac_c64_d, eval_ic_d, jac_ic_d, params_c64_d, params_ic_d,
-            Int32(n), alg.refine, p.is_real_problem;
+            alg.refine, p.is_real_problem;
             ndrange = nb, workgroupsize = wg,
         )
         KA.synchronize(backend)
@@ -582,7 +364,9 @@ function run_cert_gpu_batches!(
     return nothing
 end
 
-function HCC.certify_all_gpu!(
+# A system with functions beyond arithmetic is certified on the host: device math
+# libraries document errors of up to several ulps, beyond the two `enclose` widens by.
+function HCC.certify_all!(
         certs::Vector{CertT},
         F::System,
         candidates::Vector{Vector{ComplexF64}},
@@ -594,37 +378,29 @@ function HCC.certify_all_gpu!(
     )::Nothing where {CertT <: HCC.AbstractSolutionCertificate, B <: Backend, Progress}
     N = length(candidates)
     n = cache.m
+    seq_eval = cache.seq_eval
+    seq_jac = cache.seq_jac
     if N < min_gpu_paths(exec) || n < 1 || n > MAX_CERT_GPU_VARS
         return HCC.certify_all!(
             certs, F, candidates, p, cache, alg, fallback_executor(exec), progress,
         )
     end
-    seq_eval = cache.seq_eval
-    seq_jac = cache.seq_jac
+    prog_eval = compile_device_program(seq_eval)
+    prog_jac = compile_device_program(seq_jac)
+    if !(prog_eval.algebraic && prog_jac.algebraic)
+        return HCC.certify_all!(
+            certs, F, candidates, p, cache, alg, fallback_executor(exec), progress,
+        )
+    end
     np = length(HCC.complexF64_params(p))
     eval_ic_consts = Vector{HCC.IComplexF64}(cache.eval_interpreter_F64.tape[seq_eval.constants_range])
     jac_ic_consts = Vector{HCC.IComplexF64}(cache.jac_interpreter_F64.tape[seq_jac.constants_range])
-    jac_c64_consts = copy(seq_jac.constants)
-
-    prog_eval = compile_device_program(seq_eval)
-    prog_jac = compile_device_program(seq_jac)
-    if prog_eval.algebraic && prog_jac.algebraic
-        jac_c64_h = build_cert_slp(CertAlgOps, seq_jac, prog_jac, jac_c64_consts, n, np)
-        eval_ic_h = build_cert_slp(CertAlgOps, seq_eval, prog_eval, eval_ic_consts, n, np)
-        jac_ic_h = build_cert_slp(CertAlgOps, seq_jac, prog_jac, jac_ic_consts, n, np)
-        return run_cert_gpu_batches!(
-            certs, F, candidates, p, cache, alg, exec, progress,
-            jac_c64_h, eval_ic_h, jac_ic_h,
-        )
-    else
-        jac_c64_h = build_cert_slp(CertAllOps, seq_jac, prog_jac, jac_c64_consts, n, np)
-        eval_ic_h = build_cert_slp(CertAllOps, seq_eval, prog_eval, eval_ic_consts, n, np)
-        jac_ic_h = build_cert_slp(CertAllOps, seq_jac, prog_jac, jac_ic_consts, n, np)
-        return run_cert_gpu_batches!(
-            certs, F, candidates, p, cache, alg, exec, progress,
-            jac_c64_h, eval_ic_h, jac_ic_h,
-        )
-    end
+    jac_c64_h = build_cert_slp(seq_jac, prog_jac, copy(seq_jac.constants), n, np)
+    eval_ic_h = build_cert_slp(seq_eval, prog_eval, eval_ic_consts, n, np)
+    jac_ic_h = build_cert_slp(seq_jac, prog_jac, jac_ic_consts, n, np)
+    return run_cert_gpu_batches!(
+        certs, F, candidates, p, cache, alg, exec, progress, jac_c64_h, eval_ic_h, jac_ic_h,
+    )
 end
 
 end # module KernelAbstractionsExt

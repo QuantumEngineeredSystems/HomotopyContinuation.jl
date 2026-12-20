@@ -1,33 +1,4 @@
 """
-    GPUHomotopyKind
-
-Classification of a work unit lowered for [`GPUExecutor`](@ref):
-
-* `UNSUPPORTED`: no GPU lowering exists; delegate to [`fallback_executor`](@ref).
-* `TOTAL_DEGREE`: `H(x, t) = γ t G(x) + (1 - t) F(x)` with an inline total-degree start
-  system `G_i(x) = s_i (x_i^{d_i} - 1)`.
-* `START_TARGET`: `H(x, t) = γ t G(x) + (1 - t) F(x)` with two straight-line programs.
-* `PARAMETER`: `H(x, t) = F(x; t p₁ + (1 - t) p₀)`.
-* `PARAMETER_SWEEP`: parameter homotopy swept across a batch of target parameters `p₀`.
-* `POLYHEDRAL`: two-phase polyhedral homotopy (Phase 1 log-time toric homotopy per mixed
-  cell followed by Phase 2 coefficient homotopy).
-* `MONODROMY_LOOP`: 3-segment vector-parameter monodromy loop `p -> p₁ -> p₂ -> p`.
-* `SUBSPACE_EXTRINSIC`: Grassmannian geodesic moving extrinsic affine slice rows.
-* `SUBSPACE_INTRINSIC`: Grassmannian geodesic in intrinsic subspace coordinates.
-"""
-@enumx GPUHomotopyKind::Int8 begin
-    UNSUPPORTED
-    TOTAL_DEGREE
-    START_TARGET
-    PARAMETER
-    PARAMETER_SWEEP
-    POLYHEDRAL
-    MONODROMY_LOOP
-    SUBSPACE_EXTRINSIC
-    SUBSPACE_INTRINSIC
-end
-
-"""
     GPUPathStatus
 
 Outcome recorded per path by the device kernels of [`GPUExecutor`](@ref):
@@ -175,8 +146,8 @@ end
 """
     GPUSubspaceData
 
-Grassmannian geodesic data for [`GPUHomotopyKind`](@ref)`.SUBSPACE_EXTRINSIC` and
-`SUBSPACE_INTRINSIC`. Empty when `isempty(Θ)`.
+Grassmannian geodesic data for [`GPUExtrinsicSubspaceSpec`](@ref) and
+[`GPUIntrinsicSubspaceSpec`](@ref). Empty when `isempty(Θ)`.
 """
 struct GPUSubspaceData
     Q::Matrix{ComplexF64}
@@ -186,99 +157,163 @@ struct GPUSubspaceData
     a0::Vector{ComplexF64}
     b0::Vector{ComplexF64}
     a_minus_b::Vector{ComplexF64}
-    intrinsic::Bool
 end
 
-const EMPTY_F64_MAT = Matrix{Float64}(undef, 0, 0)
-const EMPTY_CF64_MAT = Matrix{ComplexF64}(undef, 0, 0)
 const EMPTY_GPU_SUBSPACE = GPUSubspaceData(
-    EMPTY_CF64_MAT, EMPTY_CF64_MAT, EMPTY_CF64_MAT,
-    Float64[], ComplexF64[], ComplexF64[], ComplexF64[], false,
+    Matrix{ComplexF64}(undef, 0, 0), Matrix{ComplexF64}(undef, 0, 0),
+    Matrix{ComplexF64}(undef, 0, 0), Float64[], ComplexF64[], ComplexF64[], ComplexF64[],
 )
 
 """
     GPUHomotopySpec
 
-Concrete lowered description of a [`PathWork`](@ref) unit for [`GPUExecutor`](@ref).
-When `kind == GPUHomotopyKind.UNSUPPORTED`, the caller delegates to
-[`fallback_executor`](@ref).
+Supertype of the lowered, device-ready descriptions of a [`PathWork`](@ref) unit for
+[`GPUExecutor`](@ref). Each concrete subtype is one homotopy route, and the
+KernelAbstractions extension builds its device homotopy by dispatch on that subtype.
+[`GPUUnsupportedSpec`](@ref) marks work without a GPU lowering; every other subtype has a
+field `tracking::`[`GPUTrackingData`](@ref).
 """
-struct GPUHomotopySpec
-    kind::GPUHomotopyKind.T
+abstract type GPUHomotopySpec end
+
+"""
+    GPUUnsupportedSpec()
+
+Lowering of work that [`GPUExecutor`](@ref) cannot track on the device; the executor
+delegates it to [`fallback_executor`](@ref).
+"""
+struct GPUUnsupportedSpec <: GPUHomotopySpec end
+
+"""
+    GPUTrackingData
+
+Data shared by every supported [`GPUHomotopySpec`](@ref): the lowered target system
+(`target_jac`, `target_eval`, its affine rows `target_rows` and its total row count
+`m_target_full`), the number `n` of tracked unknowns, and the `tracker_options` and
+`endgame_options` of the path tracker.
+"""
+struct GPUTrackingData
     target_jac::GPUSLPData
     target_eval::GPUSLPData
-    start_jac::GPUSLPData
-    td_degrees::Vector{Int32}
-    td_scales::Vector{Float64}
-    γ::ComplexF64
-    start_p::Vector{ComplexF64}
-    target_p::Vector{ComplexF64}
-    target_ps::Matrix{ComplexF64}
-    n_starts::Int
-    first_target::Int
     target_rows::GPULinearRows
+    n::Int
+    m_target_full::Int
+    tracker_options::TrackerOptions
+    endgame_options::EndgameOptions
+end
+
+"""
+    GPUTotalDegreeSpec <: GPUHomotopySpec
+
+`H(x, t) = γ t G(x) + (1 - t) F(x)` with the total-degree start system
+`G_i(x) = scales[i] (x_i^{degrees[i]} - 1)`. A non-empty `rand_perm` randomizes an
+overdetermined target by `rand_A`.
+"""
+struct GPUTotalDegreeSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
+    degrees::Vector{Int32}
+    scales::Vector{Float64}
+    γ::ComplexF64
+    rand_A::Matrix{ComplexF64}
+    rand_perm::Vector{Int32}
+end
+
+"""
+    GPUStartTargetSpec <: GPUHomotopySpec
+
+`H(x, t) = γ t G(x) + (1 - t) F(x)` with the start system `G` lowered to `start_jac`, the
+affine rows `homotopy_rows` appended to both. A non-empty `rand_perm` randomizes an
+overdetermined target by `rand_A`.
+"""
+struct GPUStartTargetSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
+    start_jac::GPUSLPData
+    γ::ComplexF64
     homotopy_rows::GPULinearRows
     rand_A::Matrix{ComplexF64}
     rand_perm::Vector{Int32}
-    poly_w::Matrix{Float64}
-    poly_w_max::Vector{Float64}
-    poly_tau0::Vector{Float64}
-    poly_cell_idx::Vector{Int32}
-    subspace::GPUSubspaceData
-    starts::Vector{Vector{ComplexF64}}
+end
+
+"""
+    GPUParameterSpec <: GPUHomotopySpec
+
+`H(x, t) = F(x; t start_p + (1 - t) target_p)` with the affine rows `homotopy_rows`.
+"""
+struct GPUParameterSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
+    start_p::Vector{ComplexF64}
+    target_p::Vector{ComplexF64}
+    homotopy_rows::GPULinearRows
+end
+
+"""
+    GPUParameterSweepSpec <: GPUHomotopySpec
+
+Parameter homotopy from `start_p` to each column of `target_ps`. Item `k` tracks towards
+target `cld(k, n_starts) - first_target + 1`.
+"""
+struct GPUParameterSweepSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
+    n_starts::Int
+    first_target::Int
+    start_p::Vector{ComplexF64}
+    target_ps::Matrix{ComplexF64}
+    homotopy_rows::GPULinearRows
+end
+
+"""
+    GPUPolyhedralSpec <: GPUHomotopySpec
+
+Two-phase polyhedral homotopy: a log-time toric homotopy per mixed cell with the
+normalized lifting weights `w[:, c]`, their maximum `w_max[c]` and start time `tau0[c]`,
+followed by the coefficient homotopy from `start_p` to `target_p`. Start `i` lies in cell
+`cell_idx[i]`, and item `k` tracks start `selected_idxs[k]` (start `k` when
+`selected_idxs` is empty).
+"""
+struct GPUPolyhedralSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
     selected_idxs::Vector{Int}
+    start_p::Vector{ComplexF64}
+    target_p::Vector{ComplexF64}
+    w::Matrix{Float64}
+    w_max::Vector{Float64}
+    tau0::Vector{Float64}
+    cell_idx::Vector{Int32}
+end
+
+"""
+    GPUMonodromyLoopSpec <: GPUHomotopySpec
+
+Three-segment vector-parameter monodromy loop `p -> p₁ -> p₂ -> p` with the affine rows
+`homotopy_rows` of `chart`. The loop parameters arrive per wave, not with the spec.
+"""
+struct GPUMonodromyLoopSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
+    homotopy_rows::GPULinearRows
     chart::AffineChart
-    tracker_options::TrackerOptions
-    endgame_options::EndgameOptions
-    n::Int
-    m_target_full::Int
 end
 
-function make_gpu_spec(
-        kind::GPUHomotopyKind.T;
-        target_jac::GPUSLPData = empty_gpu_slp(),
-        target_eval::GPUSLPData = empty_gpu_slp(),
-        start_jac::GPUSLPData = empty_gpu_slp(),
-        td_degrees::Vector{Int32} = Int32[],
-        td_scales::Vector{Float64} = Float64[],
-        γ::ComplexF64 = one(ComplexF64),
-        start_p::Vector{ComplexF64} = ComplexF64[],
-        target_p::Vector{ComplexF64} = ComplexF64[],
-        target_ps::Matrix{ComplexF64} = EMPTY_CF64_MAT,
-        n_starts::Int = 0,
-        first_target::Int = 1,
-        target_rows::GPULinearRows = empty_gpu_linear_rows(),
-        homotopy_rows::GPULinearRows = empty_gpu_linear_rows(),
-        rand_A::Matrix{ComplexF64} = EMPTY_CF64_MAT,
-        rand_perm::Vector{Int32} = Int32[],
-        poly_w::Matrix{Float64} = EMPTY_F64_MAT,
-        poly_w_max::Vector{Float64} = Float64[],
-        poly_tau0::Vector{Float64} = Float64[],
-        poly_cell_idx::Vector{Int32} = Int32[],
-        subspace::GPUSubspaceData = EMPTY_GPU_SUBSPACE,
-        starts::Vector{Vector{ComplexF64}} = Vector{ComplexF64}[],
-        selected_idxs::Vector{Int} = Int[],
-        chart::AffineChart = AffineChart(),
-        tracker_options::TrackerOptions = TrackerOptions(),
-        endgame_options::EndgameOptions = EndgameOptions(),
-        n::Int = 0,
-        m_target_full::Int = 0,
-    )::GPUHomotopySpec
-    return GPUHomotopySpec(
-        kind, target_jac, target_eval, start_jac,
-        td_degrees, td_scales, γ,
-        start_p, target_p, target_ps,
-        n_starts, first_target,
-        target_rows, homotopy_rows,
-        rand_A, rand_perm,
-        poly_w, poly_w_max, poly_tau0, poly_cell_idx,
-        subspace, starts, selected_idxs, chart,
-        tracker_options, endgame_options,
-        n, m_target_full,
-    )
+"""
+    GPUExtrinsicSubspaceSpec <: GPUHomotopySpec
+
+Grassmannian geodesic `subspace` moving extrinsic affine slice rows, with the affine rows
+`homotopy_rows`.
+"""
+struct GPUExtrinsicSubspaceSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
+    homotopy_rows::GPULinearRows
+    subspace::GPUSubspaceData
 end
 
-unsupported_gpu_spec()::GPUHomotopySpec = make_gpu_spec(GPUHomotopyKind.UNSUPPORTED)
+"""
+    GPUIntrinsicSubspaceSpec <: GPUHomotopySpec
+
+Grassmannian geodesic `subspace` in intrinsic subspace coordinates; ambient starts are
+projected into those coordinates when packed.
+"""
+struct GPUIntrinsicSubspaceSpec <: GPUHomotopySpec
+    tracking::GPUTrackingData
+    subspace::GPUSubspaceData
+end
 
 struct LoweredSystem
     ok::Bool
@@ -350,284 +385,260 @@ const MAX_GPU_VARS = 64
 # Cap total cell x monomial weight-table entries for polyhedral GPU lowering (~32 MiB).
 const MAX_GPU_POLYHEDRAL_WEIGHTS = 4_000_000
 
-"""
-    gpu_polyhedral_spec(support_system, start_p, target_p, poly_w, poly_w_max, poly_tau0,
-                        poly_cell_idx, starts, selected_idxs, tracker_options,
-                        endgame_options) -> GPUHomotopySpec
+function tracking_data(
+        sys::LoweredSystem, n::Int, tracker_options::TrackerOptions,
+        endgame_options::EndgameOptions,
+    )::GPUTrackingData
+    return GPUTrackingData(
+        sys.jac, sys.eval, sys.rows, n, sys.m_full, tracker_options, endgame_options,
+    )
+end
 
-Build a [`GPUHomotopySpec`](@ref) for a two-phase polyhedral homotopy lowered by
-`PolyhedralHomotopy`. Returns `GPUHomotopyKind.UNSUPPORTED` when dimensions exceed GPU
-limits.
+"""
+    gpu_polyhedral_spec(f, support_system, start_p, target_p, w, w_max, tau0, cell_idx,
+                        selected_idxs, tracker_options, endgame_options)
+
+Call `f` with the [`GPUPolyhedralSpec`](@ref) of a two-phase polyhedral homotopy lowered
+by `PolyhedralHomotopy`, or with [`GPUUnsupportedSpec`](@ref) when its dimensions exceed
+the GPU limits, and return the result of `f`.
 """
 function gpu_polyhedral_spec(
+        f::F,
         support_system::EvaluatorKernels,
         start_p::Vector{ComplexF64},
         target_p::Vector{ComplexF64},
-        poly_w::Matrix{Float64},
-        poly_w_max::Vector{Float64},
-        poly_tau0::Vector{Float64},
-        poly_cell_idx::Vector{Int32},
-        starts::Vector{Vector{ComplexF64}},
+        w::Matrix{Float64},
+        w_max::Vector{Float64},
+        tau0::Vector{Float64},
+        cell_idx::Vector{Int32},
         selected_idxs::Vector{Int},
         tracker_options::TrackerOptions,
         endgame_options::EndgameOptions,
-    )::GPUHomotopySpec
+    ) where {F}
     m, n = size(support_system)
     np = length(start_p)
     (m == n && 1 <= n <= MAX_GPU_VARS && np > 0 && length(target_p) == np) ||
-        return unsupported_gpu_spec()
-    length(poly_w) <= MAX_GPU_POLYHEDRAL_WEIGHTS || return unsupported_gpu_spec()
+        return f(GPUUnsupportedSpec())
+    length(w) <= MAX_GPU_POLYHEDRAL_WEIGHTS || return f(GPUUnsupportedSpec())
     seqs = instruction_sequences(support_system)
-    return make_gpu_spec(
-        GPUHomotopyKind.POLYHEDRAL;
-        target_jac = build_gpu_slp(seqs.jacobian, n, np),
-        target_eval = build_gpu_slp(seqs.evaluate, n, np),
-        start_p, target_p, n_starts = length(starts),
-        poly_w, poly_w_max, poly_tau0, poly_cell_idx,
-        starts, selected_idxs, tracker_options, endgame_options,
-        n, m_target_full = n,
+    tracking = GPUTrackingData(
+        build_gpu_slp(seqs.jacobian, n, np), build_gpu_slp(seqs.evaluate, n, np),
+        empty_gpu_linear_rows(), n, n, tracker_options, endgame_options,
+    )
+    return f(
+        GPUPolyhedralSpec(
+            tracking, selected_idxs, start_p, target_p, w, w_max, tau0, cell_idx,
+        ),
     )
 end
 
 """
-    gpu_monodromy_spec(sys_eval, base, chart, tracker_options, endgame_options) -> GPUHomotopySpec
+    gpu_monodromy_spec(f, sys_eval, chart, tracker_options, endgame_options)
 
-Build a [`GPUHomotopySpec`](@ref) for a vector-parameter monodromy loop lowered by
-`MonodromyHomotopy`. Returns `GPUHomotopyKind.UNSUPPORTED` when the system cannot be
-lowered for GPU execution.
+Call `f` with the [`GPUMonodromyLoopSpec`](@ref) of a vector-parameter monodromy loop
+lowered by `MonodromyHomotopy`, or with [`GPUUnsupportedSpec`](@ref) when the system
+cannot be lowered for GPU execution, and return the result of `f`.
 """
 function gpu_monodromy_spec(
+        f::F,
         sys_eval::SystemEvaluator,
-        base::Vector{ComplexF64},
         chart::AffineChart,
         tracker_options::TrackerOptions,
         endgame_options::EndgameOptions,
-    )::GPUHomotopySpec
+    ) where {F}
     sys_l = lower_system_evaluator(sys_eval)
-    sys_l.ok || return unsupported_gpu_spec()
+    sys_l.ok || return f(GPUUnsupportedSpec())
     n = sys_l.n
-    (1 <= n <= MAX_GPU_VARS) || return unsupported_gpu_spec()
+    (1 <= n <= MAX_GPU_VARS) || return f(GPUUnsupportedSpec())
     h_rows = chart_linear_rows(chart)
-    (sys_l.m_full + length(h_rows.rhs) == n) || return unsupported_gpu_spec()
-    return make_gpu_spec(
-        GPUHomotopyKind.MONODROMY_LOOP;
-        target_jac = sys_l.jac, target_eval = sys_l.eval,
-        start_p = copy(base),
-        target_rows = sys_l.rows, homotopy_rows = h_rows,
-        chart, tracker_options, endgame_options,
-        n, m_target_full = sys_l.m_full,
-    )
+    (sys_l.m_full + length(h_rows.rhs) == n) || return f(GPUUnsupportedSpec())
+    tracking = tracking_data(sys_l, n, tracker_options, endgame_options)
+    return f(GPUMonodromyLoopSpec(tracking, h_rows, chart))
 end
 
 """
-    lower_tracking_plan(plan::TrackingPlan, selected_idxs::Vector{Int}) -> GPUHomotopySpec
+    lower_tracking_plan(f, plan::TrackingPlan, selected_idxs::Vector{Int})
 
-Lower a [`TrackingPlan`](@ref) (optionally restricted to `selected_idxs`) into a
-[`GPUHomotopySpec`](@ref). Companion solver packages extend this for their own route types.
+Call `f` with the [`GPUHomotopySpec`](@ref) of `plan` (restricted to `selected_idxs` when
+non-empty), or with [`GPUUnsupportedSpec`](@ref) when its route has no GPU lowering, and
+return the result of `f`. Companion solver packages extend this for their own route types.
 """
-lower_tracking_plan(::TrackingPlan, ::Vector{Int})::GPUHomotopySpec = unsupported_gpu_spec()
+lower_tracking_plan(f::F, ::TrackingPlan, ::Vector{Int}) where {F} = f(GPUUnsupportedSpec())
 
 function lower_tracking_plan(
+        f::F,
         plan::TrackingPlan{TotalDegreeRoute, Vector{ComplexF64}},
         selected_idxs::Vector{Int},
-    )::GPUHomotopySpec
+    ) where {F}
     r = plan.route
     target = lower_system_evaluator(system_evaluator(r.target), r.chart)
-    target.ok || return unsupported_gpu_spec()
+    target.ok || return f(GPUUnsupportedSpec())
     n = target.n
-    (1 <= n <= MAX_GPU_VARS) || return unsupported_gpu_spec()
+    (1 <= n <= MAX_GPU_VARS) || return f(GPUUnsupportedSpec())
     has_rand = !isempty(r.perm)
     m_final = has_rand ? n : target.m_full
-    m_final == n || return unsupported_gpu_spec()
-    rand_A = has_rand ? Matrix{ComplexF64}(r.A) : EMPTY_CF64_MAT
+    m_final == n || return f(GPUUnsupportedSpec())
+    rand_A = has_rand ? Matrix{ComplexF64}(r.A) : Matrix{ComplexF64}(undef, 0, 0)
     rand_perm = has_rand ? Int32.(r.perm) : Int32[]
+    tracking = tracking_data(target, n, plan.tracker_options, plan.endgame_options)
 
     return @match r.start begin
         SystemBackend.TotalDegreeStart(td) => begin
-            length(td.degrees) == n || return unsupported_gpu_spec()
-            starts_vec = start_points(plan.starts)
-            make_gpu_spec(
-                GPUHomotopyKind.TOTAL_DEGREE;
-                target_jac = target.jac, target_eval = target.eval,
-                td_degrees = Int32.(td.degrees), td_scales = Vector{Float64}(td.scales),
-                γ = r.γ, n_starts = length(starts_vec),
-                target_rows = target.rows, rand_A, rand_perm,
-                starts = starts_vec, selected_idxs,
-                tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
-                n, m_target_full = target.m_full,
+            length(td.degrees) == n || return f(GPUUnsupportedSpec())
+            f(
+                GPUTotalDegreeSpec(
+                    tracking, Int32.(td.degrees), Vector{Float64}(td.scales), r.γ, rand_A, rand_perm,
+                ),
             )
         end
         SystemBackend.Kernels(ev) => begin
             ms, ns = size(ev)
-            (ms == n && ns == n && nparameters(ev) == 0) || return unsupported_gpu_spec()
+            (ms == n && ns == n && nparameters(ev) == 0) || return f(GPUUnsupportedSpec())
             seqs = instruction_sequences(EvaluatorKernels(ev))
-            starts_vec = start_points(plan.starts)
-            make_gpu_spec(
-                GPUHomotopyKind.START_TARGET;
-                target_jac = target.jac, target_eval = target.eval,
-                start_jac = build_gpu_slp(seqs.jacobian, n, 0),
-                γ = r.γ, n_starts = length(starts_vec),
-                target_rows = target.rows, rand_A, rand_perm,
-                starts = starts_vec, selected_idxs,
-                tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
-                n, m_target_full = target.m_full,
+            f(
+                GPUStartTargetSpec(
+                    tracking, build_gpu_slp(seqs.jacobian, n, 0), r.γ, empty_gpu_linear_rows(),
+                    rand_A, rand_perm,
+                ),
             )
         end
-        _ => unsupported_gpu_spec()
+        _ => f(GPUUnsupportedSpec())
     end
 end
 
 function lower_tracking_plan(
+        f::F,
         plan::TrackingPlan{<:StartTargetRoute, Vector{ComplexF64}},
         selected_idxs::Vector{Int},
-    )::GPUHomotopySpec
+    ) where {F}
     r = plan.route
     start_l = lower_cloneable_system(r.start)
     target_l = lower_cloneable_system(r.target)
-    (start_l.ok && target_l.ok) || return unsupported_gpu_spec()
+    (start_l.ok && target_l.ok) || return f(GPUUnsupportedSpec())
     (length(start_l.rows.rhs) == 0 && length(target_l.rows.rhs) == 0) ||
-        return unsupported_gpu_spec()
+        return f(GPUUnsupportedSpec())
     n = target_l.n
-    (1 <= n <= MAX_GPU_VARS) || return unsupported_gpu_spec()
+    (1 <= n <= MAX_GPU_VARS) || return f(GPUUnsupportedSpec())
     h_rows = chart_linear_rows(r.chart)
-    (
-        Int(start_l.jac.m) == Int(target_l.jac.m) &&
-            Int(target_l.jac.m) + length(h_rows.rhs) == n
-    ) ||
-        return unsupported_gpu_spec()
-    return make_gpu_spec(
-        GPUHomotopyKind.START_TARGET;
-        target_jac = target_l.jac, target_eval = target_l.eval, start_jac = start_l.jac,
-        γ = r.γ, n_starts = length(plan.starts), homotopy_rows = h_rows,
-        starts = plan.starts, selected_idxs,
-        tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
-        n, m_target_full = Int(target_l.jac.m),
+    m_target = Int(target_l.jac.m)
+    (Int(start_l.jac.m) == m_target && m_target + length(h_rows.rhs) == n) ||
+        return f(GPUUnsupportedSpec())
+    tracking = GPUTrackingData(
+        target_l.jac, target_l.eval, empty_gpu_linear_rows(), n, m_target,
+        plan.tracker_options, plan.endgame_options,
+    )
+    return f(
+        GPUStartTargetSpec(
+            tracking, start_l.jac, r.γ, h_rows,
+            Matrix{ComplexF64}(undef, 0, 0), Int32[],
+        ),
     )
 end
 
 function lower_tracking_plan(
+        f::F,
         plan::TrackingPlan{<:ParameterRoute, Vector{ComplexF64}},
         selected_idxs::Vector{Int},
-    )::GPUHomotopySpec
+    ) where {F}
     r = plan.route
     sys_l = lower_system_evaluator(system_evaluator(r.system))
-    sys_l.ok || return unsupported_gpu_spec()
+    sys_l.ok || return f(GPUUnsupportedSpec())
     n = sys_l.n
-    (1 <= n <= MAX_GPU_VARS) || return unsupported_gpu_spec()
+    (1 <= n <= MAX_GPU_VARS) || return f(GPUUnsupportedSpec())
     h_rows = chart_linear_rows(r.chart)
-    (sys_l.m_full + length(h_rows.rhs) == n) || return unsupported_gpu_spec()
-    return make_gpu_spec(
-        GPUHomotopyKind.PARAMETER;
-        target_jac = sys_l.jac, target_eval = sys_l.eval,
-        start_p = copy(r.start_parameters), target_p = copy(r.target_parameters),
-        n_starts = length(plan.starts),
-        target_rows = sys_l.rows, homotopy_rows = h_rows,
-        starts = plan.starts, selected_idxs,
-        tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
-        n, m_target_full = sys_l.m_full,
+    (sys_l.m_full + length(h_rows.rhs) == n) || return f(GPUUnsupportedSpec())
+    tracking = tracking_data(sys_l, n, plan.tracker_options, plan.endgame_options)
+    return f(
+        GPUParameterSpec(
+            tracking, copy(r.start_parameters), copy(r.target_parameters), h_rows,
+        ),
     )
 end
 
 function lower_tracking_plan(
+        f::F,
         plan::TrackingPlan{SubspaceRoute, Vector{ComplexF64}},
         selected_idxs::Vector{Int},
-    )::GPUHomotopySpec
+    ) where {F}
     r = plan.route
     ev = system_evaluator(r.system)
     if r.coords == SubspaceCoords.EXTRINSIC
         sys_l = lower_system_evaluator(ev)
-        sys_l.ok || return unsupported_gpu_spec()
+        sys_l.ok || return f(GPUUnsupportedSpec())
         n = sys_l.n
-        (1 <= n <= MAX_GPU_VARS) || return unsupported_gpu_spec()
+        (1 <= n <= MAX_GPU_VARS) || return f(GPUUnsupportedSpec())
         h_rows = chart_linear_rows(r.chart)
         k = codim(r.start)
         (k >= 1 && sys_l.m_full + k + length(h_rows.rhs) == n) ||
-            return unsupported_gpu_spec()
+            return f(GPUUnsupportedSpec())
         H = ExtrinsicSubspaceHomotopy(ev, r.start => r.target; gamma = r.gamma)
         sub = GPUSubspaceData(
             H.path.Q, H.path.Q_cos, H.path.γ1, H.path.Θ,
             Vector{ComplexF64}(H.a0), Vector{ComplexF64}(H.b0),
-            Vector{ComplexF64}(H.a_minus_b), false,
+            Vector{ComplexF64}(H.a_minus_b),
         )
-        return make_gpu_spec(
-            GPUHomotopyKind.SUBSPACE_EXTRINSIC;
-            target_jac = sys_l.jac, target_eval = sys_l.eval,
-            γ = r.gamma, n_starts = length(plan.starts),
-            target_rows = sys_l.rows, homotopy_rows = h_rows,
-            subspace = sub, starts = plan.starts, selected_idxs, chart = r.chart,
-            tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
-            n, m_target_full = sys_l.m_full,
-        )
+        tracking = tracking_data(sys_l, n, plan.tracker_options, plan.endgame_options)
+        return f(GPUExtrinsicSubspaceSpec(tracking, h_rows, sub))
     else
         charted = isempty(r.chart) ? ev : SystemEvaluator(AffineChartSystem(ev, r.chart))
         sys_l = lower_system_evaluator(charted)
-        sys_l.ok || return unsupported_gpu_spec()
+        sys_l.ok || return f(GPUUnsupportedSpec())
         n_amb = sys_l.n
         d = dim(r.start)
         (1 <= d <= MAX_GPU_VARS && 1 <= n_amb <= MAX_GPU_VARS) ||
-            return unsupported_gpu_spec()
-        sys_l.m_full == d || return unsupported_gpu_spec()
+            return f(GPUUnsupportedSpec())
+        sys_l.m_full == d || return f(GPUUnsupportedSpec())
         H = IntrinsicSubspaceHomotopy(charted, r.start => r.target; gamma = r.gamma)
         sub = GPUSubspaceData(
             H.path.Q, H.path.Q_cos, H.path.γ1, H.path.Θ,
             copy(intrinsic(H.start).b), copy(intrinsic(H.target).b),
-            Vector{ComplexF64}(H.a_minus_b), true,
+            Vector{ComplexF64}(H.a_minus_b),
         )
-        return make_gpu_spec(
-            GPUHomotopyKind.SUBSPACE_INTRINSIC;
-            target_jac = sys_l.jac, target_eval = sys_l.eval,
-            γ = r.gamma, n_starts = length(plan.starts),
-            target_rows = sys_l.rows,
-            subspace = sub, starts = plan.starts, selected_idxs, chart = r.chart,
-            tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
-            n = d, m_target_full = sys_l.m_full,
-        )
+        tracking = tracking_data(sys_l, d, plan.tracker_options, plan.endgame_options)
+        return f(GPUIntrinsicSubspaceSpec(tracking, sub))
     end
 end
 
 """
-    gpu_homotopy_spec(work::PathWork) -> GPUHomotopySpec
+    gpu_homotopy_spec(f, work::PathWork)
 
-Lower `work` into a flat [`GPUHomotopySpec`](@ref) for [`GPUExecutor`](@ref). Returns
-a spec with `kind == GPUHomotopyKind.UNSUPPORTED` when `work` has no GPU lowering.
+Call `f` with the [`GPUHomotopySpec`](@ref) that lowers `work` for [`GPUExecutor`](@ref),
+or with [`GPUUnsupportedSpec`](@ref) when `work` has no GPU lowering, and return the
+result of `f`.
 """
-gpu_homotopy_spec(::PathWork)::GPUHomotopySpec = unsupported_gpu_spec()
+gpu_homotopy_spec(f::F, ::PathWork) where {F} = f(GPUUnsupportedSpec())
 
-gpu_homotopy_spec(plan::TrackingPlan)::GPUHomotopySpec =
-    lower_tracking_plan(plan, Int[])
+gpu_homotopy_spec(f::F, plan::TrackingPlan) where {F} = lower_tracking_plan(f, plan, Int[])
 
-gpu_homotopy_spec(w::SelectedPaths)::GPUHomotopySpec =
-    lower_tracking_plan(w.plan, w.idxs)
+gpu_homotopy_spec(f::F, w::SelectedPaths) where {F} = lower_tracking_plan(f, w.plan, w.idxs)
 
 function gpu_homotopy_spec(
+        f::F,
         w::SweepWork{<:TrackingPlan{ParameterRetargetRoute, Vector{ComplexF64}}, Vector{ComplexF64}},
-    )::GPUHomotopySpec
+    ) where {F}
     plan = w.plan
     r = plan.route
     sys_l = lower_system_evaluator(system_evaluator(r.system))
-    sys_l.ok || return unsupported_gpu_spec()
+    sys_l.ok || return f(GPUUnsupportedSpec())
     n = sys_l.n
-    (1 <= n <= MAX_GPU_VARS) || return unsupported_gpu_spec()
+    (1 <= n <= MAX_GPU_VARS) || return f(GPUUnsupportedSpec())
     h_rows = chart_linear_rows(r.chart)
-    (sys_l.m_full + length(h_rows.rhs) == n) || return unsupported_gpu_spec()
+    (sys_l.m_full + length(h_rows.rhs) == n) || return f(GPUUnsupportedSpec())
     np = length(r.start_parameters)
     ntargets = length(w.qs)
     target_ps = Matrix{ComplexF64}(undef, np, ntargets)
     @inbounds for j in 1:ntargets
         q = w.qs[j]
-        length(q) == np || return unsupported_gpu_spec()
+        length(q) == np || return f(GPUUnsupportedSpec())
         for i in 1:np
             target_ps[i, j] = q[i]
         end
     end
-    return make_gpu_spec(
-        GPUHomotopyKind.PARAMETER_SWEEP;
-        target_jac = sys_l.jac, target_eval = sys_l.eval,
-        start_p = copy(r.start_parameters), target_ps,
-        n_starts = w.npaths, first_target = w.first_target,
-        target_rows = sys_l.rows, homotopy_rows = h_rows,
-        starts = plan.starts,
-        tracker_options = plan.tracker_options, endgame_options = plan.endgame_options,
-        n, m_target_full = sys_l.m_full,
+    tracking = tracking_data(sys_l, n, plan.tracker_options, plan.endgame_options)
+    return f(
+        GPUParameterSweepSpec(
+            tracking, w.npaths, w.first_target,
+            copy(r.start_parameters), target_ps, h_rows,
+        ),
     )
 end

@@ -51,6 +51,13 @@ const HC = HomotopyContinuation
         @test_throws ArgumentError GPUExecutor(backend; workgroup_size = 0)
         @test_throws ArgumentError GPUExecutor(backend; min_gpu_paths = 0)
         @test_throws ArgumentError GPUExecutor(backend; fallback = exec)
+        @test_throws ArgumentError GPUExecutor(backend; fallback = DistributedExecutor())
+        err = try
+            GPUExecutor(:not_a_backend)
+        catch e
+            e
+        end
+        @test err isa ArgumentError && !occursin("extension", err.msg)
     end
 
     F_sq = System([x^2 + y^2 - 5, x * y - 2])
@@ -239,6 +246,7 @@ const HC = HomotopyContinuation
         r_overlap = solve(F_sq, TotalDegree(); executor = exec_overlap, seed = UInt32(42), show_progress = false)
         @test same_solution_set(solutions(r_overlap), solutions(ref_sq))
 
+
         C = System([x + y, x - 2]) ∘ System([y^2 + 2 * x + 3, x - 1])
         r_comp = solve(C, TotalDegree(); executor = exec_lo, seed = UInt32(17), show_progress = false)
         r_comp_ref = solve(C, TotalDegree(); executor = SerialExecutor(), seed = UInt32(17), show_progress = false)
@@ -347,7 +355,6 @@ const HC = HomotopyContinuation
         @test count(is_at_infinity, path_results(r_inf64)) == count(is_at_infinity, path_results(ref_inf))
         @test same_solution_set(solutions(r_inf64), solutions(ref_inf); atol = 1.0e-4)
 
-        # Speculative multi-loop fused monodromy + spatial-hash dedup + double-buffered overlap.
         @var mw[1:4] mc[1:4] md[1:4]
         F_mono4 = System(
             [mw[i]^2 + mc[i] * mw[mod1(i + 1, 4)] - md[i] for i in 1:4];
@@ -371,7 +378,23 @@ const HC = HomotopyContinuation
         )
         @test nsolutions(r_m4) == 16
 
-        # Symbolic Homotopy(h, t) lowers directly to ParameterRoute / GPUHomotopyKind.PARAMETER.
+        loop_schedule(r) = (
+            nsolutions(r), return_code(r), statistics(r).generated_loops,
+            statistics(r).tracked_loops, statistics(r).fruitless_bound,
+        )
+        schedules = map(
+            (SerialExecutor(), ThreadedExecutor(), exec_mono_wave),
+        ) do e
+            loop_schedule(
+                solve(
+                    F_mono4, Monodromy([x_m4], p_m4; max_loops_no_progress = 5);
+                    executor = e, seed = UInt32(7), show_progress = false,
+                ),
+            )
+        end
+        @test allequal(schedules)
+
+        # Symbolic Homotopy(h, t) lowers directly to ParameterRoute / GPUParameterSpec.
         @var hx hy ht
         u_arc = (1 - ht) * (1 + (0.4 + 0.5im) * ht)
         H_sym = Homotopy(
@@ -436,5 +459,41 @@ const HC = HomotopyContinuation
         it = CommonSolve.init(F_sq, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
         @test_throws ArgumentError HomotopyContinuationCore.replay_ntasks(it)
         @test_throws ArgumentError HomotopyContinuationCore.foreach_path((s, k, pr) -> nothing, () -> nothing, it)
+    end
+end
+
+# No FP32-only device is available here, so the FP32-only route runs on the CPU backend with
+# its Float64 support switched off, and every kernel it launches is compiled again for a
+# SPIR-V target without Float64, the way FP32-only devices compile it.
+@testset "FP32-only backend launches no Float64 device code" begin
+    KAExt = Base.get_extension(HomotopyContinuationCore, :KernelAbstractionsExt)
+    GPUCompiler = KernelAbstractions.POCL.GPUCompiler
+    backend = KernelAbstractions.CPU()
+    @var x y
+    F = System([x^2 + y^2 - 5, x * y - 2])
+    exec = GPUExecutor(
+        backend; precision = GPUPrecision.FLOAT32, fallback = SerialExecutor(), min_gpu_paths = 1,
+    )
+    jobs = Set{GPUCompiler.CompilerJob}()
+    @eval KAExt backend_supports_float64(::$(typeof(backend))) = false
+    result = try
+        GPUCompiler.with_compile_hook(job -> push!(jobs, job)) do
+            solve(F, TotalDegree(); executor = exec, seed = UInt32(1), show_progress = false)
+        end
+    finally
+        Base.delete_method(which(KAExt.backend_supports_float64, (typeof(backend),)))
+    end
+    @test nsolutions(result) == 4
+    polish_kernel = typeof(KAExt.gpu_polish_extended_kernel!(backend).f)
+    @test any(job -> job.source.specTypes.parameters[1] === polish_kernel, jobs)
+    for job in jobs
+        target = job.config.target
+        no_fp64 = typeof(target)(;
+            (f => getfield(target, f) for f in fieldnames(typeof(target)))..., supports_fp64 = false,
+        )
+        config = GPUCompiler.CompilerConfig(job.config; target = no_fp64)
+        @test GPUCompiler.compile(
+            (_, _) -> true, :llvm, GPUCompiler.CompilerJob(job.source, config, job.world),
+        )
     end
 end

@@ -20,9 +20,9 @@ using PolyhedralHomotopy: Polyhedral
 using HomotopyContinuationCore: HomotopyContinuationCore,
     Continuation, Result, Singularity, Homotopy,
     TrackerOptions, EndgameOptions, RunSettings, DEFAULT_REAL_TOL,
-    AbstractAlgorithm, AbstractExecutor, SerialExecutor, GPUExecutor,
+    AbstractAlgorithm, AbstractExecutor, SerialExecutor,
     AbstractHomotopy, UniquePoints, add_point!, results, solution,
-    random_gamma, executor, seed,
+    random_gamma, seed,
     jacobian, system_evaluator
 using DoubleDoubles: ComplexDF64
 using StraightLinePrograms: StraightLinePrograms,

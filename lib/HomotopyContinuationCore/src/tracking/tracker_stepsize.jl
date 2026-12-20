@@ -1,7 +1,3 @@
-@inline function newton_convergence_h(a::Float64)::Float64
-    return 2a * (sqrt(4a^2 + 1) - 2a)
-end
-
 function compute_initial_stepsize(
         state::TrackerState, pred::Predictor, opts::TrackerOptions,
         consts::TrackerConstants,
@@ -23,11 +19,10 @@ function compute_initial_stepsize(
     return max(Δs, opts.min_step_size)
 end
 
-function trust_region_step(state::TrackerState, opts::TrackerOptions)::Float64
-    τ = state.τ
-    β_τ = dist_to_target(state.segment) < opts.β_τ * τ ? opts.strict_β_τ : opts.β_τ
-    return nanmin(β_τ * τ, opts.max_step_size)
-end
+trust_region_step(state::TrackerState, opts::TrackerOptions)::Float64 =
+    trust_region_step(
+    state.τ, dist_to_target(state.segment), opts.β_τ, opts.strict_β_τ, opts.max_step_size,
+)
 
 function update_stepsize!(
         state::TrackerState,
@@ -36,46 +31,19 @@ function update_stepsize!(
         opts::TrackerOptions,
         consts::TrackerConstants,
     )::Nothing
-    p = pred.order
-
-    if result.return_code == CorrectorCode.NEWT_CONVERGED
-        ω = clamp(state.ω + 2 * (state.ω - state.ω_prev), state.ω, 8 * state.ω)
-        e = pred.local_error
-
-        if isfinite(e) && e > 0 && isfinite(ω)
-            Δs₁ = nthroot(consts.h_a_step / (ω * e), p) / opts.β_ω
-        else
-            Δs₁ = Inf
-        end
-
-        Δs = nanmin(Δs₁, trust_region_step(state, opts))
-
-        if state.Δs_prev > 0
-            Δs = min(Δs, 10 * state.Δs_prev)
-        end
-
-        if state.last_steps_failed > 0
-            Δs = min(Δs, state.Δs_prev)
-        end
+    Δs = if result.return_code == CorrectorCode.NEWT_CONVERGED
+        accepted_step_size(
+            state.ω, state.ω_prev, pred.local_error, pred.order,
+            trust_region_step(state, opts), state.Δs_prev, consts.h_a_step, opts.β_ω,
+        )
     else
-        j = result.iters - 2
-        Θ_j = j > 0 ? nthroot(result.θ, 1 << j) : result.θ
-        h_Θ_j = newton_convergence_h(Θ_j)
-        h_half_a = newton_convergence_h(0.5 * opts.β_a * opts.a)
-
-        if !isfinite(h_Θ_j) ||
-                result.return_code == CorrectorCode.NEWT_SINGULARITY ||
-                isnan(result.accuracy) ||
-                result.iters <= 1 ||
-                h_Θ_j < h_half_a
-            Δs = 0.25 * abs(state.segment.Δs)
-        else
-            Δs = nthroot(
-                (sqrt(1 + 2 * h_half_a) - 1) / (sqrt(1 + 2 * h_Θ_j) - 1), p,
-            ) * abs(state.segment.Δs)
-        end
+        singular = result.return_code == CorrectorCode.NEWT_SINGULARITY ||
+            isnan(result.accuracy)
+        rejected_step_size(
+            abs(state.segment.Δs), result.θ, result.iters, singular, pred.order,
+            opts.a, opts.β_a,
+        )
     end
-
     propose_step!(state.segment, Δs)
     return nothing
 end

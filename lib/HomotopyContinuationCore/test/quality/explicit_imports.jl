@@ -41,8 +41,8 @@ const ALLOW_UNANALYZABLE = (
     HomotopyContinuationCore.SystemEvaluatorTag,
     HomotopyContinuationCore.TargetSpec,
     HomotopyContinuationCore.GPUPrecision,
-    HomotopyContinuationCore.GPUHomotopyKind,
     HomotopyContinuationCore.GPUPathStatus,
+    HomotopyContinuationCore.NewtonIterate,
 )
 
 test_explicit_imports(

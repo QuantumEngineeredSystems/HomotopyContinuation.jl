@@ -1,34 +1,18 @@
 function lower_tracking_plan(
+        f::F,
         plan::TrackingPlan{PolyhedralRoute, PolyhedralStart},
         selected_idxs::Vector{Int},
-    )::GPUHomotopySpec
+    ) where {F}
     r = plan_route(plan)
-    topts = tracker_options(plan)
-    eopts = endgame_options(plan)
     m, n = size(r.support_system)
-    m == n || return gpu_polyhedral_spec(
-        r.support_system, ComplexF64[], ComplexF64[],
-        Matrix{Float64}(undef, 0, 0), Float64[], Float64[], Int32[],
-        Vector{ComplexF64}[], selected_idxs, topts, eopts,
-    )
+    m == n || return f(GPUUnsupportedSpec())
     np = sum(length, r.start_coeffs; init = 0)
-    (np > 0 && np == sum(length, r.target_coeffs; init = 0)) || return gpu_polyhedral_spec(
-        r.support_system, ComplexF64[], ComplexF64[],
-        Matrix{Float64}(undef, 0, 0), Float64[], Float64[], Int32[],
-        Vector{ComplexF64}[], selected_idxs, topts, eopts,
-    )
-
-    nstarts = length(plan.starts)
-    nstarts == 0 && return gpu_polyhedral_spec(
-        r.support_system, ComplexF64[], ComplexF64[],
-        Matrix{Float64}(undef, 0, 0), Float64[], Float64[], Int32[],
-        Vector{ComplexF64}[], selected_idxs, topts, eopts,
-    )
+    (np > 0 && np == sum(length, r.target_coeffs; init = 0)) || return f(GPUUnsupportedSpec())
+    length(plan.starts) == 0 && return f(GPUUnsupportedSpec())
 
     starts = plan.starts
     unique_cells = starts.cells
     cell_idx = starts.cell_index
-    starts_vec = start_points(starts)
 
     ncells = length(unique_cells)
     start_p = Vector{ComplexF64}(undef, np)
@@ -90,9 +74,9 @@ function lower_tracking_plan(
     end
 
     return gpu_polyhedral_spec(
-        r.support_system, start_p, target_p,
+        f, r.support_system, start_p, target_p,
         poly_w, poly_w_max, poly_tau0, cell_idx,
-        starts_vec, selected_idxs, topts, eopts,
+        selected_idxs, tracker_options(plan), endgame_options(plan),
     )
 end
 

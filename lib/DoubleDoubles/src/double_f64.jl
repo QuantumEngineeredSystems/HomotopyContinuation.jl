@@ -1,23 +1,23 @@
 """
-    quick_two_sum(a::Float64, b::Float64) -> (s, e)
+    quick_two_sum(a::T, b::T) -> (s, e) where {T <: Union{Float32, Float64}}
 
 Error-free sum for `abs(a) >= abs(b)` (or `a == 0`): `s = fl(a + b)` and `s + e == a + b`
 exactly. Without the magnitude precondition `e` may be inexact; use [`two_sum`](@ref)
 then.
 """
-@inline function quick_two_sum(a::Float64, b::Float64)
+@inline function quick_two_sum(a::T, b::T) where {T <: Union{Float32, Float64}}
     s = a + b
     e = b - (s - a)
     return s, e
 end
 
 """
-    two_sum(a::Float64, b::Float64) -> (s, e)
+    two_sum(a::T, b::T) -> (s, e) where {T <: Union{Float32, Float64}}
 
 Error-free sum: `s = fl(a + b)` and `s + e == a + b` exactly, for any finite `a`, `b`
 whose sum does not overflow.
 """
-@inline function two_sum(a::Float64, b::Float64)
+@inline function two_sum(a::T, b::T) where {T <: Union{Float32, Float64}}
     s = a + b
     v = s - a
     e = (a - (s - v)) + (b - v)
@@ -25,12 +25,12 @@ whose sum does not overflow.
 end
 
 """
-    two_diff(a::Float64, b::Float64) -> (s, e)
+    two_diff(a::T, b::T) -> (s, e) where {T <: Union{Float32, Float64}}
 
 Error-free difference: `s = fl(a - b)` and `s + e == a - b` exactly, for any finite `a`,
 `b` whose difference does not overflow.
 """
-@inline function two_diff(a::Float64, b::Float64)
+@inline function two_diff(a::T, b::T) where {T <: Union{Float32, Float64}}
     s = a - b
     v = s - a
     e = (a - (s - v)) - (b + v)
@@ -38,13 +38,14 @@ Error-free difference: `s = fl(a - b)` and `s + e == a - b` exactly, for any fin
 end
 
 """
-    two_prod(a::Float64, b::Float64) -> (p, e)
+    two_prod(a::T, b::T) -> (p, e) where {T <: Union{Float32, Float64}}
 
 Error-free product: `p = fl(a * b)` and `p + e == a * b` exactly, computed with one
-`fma`, for finite `a`, `b` with `exponent(a) + exponent(b) >= -970` whose product does not
-overflow. Below that bound the error term `e` falls into the subnormal range and is rounded.
+`fma`, for finite `a`, `b` whose product does not overflow and with
+`exponent(a) + exponent(b) >= -970` (`>= -103` for `Float32`). Below that bound the error
+term `e` falls into the subnormal range and is rounded.
 """
-@inline function two_prod(a::Float64, b::Float64)
+@inline function two_prod(a::T, b::T) where {T <: Union{Float32, Float64}}
     p = a * b
     e = fma(a, b, -p)
     return p, e

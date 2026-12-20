@@ -1,6 +1,8 @@
 using Test
 using Random: MersenneTwister
 using DynamicPolynomials: @polyvar
+using Adapt: Adapt
+using KernelAbstractions: KernelAbstractions
 using HomotopyContinuationCore
 using HomotopyContinuationCore: npaths, nvariables
 using SagbiHomotopy
@@ -112,6 +114,17 @@ end
             @test npaths(homotopy_result(res)) == expected_deg
             verify_solutions(S, solutions(res))
         end
+    end
+
+    @testset "the homotopy does not depend on the executor" begin
+        vars, B, w = grassmannian_sagbi(2, 6)
+        A = randn(MersenneTwister(TEST_SEED), ComplexF64, 8, length(B))
+        S = SagbiSystem(A, B; variables = vars)
+        gpu = GPUExecutor(KernelAbstractions.CPU(); fallback = SerialExecutor())
+        sols(exec) = solutions(
+            solve(S, Sagbi(; weight = w); executor = exec, seed = TEST_SEED, show_progress = false),
+        )
+        @test sols(gpu) == sols(SerialExecutor())
     end
 
     @testset "Example 4.4 (vary_linear_part on special linear slice of Gr(2,5))" begin

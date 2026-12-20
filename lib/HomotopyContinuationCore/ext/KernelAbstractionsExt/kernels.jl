@@ -1,3 +1,60 @@
+@inline function solve_tangent_lane!(
+        buf, p::Int32, item_idx::Int32, t, H::AbstractDeviceHomotopy{T},
+    )::Bool where {T}
+    n = H.n
+    prepare_tangent_rhs!(buf, p, item_idx, t, H)
+    lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
+    return isfinite(weighted_norm_soa(buf.dx, buf.w, p, n, T))
+end
+
+@inline function prepare_tangent_rhs!(
+        buf, p::Int32, item_idx::Int32, t, H::AbstractDeviceHomotopy,
+    )::Nothing
+    if has_param_ht(H)
+        eval_homotopy_param_ht_soa!(buf.ht, buf.tape_res, buf.tape_d, buf.x, t, p, item_idx, H)
+    end
+    return nothing
+end
+
+@inline function init_tangent_lane!(
+        buf, p::Int32, item_idx::Int32, t, H::AbstractDeviceHomotopy{T},
+    )::Bool where {T}
+    prepare_step_params!(buf.tape, p, item_idx, t, H)
+    eval_homotopy_jac_soa!(
+        buf.r, buf.J, buf.ht, buf.u_work, buf.J_work, buf.tape,
+        buf.x, t, p, item_idx, H, has_fused_ht(H),
+    )
+    lu_factorize_soa!(buf.J, buf.ipiv, buf.row_scale, p, H.n, T) || return false
+    return solve_tangent_lane!(buf, p, item_idx, t, H)
+end
+
+# Newton at fixed `t` with frozen weights. A first update above 0.25 means `x` lies outside
+# the basin of the path point, so the start is rejected before it is moved. Returns
+# `(converged, ‖Δx‖)`, with `‖Δx‖ = Inf` on a singular Jacobian or a rejected start.
+@inline function correct_at_fixed_t!(
+        buf, x, p::Int32, item_idx::Int32, t, H::AbstractDeviceHomotopy{T},
+        max_iters::Int32, tol::T,
+    )::Tuple{Bool, T} where {T}
+    n = H.n
+    prepare_step_params!(buf.tape, p, item_idx, t, H)
+    ndx = T(Inf)
+    @inbounds for iter in Int32(1):max_iters
+        eval_homotopy_jac_soa!(
+            buf.r, buf.J, buf.ht, buf.u_work, buf.J_work, buf.tape,
+            x, t, p, item_idx, H, has_fused_ht(H),
+        )
+        lu_factorize_soa!(buf.J, buf.ipiv, buf.row_scale, p, n, T) || return (false, T(Inf))
+        lu_backsub_soa!(buf.Δx, buf.J, buf.ipiv, buf.row_scale, buf.r, p, n, false)
+        ndx = weighted_norm_soa(buf.Δx, buf.w, p, n, T)
+        (isfinite(ndx) && (iter > Int32(1) || ndx <= T(0.25))) || return (false, T(Inf))
+        for i in Int32(1):n
+            x[p, i] = x[p, i] - buf.Δx[p, i]
+        end
+        ndx <= tol && return (true, ndx)
+    end
+    return (false, ndx)
+end
+
 @inline function init_t1_lane!(
         buf::PathBatchBuffers,
         p::Int32,
@@ -7,30 +64,13 @@
         reset_counts::Bool,
         fail_status::Int32,
     ) where {T}
-    n = H.n
     reset_counts && preload_homotopy_tapes!(buf.tape, buf.tape_res, buf.tape_d, p, H)
-    update_weights_soa!(buf.w, buf.x, p, n, T)
-    prepare_step_params!(buf.tape, p, item_idx, one(T), H)
-    eval_homotopy_jac_soa!(
-        buf.r, buf.J, buf.ht, buf.u_work, buf.J_work, buf.tape,
-        buf.x, one(T), p, item_idx, H, has_fused_ht(H),
-    )
-    ok = lu_factorize_soa!(buf.J, buf.ipiv, buf.row_scale, p, n, T)
+    update_weights_soa!(buf.w, buf.x, p, H.n, T)
     reset_lane_tracking_fields!(
         buf, p, one(T), params.max_initial_step_size, one(T), eps(T), reset_counts,
     )
-    @inbounds if ok
-        if has_param_ht(H)
-            eval_homotopy_param_ht_soa!(
-                buf.ht, buf.tape_res, buf.tape_d, buf.x, one(T), p, item_idx, H,
-            )
-        end
-        lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
-        dx_n = weighted_norm_soa(buf.dx, buf.w, p, n, T)
-        buf.status[p] = isfinite(dx_n) ? ST_TRACKING : fail_status
-    else
-        buf.status[p] = fail_status
-    end
+    ok = init_tangent_lane!(buf, p, item_idx, one(T), H)
+    @inbounds buf.status[p] = ok ? ST_TRACKING : fail_status
     return nothing
 end
 
@@ -88,43 +128,11 @@ end
 
     preload_homotopy_tapes!(buf64.tape, buf64.tape_res, buf64.tape_d, k, H64)
     update_weights_soa!(buf64.w, buf64.x, k, n, Float64)
-    @inbounds t = buf64.t[k]
-    prepare_step_params!(buf64.tape, k, item_idx, t, H64)
-    ok_init = false
-    @inbounds for _ in Int32(1):Int32(3)
-        eval_homotopy_jac_soa!(
-            buf64.r, buf64.J, buf64.ht, buf64.u_work, buf64.J_work, buf64.tape,
-            buf64.x, t, k, item_idx, H64, has_fused_ht(H64),
-        )
-        if !lu_factorize_soa!(buf64.J, buf64.ipiv, buf64.row_scale, k, n, Float64)
-            ok_init = false
-            break
-        end
-        lu_backsub_soa!(buf64.Δx, buf64.J, buf64.ipiv, buf64.row_scale, buf64.r, k, n, false)
-        ndx = weighted_norm_soa(buf64.Δx, buf64.w, k, n, Float64)
-        if !isfinite(ndx) || ndx > 0.25
-            ok_init = false
-            break
-        end
-        for i in Int32(1):n
-            buf64.x[k, i] = buf64.x[k, i] - buf64.Δx[k, i]
-        end
+    converged, ndx = correct_at_fixed_t!(buf64, buf64.x, k, item_idx, t, H64, Int32(3), 1.0e-11)
+    ok = (converged || ndx <= 1.0e-6) && solve_tangent_lane!(buf64, k, item_idx, t, H64)
+    @inbounds if ok
         buf64.μ[k] = max(ndx, eps(Float64))
-        if ndx <= 1.0e-11
-            ok_init = true
-            break
-        end
-        ok_init = ndx <= 1.0e-6
-    end
-    @inbounds if ok_init
-        if has_param_ht(H64)
-            eval_homotopy_param_ht_soa!(
-                buf64.ht, buf64.tape_res, buf64.tape_d, buf64.x, t, k, item_idx, H64,
-            )
-        end
-        lu_backsub_soa!(buf64.dx, buf64.J, buf64.ipiv, buf64.row_scale, buf64.ht, k, n, true)
-        dx_n = weighted_norm_soa(buf64.dx, buf64.w, k, n, Float64)
-        buf64.status[k] = isfinite(dx_n) ? ST_TRACKING : ST_HANDOFF
+        buf64.status[k] = ST_TRACKING
     else
         buf64.status[k] = ST_HANDOFF
     end
@@ -141,6 +149,74 @@ end
     @inbounds for i in Int32(1):n
         pbuf.x[k, i] = ComplexF64(buf32.x[p, i])
     end
+end
+
+@inline function predict_standard_step!(
+        buf::PathBatchBuffers, p::Int32, n::Int32, t::T, t_prev::T, dt::T, has_prev::Bool,
+        eg_start::T,
+    )::Tuple{T, T, T} where {T}
+    step_dt, t_next = plan_continuation_step(t, dt, eg_start)
+    τ_pole = hermite_pade_predict_soa!(buf, p, n, has_prev, t, t_prev, -step_dt, T === Float64, T)
+    update_weights_soa!(buf.w, buf.x_hat, p, n, T)
+    return (step_dt, t_next, τ_pole)
+end
+
+# Accepts a converged corrector step or shrinks the step after a failed one. On an accepted
+# step that keeps tracking it leaves the tangent right-hand side in `buf.ht`, to be solved
+# with the corrector's LU factors.
+@inline function accept_or_reject_step!(
+        buf::PathBatchBuffers, p::Int32, n::Int32, item_idx::Int32,
+        H::AbstractDeviceHomotopy{T}, params::DeviceTrackerParams{T},
+        converged::Bool, singular_lu::Bool, newton::NewtonLane{T}, niters::Int32,
+        used_order4::Bool, norm_dx::T, step_dt::T, t_next::T, t::T, t_prev::T, dt::T, ω::T,
+        μ::T, acc::Int32, rej::Int32, consec_rej::Int32, has_prev::Bool,
+    )::Tuple{Int32, T, T, T, T, T, Int32, Int32, Int32, Bool} where {T}
+    eg_start = params.endgame_start
+    if !converged
+        rej += Int32(1)
+        consec_rej += Int32(1)
+        dt = rejected_dt(params, newton, step_dt, niters, singular_lu, used_order4)
+        eff_min_dt = effective_min_dt(params.min_step_size, t, eg_start, buf.val_streak[p], T)
+        st = should_handoff_reject(singular_lu, dt, eff_min_dt, consec_rej, t, eg_start) ?
+            ST_HANDOFF : ST_TRACKING
+        return (st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev)
+    end
+    a = params.a
+    a5_ha = a * a * a * a * a * params.h_a
+    x_inf = inf_norm_soa(buf.x_hat, p, n, T)
+    μ_next = max(norm_dx, eps(T))
+    ω = HCN.accepted_ω(newton.ω, ω)
+    if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T)
+        return (ST_HANDOFF, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev)
+    end
+    commit_accepted_point!(buf, p, n)
+    st = if t_next <= zero(T)
+        ST_NEEDS_POLISH
+    elseif t_next <= eg_start && x_inf > (T === Float64 ? T(1.0e12) : T(1.0e5))
+        ST_HANDOFF
+    else
+        ST_TRACKING
+    end
+    st == ST_TRACKING && prepare_tangent_rhs!(buf, p, item_idx, t_next, H)
+    return (st, t_next, t, dt, ω, μ_next, acc + Int32(1), rej, Int32(0), true)
+end
+
+@inline function next_step_dt!(
+        buf::PathBatchBuffers, p::Int32, n::Int32, params::DeviceTrackerParams{T},
+        newton::NewtonLane{T}, ω::T, ω_prev::T, t::T, dt::T, step_dt::T, used_order4::Bool,
+        τ_pole::T,
+    )::Tuple{Int32, T} where {T}
+    eg_start = params.endgame_start
+    if T === Float64 && eg_start > zero(T) && t <= eg_start && t > zero(T) &&
+            check_valuation_at_infinity_soa!(buf, p, n, t)
+        return (ST_AT_INFINITY, dt)
+    end
+    @inbounds eff_min_dt = effective_min_dt(params.min_step_size, t, eg_start, buf.val_streak[p], T)
+    dt = accepted_dt(
+        params, newton, ω, ω_prev, step_dt, t, used_order4, τ_pole, eff_min_dt,
+        params.max_step_size,
+    )
+    return (ST_TRACKING, dt)
 end
 
 @kernel function gpu_track_chunk_kernel!(
@@ -162,16 +238,7 @@ end
 
     a = params.a
     h_a = params.h_a
-    sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
-    max_dt = params.max_step_size
-    min_dt = params.min_step_size
-    eg_start = params.endgame_start
     max_steps = params.max_steps
-    a5_ha = a * a * a * a * a * h_a
-    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
-    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
 
     done_chunk = Int32(0)
     @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
@@ -180,71 +247,25 @@ end
             st = ST_NEEDS_POLISH
             break
         end
-        step_dt, t_next = plan_continuation_step(t, dt, eg_start)
+        step_dt, t_next, τ_pole = predict_standard_step!(
+            buf, p, n, t, t_prev, dt, has_prev, params.endgame_start,
+        )
         used_order4 = has_prev
-        τ_pole = hermite_pade_predict_soa!(
-            buf, p, n, has_prev, t, t_prev, -step_dt, T === Float64, T,
-        )
-        update_weights_soa!(buf.w, buf.x_hat, p, n, T)
-
-        converged, singular_lu, ω, norm_dx0, norm_dx, niters = newton_correct_lane!(
+        converged, singular_lu, newton, norm_dx, niters = newton_correct_lane!(
             StandardPhase(), buf, p, item_idx, Int32(0), t_next, H,
-            a, h_a, sqrt_1m2ha, ω, μ, acc, tol_conv, tol_loose, T(0.25),
-            false, false, a5_ha, T,
+            a, h_a, params.sqrt_1m2ha, ω, μ, !has_prev, T,
         )
-
-        if converged
-            x_inf = inf_norm_soa(buf.x_hat, p, n, T)
-            μ_next = max(norm_dx, eps(T))
-            if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T)
-                st = ST_HANDOFF
-                break
-            end
-            commit_accepted_point!(buf, p, n)
-            t_prev = t
-            t = t_next
-            has_prev = true
-            acc += Int32(1)
-            prev_failed = consec_rej > Int32(0)
-            consec_rej = Int32(0)
-            μ = μ_next
-
-            if t <= zero(T)
-                st = ST_NEEDS_POLISH
-                break
-            end
-            if t <= eg_start && x_inf > (T === Float64 ? T(1.0e12) : T(1.0e5))
-                st = ST_HANDOFF
-                break
-            end
-
-            if has_param_ht(H)
-                eval_homotopy_param_ht_soa!(
-                    buf.ht, buf.tape_res, buf.tape_d, buf.x, t, p, item_idx, H,
-                )
-            end
+        ω_prev = ω
+        st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev =
+            accept_or_reject_step!(
+            buf, p, n, item_idx, H, params, converged, singular_lu, newton, niters, used_order4,
+            norm_dx, step_dt, t_next, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev,
+        )
+        if converged && st == ST_TRACKING
             lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
-
-            if T === Float64 && eg_start > zero(T) && t <= eg_start && t > zero(T) &&
-                    check_valuation_at_infinity_soa!(buf, p, n, t)
-                st = ST_AT_INFINITY
-                break
-            end
-
-            eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
-            dt = compute_next_dt(
-                step_dt, norm_dx0, ω, h_a_step, β_ω, eff_min_dt, max_dt,
-                prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
+            st, dt = next_step_dt!(
+                buf, p, n, params, newton, ω, ω_prev, t, dt, step_dt, used_order4, τ_pole,
             )
-        else
-            rej += Int32(1)
-            consec_rej += Int32(1)
-            dt = step_dt * T(0.5)
-            eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
-            if should_handoff_reject(singular_lu, dt, eff_min_dt, consec_rej, t, eg_start)
-                st = ST_HANDOFF
-                break
-            end
         end
     end
 
@@ -312,15 +333,11 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
     max_dt_base = params.max_step_size
     min_dt_floor = T === Float64 ? T(1.0e-12) : T(1.0e-6)
     min_dt = max(min_dt_floor, min(params.min_step_size, T(1.0e-4) / max(w_max, one(T))))
     max_steps = params.max_steps
     a5_ha = a * a * a * a * a * h_a
-    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
-    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
 
     done_chunk = Int32(0)
     @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
@@ -345,18 +362,18 @@ end
         τ_pole = hermite_pade_predict_soa!(buf, p, n, has_prev, τ, τ_prev, -step_dt, false, T)
         update_weights_soa!(buf.w, buf.x_hat, p, n, T)
 
-        converged, singular_lu, ω, norm_dx0, norm_dx, niters = newton_correct_lane!(
+        converged, singular_lu, lane, norm_dx, niters = newton_correct_lane!(
             ToricPhase(), buf, p, item_idx, cell, τ_next, H,
-            a, h_a, sqrt_1m2ha, ω, μ, acc, tol_conv, tol_loose, T(0.1),
-            true, false, a5_ha, T,
+            a, h_a, sqrt_1m2ha, ω, μ, !has_prev, T,
         )
 
         if converged
             x_inf = inf_norm_soa(buf.x_hat, p, n, T)
             μ_next = max(norm_dx, eps(T))
-            if !isfinite(x_inf) || x_inf > T(1.0e8) ||
-                    (T === Float64 && params.extended_precision && ω * μ_next > a5_ha) ||
-                    (T === Float32 && (ω * μ_next > T(0.005) || ω > T(250.0)))
+            ω_prev = ω
+            ω = HCN.accepted_ω(lane.ω, ω_prev)
+            if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T) ||
+                    x_inf > T(1.0e8)
                 st = ST_RETRY_CPU
                 break
             end
@@ -365,7 +382,6 @@ end
             τ = τ_next
             has_prev = true
             acc += Int32(1)
-            prev_failed = consec_rej > Int32(0)
             consec_rej = Int32(0)
             μ = μ_next
 
@@ -379,14 +395,21 @@ end
             dx_n = weighted_norm_soa(buf.dx, buf.w, p, n, T)
 
             max_dt_toric = max(max_dt_base, T(0.25) * τ)
-            dt = compute_next_dt(
-                step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt_toric,
-                prev_failed, used_order4, niters, T(2.0), dx_n, T(0.15), τ_pole, T,
+            # Log-time growth is exponential: cap the step growth and the tangent increment.
+            dt_toric = isfinite(dx_n) && dx_n > zero(T) ?
+                min(T(2) * step_dt, T(0.15) / dx_n) : T(2) * step_dt
+            dt = max(
+                min(
+                    accepted_dt(
+                        params, lane, ω, ω_prev, step_dt, τ, used_order4, τ_pole,
+                        min_dt, max_dt_toric,
+                    ), dt_toric,
+                ), min_dt,
             )
         else
             rej += Int32(1)
             consec_rej += Int32(1)
-            dt = step_dt * T(0.5)
+            dt = rejected_dt(params, lane, step_dt, niters, singular_lu, used_order4)
             if singular_lu || dt < min_dt || consec_rej >= Int32(4)
                 st = ST_RETRY_CPU
                 break
@@ -527,10 +550,35 @@ end
     )
 end
 
-# Cooperative shared-memory continuation kernel: `G` lanes cooperate per path, with `P_WG`
-# paths per workgroup (`workgroupsize = G * P_WG`, `ndrange = cld(n_active, P_WG) * G * P_WG`).
-# Every `@synchronize()` is executed unconditionally by every thread in the workgroup so
-# execution is deadlock-free across CUDA, AMDGPU, Metal, oneAPI, and CPU backends.
+# Workgroup-uniform `any` of the per-work-item predicates `pred`. The flag is read between two
+# barriers, so no work-item can see the next call's reset before all have read this result.
+@inline function workgroup_any!(flag_smem, lid::Int32, pred::Bool)::Bool
+    @inbounds begin
+        if lid == Int32(1)
+            flag_smem[1] = Int32(0)
+        end
+        @synchronize()
+        if pred
+            flag_smem[1] = Int32(1)
+        end
+        @synchronize()
+        result = flag_smem[1] != Int32(0)
+        @synchronize()
+    end
+    return result
+end
+
+# Local memory of `gpu_track_chunk_coop_kernel!`, allocation by allocation.
+function coop_local_memory_bytes(
+        ::Type{T}, smem_cap::Int, vec_cap::Int, p_wg::Int,
+    )::Int where {T}
+    c = sizeof(Complex{T})
+    i = sizeof(Int32)
+    return smem_cap * c + vec_cap * (c + sizeof(T) + i) + p_wg * (4 * i + c) + i
+end
+
+# `G` work-items cooperate on each path, `P_WG` paths per workgroup. Loop exits go through
+# `workgroup_any!`, so every work-item reaches every barrier.
 @kernel function gpu_track_chunk_coop_kernel!(
         ::Val{G},
         ::Val{P_WG},
@@ -569,17 +617,9 @@ end
     a = params.a
     h_a = params.h_a
     sqrt_1m2ha = params.sqrt_1m2ha
-    h_a_step = params.h_a_step
-    β_ω = params.β_ω
-    max_dt = params.max_step_size
-    min_dt = params.min_step_size
-    eg_start = params.endgame_start
     max_steps = params.max_steps
-    a5_ha = a * a * a * a * a * h_a
-    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
-    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
+    ω_floor = newton_ω_floor(T)
 
-    # Scalar state is owned by lane 1 of each path.
     st = Int32(0)
     t = zero(T)
     t_prev = zero(T)
@@ -598,61 +638,47 @@ end
     end
 
     @inbounds for _step in Int32(1):chunk_steps
-        if lid == Int32(1)
-            any_flag_smem[1] = Int32(0)
-        end
-        if lane == Int32(1)
-            newton_active_smem[lp] = Int32(0)
-            need_dx_smem[lp] = Int32(0)
-        end
-        @synchronize()
-
         step_dt = zero(T)
         t_next = zero(T)
         used_order4 = false
         τ_pole = T(Inf)
         converged = false
         singular_lu = false
-        norm_dx0 = zero(T)
-        norm_dx_prev = zero(T)
         norm_dx = zero(T)
-        ā = a
+        newton = NewtonLane(ω, a)
+        ω_prev = ω
         niters = Int32(0)
 
-        if lane == Int32(1) && in_range && st == ST_TRACKING && (acc + rej) < max_steps
-            if t <= zero(T)
-                st = ST_NEEDS_POLISH
-            else
-                step_dt, t_next = plan_continuation_step(t, dt, eg_start)
-                used_order4 = has_prev
-                τ_pole = hermite_pade_predict_soa!(
-                    buf, p, n, has_prev, t, t_prev, -step_dt, T === Float64, T,
-                )
-                update_weights_soa!(buf.w, buf.x_hat, p, n, T)
-                prepare_step_params!(buf.tape, p, item_idx, t_next, H)
-                newton_active_smem[lp] = Int32(1)
-                any_flag_smem[1] = Int32(1)
+        stepping = false
+        if lane == Int32(1)
+            newton_active_smem[lp] = Int32(0)
+            need_dx_smem[lp] = Int32(0)
+            if in_range && st == ST_TRACKING && (acc + rej) < max_steps
+                if t <= zero(T)
+                    st = ST_NEEDS_POLISH
+                else
+                    step_dt, t_next, τ_pole = predict_standard_step!(
+                        buf, p, n, t, t_prev, dt, has_prev, params.endgame_start,
+                    )
+                    used_order4 = has_prev
+                    prepare_step_params!(buf.tape, p, item_idx, t_next, H)
+                    newton_active_smem[lp] = Int32(1)
+                    stepping = true
+                end
             end
         end
-        @synchronize()
-        any_flag_smem[1] == Int32(0) && break
+        workgroup_any!(any_flag_smem, lid, stepping) || break
 
-        for k in Int32(1):Int32(4)
-            if lid == Int32(1)
-                any_flag_smem[1] = Int32(0)
-            end
-            @synchronize()
+        for k in Int32(1):(GPU_NEWTON_MAX_ITERS + Int32(1))
             na = newton_active_smem[lp] == Int32(1)
             if lane == Int32(1) && na
-                any_flag_smem[1] = Int32(1)
                 niters = k
                 eval_homotopy_jac_soa!(
                     buf.r, buf.J, buf.ht, buf.u_work, buf.J_work, buf.tape,
                     buf.x_hat, t_next, p, item_idx, H, has_fused_ht(H),
                 )
             end
-            @synchronize()
-            any_flag_smem[1] == Int32(0) && break
+            workgroup_any!(any_flag_smem, lid, lane == Int32(1) && na) || break
 
             ok_lu = lu_factorize_smem!(
                 J_smem, piv_smem, scale_smem, ok_smem, kp_smem, inv_piv_smem,
@@ -664,78 +690,30 @@ end
             )
 
             if lane == Int32(1) && na
-                if !ok_lu
-                    singular_lu = true
+                decision = NEWTON_ABORT
+                if ok_lu
+                    decision, newton, norm_dx = newton_update_lane!(
+                        buf, p, n, k, newton, μ, h_a, sqrt_1m2ha, !has_prev, ω_floor,
+                    )
+                end
+                singular_lu = !ok_lu || !isfinite(norm_dx)
+                converged = decision == NEWTON_CONVERGED
+                if decision != NEWTON_CONTINUE
                     newton_active_smem[lp] = Int32(0)
-                else
-                    norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, T)
-                    if !isfinite(norm_dx)
-                        singular_lu = true
-                        newton_active_smem[lp] = Int32(0)
-                    else
-                        for i in Int32(1):n
-                            buf.x_hat[p, i] = buf.x_hat[p, i] - buf.Δx[p, i]
-                        end
-                        if k == Int32(1)
-                            norm_dx0 = norm_dx
-                        end
-                        decision, ω, ā = newton_step_decision(
-                            k, acc, norm_dx, norm_dx_prev, ω, μ, ā, h_a, sqrt_1m2ha,
-                            tol_conv, tol_loose, T(0.25), false, false, a5_ha, T,
-                        )
-                        if decision == NEWTON_CONVERGED
-                            converged = true
-                            newton_active_smem[lp] = Int32(0)
-                        elseif decision == NEWTON_ABORT
-                            newton_active_smem[lp] = Int32(0)
-                        else
-                            norm_dx_prev = norm_dx
-                        end
-                    end
                 end
             end
             @synchronize()
         end
 
-        # Step acceptance / rejection on lane 1; defer tangent solve `J * dx = -H_t` to
-        # cooperative `lu_backsub_smem!` reusing the converged SMEM LU factors.
-        prev_failed = false
         if lane == Int32(1) && in_range && st == ST_TRACKING && niters > Int32(0)
-            if converged
-                x_inf = inf_norm_soa(buf.x_hat, p, n, T)
-                μ_next = max(norm_dx, eps(T))
-                if step_quality_abort(x_inf, ω, μ_next, params.extended_precision, a5_ha, T)
-                    st = ST_HANDOFF
-                else
-                    commit_accepted_point!(buf, p, n)
-                    t_prev = t
-                    t = t_next
-                    has_prev = true
-                    acc += Int32(1)
-                    prev_failed = consec_rej > Int32(0)
-                    consec_rej = Int32(0)
-                    μ = μ_next
-                    if t <= zero(T)
-                        st = ST_NEEDS_POLISH
-                    elseif t <= eg_start && x_inf > (T === Float64 ? T(1.0e12) : T(1.0e5))
-                        st = ST_HANDOFF
-                    else
-                        if has_param_ht(H)
-                            eval_homotopy_param_ht_soa!(
-                                buf.ht, buf.tape_res, buf.tape_d, buf.x, t, p, item_idx, H,
-                            )
-                        end
-                        need_dx_smem[lp] = Int32(1)
-                    end
-                end
-            else
-                rej += Int32(1)
-                consec_rej += Int32(1)
-                dt = step_dt * T(0.5)
-                eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
-                if should_handoff_reject(singular_lu, dt, eff_min_dt, consec_rej, t, eg_start)
-                    st = ST_HANDOFF
-                end
+            st, t, t_prev, dt, ω, μ, acc, rej, consec_rej, has_prev =
+                accept_or_reject_step!(
+                buf, p, n, item_idx, H, params, converged, singular_lu, newton, niters,
+                used_order4, norm_dx, step_dt, t_next, t, t_prev, dt, ω, μ, acc, rej,
+                consec_rej, has_prev,
+            )
+            if converged && st == ST_TRACKING
+                need_dx_smem[lp] = Int32(1)
             end
         end
         @synchronize()
@@ -745,18 +723,10 @@ end
             buf.dx, rhs_smem, J_smem, piv_smem, scale_smem, buf.ht,
             p, lp, lane, g_i32, n, nd, true,
         )
-
         if lane == Int32(1) && nd
-            if T === Float64 && eg_start > zero(T) && t <= eg_start && t > zero(T) &&
-                    check_valuation_at_infinity_soa!(buf, p, n, t)
-                st = ST_AT_INFINITY
-            else
-                eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], T)
-                dt = compute_next_dt(
-                    step_dt, norm_dx0, ω, h_a_step, β_ω, eff_min_dt, max_dt,
-                    prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
-                )
-            end
+            st, dt = next_step_dt!(
+                buf, p, n, params, newton, ω, ω_prev, t, dt, step_dt, used_order4, τ_pole,
+            )
         end
         @synchronize()
     end

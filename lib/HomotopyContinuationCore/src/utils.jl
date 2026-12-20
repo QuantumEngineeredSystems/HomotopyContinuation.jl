@@ -93,7 +93,7 @@ function nthroot(x::Real, N::Integer)
     elseif N == 0
         one(x)
     else
-        x^(1 / N)
+        x^(one(x) / N)
     end
 end
 

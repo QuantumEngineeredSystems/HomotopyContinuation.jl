@@ -1,9 +1,9 @@
 function gpu_homotopy_spec(
-        work::LoopWork{<:MonodromyBuilder{S, Vector{ComplexF64}}},
-    )::GPUHomotopySpec where {S}
+        f::F, work::LoopWork{<:MonodromyBuilder{S, Vector{ComplexF64}}},
+    ) where {F, S}
     b = work.builder
     return gpu_monodromy_spec(
-        system_evaluator(b.system), b.base, b.chart, b.tracker_options, MONODROMY_ENDGAME,
+        f, system_evaluator(b.system), b.chart, b.tracker_options, MONODROMY_ENDGAME,
     )
 end
 
@@ -12,11 +12,11 @@ end
 function pack_monodromy_wave(
         jobs::Vector{MonodromyJob{Vector{ComplexF64}}},
         rng::UnitRange{Int},
-        spec::GPUHomotopySpec,
+        spec::GPUMonodromyLoopSpec,
     )::Tuple{Matrix{ComplexF64}, Matrix{ComplexF64}, Matrix{ComplexF64}, Matrix{ComplexF64}}
     N = length(rng)
-    n = spec.n
-    np = Int(spec.target_jac.np)
+    n = spec.tracking.n
+    np = Int(spec.tracking.target_jac.np)
     starts_x = Matrix{ComplexF64}(undef, N, n)
     p0s = Matrix{ComplexF64}(undef, N, np)
     p1s = Matrix{ComplexF64}(undef, N, np)
@@ -60,7 +60,7 @@ function finish_gpu_monodromy_wave!(
         fallback::AbstractExecutor,
         pool::WorkerPool,
         work::W,
-        spec::GPUHomotopySpec,
+        spec::GPUMonodromyLoopSpec,
         jobs::Vector{MonodromyJob{Vector{ComplexF64}}},
         rng::UnitRange{Int},
         admit::A,
@@ -75,7 +75,7 @@ function finish_gpu_monodromy_wave!(
         dup_of::Vector{Int32},
     )::Bool where {W <: PathWork{MonodromyJobResult}, A}
     N = length(rng)
-    n = spec.n
+    n = spec.tracking.n
     st_conv = Int32(GPUPathStatus.CONVERGED)
     fallback_local = Int[]
     fallback_global = Int[]
