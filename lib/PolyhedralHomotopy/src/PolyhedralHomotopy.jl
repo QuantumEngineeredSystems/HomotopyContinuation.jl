@@ -21,17 +21,18 @@ import StraightLinePrograms: evaluate!, evaluate_and_jacobian!, taylor!
 using HomotopyContinuationCore:
     AbstractExecutor, AbstractHomotopy, AbstractStartSystemAlgorithm, CloneableSystem,
     CommonOptions, EarlyStop, EndgameOptions,
-    EndgameTracker, ExcessCheckers, ParameterHomotopy, PathResult, PathRoute,
+    EndgameTracker, ExcessCheckers, GPUHomotopySpec, ParameterHomotopy, PathResult, PathRoute,
     RunSettings, SerialExecutor, SolveCache,
     System, SystemEvaluator, TrackSeed, Tracker, TrackerCode, TrackerOptions,
     TrackingPlan, WorkerPool,
     accepted_steps, chart_polynomial_system, checked_excess_residual_tol,
-    current_point, endgame_options, executor, ntasks, nvariables, plan_route,
-    rejected_steps, seed, solve, square_up, track!, track_seed, tracker_options,
+    current_point, endgame_options, executor, gpu_polyhedral_spec, ntasks, nvariables,
+    plan_route, rejected_steps, seed, solve, square_up, track!, track_seed, tracker_options,
     update_path_result
 import HomotopyContinuationCore:
     algorithm_endgame_options, algorithm_tracker_options,
-    early_stop_callback, npaths, path_worker,
+    early_stop_callback, extract_endgame_tracker, gpu_start_point,
+    lower_tracking_plan, npaths, path_worker,
     residual_in_double_double, solve_cache, start_points, track_route!, worker_pool
 
 const LA = LinearAlgebra
@@ -39,6 +40,7 @@ const LA = LinearAlgebra
 include("toric_homotopy.jl")
 include("binomial_system.jl")
 include("polyhedral.jl")
+include("gpu.jl")
 include("precompile.jl")
 
 export Polyhedral, mixed_volume

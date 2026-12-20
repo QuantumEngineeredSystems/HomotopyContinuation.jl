@@ -1,10 +1,12 @@
 [deps]
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 Distributed = "8ba89e20-285c-5b6f-9357-94700520ee1b"
 DoubleDoubles = "ba749412-85c9-4890-8f46-83602627d9ef"
 ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 FixedSizeArrays = "3821ddf9-e5b5-40d5-8e25-6813ab96b5e2"
 HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 ParallelTestRunner = "d3525ed8-44d0-4b2c-a655-542cee43accc"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
@@ -17,12 +19,14 @@ HomotopyContinuationCore = {path = ".."}
 StraightLinePrograms = {path = "../../StraightLinePrograms"}
 
 [compat]
+Adapt = "4"
 Aqua = "0.8"
 Distributed = "1"
 DoubleDoubles = "0.1"
 ExplicitImports = "1"
 FixedSizeArrays = "1"
 HomotopyContinuationCore = "0.1"
+KernelAbstractions = "0.10"
 LinearAlgebra = "1"
 ParallelTestRunner = "2"
 Random = "1"

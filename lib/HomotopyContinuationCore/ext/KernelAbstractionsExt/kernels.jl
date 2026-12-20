@@ -1,0 +1,827 @@
+const ST_TRACKING = Int32(HCN.GPUPathStatus.TRACKING)
+const ST_CONVERGED = Int32(HCN.GPUPathStatus.CONVERGED)
+const ST_NEEDS_POLISH = Int32(HCN.GPUPathStatus.NEEDS_POLISH)
+const ST_HANDOFF = Int32(HCN.GPUPathStatus.HANDOFF)
+const ST_RETRY_CPU = Int32(HCN.GPUPathStatus.RETRY_CPU)
+
+struct StandardPhase end
+struct ToricPhase end
+
+@inline function init_t1_lane!(
+        buf::PathBatchBuffers,
+        p::Int32,
+        item_idx::Int32,
+        H::AbstractDeviceHomotopy{T},
+        params::DeviceTrackerParams{T},
+        reset_counts::Bool,
+        fail_status::Int32,
+    ) where {T}
+    n = H.n
+    reset_counts && preload_homotopy_tapes!(buf.tape, buf.tape_res, buf.tape_d, p, H)
+    update_weights_soa!(buf.w, buf.x, p, n, T)
+    prepare_step_params!(buf.tape, p, item_idx, one(T), H)
+    eval_homotopy_jac_soa!(
+        buf.r, buf.J, buf.ht, buf.u_work, buf.J_work, buf.tape,
+        buf.x, one(T), p, item_idx, H, has_fused_ht(H),
+    )
+    ok = lu_factorize_soa!(buf.J, buf.ipiv, buf.row_scale, p, n, T)
+    @inbounds begin
+        buf.t[p] = one(T)
+        buf.t_prev[p] = one(T)
+        buf.dt[p] = params.max_initial_step_size
+        buf.ω[p] = one(T)
+        buf.μ[p] = eps(T)
+        if reset_counts
+            buf.residual[p] = T(NaN)
+            buf.cond_est[p] = T(NaN)
+            buf.acc[p] = Int32(0)
+            buf.rej[p] = Int32(0)
+        end
+        buf.consec_rej[p] = Int32(0)
+        buf.has_prev[p] = Int32(0)
+        if ok
+            if has_param_ht(H)
+                eval_homotopy_param_ht_soa!(
+                    buf.ht, buf.tape_res, buf.tape_d, buf.x, one(T), p, item_idx, H,
+                )
+            end
+            lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
+            dx_n = weighted_norm_soa(buf.dx, buf.w, p, n, T)
+            buf.status[p] = isfinite(dx_n) ? ST_TRACKING : fail_status
+        else
+            buf.status[p] = fail_status
+        end
+    end
+    return nothing
+end
+
+@kernel function gpu_init_kernel!(
+        @Const(item_ids),
+        buf::PathBatchBuffers,
+        @Const(H::AbstractDeviceHomotopy{T}),
+        params::DeviceTrackerParams{T},
+    ) where {T}
+    p = Int32(@index(Global))
+    @inbounds item_idx = item_ids[p]
+    init_t1_lane!(buf, p, item_idx, H, params, true, ST_HANDOFF)
+end
+
+# Transition survivors from an earlier phase (Polyhedral Phase 1 or Monodromy segment)
+# into a fresh t = 1 -> 0 segment while preserving accumulated step counts.
+@kernel function gpu_continue_phase_init_kernel!(
+        @Const(item_ids),
+        buf::PathBatchBuffers,
+        @Const(H::AbstractDeviceHomotopy{T}),
+        params::DeviceTrackerParams{T},
+        fail_status::Int32,
+    ) where {T}
+    p = Int32(@index(Global))
+    @inbounds st = buf.status[p]
+    st == ST_NEEDS_POLISH || return nothing
+    @inbounds item_idx = item_ids[p]
+    init_t1_lane!(buf, p, item_idx, H, params, false, fail_status)
+end
+
+# Escalate Float32 ST_HANDOFF paths directly on-device into compact Float64 buffers.
+@kernel function gpu_escalate_f32_to_f64_kernel!(
+        @Const(esc_ids),
+        @Const(esc_item_ids),
+        buf32::PathBatchBuffers,
+        buf64::PathBatchBuffers,
+        @Const(H64::AbstractDeviceHomotopy{Float64}),
+        params64::DeviceTrackerParams{Float64},
+    )
+    k = Int32(@index(Global))
+    @inbounds p = esc_ids[k]
+    @inbounds item_idx = esc_item_ids[k]
+    n = H64.n
+    @inbounds begin
+        for i in Int32(1):n
+            buf64.x[k, i] = ComplexF64(buf32.x[p, i])
+        end
+        t = Float64(buf32.t[p])
+        buf64.t[k] = t
+        buf64.t_prev[k] = t
+        buf64.dt[k] = min(max(Float64(buf32.dt[p]), params64.min_step_size), params64.max_initial_step_size)
+        buf64.ω[k] = max(Float64(buf32.ω[p]), 1.0)
+        buf64.μ[k] = max(Float64(buf32.μ[p]), eps(Float64))
+        buf64.residual[k] = NaN
+        buf64.cond_est[k] = NaN
+        buf64.acc[k] = buf32.acc[p]
+        buf64.rej[k] = buf32.rej[p]
+        buf64.consec_rej[k] = Int32(0)
+        buf64.has_prev[k] = Int32(0)
+    end
+
+    preload_homotopy_tapes!(buf64.tape, buf64.tape_res, buf64.tape_d, k, H64)
+    update_weights_soa!(buf64.w, buf64.x, k, n, Float64)
+    # FP64 Newton polish at current t before resuming continuation.
+    @inbounds t = buf64.t[k]
+    prepare_step_params!(buf64.tape, k, item_idx, t, H64)
+    ok_init = false
+    @inbounds for _ in Int32(1):Int32(3)
+        eval_homotopy_jac_soa!(
+            buf64.r, buf64.J, buf64.ht, buf64.u_work, buf64.J_work, buf64.tape,
+            buf64.x, t, k, item_idx, H64, has_fused_ht(H64),
+        )
+        if !lu_factorize_soa!(buf64.J, buf64.ipiv, buf64.row_scale, k, n, Float64)
+            ok_init = false
+            break
+        end
+        lu_backsub_soa!(buf64.Δx, buf64.J, buf64.ipiv, buf64.row_scale, buf64.r, k, n, false)
+        ndx = weighted_norm_soa(buf64.Δx, buf64.w, k, n, Float64)
+        if !isfinite(ndx) || ndx > 0.25
+            ok_init = false
+            break
+        end
+        for i in Int32(1):n
+            buf64.x[k, i] = buf64.x[k, i] - buf64.Δx[k, i]
+        end
+        buf64.μ[k] = max(ndx, eps(Float64))
+        if ndx <= 1.0e-11
+            ok_init = true
+            break
+        end
+        ok_init = ndx <= 1.0e-6
+    end
+    @inbounds if ok_init
+        if has_param_ht(H64)
+            eval_homotopy_param_ht_soa!(
+                buf64.ht, buf64.tape_res, buf64.tape_d, buf64.x, t, k, item_idx, H64,
+            )
+        end
+        lu_backsub_soa!(buf64.dx, buf64.J, buf64.ipiv, buf64.row_scale, buf64.ht, k, n, true)
+        dx_n = weighted_norm_soa(buf64.dx, buf64.w, k, n, Float64)
+        buf64.status[k] = isfinite(dx_n) ? ST_TRACKING : ST_HANDOFF
+    else
+        buf64.status[k] = ST_HANDOFF
+    end
+end
+
+@kernel function gpu_gather_f32_to_polish_kernel!(
+        @Const(polish_ids),
+        buf32::PathBatchBuffers,
+        pbuf::PolishBuffers,
+        n::Int32,
+    )
+    k = Int32(@index(Global))
+    @inbounds p = polish_ids[k]
+    @inbounds for i in Int32(1):n
+        pbuf.x[k, i] = ComplexF64(buf32.x[p, i])
+    end
+end
+
+# Two-point Hermite-Padé [2/1] rational predictor (Euler on first step) with per-coordinate
+# cubic Hermite fallback near divided-difference cancellation or pole crossings.
+# When `use_pade` is false (Float32 or exponential ToricPhase), uses pure cubic Hermite
+# and returns `Inf` so divided-difference noise or exponential growth never spawns fake poles.
+# Returns the estimated forward pole-distance trust region τ = min_i |h * d0_i / (d0_i + d1_i)|
+# over coordinates whose Padé pole lies ahead of the current step (Re(-d0 / (d0 + d1)) > 0).
+@inline function hermite_pade_predict_soa!(
+        buf::PathBatchBuffers, p::Int32, n::Int32,
+        has_prev::Bool, t::T, t_prev::T, Δt::T, use_pade::Bool, ::Type{T},
+    )::T where {T}
+    @inbounds if !has_prev
+        for i in Int32(1):n
+            buf.x_hat[p, i] = buf.x[p, i] + Δt * buf.dx[p, i]
+        end
+        return T(Inf)
+    end
+    h = t - t_prev
+    inv_h = inv(h)
+    abs_h = abs(h)
+    s = Δt
+    s2 = s * s
+    tol_c = T(1.0e-10)
+    τ_min = T(Inf)
+    @inbounds for i in Int32(1):n
+        y0 = buf.x_prev[p, i]
+        dy0 = buf.dx_prev[p, i]
+        y1 = buf.x[p, i]
+        dy1 = buf.dx[p, i]
+        δ = (y1 - y0) * inv_h
+        d0 = dy0 - δ
+        d1 = dy1 - δ
+        dsum = d0 + d1
+        if use_pade
+            scale_d = max(cabs1(dy0), cabs1(dy1), cabs1(δ), T(1.0e-12))
+            ad0 = cabs1(d0)
+            adsum = cabs1(dsum)
+            if adsum > tol_c * scale_d && ad0 > tol_c * scale_d
+                # Pole lies ahead of current step iff Re(-d0 / dsum) > 0.
+                dot_d = real(d0) * real(dsum) + imag(d0) * imag(dsum)
+                if dot_d < zero(T)
+                    τ_i = abs_h * sqrt(abs2(d0) / abs2(dsum))
+                    if isfinite(τ_i) && τ_i > zero(T)
+                        τ_min = min(τ_min, τ_i)
+                    end
+                end
+                denom = h * d0 + dsum * s
+                if cabs1(denom) > T(0.25) * abs_h * ad0
+                    buf.x_hat[p, i] = y1 + s * dy1 - (d1 * d1 * s2) * op_inv(denom)
+                    continue
+                end
+            end
+        end
+        buf.x_hat[p, i] = y1 + s * dy1 + s2 * ((d0 + T(2) * d1) * inv_h + (s * dsum) * (inv_h * inv_h))
+    end
+    return τ_min
+end
+
+# Shared full-Newton corrector (max 4 iterations) for standard and log-time toric phases.
+# Loads parameters once before the Newton loop since t_next / τ_next is constant across k = 1..4.
+# Guards the k = 2 curvature estimate ω_est against the precision roundoff floor so healthy
+# Float32 paths do not experience spurious ω blowup.
+@inline function newton_correct_lane!(
+        phase::Union{StandardPhase, ToricPhase},
+        buf::PathBatchBuffers,
+        p::Int32,
+        item_idx::Int32,
+        cell::Int32,
+        t_next::T,
+        H::AbstractDeviceHomotopy{T},
+        a::T,
+        h_a::T,
+        sqrt_1m2ha::T,
+        ω::T,
+        μ::T,
+        acc::Int32,
+        tol_conv::T,
+        tol_loose::T,
+        norm_dx0_cap::T,
+        require_k2_loose::Bool,
+        ::Type{T},
+    )::Tuple{Bool, Bool, T, T, T, Int32} where {T}
+    n = H.n
+    if phase isa StandardPhase
+        prepare_step_params!(buf.tape, p, item_idx, t_next, H)
+    else
+        prepare_toric_step_params!(buf.tape, p, cell, t_next, H)
+    end
+
+    converged = false
+    singular_lu = false
+    norm_dx0 = zero(T)
+    norm_dx_prev = zero(T)
+    norm_dx = zero(T)
+    ā = a
+    niters = Int32(0)
+    ω_dx_floor = T === Float64 ? T(1.0e-7) : T(2.0e-3)
+    ω_res_floor = T(32) * eps(T)
+
+    @inbounds for k in Int32(1):Int32(4)
+        niters = k
+        if phase isa StandardPhase
+            eval_homotopy_jac_soa!(
+                buf.r, buf.J, buf.ht, buf.u_work, buf.J_work, buf.tape,
+                buf.x_hat, t_next, p, item_idx, H, has_fused_ht(H),
+            )
+        else
+            eval_toric_jac_soa!(buf.r, buf.J, buf.tape, buf.x_hat, p, H)
+        end
+        if !lu_factorize_soa!(buf.J, buf.ipiv, buf.row_scale, p, n, T)
+            singular_lu = true
+            break
+        end
+        lu_backsub_soa!(buf.Δx, buf.J, buf.ipiv, buf.row_scale, buf.r, p, n, false)
+        norm_dx = weighted_norm_soa(buf.Δx, buf.w, p, n, T)
+        if !isfinite(norm_dx)
+            singular_lu = true
+            break
+        end
+        for i in Int32(1):n
+            buf.x_hat[p, i] = buf.x_hat[p, i] - buf.Δx[p, i]
+        end
+        if k == Int32(1)
+            norm_dx0 = norm_dx
+            if (acc > Int32(0) && T(0.125) * norm_dx0 * ω > h_a) || norm_dx0 > norm_dx0_cap
+                break
+            end
+        else
+            if k == Int32(2) && norm_dx_prev > ω_dx_floor && norm_dx > ω_res_floor
+                ω_est = T(2) * norm_dx / (norm_dx_prev * norm_dx_prev)
+                if isfinite(ω_est) && ω_est > zero(T)
+                    ω = max(ω_est, T(0.5) * ω, T(0.1))
+                end
+            end
+            θ = norm_dx_prev > eps(T) ? norm_dx / norm_dx_prev : zero(T)
+            if θ > ā && norm_dx > tol_conv
+                break
+            end
+        end
+        loose_ok = (!require_k2_loose || k >= Int32(2)) &&
+            ω * norm_dx * norm_dx < T(2) * μ * sqrt_1m2ha && norm_dx <= tol_loose
+        if loose_ok || norm_dx <= tol_conv
+            converged = true
+            break
+        end
+        norm_dx_prev = norm_dx
+        if k >= Int32(2)
+            ā = ā * ā
+        end
+    end
+    return (converged, singular_lu, ω, norm_dx0, norm_dx, niters)
+end
+
+# Order-matched adaptive step-size controller: order 4 (sqrt∘sqrt) for two-point
+# Hermite-Padé [2/1], order 2 (sqrt) for first-step Euler, bounded by pole trust region τ.
+@inline function compute_next_dt(
+        step_dt::T,
+        norm_dx0::T,
+        ω::T,
+        h_a_step::T,
+        β_ω::T,
+        min_dt::T,
+        max_dt::T,
+        prev_failed::Bool,
+        used_order4::Bool,
+        niters::Int32,
+        growth_cap::T,
+        dx_n::T,
+        trust_ratio::T,
+        τ_pole::T,
+        ::Type{T},
+    )::T where {T}
+    dt_new = if isfinite(norm_dx0) && norm_dx0 > eps(T) && isfinite(ω) && ω > zero(T)
+        ratio = h_a_step / (ω * norm_dx0)
+        scale = used_order4 ? sqrt(sqrt(ratio)) : sqrt(ratio)
+        step_dt * scale / β_ω
+    else
+        step_dt * T(2.0)
+    end
+    dt_cap = prev_failed ? step_dt : min(max_dt, step_dt * growth_cap)
+    if isfinite(τ_pole) && τ_pole > zero(T)
+        # Never shrink an easy 1-iteration step due to a Padé pole estimate; only cap growth.
+        pole_cap = niters >= Int32(2) ? T(0.5) * τ_pole : max(step_dt, T(0.5) * τ_pole)
+        dt_cap = min(dt_cap, pole_cap)
+    end
+    if trust_ratio > zero(T) && isfinite(dx_n) && dx_n > zero(T)
+        dt_cap = min(dt_cap, trust_ratio / dx_n)
+    end
+    if niters >= Int32(3)
+        dt_cap = min(dt_cap, step_dt * T(0.75))
+    end
+    return min(max(dt_new, min_dt), dt_cap)
+end
+
+@kernel function gpu_track_chunk_kernel!(
+        @Const(active_ids),
+        @Const(item_ids),
+        buf::PathBatchBuffers,
+        @Const(H::AbstractDeviceHomotopy{T}),
+        params::DeviceTrackerParams{T},
+        chunk_steps::Int32,
+    ) where {T}
+    aid = Int32(@index(Global))
+    @inbounds p = active_ids[aid]
+    @inbounds st = buf.status[p]
+    st == ST_TRACKING || return nothing
+
+    n = H.n
+    @inbounds item_idx = item_ids[p]
+    @inbounds begin
+        t = buf.t[p]
+        t_prev = buf.t_prev[p]
+        dt = buf.dt[p]
+        ω = buf.ω[p]
+        μ = buf.μ[p]
+        acc = buf.acc[p]
+        rej = buf.rej[p]
+        consec_rej = buf.consec_rej[p]
+        has_prev = buf.has_prev[p] != Int32(0)
+    end
+
+    a = params.a
+    h_a = params.h_a
+    sqrt_1m2ha = params.sqrt_1m2ha
+    h_a_step = params.h_a_step
+    β_ω = params.β_ω
+    max_dt = params.max_step_size
+    min_dt = params.min_step_size
+    eg_start = params.endgame_start
+    max_steps = params.max_steps
+    a5_ha = a * a * a * a * a * h_a
+    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
+    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
+
+    done_chunk = Int32(0)
+    @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
+        done_chunk += Int32(1)
+        if t <= zero(T)
+            st = ST_NEEDS_POLISH
+            break
+        end
+        step_dt = min(dt, t)
+        if t <= eg_start && t > T(1.0e-4) && step_dt > T(0.5) * t
+            step_dt = T(0.5) * t
+        end
+        t_next = t - step_dt
+        if t_next <= T(1.0e-12)
+            t_next = zero(T)
+            step_dt = t
+        end
+
+        used_order4 = has_prev
+        τ_pole = hermite_pade_predict_soa!(
+            buf, p, n, has_prev, t, t_prev, -step_dt, T === Float64, T,
+        )
+        update_weights_soa!(buf.w, buf.x_hat, p, n, T)
+
+        converged, singular_lu, ω, norm_dx0, norm_dx, niters = newton_correct_lane!(
+            StandardPhase(), buf, p, item_idx, Int32(0), t_next, H,
+            a, h_a, sqrt_1m2ha, ω, μ, acc, tol_conv, tol_loose, T(0.25), false, T,
+        )
+
+        if converged
+            x_inf = inf_norm_soa(buf.x_hat, p, n, T)
+            if !isfinite(x_inf)
+                st = ST_HANDOFF
+                break
+            end
+
+            μ_next = max(norm_dx, eps(T))
+            # Abort BEFORE accepting a step into an ill-conditioned region (including the
+            # final step to t = 0) so extended precision / Stage 2 resumes from the last
+            # well-separated point at t > 0 rather than risking path jumping.
+            if T === Float32 && (ω * μ_next > T(0.02) || ω > T(500.0))
+                st = ST_HANDOFF
+                break
+            end
+            if T === Float64 && params.extended_precision && ω * μ_next > a5_ha
+                st = ST_HANDOFF
+                break
+            end
+
+            for i in Int32(1):n
+                buf.x_prev[p, i] = buf.x[p, i]
+                buf.dx_prev[p, i] = buf.dx[p, i]
+                buf.x[p, i] = buf.x_hat[p, i]
+            end
+            t_prev = t
+            t = t_next
+            has_prev = true
+            acc += Int32(1)
+            prev_failed = consec_rej > Int32(0)
+            consec_rej = Int32(0)
+            μ = μ_next
+
+            if t <= zero(T)
+                st = ST_NEEDS_POLISH
+                break
+            end
+
+            # Hand off large-norm paths in the endgame so CPU EndgameTracker can apply
+            # its full valuation, condition-growth, and finite-scale checks.
+            if t <= eg_start && x_inf > T(1.0e5)
+                st = ST_HANDOFF
+                break
+            end
+
+            if has_param_ht(H)
+                eval_homotopy_param_ht_soa!(
+                    buf.ht, buf.tape_res, buf.tape_d, buf.x, t, p, item_idx, H,
+                )
+            end
+            lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
+
+            dt = compute_next_dt(
+                step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt,
+                prev_failed, used_order4, niters, T(4.0), zero(T), zero(T), τ_pole, T,
+            )
+        else
+            rej += Int32(1)
+            consec_rej += Int32(1)
+            dt = step_dt * T(0.5)
+            if singular_lu || dt < min_dt || consec_rej >= Int32(3) ||
+                    (t <= eg_start && consec_rej >= Int32(2))
+                st = ST_HANDOFF
+                break
+            end
+        end
+    end
+
+    if st == ST_TRACKING && (acc + rej) >= max_steps
+        st = ST_HANDOFF
+    end
+
+    @inbounds begin
+        buf.t[p] = t
+        buf.t_prev[p] = t_prev
+        buf.dt[p] = dt
+        buf.ω[p] = ω
+        buf.μ[p] = μ
+        buf.acc[p] = acc
+        buf.rej[p] = rej
+        buf.consec_rej[p] = consec_rej
+        buf.has_prev[p] = has_prev ? Int32(1) : Int32(0)
+        buf.status[p] = st
+    end
+end
+
+# Polyhedral Phase 1 in log-time τ = -log(s): τ decreases monotonically from τ0 -> 0
+# (s = exp(-τ) goes 0 -> 1) with no Stage 1/2 restart and full mantissa precision near τ = 0.
+@kernel function gpu_toric_init_kernel!(
+        @Const(item_ids),
+        buf::PathBatchBuffers,
+        @Const(H::DevicePolyhedralHomotopy{T}),
+        params::DeviceTrackerParams{T},
+    ) where {T}
+    p = Int32(@index(Global))
+    n = H.n
+    @inbounds item_idx = item_ids[p]
+    @inbounds cell = H.poly_cell_idx[item_idx]
+    preload_homotopy_tapes!(buf.tape, buf.tape_res, buf.tape_d, p, H)
+    @inbounds raw_tau0 = H.poly_tau0[cell]
+    τ0 = T === Float64 ? raw_tau0 : min(raw_tau0, T(14.0))
+    @inbounds begin
+        buf.t[p] = τ0
+        buf.t_prev[p] = τ0
+        buf.ω[p] = T(20.0)
+        buf.μ[p] = T === Float64 ? T(1.0e-12) : T(1.0e-5)
+        buf.residual[p] = T(NaN)
+        buf.cond_est[p] = T(NaN)
+        buf.acc[p] = Int32(0)
+        buf.rej[p] = Int32(0)
+        buf.consec_rej[p] = Int32(0)
+        buf.has_prev[p] = Int32(0)
+    end
+    if τ0 <= zero(T)
+        @inbounds begin
+            buf.dt[p] = zero(T)
+            buf.status[p] = ST_NEEDS_POLISH
+        end
+        return nothing
+    end
+    update_weights_soa!(buf.w, buf.x, p, n, T)
+    prepare_toric_step_params!(buf.tape, p, cell, τ0, H)
+    eval_toric_jac_soa!(buf.r, buf.J, buf.tape, buf.x, p, H)
+    ok = lu_factorize_soa!(buf.J, buf.ipiv, buf.row_scale, p, n, T)
+    @inbounds begin
+        buf.dt[p] = min(max(params.max_initial_step_size, T(0.25) * τ0), τ0)
+        if ok
+            eval_toric_ht_soa!(
+                buf.ht, buf.tape_res, buf.tape_d, buf.x, τ0, p, cell, H,
+            )
+            lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
+            dx_n = weighted_norm_soa(buf.dx, buf.w, p, n, T)
+            buf.status[p] = isfinite(dx_n) ? ST_TRACKING : ST_RETRY_CPU
+        else
+            buf.status[p] = ST_RETRY_CPU
+        end
+    end
+end
+
+@kernel function gpu_toric_chunk_kernel!(
+        @Const(active_ids),
+        @Const(item_ids),
+        buf::PathBatchBuffers,
+        @Const(H::DevicePolyhedralHomotopy{T}),
+        params::DeviceTrackerParams{T},
+        chunk_steps::Int32,
+    ) where {T}
+    aid = Int32(@index(Global))
+    @inbounds p = active_ids[aid]
+    @inbounds st = buf.status[p]
+    st == ST_TRACKING || return nothing
+
+    n = H.n
+    @inbounds item_idx = item_ids[p]
+    @inbounds cell = H.poly_cell_idx[item_idx]
+    @inbounds w_max = H.poly_w_max[cell]
+    @inbounds begin
+        τ = buf.t[p]
+        τ_prev = buf.t_prev[p]
+        dt = buf.dt[p]
+        ω = buf.ω[p]
+        μ = buf.μ[p]
+        acc = buf.acc[p]
+        rej = buf.rej[p]
+        consec_rej = buf.consec_rej[p]
+        has_prev = buf.has_prev[p] != Int32(0)
+    end
+
+    a = params.a
+    h_a = params.h_a
+    sqrt_1m2ha = params.sqrt_1m2ha
+    h_a_step = params.h_a_step
+    β_ω = params.β_ω
+    max_dt_base = params.max_step_size
+    min_dt_floor = T === Float64 ? T(1.0e-12) : T(1.0e-6)
+    min_dt = max(min_dt_floor, min(params.min_step_size, T(1.0e-4) / max(w_max, one(T))))
+    max_steps = params.max_steps
+    a5_ha = a * a * a * a * a * h_a
+    tol_conv = T === Float64 ? T(1.0e-10) : T(1.0e-4)
+    tol_loose = T === Float64 ? T(1.0e-7) : T(3.0e-4)
+
+    done_chunk = Int32(0)
+    @inbounds while st == ST_TRACKING && done_chunk < chunk_steps && (acc + rej) < max_steps
+        done_chunk += Int32(1)
+        if τ <= zero(T)
+            st = ST_NEEDS_POLISH
+            break
+        end
+
+        step_dt = min(dt, τ)
+        # Do not leap across a dormant high-weight transition layer (exp(-w_max * τ) < e^-2).
+        if τ * w_max > T(2.0) && step_dt > T(0.5) * τ
+            step_dt = T(0.5) * τ
+        end
+        τ_next = τ - step_dt
+        if τ_next <= T(1.0e-12)
+            τ_next = zero(T)
+            step_dt = τ
+        end
+
+        used_order4 = has_prev
+        τ_pole = hermite_pade_predict_soa!(
+            buf, p, n, has_prev, τ, τ_prev, -step_dt, false, T,
+        )
+        update_weights_soa!(buf.w, buf.x_hat, p, n, T)
+
+        converged, singular_lu, ω, norm_dx0, norm_dx, niters = newton_correct_lane!(
+            ToricPhase(), buf, p, item_idx, cell, τ_next, H,
+            a, h_a, sqrt_1m2ha, ω, μ, acc, tol_conv, tol_loose, T(0.1), true, T,
+        )
+
+        if converged
+            x_inf = inf_norm_soa(buf.x_hat, p, n, T)
+            if !isfinite(x_inf) || x_inf > T(1.0e8)
+                st = ST_RETRY_CPU
+                break
+            end
+            μ_next = max(norm_dx, eps(T))
+            if T === Float64
+                if params.extended_precision && ω * μ_next > a5_ha
+                    st = ST_RETRY_CPU
+                    break
+                end
+            else
+                if ω * μ_next > T(0.005) || ω > T(250.0)
+                    st = ST_RETRY_CPU
+                    break
+                end
+            end
+            for i in Int32(1):n
+                buf.x_prev[p, i] = buf.x[p, i]
+                buf.dx_prev[p, i] = buf.dx[p, i]
+                buf.x[p, i] = buf.x_hat[p, i]
+            end
+            τ_prev = τ
+            τ = τ_next
+            has_prev = true
+            acc += Int32(1)
+            prev_failed = consec_rej > Int32(0)
+            consec_rej = Int32(0)
+            μ = μ_next
+
+            if τ <= zero(T)
+                st = ST_NEEDS_POLISH
+                break
+            end
+
+            eval_toric_ht_soa!(buf.ht, buf.tape_res, buf.tape_d, buf.x, τ, p, cell, H)
+            lu_backsub_soa!(buf.dx, buf.J, buf.ipiv, buf.row_scale, buf.ht, p, n, true)
+            dx_n = weighted_norm_soa(buf.dx, buf.w, p, n, T)
+
+            max_dt_toric = max(max_dt_base, T(0.25) * τ)
+            dt = compute_next_dt(
+                step_dt, norm_dx0, ω, h_a_step, β_ω, min_dt, max_dt_toric,
+                prev_failed, used_order4, niters, T(2.0), dx_n, T(0.15), τ_pole, T,
+            )
+        else
+            rej += Int32(1)
+            consec_rej += Int32(1)
+            dt = step_dt * T(0.5)
+            if singular_lu || dt < min_dt || consec_rej >= Int32(4)
+                st = ST_RETRY_CPU
+                break
+            end
+        end
+    end
+
+    if st == ST_TRACKING && (acc + rej) >= max_steps
+        st = ST_RETRY_CPU
+    end
+
+    @inbounds begin
+        buf.t[p] = τ
+        buf.t_prev[p] = τ_prev
+        buf.dt[p] = dt
+        buf.ω[p] = ω
+        buf.μ[p] = μ
+        buf.acc[p] = acc
+        buf.rej[p] = rej
+        buf.consec_rej[p] = consec_rej
+        buf.has_prev[p] = has_prev ? Int32(1) : Int32(0)
+        buf.status[p] = st
+    end
+end
+
+# Shared in-place polish core (used both for Float64 in-place on `PathBatchBuffers`
+# and for compact Float32 polish on `PolishBuffers`). Reuses the converged LU factorization
+# for condition estimation and evaluates only `target_eval` for final residual verification.
+@inline function polish_fp64_lane!(
+        x_buf, r_buf, ht_buf, Δx_buf, u_work, w_buf, row_scale_buf, J_buf, J_work,
+        ipiv_buf, tape_buf, lane::Int32, item_idx::Int32, H::AbstractDeviceHomotopy{Float64},
+        params::DeviceTrackerParams{Float64}, preload_consts::Bool, max_cond::Float64,
+    )::Tuple{Float64, Float64, Float64, Int32}
+    n = H.n
+    preload_consts && load_slp_constants!(tape_buf, lane, H.target_jac)
+    prepare_step_params!(tape_buf, lane, item_idx, 0.0, H)
+    acc = Inf
+    j_inf = NaN
+    ok_newton = false
+
+    @inbounds for iter in Int32(1):Int32(5)
+        update_weights_soa!(w_buf, x_buf, lane, n, Float64)
+        eval_homotopy_jac_soa!(
+            r_buf, J_buf, ht_buf, u_work, J_work, tape_buf,
+            x_buf, 0.0, lane, item_idx, H, false,
+        )
+        j_inf = record_scaled_jac_rows_soa!(ht_buf, J_buf, w_buf, lane, n)
+        if !lu_factorize_soa!(J_buf, ipiv_buf, row_scale_buf, lane, n, Float64)
+            ok_newton = false
+            break
+        end
+        lu_backsub_soa!(Δx_buf, J_buf, ipiv_buf, row_scale_buf, r_buf, lane, n, false)
+        norm_dx = weighted_norm_soa(Δx_buf, w_buf, lane, n, Float64)
+        if !isfinite(norm_dx)
+            ok_newton = false
+            break
+        end
+        for i in Int32(1):n
+            x_buf[lane, i] = x_buf[lane, i] - Δx_buf[lane, i]
+        end
+        acc = norm_dx
+        if norm_dx <= 1.0e-13
+            ok_newton = true
+            break
+        end
+        if iter >= Int32(2) && norm_dx > 1.0e-2
+            ok_newton = false
+            break
+        end
+    end
+
+    @inbounds if ok_newton
+        eval_target_res_only_soa!(r_buf, u_work, tape_buf, x_buf, lane, item_idx, H)
+        res = max_relative_residual_from_rows_soa(r_buf, ht_buf, lane, n)
+        if isfinite(res) && res <= params.max_residual
+            cond_est = estimate_scaled_cond_soa!(
+                ht_buf, Δx_buf, j_inf, J_buf, ipiv_buf, row_scale_buf, w_buf, lane, n,
+            )
+            acc_cap = min(1.0e-10, params.singular_accuracy)
+            cond_cap = min(max_cond, params.singular_cond)
+            if isfinite(cond_est) && cond_est <= cond_cap && acc <= acc_cap
+                return (max(acc, eps(Float64)), res, cond_est, ST_CONVERGED)
+            end
+        end
+    end
+
+    return (acc, NaN, NaN, ST_NEEDS_POLISH)
+end
+
+# Zero-copy in-place ComplexF64 polish on an already-allocated Float64 PathBatchBuffers.
+@kernel function gpu_polish_fp64_inplace_kernel!(
+        @Const(polish_ids),
+        @Const(item_ids),
+        buf::PathBatchBuffers,
+        @Const(H::AbstractDeviceHomotopy{Float64}),
+        params::DeviceTrackerParams{Float64},
+        max_cond::Float64,
+    )
+    k = Int32(@index(Global))
+    @inbounds p = polish_ids[k]
+    @inbounds item_idx = item_ids[p]
+    acc, res, cond_est, st = polish_fp64_lane!(
+        buf.x, buf.r, buf.ht, buf.Δx, buf.u_work, buf.w, buf.row_scale, buf.J, buf.J_work,
+        buf.ipiv, buf.tape, p, item_idx, H, params, false, max_cond,
+    )
+    @inbounds if st == ST_CONVERGED
+        buf.μ[p] = acc
+        buf.residual[p] = res
+        buf.cond_est[p] = cond_est
+        buf.status[p] = ST_CONVERGED
+    end
+end
+
+# Compact ComplexF64 polish on PolishBuffers (for Float32 bulk endpoints).
+@kernel function gpu_polish_fp64_kernel!(
+        @Const(polish_item_ids),
+        pbuf::PolishBuffers,
+        @Const(H::AbstractDeviceHomotopy{Float64}),
+        params::DeviceTrackerParams{Float64},
+    )
+    k = Int32(@index(Global))
+    @inbounds item_idx = polish_item_ids[k]
+    acc, res, cond_est, st = polish_fp64_lane!(
+        pbuf.x, pbuf.r, pbuf.ht, pbuf.Δx, pbuf.u_work, pbuf.w, pbuf.row_scale, pbuf.J, pbuf.J_work,
+        pbuf.ipiv, pbuf.tape, k, item_idx, H, params, true, 1.0e4,
+    )
+    @inbounds begin
+        pbuf.accuracy[k] = acc
+        pbuf.residual[k] = res
+        pbuf.cond_est[k] = cond_est
+        pbuf.status[k] = st
+    end
+end

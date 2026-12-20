@@ -48,13 +48,36 @@ const INSTRUCTION_SET = (
     $(map(first, INSTRUCTION_SET)...)
 end
 
+@doc """
+    OpType
+
+Scoped `EnumX` enumeration of straight-line program instruction opcodes.
+""" OpType
+
 const OP_ARITY = map(row -> row[2], INSTRUCTION_SET)
 const OP_IMMEDIATE_INPUT = map(row -> row[3], INSTRUCTION_SET)
 const OP_CALL = map(row -> Symbol(lowercase(String(row[1]))), INSTRUCTION_SET)
+const OP_IS_ALGEBRAIC = map(
+    row -> !(
+        row[1] in (
+            :OP_COS, :OP_SIN, :OP_SQRT, :OP_ACOS, :OP_ASIN, :OP_ATAN, :OP_COSH,
+            :OP_EXP, :OP_LOG, :OP_SINH, :OP_TAN, :OP_TANH, :OP_POW,
+        )
+    ),
+    INSTRUCTION_SET,
+)
 
 @inline op_index(op::OpType.T) = Int(op) + 1
 
 @inline arity(op::OpType.T)::Int = @inbounds OP_ARITY[op_index(op)]
+"""
+    is_algebraic_op(op::OpType.T) -> Bool
+
+Return `true` when `op` uses only arithmetic and integer powers (no transcendental or
+fractional-power functions).
+"""
+@inline is_algebraic_op(op::OpType.T)::Bool = @inbounds OP_IS_ALGEBRAIC[op_index(op)]
+
 @inline op_call(op::OpType.T)::Symbol = @inbounds OP_CALL[op_index(op)]
 
 @inline function should_use_index_not_reference(op::OpType.T, index::Int)::Bool
@@ -98,6 +121,18 @@ overflows nor flushes to subnormals and `d` is finite and non-`NaN`.
 @inline inverse_in_window(z::ComplexF64, d::Float64)::ComplexF64 =
     Complex(real(z) / d, -imag(z) / d)
 @inline function op_inv(z::ComplexF64)
+    d = abs2(z)
+    in_fast_window(d) || return inv(z)
+    return inverse_in_window(z, d)
+end
+
+const FAST_WINDOW_LOW_F32 = reinterpret(UInt32, Float32(0x1p-110))
+const FAST_WINDOW_SPAN_F32 = reinterpret(UInt32, Float32(0x1p110)) - FAST_WINDOW_LOW_F32
+@inline in_fast_window(d::Float32)::Bool =
+    reinterpret(UInt32, d) - FAST_WINDOW_LOW_F32 < FAST_WINDOW_SPAN_F32
+@inline inverse_in_window(z::ComplexF32, d::Float32)::ComplexF32 =
+    Complex(real(z) / d, -imag(z) / d)
+@inline function op_inv(z::ComplexF32)
     d = abs2(z)
     in_fast_window(d) || return inv(z)
     return inverse_in_window(z, d)
@@ -183,3 +218,80 @@ end
 @inline op_tan(x) = tan(x)
 @inline op_tanh(x) = tanh(x)
 @inline op_pow(x, r) = x^r
+
+@inline function dual_op_cb(x, dx)
+    x2 = op_sqr(x)
+    return (x2 * x, (x2 + x2 + x2) * dx)
+end
+@inline dual_op_cos(x, dx) = (cos(x), -sin(x) * dx)
+@inline dual_op_sin(x, dx) = (sin(x), cos(x) * dx)
+@inline function dual_op_inv(x, dx)
+    iv = op_inv(x)
+    return (iv, -dx * op_sqr(iv))
+end
+@inline dual_op_neg(x, dx) = (-x, -dx)
+@inline dual_op_sqr(x, dx) = (op_sqr(x), (x + x) * dx)
+@inline function dual_op_sqrt(x, dx)
+    s = sqrt(x)
+    return (s, dx * op_inv(s + s))
+end
+@inline dual_op_identity(x, dx) = (x, dx)
+@inline dual_op_add(x, dx, y, dy) = (x + y, dx + dy)
+@inline dual_op_sub(x, dx, y, dy) = (x - y, dx - dy)
+@inline dual_op_mul(x, dx, y, dy) = (x * y, dx * y + x * dy)
+@inline function dual_op_pow_int(x, dx, p::Integer)
+    p == 0 && return (one(x), zero(dx))
+    p == 1 && return (x, dx)
+    p == 2 && return (op_sqr(x), (x + x) * dx)
+    pf = typeof(real(x))(p)
+    if p > 2
+        pm1 = op_pow_int(x, p - 1)
+        return (pm1 * x, (pf * pm1) * dx)
+    end
+    iv = op_inv(x)
+    pm = op_pow_int(iv, -p)
+    return (pm, (pf * pm * iv) * dx)
+end
+@inline dual_op_add3(x, dx, y, dy, z, dz) = (x + y + z, dx + dy + dz)
+@inline function dual_op_mul3(x, dx, y, dy, z, dz)
+    xy = x * y
+    return (xy * z, (dx * y + x * dy) * z + xy * dz)
+end
+@inline dual_op_muladd(x, dx, y, dy, z, dz) = (x * y + z, dx * y + x * dy + dz)
+@inline dual_op_mulsub(x, dx, y, dy, z, dz) = (x * y - z, dx * y + x * dy - dz)
+@inline dual_op_submul(x, dx, y, dy, z, dz) = (z - x * y, dz - dx * y - x * dy)
+@inline dual_op_add4(a, da, b, db, c, dc, d, dd) = (a + b + c + d, da + db + dc + dd)
+@inline function dual_op_mul4(a, da, b, db, c, dc, d, dd)
+    ab = a * b
+    cd = c * d
+    return (ab * cd, (da * b + a * db) * cd + ab * (dc * d + c * dd))
+end
+@inline dual_op_mulmuladd(a, da, b, db, c, dc, d, dd) =
+    (a * b + c * d, da * b + a * db + dc * d + c * dd)
+@inline dual_op_mulmulsub(a, da, b, db, c, dc, d, dd) =
+    (a * b - c * d, da * b + a * db - dc * d - c * dd)
+@inline dual_op_acos(x, dx) = (acos(x), -dx * op_inv(sqrt(one(x) - op_sqr(x))))
+@inline dual_op_asin(x, dx) = (asin(x), dx * op_inv(sqrt(one(x) - op_sqr(x))))
+@inline dual_op_atan(x, dx) = (atan(x), dx * op_inv(one(x) + op_sqr(x)))
+@inline dual_op_cosh(x, dx) = (cosh(x), sinh(x) * dx)
+@inline dual_op_sinh(x, dx) = (sinh(x), cosh(x) * dx)
+@inline function dual_op_exp(x, dx)
+    e = exp(x)
+    return (e, e * dx)
+end
+@inline dual_op_log(x, dx) = (log(x), dx * op_inv(x))
+@inline function dual_op_tan(x, dx)
+    t = tan(x)
+    return (t, (one(t) + op_sqr(t)) * dx)
+end
+@inline function dual_op_tanh(x, dx)
+    t = tanh(x)
+    return (t, (one(t) - op_sqr(t)) * dx)
+end
+@inline function dual_op_pow(x, dx, r, dr)
+    v = x^r
+    if iszero(dr)
+        return (v, r * (x^(r - one(r))) * dx)
+    end
+    return (v, v * (dr * log(x) + r * dx * op_inv(x)))
+end

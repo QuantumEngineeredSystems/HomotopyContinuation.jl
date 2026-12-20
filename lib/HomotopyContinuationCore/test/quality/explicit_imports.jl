@@ -3,7 +3,9 @@ using ExplicitImports: ExplicitImports
 using HomotopyContinuationCore: HomotopyContinuationCore
 using DoubleDoubles: DoubleDoubles
 using StraightLinePrograms: StraightLinePrograms
+using Adapt: Adapt
 using Distributed: Distributed
+using KernelAbstractions: KernelAbstractions
 
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "public_api_tests.jl"))
 include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "explicit_imports_analysis.jl"))
@@ -21,6 +23,7 @@ const QUALIFIED_ACCESS_IGNORE = (
     :PkgId, :root_module_exists, :serialize_type,
     :ProgressCore,
     :getrf!, Symbol("@blasfunc"),
+    Symbol("@adapt_structure"),
 )
 
 const ALLOW_UNANALYZABLE = (
@@ -37,6 +40,9 @@ const ALLOW_UNANALYZABLE = (
     HomotopyContinuationCore.HomotopyBackend,
     HomotopyContinuationCore.SystemEvaluatorTag,
     HomotopyContinuationCore.TargetSpec,
+    HomotopyContinuationCore.GPUPrecision,
+    HomotopyContinuationCore.GPUHomotopyKind,
+    HomotopyContinuationCore.GPUPathStatus,
 )
 
 test_explicit_imports(
@@ -47,7 +53,10 @@ test_explicit_imports(
         Symbol("@data"),
     ),
     qualified_ignore = QUALIFIED_ACCESS_IGNORE,
-    extensions = (Base.get_extension(HomotopyContinuationCore, :DistributedExt),),
+    extensions = (
+        Base.get_extension(HomotopyContinuationCore, :DistributedExt),
+        Base.get_extension(HomotopyContinuationCore, :KernelAbstractionsExt),
+    ),
     test_dir = dirname(@__DIR__),
     public_api_modules = (
         HomotopyContinuationCore, StraightLinePrograms, DoubleDoubles,

@@ -24,17 +24,22 @@ DoubleDoubles = {path = "../DoubleDoubles"}
 StraightLinePrograms = {path = "../StraightLinePrograms"}
 
 [weakdeps]
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Distributed = "8ba89e20-285c-5b6f-9357-94700520ee1b"
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 
 [extensions]
 DistributedExt = "Distributed"
+KernelAbstractionsExt = ["Adapt", "KernelAbstractions"]
 
 [compat]
+Adapt = "4"
 CommonSolve = "0.2.6"
 Distributed = "1"
 DoubleDoubles = "0.1"
 EnumX = "1"
 FunctionWrappers = "1.1.3"
+KernelAbstractions = "0.10"
 LinearAlgebra = "1"
 libblastrampoline_jll = "5"
 Moshi = "0.3.7"
