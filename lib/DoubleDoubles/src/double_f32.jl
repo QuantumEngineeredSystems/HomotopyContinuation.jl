@@ -1,31 +1,5 @@
 # Double-single (`DoubleF32`) arithmetic for FP32-only GPU backends (about 14 decimal digits).
 
-@inline function quick_two_sum_f32(a::Float32, b::Float32)
-    s = a + b
-    e = b - (s - a)
-    return s, e
-end
-
-@inline function two_sum_f32(a::Float32, b::Float32)
-    s = a + b
-    v = s - a
-    e = (a - (s - v)) + (b - v)
-    return s, e
-end
-
-@inline function two_diff_f32(a::Float32, b::Float32)
-    s = a - b
-    v = s - a
-    e = (a - (s - v)) - (b + v)
-    return s, e
-end
-
-@inline function two_prod_f32(a::Float32, b::Float32)
-    p = a * b
-    e = fma(a, b, -p)
-    return p, e
-end
-
 """
     DoubleF32 <: AbstractFloat
 
@@ -86,52 +60,52 @@ Base.:<(a::DoubleF32, b::DoubleF32) = a.hi < b.hi || (a.hi == b.hi && a.lo < b.l
 Base.:<=(a::DoubleF32, b::DoubleF32) = a.hi < b.hi || (a.hi == b.hi && a.lo <= b.lo)
 
 @inline function Base.:+(a::DoubleF32, b::DoubleF32)
-    hi, lo = two_sum_f32(a.hi, b.hi)
+    hi, lo = two_sum(a.hi, b.hi)
     lo += a.lo + b.lo
-    hi, lo = quick_two_sum_f32(hi, lo)
+    hi, lo = quick_two_sum(hi, lo)
     return DoubleF32(hi, lo)
 end
 
 @inline function Base.:+(a::DoubleF32, b::Float32)
-    hi, lo = two_sum_f32(a.hi, b)
+    hi, lo = two_sum(a.hi, b)
     lo += a.lo
-    hi, lo = quick_two_sum_f32(hi, lo)
+    hi, lo = quick_two_sum(hi, lo)
     return DoubleF32(hi, lo)
 end
 Base.:+(a::Float32, b::DoubleF32) = b + a
 
 @inline function Base.:-(a::DoubleF32, b::DoubleF32)
-    hi, lo = two_diff_f32(a.hi, b.hi)
+    hi, lo = two_diff(a.hi, b.hi)
     lo += a.lo - b.lo
-    hi, lo = quick_two_sum_f32(hi, lo)
+    hi, lo = quick_two_sum(hi, lo)
     return DoubleF32(hi, lo)
 end
 
 @inline function Base.:-(a::DoubleF32, b::Float32)
-    hi, lo = two_diff_f32(a.hi, b)
+    hi, lo = two_diff(a.hi, b)
     lo += a.lo
-    hi, lo = quick_two_sum_f32(hi, lo)
+    hi, lo = quick_two_sum(hi, lo)
     return DoubleF32(hi, lo)
 end
 
 @inline function Base.:-(a::Float32, b::DoubleF32)
-    hi, lo = two_diff_f32(a, b.hi)
+    hi, lo = two_diff(a, b.hi)
     lo -= b.lo
-    hi, lo = quick_two_sum_f32(hi, lo)
+    hi, lo = quick_two_sum(hi, lo)
     return DoubleF32(hi, lo)
 end
 
 @inline function Base.:*(a::DoubleF32, b::DoubleF32)
-    p1, p2 = two_prod_f32(a.hi, b.hi)
+    p1, p2 = two_prod(a.hi, b.hi)
     p2 += a.hi * b.lo + a.lo * b.hi
-    p1, p2 = quick_two_sum_f32(p1, p2)
+    p1, p2 = quick_two_sum(p1, p2)
     return DoubleF32(p1, p2)
 end
 
 @inline function Base.:*(a::DoubleF32, b::Float32)
-    p1, p2 = two_prod_f32(a.hi, b)
+    p1, p2 = two_prod(a.hi, b)
     p2 += a.lo * b
-    p1, p2 = quick_two_sum_f32(p1, p2)
+    p1, p2 = quick_two_sum(p1, p2)
     return DoubleF32(p1, p2)
 end
 Base.:*(a::Float32, b::DoubleF32) = b * a
@@ -142,7 +116,7 @@ Base.:*(a::Float32, b::DoubleF32) = b * a
     q2 = r.hi / b.hi
     r = r - b * q2
     q3 = r.hi / b.hi
-    q1, q2 = quick_two_sum_f32(q1, q2)
+    q1, q2 = quick_two_sum(q1, q2)
     return DoubleF32(q1, q2) + q3
 end
 
