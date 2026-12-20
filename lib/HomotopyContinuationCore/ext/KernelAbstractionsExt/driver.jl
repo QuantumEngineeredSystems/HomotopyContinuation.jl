@@ -105,6 +105,64 @@ function compact_active!(
     return w
 end
 
+function launch_standard_chunk!(
+        backend::Backend,
+        active_dev,
+        n_active::Int,
+        item_ids_dev,
+        buf::PathBatchBuffers,
+        dev_H::AbstractDeviceHomotopy{T},
+        params::DeviceTrackerParams{T},
+        chunk_steps::Int32,
+        wg::Int,
+    )::Nothing where {T <: AbstractFloat}
+    n = Int(dev_H.n)
+    if 17 <= n <= 32
+        p_wg = 2
+        g = 16
+        nd = cld(n_active, p_wg) * p_wg * g
+        launch_kernel!(
+            gpu_track_chunk_coop_kernel!(backend),
+            Val(16), Val(2), Val(2048), Val(64),
+            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
+            ndrange = nd, workgroupsize = p_wg * g,
+        )
+    elseif 33 <= n <= 45
+        g = 32
+        launch_kernel!(
+            gpu_track_chunk_coop_kernel!(backend),
+            Val(32), Val(1), Val(2048), Val(64),
+            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
+            ndrange = n_active * g, workgroupsize = g,
+        )
+    elseif T === Float32 && 46 <= n <= 64
+        g = 32
+        launch_kernel!(
+            gpu_track_chunk_coop_kernel!(backend),
+            Val(32), Val(1), Val(4096), Val(64),
+            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
+            ndrange = n_active * g, workgroupsize = g,
+        )
+    elseif 8 <= n <= 16 && n_active <= 512
+        p_wg = 8
+        g = 8
+        nd = cld(n_active, p_wg) * p_wg * g
+        launch_kernel!(
+            gpu_track_chunk_coop_kernel!(backend),
+            Val(8), Val(8), Val(2048), Val(128),
+            active_dev, Int32(n_active), item_ids_dev, buf, dev_H, params, chunk_steps;
+            ndrange = nd, workgroupsize = p_wg * g,
+        )
+    else
+        launch_kernel!(
+            gpu_track_chunk_kernel!(backend),
+            active_dev, item_ids_dev, buf, dev_H, params, chunk_steps;
+            ndrange = n_active, workgroupsize = wg,
+        )
+    end
+    return nothing
+end
+
 function run_chunk_loop!(
         backend::Backend,
         k_chunk,
@@ -118,6 +176,7 @@ function run_chunk_loop!(
         N::Int,
         wg::Int,
         status_synced::Bool = false,
+        use_coop::Bool = false,
     )::Nothing where {T <: AbstractFloat}
     if !status_synced
         synchronize(backend)
@@ -129,10 +188,16 @@ function run_chunk_loop!(
         n_active == 0 && break
         copyto!(active_dev, 1, active_host, 1, n_active)
         chunk_steps = n_active > TAIL_COMPACT_THRESHOLD ? LAUNCH_STEPS_LARGE : LAUNCH_STEPS_TAIL
-        launch_kernel!(
-            k_chunk, active_dev, item_ids_dev, buf, dev_H, params, chunk_steps;
-            ndrange = n_active, workgroupsize = wg,
-        )
+        if use_coop
+            launch_standard_chunk!(
+                backend, active_dev, n_active, item_ids_dev, buf, dev_H, params, chunk_steps, wg,
+            )
+        else
+            launch_kernel!(
+                k_chunk, active_dev, item_ids_dev, buf, dev_H, params, chunk_steps;
+                ndrange = n_active, workgroupsize = wg,
+            )
+        end
         synchronize(backend)
         copyto!(st_host, 1, buf.status, 1, N)
         n_active = compact_active!(active_host, st_host, n_active)
@@ -199,7 +264,7 @@ function run_phase_bulk!(
     )
     run_chunk_loop!(
         backend, gpu_track_chunk_kernel!(backend), buf, item_ids_dev,
-        dev_H, params, st_host, active_host, active_dev, N, wg,
+        dev_H, params, st_host, active_host, active_dev, N, wg, false, true,
     )
     return nothing
 end
@@ -222,61 +287,116 @@ function run_phase_bulk!(
     )
     run_chunk_loop!(
         backend, gpu_track_chunk_kernel!(backend), buf, item_ids_dev,
-        dev_H, params, st_host, active_host, active_dev, N, wg,
+        dev_H, params, st_host, active_host, active_dev, N, wg, false, true,
     )
     return nothing
 end
 
-function download_vec_prefix(::Type{T}, dev_vec, N::Int)::Vector{T} where {T}
-    out = Vector{T}(undef, N)
-    copyto!(out, 1, dev_vec, 1, N)
-    return out
+function download_packed_outcomes!(
+        outcomes_host::Vector{PathOutcome{T}},
+        outcomes_dev,
+        backend::Backend,
+        buf::PathBatchBuffers,
+        N::Int,
+        wg::Int,
+    )::Nothing where {T <: AbstractFloat}
+    launch_kernel!(
+        gpu_pack_outcomes_kernel!(backend), outcomes_dev, buf, T;
+        ndrange = N, workgroupsize = wg,
+    )
+    synchronize(backend)
+    copyto!(outcomes_host, 1, outcomes_dev, 1, N)
+    return nothing
 end
 
-function download_f64_batch(buf::PathBatchBuffers, st_host::Vector{Int32}, N::Int)
-    x_full = adapt(Array, buf.x)
-    xs = size(x_full, 1) == N ? x_full : x_full[1:N, :]
-    t_host = download_vec_prefix(Float64, buf.t, N)
-    ω_host = download_vec_prefix(Float64, buf.ω, N)
-    μ_host = download_vec_prefix(Float64, buf.μ, N)
-    res_host = download_vec_prefix(Float64, buf.residual, N)
-    cond_host = download_vec_prefix(Float64, buf.cond_est, N)
-    acc_host = download_vec_prefix(Int32, buf.acc, N)
-    rej_host = download_vec_prefix(Int32, buf.rej, N)
-    st_out = length(st_host) == N ? copy(st_host) : st_host[1:N]
+function unpack_outcomes_f64(outcomes::Vector{PathOutcome{T}}, N::Int) where {T <: AbstractFloat}
+    t_host = Vector{Float64}(undef, N)
+    ω_host = Vector{Float64}(undef, N)
+    μ_host = Vector{Float64}(undef, N)
+    res_host = Vector{Float64}(undef, N)
+    cond_host = Vector{Float64}(undef, N)
+    acc_host = Vector{Int32}(undef, N)
+    rej_host = Vector{Int32}(undef, N)
+    st_out = Vector{Int32}(undef, N)
+    @inbounds for p in 1:N
+        o = outcomes[p]
+        t_host[p] = Float64(o.t)
+        ω_host[p] = Float64(o.ω)
+        μ_host[p] = Float64(o.μ)
+        res_host[p] = Float64(o.residual)
+        cond_host[p] = Float64(o.cond_est)
+        acc_host[p] = o.acc
+        rej_host[p] = o.rej
+        st_out[p] = o.status
+    end
+    return (t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
+end
+
+function download_f64_batch(
+        backend::Backend, buf::PathBatchBuffers, outcomes_dev,
+        outcomes_host::Vector{PathOutcome{Float64}}, x_host::Matrix{ComplexF64},
+        N::Int, wg::Int,
+    )
+    download_packed_outcomes!(outcomes_host, outcomes_dev, backend, buf, N, wg)
+    copyto!(x_host, buf.x)
+    xs = size(x_host, 1) == N ? copy(x_host) : x_host[1:N, :]
+    t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out =
+        unpack_outcomes_f64(outcomes_host, N)
     return (xs, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
 end
 
-function download_f32_batch_full(buf32::PathBatchBuffers, st_host::Vector{Int32}, N::Int)
-    x_full = adapt(Array, buf32.x)
-    n = size(x_full, 2)
+function download_f64_batch_fresh(
+        backend::Backend, buf::PathBatchBuffers, N::Int, wg::Int,
+    )
+    outcomes_dev = allocate(backend, PathOutcome{Float64}, N)
+    outcomes_host = Vector{PathOutcome{Float64}}(undef, N)
+    download_packed_outcomes!(outcomes_host, outcomes_dev, backend, buf, N, wg)
+    x_full = adapt(Array, buf.x)
+    xs = size(x_full, 1) == N ? x_full : x_full[1:N, :]
+    t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out =
+        unpack_outcomes_f64(outcomes_host, N)
+    return (xs, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
+end
+
+function download_f32_batch_full(
+        backend::Backend, buf32::PathBatchBuffers, outcomes_dev,
+        outcomes_host::Vector{PathOutcome{Float32}}, x_host::Matrix{ComplexF32},
+        N::Int, wg::Int,
+    )
+    download_packed_outcomes!(outcomes_host, outcomes_dev, backend, buf32, N, wg)
+    copyto!(x_host, buf32.x)
+    n = size(x_host, 2)
     xs_f64 = Matrix{ComplexF64}(undef, N, n)
     @inbounds for j in 1:n, p in 1:N
-        xs_f64[p, j] = ComplexF64(x_full[p, j])
+        xs_f64[p, j] = ComplexF64(x_host[p, j])
     end
-    t_host = Float64.(download_vec_prefix(Float32, buf32.t, N))
-    ω_host = Float64.(download_vec_prefix(Float32, buf32.ω, N))
-    μ_host = Float64.(download_vec_prefix(Float32, buf32.μ, N))
-    res_host = Float64.(download_vec_prefix(Float32, buf32.residual, N))
-    cond_host = Float64.(download_vec_prefix(Float32, buf32.cond_est, N))
-    acc_host = download_vec_prefix(Int32, buf32.acc, N)
-    rej_host = download_vec_prefix(Int32, buf32.rej, N)
-    st_out = length(st_host) == N ? copy(st_host) : st_host[1:N]
+    t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out =
+        unpack_outcomes_f64(outcomes_host, N)
     return (xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
 end
 
 function download_f32_batch_scalars(
-        buf32::PathBatchBuffers, st_host::Vector{Int32}, N::Int, n::Int,
+        backend::Backend, buf32::PathBatchBuffers, outcomes_dev,
+        outcomes_host::Vector{PathOutcome{Float32}}, N::Int, n::Int, wg::Int,
     )
+    download_packed_outcomes!(outcomes_host, outcomes_dev, backend, buf32, N, wg)
     xs_f64 = Matrix{ComplexF64}(undef, N, n)
-    t_host = Float64.(download_vec_prefix(Float32, buf32.t, N))
-    ω_host = Float64.(download_vec_prefix(Float32, buf32.ω, N))
+    t_host = Vector{Float64}(undef, N)
+    ω_host = Vector{Float64}(undef, N)
     μ_host = fill(NaN, N)
     res_host = fill(NaN, N)
     cond_host = fill(NaN, N)
-    acc_host = download_vec_prefix(Int32, buf32.acc, N)
-    rej_host = download_vec_prefix(Int32, buf32.rej, N)
-    st_out = length(st_host) == N ? copy(st_host) : st_host[1:N]
+    acc_host = Vector{Int32}(undef, N)
+    rej_host = Vector{Int32}(undef, N)
+    st_out = Vector{Int32}(undef, N)
+    @inbounds for p in 1:N
+        o = outcomes_host[p]
+        t_host[p] = Float64(o.t)
+        ω_host[p] = Float64(o.ω)
+        acc_host[p] = o.acc
+        rej_host[p] = o.rej
+        st_out[p] = o.status
+    end
     return (xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out)
 end
 
@@ -304,7 +424,9 @@ function run_gpu_batch_f64!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
         dev_H, params, N, wg,
     )
-    return download_f64_batch(ws.buf, ws.st_host, N)
+    return download_f64_batch(
+        backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, ws.x_host, N, wg,
+    )
 end
 
 function run_f32_escalation_and_polish!(
@@ -367,14 +489,14 @@ function run_f32_escalation_and_polish!(
         act64_dev = allocate(backend, Int32, n_esc)
         run_chunk_loop!(
             backend, gpu_track_chunk_kernel!(backend), buf64, esc_item_ids_dev,
-            dev_H_f64, params_f64, st64, act64_host, act64_dev, n_esc, wg,
+            dev_H_f64, params_f64, st64, act64_host, act64_dev, n_esc, wg, false, true,
         )
         run_fp64_polish_inplace!(
             backend, buf64, esc_item_ids_dev, st64, act64_host, act64_dev,
             dev_H_f64, params_f64, n_esc, wg, 1.0e4,
         )
         x64, t64, ω64, μ64, res64, cond64, acc64, rej64, st64_out =
-            download_f64_batch(buf64, st64, n_esc)
+            download_f64_batch_fresh(backend, buf64, n_esc, wg)
         @inbounds for (k, p) in enumerate(esc_ids)
             for j in 1:n
                 xs_f64[p, j] = x64[k, j]
@@ -501,7 +623,7 @@ function run_f32_polyhedral_retries!(
         dev_H_f64, params_f64, nr, wg,
     )
     x64, t64, ω64, μ64, res64, cond64, acc64, rej64, st64_out =
-        download_f64_batch(buf64, st64, nr)
+        download_f64_batch_fresh(backend, buf64, nr, wg)
     @inbounds for (k, p) in enumerate(retry_pos)
         for j in 1:n
             xs_f64[p, j] = x64[k, j]
@@ -520,25 +642,23 @@ end
 
 function finish_f32_batch(
         backend::Backend,
-        buf32::PathBatchBuffers,
+        ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
-        item_ids_host::Vector{Int32},
-        st_host::Vector{Int32},
         spec::HCN.GPUHomotopySpec,
         ::Tuple{},
         N::Int,
         n::Int,
         wg::Int,
     )
-    return download_f32_batch_full(buf32, st_host, N)
+    return download_f32_batch_full(
+        backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, ws.x_host, N, wg,
+    )
 end
 
 function finish_f32_batch(
         backend::Backend,
-        buf32::PathBatchBuffers,
+        ws::ReusableBatchWorkspace{Float32},
         items::UnitRange{Int},
-        item_ids_host::Vector{Int32},
-        st_host::Vector{Int32},
         spec::HCN.GPUHomotopySpec,
         polish::Tuple{DH64, DeviceTrackerParams{Float64}},
         N::Int,
@@ -549,14 +669,16 @@ function finish_f32_batch(
     # Skip downloading buf32.x to host: Stage 2 and Stage 3 read buf32.x on-device and
     # produce ComplexF64 endpoints directly (unpolished paths become ST_RETRY_CPU).
     xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out =
-        download_f32_batch_scalars(buf32, st_host, N, n)
+        download_f32_batch_scalars(
+        backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, N, n, wg,
+    )
     run_f32_escalation_and_polish!(
-        backend, buf32, item_ids_host,
+        backend, ws.buf, ws.item_ids_host,
         xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out,
         spec, dev_H_f64, params_f64, wg, trues(N),
     )
     run_f32_polyhedral_retries!(
-        backend, spec, items, item_ids_host,
+        backend, spec, items, ws.item_ids_host,
         xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out,
         dev_H_f64, params_f64, wg,
     )
@@ -584,9 +706,7 @@ function run_gpu_batch_f32!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
         dev_H, params, N, wg,
     )
-    return finish_f32_batch(
-        backend, ws.buf, items, ws.item_ids_host, ws.st_host, spec, polish, N, spec.n, wg,
-    )
+    return finish_f32_batch(backend, ws, items, spec, polish, N, spec.n, wg)
 end
 
 function run_gpu_batch!(
@@ -961,9 +1081,7 @@ end
 
 function finish_monodromy_f32_wave(
         backend::Backend,
-        buf32::PathBatchBuffers,
-        item_ids_host::Vector{Int32},
-        st_host::Vector{Int32},
+        ws::ReusableBatchWorkspace{Float32},
         spec::HCN.GPUHomotopySpec,
         ::Tuple{},
         p2s::Matrix{ComplexF64},
@@ -973,15 +1091,15 @@ function finish_monodromy_f32_wave(
         wg::Int,
         seg3_started::BitVector,
     )
-    xs, _, ωs, μs, _, _, accs, rejs, statuses = download_f32_batch_full(buf32, st_host, N)
+    xs, _, ωs, μs, _, _, accs, rejs, statuses = download_f32_batch_full(
+        backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, ws.x_host, N, wg,
+    )
     return (xs, ωs, μs, accs, rejs, statuses)
 end
 
 function finish_monodromy_f32_wave(
         backend::Backend,
-        buf32::PathBatchBuffers,
-        item_ids_host::Vector{Int32},
-        st_host::Vector{Int32},
+        ws::ReusableBatchWorkspace{Float32},
         spec::HCN.GPUHomotopySpec,
         polish::Tuple{DH64, DeviceTrackerParams{Float64}},
         p2s::Matrix{ComplexF64},
@@ -993,10 +1111,12 @@ function finish_monodromy_f32_wave(
     ) where {DH64 <: DeviceMonodromyHomotopy{Float64}}
     dev_H_f64, params_f64 = polish
     xs, ts, ωs, μs, res_host, cond_host, accs, rejs, statuses =
-        download_f32_batch_scalars(buf32, st_host, N, n)
+        download_f32_batch_scalars(
+        backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, N, n, wg,
+    )
     H3_f64 = with_batch_params(dev_H_f64, adapt(backend, p2s), adapt(backend, p0s))
     run_f32_escalation_and_polish!(
-        backend, buf32, item_ids_host,
+        backend, ws.buf, ws.item_ids_host,
         xs, ts, ωs, μs, res_host, cond_host, accs, rejs, statuses,
         spec, H3_f64, params_f64, wg, seg3_started,
     )
@@ -1051,7 +1171,7 @@ function run_gpu_monodromy_wave(
     )
     run_chunk_loop!(
         backend, k_track, ws.buf, ws.item_ids_dev, H1, params,
-        ws.st_host, ws.active_host, ws.active_dev, N, wg,
+        ws.st_host, ws.active_host, ws.active_dev, N, wg, false, true,
     )
 
     # Segment 2: p1 -> p2 (only paths that finished Segment 1 continue).
@@ -1061,7 +1181,7 @@ function run_gpu_monodromy_wave(
     )
     run_chunk_loop!(
         backend, k_track, ws.buf, ws.item_ids_dev, H2, params,
-        ws.st_host, ws.active_host, ws.active_dev, N, wg,
+        ws.st_host, ws.active_host, ws.active_dev, N, wg, false, true,
     )
 
     # Segment 3: p2 -> p0.
@@ -1072,13 +1192,15 @@ function run_gpu_monodromy_wave(
     if T === Float64
         run_chunk_loop!(
             backend, k_track, ws.buf, ws.item_ids_dev, H3, params,
-            ws.st_host, ws.active_host, ws.active_dev, N, wg,
+            ws.st_host, ws.active_host, ws.active_dev, N, wg, false, true,
         )
         run_fp64_polish_inplace!(
             backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
             H3, params, N, wg,
         )
-        xs, _, ωs, μs, _, _, accs, rejs, statuses = download_f64_batch(ws.buf, ws.st_host, N)
+        xs, _, ωs, μs, _, _, accs, rejs, statuses = download_f64_batch(
+            backend, ws.buf, ws.outcomes_dev, ws.outcomes_host, ws.x_host, N, wg,
+        )
         return (xs, ωs, μs, accs, rejs, statuses)
     else
         synchronize(backend)
@@ -1089,11 +1211,10 @@ function run_gpu_monodromy_wave(
         end
         run_chunk_loop!(
             backend, k_track, ws.buf, ws.item_ids_dev, H3, params,
-            ws.st_host, ws.active_host, ws.active_dev, N, wg, true,
+            ws.st_host, ws.active_host, ws.active_dev, N, wg, true, true,
         )
         return finish_monodromy_f32_wave(
-            backend, ws.buf, ws.item_ids_host, ws.st_host, spec,
-            trackers.polish, p2s, p0s, N, n, wg, seg3_started,
+            backend, ws, spec, trackers.polish, p2s, p0s, N, n, wg, seg3_started,
         )
     end
 end

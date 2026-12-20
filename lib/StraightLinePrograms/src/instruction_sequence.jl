@@ -1,9 +1,3 @@
-"""
-    Instruction
-
-Single straight-line program operation with up to four `Int32` operand slots (`input`),
-an [`OpType`](@ref) opcode (`op`), and an `Int32` destination tape slot (`output`).
-"""
 struct Instruction
     input::NTuple{4, Int32}
     op::OpType.T
@@ -547,5 +541,146 @@ function unaliased_taylor_sequence(s::InstructionSequence)::InstructionSequence
         U_assignments,
         s.all_u_assigned,
         s.all_U_assigned,
+    )
+end
+
+"""
+    DeviceInstructionArgs
+
+Compact operand record for one run-length encoded straight-line program instruction:
+four 1-based slot indices `input::NTuple{4, Int32}` (negative slots index the shared
+read-only constant table; positive slots index the per-lane mutable tape; immediate
+operands such as integer exponents are stored verbatim) and destination tape slot
+`output::Int32`.
+"""
+struct DeviceInstructionArgs
+    input::NTuple{4, Int32}
+    output::Int32
+end
+
+"""
+    DeviceRun
+
+Run-length encoded opcode dispatch entry for device straight-line program execution,
+pairing an [`OpType.T`](@ref) with the inclusive end index `stop::Int32` of a
+contiguous run of instructions in a `DeviceInstructionArgs` vector.
+"""
+struct DeviceRun
+    op::OpType.T
+    stop::Int32
+end
+
+"""
+    DeviceProgram
+
+Split-address-space, run-length encoded straight-line program lowered from an
+[`InstructionSequence`](@ref) for structure-of-arrays device execution. Constants live in
+a single read-only vector addressed by negative slot indices, while per-lane tapes hold
+only mutable parameters, variables, and scratch temporaries (`1:scratch_len`).
+"""
+struct DeviceProgram
+    args::Vector{DeviceInstructionArgs}
+    runs::Vector{DeviceRun}
+    constants::Vector{ComplexF64}
+    u_rows::Vector{Int32}
+    u_slots::Vector{Int32}
+    U_assignments::Vector{JacobianAssignment}
+    param_offset::Int32
+    var_offset::Int32
+    scratch_len::Int32
+    algebraic::Bool
+end
+
+"""
+    compile_device_program(seq::InstructionSequence) -> DeviceProgram
+
+Lower `seq` into a split-address-space, run-length encoded [`DeviceProgram`](@ref) whose
+per-lane mutable tape omits the read-only constant block.
+"""
+function compile_device_program(seq::InstructionSequence)::DeviceProgram
+    max_slot = max(
+        seq.tape_space_needed,
+        isempty(seq.constants_range) ? 0 : last(seq.constants_range),
+        isempty(seq.parameters_range) ? 0 : last(seq.parameters_range),
+        isempty(seq.variables_range) ? 0 : last(seq.variables_range),
+    )
+    slot_map = zeros(Int32, max_slot)
+    @inbounds for (i, s) in enumerate(seq.constants_range)
+        slot_map[s] = -Int32(i)
+    end
+    next_pos = Int32(0)
+    param_offset = next_pos
+    @inbounds for s in seq.parameters_range
+        next_pos += Int32(1)
+        slot_map[s] = next_pos
+    end
+    var_offset = next_pos
+    @inbounds for s in seq.variables_range
+        next_pos += Int32(1)
+        slot_map[s] = next_pos
+    end
+    @inbounds for s in 1:max_slot
+        if slot_map[s] == Int32(0)
+            next_pos += Int32(1)
+            slot_map[s] = next_pos
+        end
+    end
+
+    n_instr = 0
+    @inbounds for ins in seq.instructions
+        instruction_op(ins) == OpType.OP_STOP && break
+        n_instr += 1
+    end
+
+    args = Vector{DeviceInstructionArgs}(undef, n_instr)
+    runs = DeviceRun[]
+    alg = true
+    i = 1
+    @inbounds while i <= n_instr
+        op = instruction_op(seq.instructions[i])
+        alg &= is_algebraic_op(op)
+        a = arity(op)
+        j = i
+        while j <= n_instr && instruction_op(seq.instructions[j]) == op
+            ins = seq.instructions[j]
+            inp = instruction_input(ins)
+            mapped = ntuple(Val(4)) do k
+                v = inp[k]
+                (k <= a && !should_use_index_not_reference(op, k)) ? slot_map[v] : v
+            end
+            args[j] = DeviceInstructionArgs(mapped, slot_map[instruction_output(ins)])
+            j += 1
+        end
+        push!(runs, DeviceRun(op, Int32(j - 1)))
+        i = j
+    end
+
+    n_u = length(seq.u_assignments)
+    u_rows = Vector{Int32}(undef, n_u)
+    u_slots = Vector{Int32}(undef, n_u)
+    @inbounds for k in 1:n_u
+        r, s = seq.u_assignments[k]
+        u_rows[k] = Int32(r)
+        u_slots[k] = slot_map[s]
+    end
+
+    n_U = length(seq.U_assignments)
+    U_mapped = Vector{JacobianAssignment}(undef, n_U)
+    @inbounds for k in 1:n_U
+        ua = seq.U_assignments[k]
+        U_mapped[k] = JacobianAssignment(ua.linear, ua.row, ua.col, slot_map[ua.slot])
+    end
+
+    return DeviceProgram(
+        args,
+        runs,
+        copy(seq.constants),
+        u_rows,
+        u_slots,
+        U_mapped,
+        param_offset,
+        var_offset,
+        next_pos,
+        alg,
     )
 end

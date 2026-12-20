@@ -949,123 +949,173 @@ end
     return K
 end
 
+@inline function read_split_slot(
+        tape::AbstractMatrix, constants::AbstractVector, row::Int32, slot::Int32,
+    )
+    @inbounds return slot < Int32(0) ? constants[-slot] : tape[row, slot]
+end
+
+@inline function read_split_dual_slot(
+        tape_v::AbstractMatrix, tape_d::AbstractMatrix, constants::AbstractVector,
+        row::Int32, slot::Int32,
+    )
+    @inbounds if slot < Int32(0)
+        return (constants[-slot], zero(eltype(tape_v)))
+    else
+        return (tape_v[row, slot], tape_d[row, slot])
+    end
+end
+
 let
     branches = Tuple{Expr, Expr}[]
     dual_branches = Tuple{Expr, Expr}[]
     alg_branches = Tuple{Expr, Expr}[]
     alg_dual_branches = Tuple{Expr, Expr}[]
     for op in instances(OpType.T)
+        op == OpType.OP_STOP && continue
         cond = :(op == $op)
         is_alg = is_algebraic_op(op)
-        if op == OpType.OP_STOP
-            push!(branches, (cond, :(return false)))
-            push!(dual_branches, (cond, :(return false)))
-            push!(alg_branches, (cond, :(return false)))
-            push!(alg_dual_branches, (cond, :(return false)))
-            continue
-        end
-        args = Any[
-            should_use_index_not_reference(op, k) ? :(inp[$k]) : :(tape[row, inp[$k]])
+
+        pargs = Any[
+            should_use_index_not_reference(op, k) ? :(inp[$k]) :
+                :(read_split_slot(tape, constants, row, inp[$k]))
                 for k in 1:arity(op)
         ]
         body = quote
-            tape[row, instr.output] = $(Expr(:call, op_call(op), args...))
-            return true
+            for idx in start:stop
+                a = args[idx]
+                inp = a.input
+                tape[row, a.output] = $(Expr(:call, op_call(op), pargs...))
+            end
         end
         push!(branches, (cond, body))
         is_alg && push!(alg_branches, (cond, body))
 
+        dsetup = Expr[]
         dargs = Any[]
         for k in 1:arity(op)
             if should_use_index_not_reference(op, k)
                 push!(dargs, :(inp[$k]))
             else
-                push!(dargs, :(tape_v[row, inp[$k]]))
-                push!(dargs, :(tape_d[row, inp[$k]]))
+                vsym = Symbol(:v_, k)
+                dsym = Symbol(:d_, k)
+                push!(
+                    dsetup,
+                    :(($vsym, $dsym) = read_split_dual_slot(tape_v, tape_d, constants, row, inp[$k])),
+                )
+                push!(dargs, vsym)
+                push!(dargs, dsym)
             end
         end
         dual_fn = Symbol(:dual_, op_call(op))
         dbody = quote
-            v, d = $(Expr(:call, dual_fn, dargs...))
-            tape_v[row, instr.output] = v
-            tape_d[row, instr.output] = d
-            return true
+            for idx in start:stop
+                a = args[idx]
+                inp = a.input
+                $(dsetup...)
+                v, d = $(Expr(:call, dual_fn, dargs...))
+                tape_v[row, a.output] = v
+                tape_d[row, a.output] = d
+            end
         end
         push!(dual_branches, (cond, dbody))
         is_alg && push!(alg_dual_branches, (cond, dbody))
     end
-    dispatch = nested_ifs(branches, :(return false))
-    dual_dispatch = nested_ifs(dual_branches, :(return false))
-    alg_dispatch = nested_ifs(alg_branches, :(return false))
-    alg_dual_dispatch = nested_ifs(alg_dual_branches, :(return false))
+    noop = Expr(:block, nothing)
+    dispatch = nested_ifs(branches, noop)
+    dual_dispatch = nested_ifs(dual_branches, noop)
+    alg_dispatch = nested_ifs(alg_branches, noop)
+    alg_dual_dispatch = nested_ifs(alg_dual_branches, noop)
     @eval begin
         """
-            execute_instruction_soa!(tape, row::Int32, instr::Instruction) -> Bool
+            execute_runs_soa!(tape, constants, row::Int32, args, runs, n_runs::Int32)
 
-        Execute one straight-line program [`Instruction`](@ref) for lane `row` against a 2D
-        structure-of-arrays `tape` indexed as `tape[row, slot]`. Returns `false` on
-        `OpType.OP_STOP` and `true` otherwise.
+        Execute run-length encoded [`DeviceInstructionArgs`](@ref) runs for lane `row`
+        against a 2D structure-of-arrays mutable `tape[row, slot]` and a shared read-only
+        `constants` table (addressed by negative slot indices).
         """
-        @inline function execute_instruction_soa!(
-                tape::AbstractMatrix, row::Int32, instr::Instruction,
-            )::Bool
-            op = instr.op
-            inp = instr.input
-            return @inbounds begin
+        @inline function execute_runs_soa!(
+                tape::AbstractMatrix, constants::AbstractVector, row::Int32,
+                args::AbstractVector{DeviceInstructionArgs},
+                runs::AbstractVector{DeviceRun}, n_runs::Int32,
+            )::Nothing
+            start = Int32(1)
+            @inbounds for r_idx in Int32(1):n_runs
+                run = runs[r_idx]
+                op = run.op
+                stop = run.stop
                 $dispatch
+                start = stop + Int32(1)
             end
+            return nothing
         end
 
         """
-            execute_instruction_dual_soa!(tape_v, tape_d, row::Int32, instr::Instruction) -> Bool
+            execute_runs_dual_soa!(tape_v, tape_d, constants, row::Int32, args, runs, n_runs::Int32)
 
-        Execute one straight-line program [`Instruction`](@ref) in first-order forward mode
-        for lane `row` against paired 2D structure-of-arrays tapes `tape_v[row, slot]`
-        (primal) and `tape_d[row, slot]` (directional derivative). Returns `false` on
-        `OpType.OP_STOP` and `true` otherwise.
+        Execute run-length encoded [`DeviceInstructionArgs`](@ref) runs in first-order
+        forward mode for lane `row` against paired 2D structure-of-arrays mutable tapes
+        `tape_v[row, slot]` (primal) and `tape_d[row, slot]` (directional derivative) plus
+        a shared read-only `constants` table (with zero derivative).
         """
-        @inline function execute_instruction_dual_soa!(
-                tape_v::AbstractMatrix, tape_d::AbstractMatrix,
-                row::Int32, instr::Instruction,
-            )::Bool
-            op = instr.op
-            inp = instr.input
-            return @inbounds begin
+        @inline function execute_runs_dual_soa!(
+                tape_v::AbstractMatrix, tape_d::AbstractMatrix, constants::AbstractVector,
+                row::Int32, args::AbstractVector{DeviceInstructionArgs},
+                runs::AbstractVector{DeviceRun}, n_runs::Int32,
+            )::Nothing
+            start = Int32(1)
+            @inbounds for r_idx in Int32(1):n_runs
+                run = runs[r_idx]
+                op = run.op
+                stop = run.stop
                 $dual_dispatch
+                start = stop + Int32(1)
             end
+            return nothing
         end
 
         """
-            execute_instruction_alg_soa!(tape, row::Int32, instr::Instruction) -> Bool
+            execute_runs_alg_soa!(tape, constants, row::Int32, args, runs, n_runs::Int32)
 
-        Algebraic-only variant of [`execute_instruction_soa!`](@ref) restricted to opcodes
+        Algebraic-only variant of [`execute_runs_soa!`](@ref) restricted to opcodes for
+        which [`is_algebraic_op`](@ref) is `true`.
+        """
+        @inline function execute_runs_alg_soa!(
+                tape::AbstractMatrix, constants::AbstractVector, row::Int32,
+                args::AbstractVector{DeviceInstructionArgs},
+                runs::AbstractVector{DeviceRun}, n_runs::Int32,
+            )::Nothing
+            start = Int32(1)
+            @inbounds for r_idx in Int32(1):n_runs
+                run = runs[r_idx]
+                op = run.op
+                stop = run.stop
+                $alg_dispatch
+                start = stop + Int32(1)
+            end
+            return nothing
+        end
+
+        """
+            execute_runs_alg_dual_soa!(tape_v, tape_d, constants, row::Int32, args, runs, n_runs::Int32)
+
+        Algebraic-only variant of [`execute_runs_dual_soa!`](@ref) restricted to opcodes
         for which [`is_algebraic_op`](@ref) is `true`.
         """
-        @inline function execute_instruction_alg_soa!(
-                tape::AbstractMatrix, row::Int32, instr::Instruction,
-            )::Bool
-            op = instr.op
-            inp = instr.input
-            return @inbounds begin
-                $alg_dispatch
-            end
-        end
-
-        """
-            execute_instruction_alg_dual_soa!(tape_v, tape_d, row::Int32, instr::Instruction) -> Bool
-
-        Algebraic-only variant of [`execute_instruction_dual_soa!`](@ref) restricted to
-        opcodes for which [`is_algebraic_op`](@ref) is `true`.
-        """
-        @inline function execute_instruction_alg_dual_soa!(
-                tape_v::AbstractMatrix, tape_d::AbstractMatrix,
-                row::Int32, instr::Instruction,
-            )::Bool
-            op = instr.op
-            inp = instr.input
-            return @inbounds begin
+        @inline function execute_runs_alg_dual_soa!(
+                tape_v::AbstractMatrix, tape_d::AbstractMatrix, constants::AbstractVector,
+                row::Int32, args::AbstractVector{DeviceInstructionArgs},
+                runs::AbstractVector{DeviceRun}, n_runs::Int32,
+            )::Nothing
+            start = Int32(1)
+            @inbounds for r_idx in Int32(1):n_runs
+                run = runs[r_idx]
+                op = run.op
+                stop = run.stop
                 $alg_dual_dispatch
+                start = stop + Int32(1)
             end
+            return nothing
         end
     end
 end

@@ -182,3 +182,177 @@ end
         return j_scaled_inf * max(inv_est, inv_est2)
     end
 end
+
+# Cooperative shared-memory row-equilibrated partial-pivoting LU factorization for `G` lanes
+# sharing path `lp` inside a workgroup. Every `@synchronize()` is executed uniformly by all
+# lanes in the workgroup; inactive paths predicate their memory writes with `path_active`.
+@inline function lu_factorize_smem!(
+        J_smem, piv_smem, scale_smem, ok_smem, kp_smem, inv_piv_smem,
+        J_global, p::Int32, lp::Int32, lane::Int32, G::Int32, n::Int32,
+        path_active::Bool, ::Type{T},
+    )::Bool where {T}
+    base_J = (lp - Int32(1)) * n * n
+    base_v = (lp - Int32(1)) * n
+    @inbounds begin
+        if lane == Int32(1)
+            ok_smem[lp] = path_active ? Int32(1) : Int32(0)
+        end
+        @synchronize()
+        if path_active
+            i = lane
+            while i <= n
+                rmax = zero(T)
+                has_nan = false
+                for j in Int32(1):n
+                    val = J_global[p, i, j]
+                    J_smem[base_J + (j - Int32(1)) * n + i] = val
+                    a = cabs1(val)
+                    has_nan |= isnan(a)
+                    rmax = ifelse(a > rmax, a, rmax)
+                end
+                if has_nan || !(rmax > zero(T)) || !isfinite(rmax)
+                    ok_smem[lp] = Int32(0)
+                else
+                    s = inv(rmax)
+                    scale_smem[base_v + i] = s
+                    for j in Int32(1):n
+                        idx = base_J + (j - Int32(1)) * n + i
+                        J_smem[idx] = J_smem[idx] * s
+                    end
+                end
+                i += G
+            end
+        end
+        @synchronize()
+        for k in Int32(1):n
+            if lane == Int32(1) && ok_smem[lp] == Int32(1)
+                col_k = base_J + (k - Int32(1)) * n
+                kp = k
+                amax = cabs1(J_smem[col_k + k])
+                for i in (k + Int32(1)):n
+                    a = cabs1(J_smem[col_k + i])
+                    if a > amax
+                        amax = a
+                        kp = i
+                    end
+                end
+                if !(amax > zero(T)) || !isfinite(amax)
+                    ok_smem[lp] = Int32(0)
+                else
+                    piv_smem[base_v + k] = kp
+                    kp_smem[lp] = kp
+                end
+            end
+            @synchronize()
+            ok_local = ok_smem[lp] == Int32(1)
+            if ok_local
+                kp = kp_smem[lp]
+                if kp != k
+                    j = lane
+                    while j <= n
+                        col_j = base_J + (j - Int32(1)) * n
+                        tmp = J_smem[col_j + k]
+                        J_smem[col_j + k] = J_smem[col_j + kp]
+                        J_smem[col_j + kp] = tmp
+                        j += G
+                    end
+                end
+            end
+            @synchronize()
+            if lane == Int32(1) && ok_local
+                diag_idx = base_J + (k - Int32(1)) * n + k
+                inv_piv = op_inv(J_smem[diag_idx])
+                J_smem[diag_idx] = inv_piv
+                inv_piv_smem[lp] = inv_piv
+            end
+            @synchronize()
+            if ok_local
+                inv_piv = inv_piv_smem[lp]
+                col_k = base_J + (k - Int32(1)) * n
+                i = k + lane
+                while i <= n
+                    l_ik = J_smem[col_k + i] * inv_piv
+                    J_smem[col_k + i] = l_ik
+                    for j in (k + Int32(1)):n
+                        col_j = base_J + (j - Int32(1)) * n
+                        J_smem[col_j + i] = J_smem[col_j + i] - l_ik * J_smem[col_j + k]
+                    end
+                    i += G
+                end
+            end
+            @synchronize()
+        end
+        return ok_smem[lp] == Int32(1)
+    end
+end
+
+# Cooperative shared-memory triangular solve using column-oriented forward and backward
+# substitutions so all `G` lanes stride contiguously down columns of `J_smem`.
+@inline function lu_backsub_smem!(
+        x_out, rhs_smem, J_smem, piv_smem, scale_smem, b_in,
+        p::Int32, lp::Int32, lane::Int32, G::Int32, n::Int32,
+        path_active::Bool, negate::Bool,
+    )
+    base_J = (lp - Int32(1)) * n * n
+    base_v = (lp - Int32(1)) * n
+    @inbounds begin
+        if path_active
+            i = lane
+            while i <= n
+                bi = b_in[p, i] * scale_smem[base_v + i]
+                rhs_smem[base_v + i] = negate ? -bi : bi
+                i += G
+            end
+        end
+        @synchronize()
+        if lane == Int32(1) && path_active
+            for k in Int32(1):n
+                kp = piv_smem[base_v + k]
+                if kp != k
+                    tmp = rhs_smem[base_v + k]
+                    rhs_smem[base_v + k] = rhs_smem[base_v + kp]
+                    rhs_smem[base_v + kp] = tmp
+                end
+            end
+        end
+        @synchronize()
+        for k in Int32(1):n
+            if path_active
+                xk = rhs_smem[base_v + k]
+                col_k = base_J + (k - Int32(1)) * n
+                i = k + lane
+                while i <= n
+                    rhs_smem[base_v + i] = rhs_smem[base_v + i] - J_smem[col_k + i] * xk
+                    i += G
+                end
+            end
+            @synchronize()
+        end
+        for k in n:Int32(-1):Int32(1)
+            if lane == Int32(1) && path_active
+                rhs_smem[base_v + k] =
+                    rhs_smem[base_v + k] * J_smem[base_J + (k - Int32(1)) * n + k]
+            end
+            @synchronize()
+            if path_active
+                xk = rhs_smem[base_v + k]
+                col_k = base_J + (k - Int32(1)) * n
+                i = lane
+                while i < k
+                    rhs_smem[base_v + i] = rhs_smem[base_v + i] - J_smem[col_k + i] * xk
+                    i += G
+                end
+            end
+            @synchronize()
+        end
+        if path_active
+            i = lane
+            while i <= n
+                x_out[p, i] = rhs_smem[base_v + i]
+                i += G
+            end
+        end
+        @synchronize()
+    end
+    return nothing
+end

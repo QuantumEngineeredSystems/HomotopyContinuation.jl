@@ -70,12 +70,6 @@ const OP_IS_ALGEBRAIC = map(
 @inline op_index(op::OpType.T) = Int(op) + 1
 
 @inline arity(op::OpType.T)::Int = @inbounds OP_ARITY[op_index(op)]
-"""
-    is_algebraic_op(op::OpType.T) -> Bool
-
-Return `true` when `op` uses only arithmetic and integer powers (no transcendental or
-fractional-power functions).
-"""
 @inline is_algebraic_op(op::OpType.T)::Bool = @inbounds OP_IS_ALGEBRAIC[op_index(op)]
 
 @inline op_call(op::OpType.T)::Symbol = @inbounds OP_CALL[op_index(op)]

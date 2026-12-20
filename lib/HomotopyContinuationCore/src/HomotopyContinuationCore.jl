@@ -109,8 +109,8 @@ const LA = LinearAlgebra
 using DoubleDoubles: DoubleF64, ComplexDF64, quick_two_sum, two_sum, two_diff, two_prod
 using StraightLinePrograms: @var, Expression, subs,
     expand, is_polynomial,
-    TaylorVector, InstructionSequence, Instruction, JacobianAssignment, OpType,
-    is_algebraic_op, CompileMode,
+    TaylorVector, InstructionSequence, JacobianAssignment,
+    DeviceInstructionArgs, DeviceRun, compile_device_program, CompileMode,
     FSVec, FSMat,
     stable_sortperm, isgreater_than, insertion_sort!,
     is_variable,
