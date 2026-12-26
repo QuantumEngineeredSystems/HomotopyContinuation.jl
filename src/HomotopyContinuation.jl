@@ -13,7 +13,7 @@ using MultivariatePolynomials: coefficients, degree, differentiate, monomials
 using PrecompileTools: @compile_workload
 using StraightLinePrograms: @var, Expression, subs, expand,
     dense_poly, rand_poly, coeffs_as_dense_poly, TaylorVector, CompileMode,
-    evaluate, variables, evaluate!, evaluate_and_jacobian!, taylor!,
+    evaluate, variable, variables, evaluate!, evaluate_and_jacobian!, taylor!,
     nparameters
 using PolyhedralHomotopy: Polyhedral, mixed_volume
 using MonodromyHomotopy:
@@ -137,7 +137,7 @@ export newton
 export SerialExecutor, ThreadedExecutor, DistributedExecutor, GPUExecutor, GPUPrecision
 
 public SemialgebraicSetsHCSolver
-public fix_parameters, CompileMode, NewtonCode
+public fix_parameters, CompileMode, NewtonCode, variable
 public path_number, start_solution, path_info
 public is_excess_solution, is_failed
 public expand, monomials, coefficients, degrees, nvariables, nparameters, npaths
