@@ -3,7 +3,7 @@ using HomotopyContinuation
 using DoubleDoubles: DoubleF64, ComplexDF64
 using HomotopyContinuation: CompileMode, TaylorVector, coefficients, degrees,
     evaluate!, evaluate_and_jacobian!, fix_parameters, nparameters, nvariables,
-    set_parameters!, taylor!
+    set_parameters!, taylor!, variable
 using DynamicPolynomials: @polyvar
 using MultivariatePolynomials: MultivariatePolynomials as MP
 using FixedSizeArrays: FixedSizeVectorDefault, FixedSizeMatrixDefault
@@ -28,6 +28,12 @@ end
         @test size(F) == (2, 2)
         @test nvariables(F) == 2
         @test nparameters(F) == 0
+
+        vx = variable(:x)
+        vy = variable("y")
+        @test vx isa Expression
+        @test vy isa Expression
+        @test variables(System([vx^2 - vy]; variables = [vx, vy])) == [vx, vy]
         @test collect(variables(F)) == Expression.([x, y])
         @test isempty(parameters(F))
         @test degrees(F) == [2, 2]
