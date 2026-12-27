@@ -61,6 +61,10 @@ end
         end
         buf.consec_rej[p] = Int32(0)
         buf.has_prev[p] = Int32(0)
+        buf.val_prev[p] = 0.0
+        buf.val_x0[p] = 0.0
+        buf.val_coord[p] = Int32(0)
+        buf.val_streak[p] = Int32(0)
     end
     return nothing
 end
@@ -313,7 +317,7 @@ end
         x_inf::T, ω::T, μ_next::T, extended_precision::Bool, a5_ha::T, ::Type{Tc},
     )::Bool where {T, Tc}
     !isfinite(x_inf) && return true
-    if Tc === Float32 && (ω * μ_next > T(0.02) || ω > T(500.0))
+    if Tc === Float32 && (x_inf > T(1.0e4) || ω * μ_next > T(0.02) || ω > T(500.0))
         return true
     end
     if T === Float64 && extended_precision && ω * μ_next > a5_ha
@@ -380,7 +384,7 @@ end
 # declares `AT_INFINITY` only after 4 stabilized negative-valuation steps with >= 20x
 # coordinate growth past `1e4` at `t < 1e-3`, matching CPU `check_at_infinity!`.
 @inline function check_valuation_at_infinity_soa!(
-        buf::PathBatchBuffers, p::Int32, n::Int32, t::Float64,
+        buf::Union{PathBatchBuffers, MixedBatchBuffers}, p::Int32, n::Int32, t::Float64,
     )::Bool
     @inbounds begin
         i_best = Int32(0)

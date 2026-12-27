@@ -822,6 +822,10 @@ struct MixedBatchBuffers{M2C64, M2R64, V1R64, M2C32, M3C32, M2R32, M2I, V1I}
     consec_rej::V1I
     has_prev::V1I
     status::V1I
+    val_prev::V1R64
+    val_x0::V1R64
+    val_coord::V1I
+    val_streak::V1I
 end
 
 Adapt.@adapt_structure MixedBatchBuffers
@@ -867,6 +871,10 @@ function allocate_mixed_batch_buffers(
         allocate(backend, Int32, N),
         allocate(backend, Int32, N),
         allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Int32, N),
+        allocate(backend, Float64, N),
+        allocate(backend, Float64, N),
         allocate(backend, Int32, N),
         allocate(backend, Int32, N),
     )
@@ -926,7 +934,7 @@ function allocate_extended_polish_buffers(
 end
 
 # Compacted on-device Cauchy endgame + LVZ corank-1 deflation workspace.
-const MAX_LVZ_VARS = 16
+const MAX_LVZ_VARS = 24
 
 struct EndgameBuffers{M2C, M3C, M2R, M2I, V1R, V1I}
     x::M2C

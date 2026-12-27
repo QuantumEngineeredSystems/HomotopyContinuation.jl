@@ -1,0 +1,251 @@
+"""
+    DigestProjection(n::Int, seed::UInt32 = 0x51a7c29f)
+
+Deterministic pair of unit-norm random complex projection vectors `u1`, `u2` of length
+`n` for Cauchy-Schwarz sort-and-sweep endpoint collision auditing via
+[`CompactDigest32`](@ref) and [`CompactDigest64`](@ref).
+"""
+struct DigestProjection
+    u1::Vector{ComplexF64}
+    u2::Vector{ComplexF64}
+end
+
+function DigestProjection(n::Int, seed::UInt32 = 0x51a7c29f)::DigestProjection
+    n >= 0 || throw(ArgumentError("dimension n must be non-negative, got $n."))
+    rng = Random.Xoshiro(UInt64(seed) ⊻ 0x9e3779b97f4a7c15)
+    u1 = Vector{ComplexF64}(undef, n)
+    u2 = Vector{ComplexF64}(undef, n)
+    s1 = 0.0
+    s2 = 0.0
+    @inbounds for i in 1:n
+        z1 = ComplexF64(randn(rng), randn(rng))
+        z2 = ComplexF64(randn(rng), randn(rng))
+        u1[i] = z1
+        u2[i] = z2
+        s1 += abs2(z1)
+        s2 += abs2(z2)
+    end
+    inv1 = s1 > 0.0 ? inv(sqrt(s1)) : 1.0
+    inv2 = s2 > 0.0 ? inv(sqrt(s2)) : 1.0
+    @inbounds for i in 1:n
+        u1[i] *= inv1
+        u2[i] *= inv2
+    end
+    return DigestProjection(u1, u2)
+end
+
+"""
+    CompactDigest32
+
+16-byte endpoint digest storing the raw IEEE `Float64` real part and `Float32`
+imaginary part of a unit-norm complex projection `u1ᴴ x` together with `path_id::UInt32`.
+Suitable when total path count is below `2^32`.
+"""
+struct CompactDigest32
+    p1_re::Float64
+    p1_im::Float32
+    path_id::UInt32
+end
+
+"""
+    CompactDigest64
+
+24-byte endpoint digest storing `u1ᴴ x` (`Float64` real, `Float32` imag), `Re(u2ᴴ x)`
+(`Float32`), and `path_id::Int64`. Suitable for arbitrary 64-bit path counts.
+"""
+struct CompactDigest64
+    p1_re::Float64
+    p1_im::Float32
+    p2_re::Float32
+    path_id::Int64
+end
+
+"""
+    digest_point(::Type{CompactDigest32}, proj::DigestProjection, x, path_id::Int) -> CompactDigest32
+    digest_point(::Type{CompactDigest64}, proj::DigestProjection, x, path_id::Int) -> CompactDigest64
+
+Compute a compact collision-audit digest for complex endpoint `x` at `path_id`.
+"""
+function digest_point(
+        ::Type{CompactDigest32},
+        proj::DigestProjection,
+        x::AbstractVector{ComplexF64},
+        path_id::Int,
+    )::CompactDigest32
+    u1 = proj.u1
+    s1 = zero(ComplexF64)
+    @inbounds for i in eachindex(u1, x)
+        s1 += conj(u1[i]) * x[i]
+    end
+    return CompactDigest32(real(s1), Float32(imag(s1)), UInt32(path_id))
+end
+
+function digest_point(
+        ::Type{CompactDigest64},
+        proj::DigestProjection,
+        x::AbstractVector{ComplexF64},
+        path_id::Int,
+    )::CompactDigest64
+    u1 = proj.u1
+    u2 = proj.u2
+    s1 = zero(ComplexF64)
+    s2 = zero(ComplexF64)
+    @inbounds for i in eachindex(u1, u2, x)
+        xi = x[i]
+        s1 += conj(u1[i]) * xi
+        s2 += conj(u2[i]) * xi
+    end
+    return CompactDigest64(real(s1), Float32(imag(s1)), Float32(real(s2)), Int64(path_id))
+end
+
+@inline digest_path_id(d::CompactDigest32)::Int = Int(d.path_id)
+@inline digest_path_id(d::CompactDigest64)::Int = Int(d.path_id)
+
+@inline function digests_close(
+        a::CompactDigest32, b::CompactDigest32, tol::Float64,
+    )::Bool
+    return abs(Float64(a.p1_im) - Float64(b.p1_im)) <= tol
+end
+
+@inline function digests_close(
+        a::CompactDigest64, b::CompactDigest64, tol::Float64,
+    )::Bool
+    return abs(Float64(a.p1_im) - Float64(b.p1_im)) <= tol &&
+        abs(Float64(a.p2_re) - Float64(b.p2_re)) <= tol
+end
+
+function _find_digest_collisions_impl!(
+        digests::Vector{D},
+        rtol::Float64,
+        atol::Float64,
+    )::Vector{Tuple{Int, Int}} where {D}
+    pairs = Tuple{Int, Int}[]
+    n = length(digests)
+    n <= 1 && return pairs
+    sort!(digests; by = d -> d.p1_re)
+    @inbounds for i in 1:(n - 1)
+        di = digests[i]
+        scale_i = max(1.0, hypot(di.p1_re, Float64(di.p1_im)))
+        tol_i = max(atol, rtol * scale_i)
+        j = i + 1
+        while j <= n
+            dj = digests[j]
+            diff_re = dj.p1_re - di.p1_re
+            diff_re > (1.0 + 2.0 * rtol) * tol_i && break
+            scale_j = max(1.0, hypot(dj.p1_re, Float64(dj.p1_im)))
+            tol = max(tol_i, rtol * scale_j)
+            if diff_re <= tol && digests_close(di, dj, tol)
+                a = digest_path_id(di)
+                b = digest_path_id(dj)
+                push!(pairs, a < b ? (a, b) : (b, a))
+            end
+            j += 1
+        end
+    end
+    return pairs
+end
+
+"""
+    find_digest_collisions!(digests::Vector{D}; rtol = 1e-5, atol = 1e-5) -> Vector{Tuple{Int, Int}}
+
+Sort `digests` in place by `p1_re` and sweep all pairs within
+`tol = max(atol, rtol * max(1.0, hypot(p1_re, p1_im)))`. By Cauchy-Schwarz, any two
+endpoints with `‖x₁ - x₂‖₂ ≤ tol` satisfy `|p1_re(x₁) - p1_re(x₂)| ≤ tol`, giving
+zero quantization-boundary false negatives.
+"""
+function find_digest_collisions!(
+        digests::Vector{CompactDigest32};
+        rtol::Float64 = 1.0e-5,
+        atol::Float64 = 1.0e-5,
+    )::Vector{Tuple{Int, Int}}
+    return _find_digest_collisions_impl!(digests, rtol, atol)
+end
+
+function find_digest_collisions!(
+        digests::Vector{CompactDigest64};
+        rtol::Float64 = 1.0e-5,
+        atol::Float64 = 1.0e-5,
+    )::Vector{Tuple{Int, Int}}
+    return _find_digest_collisions_impl!(digests, rtol, atol)
+end
+
+"""
+    merge_digests(shards::Vector{Vector{D}}) -> Vector{D}
+
+Concatenate sorted or unsorted digest vectors from distributed shards into one vector
+ready for [`find_digest_collisions!`](@ref).
+"""
+function merge_digests(
+        shards::Vector{Vector{D}},
+    )::Vector{D} where {D <: Union{CompactDigest32, CompactDigest64}}
+    total = 0
+    for s in shards
+        total += length(s)
+    end
+    out = Vector{D}(undef, total)
+    pos = 1
+    @inbounds for s in shards
+        m = length(s)
+        if m > 0
+            copyto!(out, pos, s, 1, m)
+            pos += m
+        end
+    end
+    return out
+end
+
+"""
+    verify_collisions!(ri::ResultIterator, pairs::Vector{Tuple{Int, Int}};
+                       tol = 1e-6) -> NamedTuple
+
+Retrack the start indices appearing in `pairs` using `ri` and classify each pair as a
+confirmed collision (`‖x_a - x_b‖₂ ≤ tol * max(1, ‖x_a‖₂, ‖x_b‖₂)`) or a false positive
+from the 1D projection. Returns `(confirmed, false_positives, failed, retracked)`.
+"""
+function verify_collisions!(
+        ri::ResultIterator,
+        pairs::Vector{Tuple{Int, Int}};
+        tol::Float64 = 1.0e-6,
+    )
+    confirmed = Tuple{Int, Int}[]
+    false_positives = Tuple{Int, Int}[]
+    failed = Int[]
+    retracked = Dict{Int, PathResult}()
+    isempty(pairs) && return (; confirmed, false_positives, failed, retracked)
+
+    unique_ids = Int[]
+    seen = Set{Int}()
+    for (a, b) in pairs
+        if !(a in seen)
+            push!(seen, a)
+            push!(unique_ids, a)
+        end
+        if !(b in seen)
+            push!(seen, b)
+            push!(unique_ids, b)
+        end
+    end
+    for idx in unique_ids
+        pr = path_result_at(ri.cache, idx)
+        retracked[idx] = pr
+        if !is_success(pr) && !is_at_infinity(pr)
+            push!(failed, idx)
+        end
+    end
+    for (a, b) in pairs
+        pa = retracked[a]
+        pb = retracked[b]
+        if is_success(pa) && is_success(pb)
+            xa = solution(pa)
+            xb = solution(pb)
+            d = LA.norm(xa - xb)
+            scale = max(1.0, LA.norm(xa), LA.norm(xb))
+            if d <= tol * scale
+                push!(confirmed, (a, b))
+            else
+                push!(false_positives, (a, b))
+            end
+        end
+    end
+    return (; confirmed, false_positives, failed, retracked)
+end

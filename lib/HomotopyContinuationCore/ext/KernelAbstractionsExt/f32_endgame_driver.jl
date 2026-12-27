@@ -221,7 +221,9 @@ function run_f32_escalation_and_polish!(
             cond_host[p] = cond64[k]
             acc_host[p] = acc64[k]
             rej_host[p] = rej64[k]
-            st_host[p] = st64_out[k] == ST_CONVERGED ? ST_CONVERGED : ST_RETRY_CPU
+            st_host[p] =
+                (st64_out[k] == ST_CONVERGED || st64_out[k] == ST_AT_INFINITY) ?
+                st64_out[k] : ST_RETRY_CPU
         end
     end
 

@@ -459,6 +459,66 @@ const HC = HomotopyContinuation
         it = CommonSolve.init(F_sq, TotalDegree(); executor = exec_lo, seed = UInt32(42), show_progress = false)
         @test_throws ArgumentError HomotopyContinuationCore.replay_ntasks(it)
         @test_throws ArgumentError HomotopyContinuationCore.foreach_path((s, k, pr) -> nothing, () -> nothing, it)
+
+        @testset "ProductStart and foreach_path_view streaming on GPUExecutor" begin
+            @polyvar u1 v1 u2 v2
+            δ, Γ, λ, β, J = 0.25, 0.1, 0.35, 0.75, 0.12
+            G1 = System(
+                [
+                    (δ + im * Γ) * u1 + λ * v1 + β * u1^2 * v1,
+                    (δ - im * Γ) * v1 + λ * u1 + β * u1 * v1^2,
+                ];
+                variables = [u1, v1],
+            )
+            r1 = solutions(solve(G1, TotalDegree(); executor = SerialExecutor(), show_progress = false))
+            G2 = System(
+                [
+                    (δ + im * Γ) * u1 + λ * v1 + β * u1^2 * v1,
+                    (δ - im * Γ) * v1 + λ * u1 + β * u1 * v1^2,
+                    (δ + im * Γ) * u2 + λ * v2 + β * u2^2 * v2,
+                    (δ - im * Γ) * v2 + λ * u2 + β * u2 * v2^2,
+                ];
+                variables = [u1, v1, u2, v2],
+            )
+            F_duff = System(
+                [
+                    (δ + im * Γ) * u1 + β * u1^2 * v1 + J * u2 - 0.3,
+                    (δ - im * Γ) * v1 + β * u1 * v1^2 + J * v2 - 0.3,
+                    (δ + im * Γ) * u2 + β * u2^2 * v2 + J * u1 - 0.25,
+                    (δ - im * Γ) * v2 + β * u2 * v2^2 + J * v1 - 0.25,
+                ];
+                variables = [u1, v1, u2, v2],
+            )
+            starts = CartesianProductStarts([[1, 2], [3, 4]], [r1, r1])
+            alg = ProductStart(G2, starts)
+            for prec in (GPUPrecision.FLOAT64, GPUPrecision.MIXED, GPUPrecision.FLOAT32)
+                exec_p = GPUExecutor(
+                    backend; precision = prec, fallback = SerialExecutor(),
+                    batch_size = 8, min_gpu_paths = 1,
+                )
+                ri = CommonSolve.init(F_duff, alg; executor = exec_p, seed = UInt32(23), show_progress = false)
+                n_ok = Ref(0)
+                n_inf = Ref(0)
+                n_fail = Ref(0)
+                HC.foreach_path_view(
+                    (st, k, pv) -> begin
+                        if is_success(pv)
+                            st[1][] += 1
+                        elseif is_at_infinity(pv)
+                            st[2][] += 1
+                        else
+                            st[3][] += 1
+                        end
+                        nothing
+                    end,
+                    () -> (n_ok, n_inf, n_fail),
+                    ri,
+                )
+                @test n_ok[] == 11
+                @test n_inf[] == 14
+                @test n_fail[] == 0
+            end
+        end
     end
 end
 

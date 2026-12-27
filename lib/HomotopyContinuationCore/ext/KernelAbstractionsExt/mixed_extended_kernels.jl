@@ -199,9 +199,15 @@ end
 
             eval_mixed_ht_soa!(buf, t, p, item_idx, H64)
             solve_f32_into_f64!(buf.dx, buf.ht, buf, p, n, true)
+            if eg_start > 0.0 && t <= eg_start && t > 0.0 &&
+                    check_valuation_at_infinity_soa!(buf, p, n, t)
+                st = ST_AT_INFINITY
+                break
+            end
+            eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], Float64)
             dt = accepted_dt(
                 params, lane, ω, ω_prev, step_dt, t, used_order4, τ_pole,
-                min_dt, max_dt,
+                eff_min_dt, max_dt,
             )
         else
             rej += Int32(1)
