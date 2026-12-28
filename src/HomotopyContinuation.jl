@@ -32,7 +32,7 @@ using HomotopyContinuationCore:
     TotalDegree, ProductStart, CartesianProductStarts, Result, PathResult,
     PathView, foreach_path_view, fill_start!,
     DigestProjection, CompactDigest32, CompactDigest64,
-    digest_point, find_digest_collisions!, merge_digests, verify_collisions!,
+    digest_point, find_digest_collisions!, merge_digests, merge_shards, verify_collisions!,
     Continuation, ParameterSweep,
     path_results, npaths, recluster, clusters, statistics,
     solution, accuracy, residual, accepted_steps, rejected_steps,
@@ -164,7 +164,7 @@ public dense_poly, rand_poly, coeffs_as_dense_poly
 public ResultIterator, selection, select_paths, restrict, start_solutions
 public PathView, foreach_path_view, fill_start!
 public DigestProjection, CompactDigest32, CompactDigest64
-public digest_point, find_digest_collisions!, merge_digests, verify_collisions!
+public digest_point, find_digest_collisions!, merge_digests, merge_shards, verify_collisions!
 public total_degree_start_solutions
 public winding_number, accepted_steps, rejected_steps, last_path_point, valuation
 public track!, path_iterator, PathInfo, PathStep

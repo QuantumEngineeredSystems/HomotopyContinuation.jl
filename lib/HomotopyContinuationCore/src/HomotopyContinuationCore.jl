@@ -75,7 +75,7 @@ public NoProgress, next_progress!, make_progress, update_progress!
 public instruction_sequences
 public init, solve!, foreach_path, foreach_path_view, replay_ntasks, PathView, fill_start!
 public DigestProjection, CompactDigest32, CompactDigest64
-public digest_point, find_digest_collisions!, merge_digests, verify_collisions!
+public digest_point, find_digest_collisions!, merge_digests, merge_shards, verify_collisions!
 public TrackerCode, EndgameCode
 public TrackSeed, track_seed, current_point, endgame_steps, used_extended_precision
 public update_path_result, residual_in_double_double, clone_homotopy

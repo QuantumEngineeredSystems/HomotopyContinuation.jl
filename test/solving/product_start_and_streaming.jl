@@ -148,7 +148,7 @@ using HomotopyContinuation:
         d_res = collect_digests(restrict(ri_ser, mask))
         @test length(d_res) == 4
 
-        # Injected collision detection + verify_collisions!
+        # Injected collision detection + verify_collisions! (forced ComplexDF64 extended precision)
         d_dup = copy(d_ser)
         push!(d_dup, d_ser[1])
         pairs = find_digest_collisions!(d_dup)
@@ -157,11 +157,14 @@ using HomotopyContinuation:
         ver = verify_collisions!(ri_ser, pairs)
         @test length(ver.confirmed) == 1
         @test isempty(ver.failed)
+        @test is_success(ver.retracked[pairs[1][1]])
+        @test residual(ver.retracked[pairs[1][1]]) < 1.0e-12
 
-        # CompactDigest64 check
+        # CompactDigest64 + k-way min-heap merge_shards parity check
         x1 = ComplexF64[0.3 + 0.4im, -0.7 + 0.2im]
         x2 = x1 .+ ComplexF64[1.0e-9, -1.0e-9im]
         x3 = ComplexF64[-1.2 + 0.1im, 0.8 - 0.5im]
+        x4 = x3 .+ ComplexF64[-2.0e-9im, 1.0e-9]
         d64 = [
             digest_point(CompactDigest64, proj, x1, 10),
             digest_point(CompactDigest64, proj, x2, 20),
@@ -169,5 +172,31 @@ using HomotopyContinuation:
         ]
         p64 = find_digest_collisions!(d64)
         @test p64 == [(10, 20)]
+
+        sh1_32 = [
+            digest_point(CompactDigest32, proj, x1, 1),
+            digest_point(CompactDigest32, proj, x3, 3),
+        ]
+        sh2_32 = [
+            digest_point(CompactDigest32, proj, x2, 2),
+            digest_point(CompactDigest32, proj, x4, 4),
+        ]
+        sort!(sh1_32; by = d -> d.p1_re)
+        sort!(sh2_32; by = d -> d.p1_re)
+        p_shards_32 = sort!(HomotopyContinuation.merge_shards([sh1_32, sh2_32]))
+        @test p_shards_32 == [(1, 2), (3, 4)]
+
+        sh1_64 = [
+            digest_point(CompactDigest64, proj, x1, 10),
+            digest_point(CompactDigest64, proj, x3, 30),
+        ]
+        sh2_64 = [
+            digest_point(CompactDigest64, proj, x2, 20),
+            digest_point(CompactDigest64, proj, x4, 40),
+        ]
+        sort!(sh1_64; by = d -> d.p1_re)
+        sort!(sh2_64; by = d -> d.p1_re)
+        p_shards_64 = sort!(HomotopyContinuation.merge_shards([sh1_64, sh2_64]))
+        @test p_shards_64 == [(10, 20), (30, 40)]
     end
 end

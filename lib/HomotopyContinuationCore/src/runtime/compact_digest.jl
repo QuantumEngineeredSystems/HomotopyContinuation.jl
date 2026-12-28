@@ -194,13 +194,173 @@ function merge_digests(
     return out
 end
 
+function _heap_sift_down!(
+        heap_sid::Vector{Int},
+        heap_pos::Vector{Int},
+        heap_key::Vector{Float64},
+        n::Int,
+        i::Int,
+    )::Nothing
+    @inbounds while true
+        l = 2 * i
+        r = l + 1
+        smallest = i
+        if l <= n && heap_key[l] < heap_key[smallest]
+            smallest = l
+        end
+        if r <= n && heap_key[r] < heap_key[smallest]
+            smallest = r
+        end
+        smallest == i && break
+        heap_sid[i], heap_sid[smallest] = heap_sid[smallest], heap_sid[i]
+        heap_pos[i], heap_pos[smallest] = heap_pos[smallest], heap_pos[i]
+        heap_key[i], heap_key[smallest] = heap_key[smallest], heap_key[i]
+        i = smallest
+    end
+    return nothing
+end
+
+function _merge_shards_impl(
+        sorted_shards::Vector{Vector{D}},
+        rtol::Float64,
+        atol::Float64,
+    )::Vector{Tuple{Int, Int}} where {D}
+    pairs = Tuple{Int, Int}[]
+    heap_sid = Int[]
+    heap_pos = Int[]
+    heap_key = Float64[]
+    for (sid, sh) in enumerate(sorted_shards)
+        isempty(sh) && continue
+        push!(heap_sid, sid)
+        push!(heap_pos, 1)
+        push!(heap_key, sh[1].p1_re)
+    end
+    hsize = length(heap_sid)
+    hsize == 0 && return pairs
+    for i in (hsize ÷ 2):-1:1
+        _heap_sift_down!(heap_sid, heap_pos, heap_key, hsize, i)
+    end
+
+    # Sliding window of recent digests whose p1_re could still collide with future entries
+    win = D[]
+    win_tol = Float64[]
+    win_head = 1
+    @inbounds while hsize > 0
+        sid = heap_sid[1]
+        pos = heap_pos[1]
+        cur = sorted_shards[sid][pos]
+        sh = sorted_shards[sid]
+        if pos < length(sh)
+            heap_pos[1] = pos + 1
+            heap_key[1] = sh[pos + 1].p1_re
+            _heap_sift_down!(heap_sid, heap_pos, heap_key, hsize, 1)
+        else
+            heap_sid[1] = heap_sid[hsize]
+            heap_pos[1] = heap_pos[hsize]
+            heap_key[1] = heap_key[hsize]
+            hsize -= 1
+            hsize > 0 && _heap_sift_down!(heap_sid, heap_pos, heap_key, hsize, 1)
+        end
+
+        scale = max(1.0, hypot(cur.p1_re, Float64(cur.p1_im)))
+        tol_cur = max(atol, rtol * scale)
+        # Drop window entries strictly too far left to collide with cur or any later entry
+        while win_head <= length(win) && (cur.p1_re - win[win_head].p1_re) > max(tol_cur, win_tol[win_head])
+            win_head += 1
+        end
+        # Check cur against all remaining entries in window
+        for k in win_head:length(win)
+            w = win[k]
+            t = max(tol_cur, win_tol[k])
+            if (cur.p1_re - w.p1_re) <= t && digests_close(w, cur, t)
+                a = digest_path_id(w)
+                b = digest_path_id(cur)
+                push!(pairs, a < b ? (a, b) : (b, a))
+            end
+        end
+        push!(win, cur)
+        push!(win_tol, tol_cur)
+        if win_head > 1024 && 2 * win_head > length(win)
+            deleteat!(win, 1:(win_head - 1))
+            deleteat!(win_tol, 1:(win_head - 1))
+            win_head = 1
+        end
+    end
+    return pairs
+end
+
+"""
+    merge_shards(sorted_shards::Vector{Vector{D}}; rtol = 1e-5, atol = 1e-5) -> Vector{Tuple{Int, Int}}
+
+Stream-merge `k` individually sorted digest shards (each sorted by `p1_re`, e.g., after
+[`find_digest_collisions!`](@ref)) using an `O(k)` binary min-heap and a sliding window,
+returning all colliding `(path_id_a, path_id_b)` pairs across shards without concatenating
+the shards in memory.
+"""
+function merge_shards(
+        sorted_shards::Vector{Vector{CompactDigest32}};
+        rtol::Float64 = 1.0e-5,
+        atol::Float64 = 1.0e-5,
+    )::Vector{Tuple{Int, Int}}
+    return _merge_shards_impl(sorted_shards, rtol, atol)
+end
+
+function merge_shards(
+        sorted_shards::Vector{Vector{CompactDigest64}};
+        rtol::Float64 = 1.0e-5,
+        atol::Float64 = 1.0e-5,
+    )::Vector{Tuple{Int, Int}}
+    return _merge_shards_impl(sorted_shards, rtol, atol)
+end
+
+function path_result_at_extended(cache::SolveCache, i::Int)::PathResult
+    plan = cache.plan
+    plan.route isa HomotopyRoute || return path_result_at(cache, i)
+    return @lock cache.workers.lock begin
+        grow!(cache.workers, plan, 1)
+        eg = cache.workers.states[1]
+        x₀ = plan.starts[i]
+        t₁ = ComplexF64(1.0)
+        t₀ = ComplexF64(0.0)
+        if iszero(eg.options.endgame_start)
+            reset!(eg.tracker, x₀, t₁, t₀, true, false)
+            eg.tracker.state.keep_extended_prec = true
+            if eg.tracker.options.extended_precision &&
+                    extended_supported(eg.tracker.homotopy, length(x₀))
+                eg.tracker.corrector.full_extended_precision = true
+            end
+            while eg.tracker.state.code == TrackerCode.TRACKING
+                step!(eg.tracker)
+            end
+            finish_regular_endpoint!(eg, t₀)
+        else
+            code = init!(eg, x₀, t₁, t₀, NaN, NaN, true, Inf, false)
+            if code == EndgameCode.TRACKING
+                eg.tracker.state.keep_extended_prec = true
+                if eg.tracker.options.extended_precision &&
+                        extended_supported(eg.tracker.homotopy, length(x₀))
+                    eg.tracker.corrector.full_extended_precision = true
+                end
+                while eg.state.code == EndgameCode.TRACKING
+                    step!(eg)
+                end
+            end
+        end
+        with_projective_groups(
+            PathResult(eg; path_number = i, start_solution = copy(x₀)),
+            plan.projective_groups,
+        )
+    end
+end
+
 """
     verify_collisions!(ri::ResultIterator, pairs::Vector{Tuple{Int, Int}};
                        tol = 1e-6) -> NamedTuple
 
-Retrack the start indices appearing in `pairs` using `ri` and classify each pair as a
-confirmed collision (`‖x_a - x_b‖₂ ≤ tol * max(1, ‖x_a‖₂, ‖x_b‖₂)`) or a false positive
-from the 1D projection. Returns `(confirmed, false_positives, failed, retracked)`.
+Retrack the start indices appearing in `pairs` in forced extended precision (`ComplexDF64`)
+using `ri` and classify each pair as a confirmed collision
+(`‖x_a - x_b‖₂ ≤ tol * max(1, ‖x_a‖₂, ‖x_b‖₂)`) or a false positive from the 1D projection.
+Returns `(confirmed, false_positives, failed, retracked)`.
 """
 function verify_collisions!(
         ri::ResultIterator,
@@ -226,7 +386,7 @@ function verify_collisions!(
         end
     end
     for idx in unique_ids
-        pr = path_result_at(ri.cache, idx)
+        pr = path_result_at_extended(ri.cache, idx)
         retracked[idx] = pr
         if !is_success(pr) && !is_at_infinity(pr)
             push!(failed, idx)

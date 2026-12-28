@@ -99,6 +99,55 @@ function convert_cvec(::Type{T}, v::Vector{ComplexF64})::Vector{Complex{T}} wher
     return out
 end
 
+struct DeviceProductStarts{T <: AbstractFloat, VI, VC <: AbstractVector{Complex{T}}}
+    var_offsets::VI
+    vars::VI
+    root_offsets::VI
+    block_nroots::VI
+    roots::VC
+    nblocks::Int32
+end
+
+Adapt.@adapt_structure DeviceProductStarts
+
+function make_host_product_starts(
+        ::Type{T}, starts::HCN.CartesianProductStarts,
+    ) where {T <: AbstractFloat}
+    nb = length(starts.block_vars)
+    var_offsets = Vector{Int32}(undef, nb + 1)
+    root_offsets = Vector{Int32}(undef, nb + 1)
+    block_nroots = Vector{Int32}(undef, nb)
+    total_vars = 0
+    total_roots = 0
+    for b in 1:nb
+        var_offsets[b] = Int32(total_vars + 1)
+        root_offsets[b] = Int32(total_roots + 1)
+        k = length(starts.block_vars[b])
+        d = size(starts.block_roots[b], 2)
+        block_nroots[b] = Int32(d)
+        total_vars += k
+        total_roots += k * d
+    end
+    var_offsets[nb + 1] = Int32(total_vars + 1)
+    root_offsets[nb + 1] = Int32(total_roots + 1)
+    vars = Vector{Int32}(undef, total_vars)
+    roots = Vector{Complex{T}}(undef, total_roots)
+    vp = 0
+    rp = 0
+    @inbounds for b in 1:nb
+        for v in starts.block_vars[b]
+            vp += 1
+            vars[vp] = Int32(v)
+        end
+        R = starts.block_roots[b]
+        for j in 1:size(R, 2), i in 1:size(R, 1)
+            rp += 1
+            roots[rp] = Complex{T}(R[i, j])
+        end
+    end
+    return DeviceProductStarts(var_offsets, vars, root_offsets, block_nroots, roots, Int32(nb))
+end
+
 function convert_cmat(::Type{T}, m::Matrix{ComplexF64})::Matrix{Complex{T}} where {T <: AbstractFloat}
     out = Matrix{Complex{T}}(undef, size(m))
     @inbounds for i in eachindex(out)

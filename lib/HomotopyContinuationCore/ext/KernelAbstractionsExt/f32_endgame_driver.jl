@@ -405,6 +405,31 @@ function finish_f32_batch(
     return (xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out, wind_out)
 end
 
+function load_batch_starts!(
+        backend::Backend,
+        ws::ReusableBatchWorkspace{T},
+        spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
+        items::UnitRange{Int},
+        wg::Int,
+    )::Nothing where {T <: AbstractFloat}
+    N = length(items)
+    pack_item_ids!(ws.item_ids_host, spec, items)
+    copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
+    if work isa HCN.TrackingPlan{<:HCN.PathRoute, Vector{ComplexF64}, HCN.CartesianProductStarts} &&
+            !(spec isa HCN.GPUIntrinsicSubspaceSpec)
+        dev_starts = adapt(backend, make_host_product_starts(T, work.starts))
+        launch_kernel!(
+            gpu_product_init_kernel!(backend), ws.buf.x, dev_starts, Int64(first(items));
+            ndrange = N, workgroupsize = wg,
+        )
+    else
+        pack_starts_soa!(ws.starts_host, spec, work, items)
+        copyto!(ws.buf.x, ws.starts_host)
+    end
+    return nothing
+end
+
 function run_gpu_batch!(
         ws::ReusableBatchWorkspace{Float64, BUF},
         backend::Backend,
@@ -417,10 +442,7 @@ function run_gpu_batch!(
         wg::Int,
     ) where {BUF <: PathBatchBuffers}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, work, items)
-    pack_item_ids!(ws.item_ids_host, spec, items)
-    copyto!(ws.buf.x, ws.starts_host)
-    copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
+    load_batch_starts!(backend, ws, spec, work, items, wg)
 
     run_phase_bulk!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
@@ -460,10 +482,7 @@ function run_gpu_batch!(
         wg::Int,
     ) where {BUF <: PathBatchBuffers, PF}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, work, items)
-    pack_item_ids!(ws.item_ids_host, spec, items)
-    copyto!(ws.buf.x, ws.starts_host)
-    copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
+    load_batch_starts!(backend, ws, spec, work, items, wg)
 
     run_phase_bulk!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
@@ -484,10 +503,7 @@ function run_gpu_batch!(
         wg::Int,
     ) where {BUF <: MixedBatchBuffers}
     N = length(items)
-    pack_starts_soa!(ws.starts_host, spec, work, items)
-    pack_item_ids!(ws.item_ids_host, spec, items)
-    copyto!(ws.buf.x, ws.starts_host)
-    copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
+    load_batch_starts!(backend, ws, spec, work, items, wg)
 
     launch_kernel!(
         gpu_mixed_init_kernel!(backend),
