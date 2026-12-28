@@ -4,12 +4,12 @@ using LinearAlgebra: norm
 using HomotopyContinuation
 using HomotopyContinuation:
     SerialExecutor, ThreadedExecutor, System, TotalDegree, Polyhedral,
-    ProductStart, CartesianProductStarts, PathView,
-    init, solve, solve!, solutions, nsolutions, npaths, statistics, restrict,
+    ProductStart, CartesianProductStarts, PathView, EndgameOptions,
+    init, solve, solutions, nsolutions, npaths, statistics, restrict,
     foreach_path_view, fill_start!,
-    is_success, is_at_infinity, is_failed, is_real, return_code, solution, path_number,
+    is_success, solution, path_number, residual,
     DigestProjection, CompactDigest32, CompactDigest64,
-    digest_point, find_digest_collisions!, merge_digests, verify_collisions!
+    digest_point, find_digest_collisions!, merge_digests, merge_shards, verify_collisions!
 
 @testset "ProductStart, CartesianProductStarts, PathView, and CompactDigest" begin
     @testset "CartesianProductStarts indexing and zero-alloc fill_start!" begin
@@ -106,7 +106,6 @@ using HomotopyContinuation:
         ri_thr = init(F, TotalDegree(); executor = ThreadedExecutor(), seed = UInt32(11), show_progress = false)
 
         proj = DigestProjection(2, UInt32(42))
-        ser_states = Ref(Vector{CompactDigest32}[])
         function collect_digests(ri, range = nothing)
             buckets = Vector{CompactDigest32}[]
             lk = ReentrantLock()
@@ -196,7 +195,53 @@ using HomotopyContinuation:
         ]
         sort!(sh1_64; by = d -> d.p1_re)
         sort!(sh2_64; by = d -> d.p1_re)
-        p_shards_64 = sort!(HomotopyContinuation.merge_shards([sh1_64, sh2_64]))
+        p_shards_64 = sort!(merge_shards([sh1_64, sh2_64]))
         @test p_shards_64 == [(10, 20), (30, 40)]
+
+        # Regression: sliding-window eviction with large |p1_im| and intervening small-|p1_im| entry
+        dA = CompactDigest32(0.0, Float32(1.0e6), UInt32(1))
+        dB = CompactDigest32(10.00005, Float32(0.0), UInt32(2))
+        dC = CompactDigest32(10.00006, Float32(1.0e6 + 10.0), UInt32(3))
+        @test find_digest_collisions!([dA, dB, dC]; rtol = 1.0e-5, atol = 1.0e-5) == [(1, 3)]
+        @test merge_shards([[dA, dC], [dB]]; rtol = 1.0e-5, atol = 1.0e-5) == [(1, 3)]
+
+        # Regression: Float32 quantization boundary slack in digests_close
+        f_lo = Float32(1000.0)
+        f_hi = nextfloat(f_lo)
+        q1 = CompactDigest64(1.0, Float32(0.0), f_lo, Int64(1))
+        q2 = CompactDigest64(1.0, Float32(0.0), f_hi, Int64(2))
+        @test find_digest_collisions!([q1, q2]; rtol = 1.0e-5, atol = 1.0e-5) == [(1, 2)]
+
+        # Regression: foreach_path_view on Polyhedral() and restricted range k-offset
+        ri_poly = init(F, Polyhedral(); executor = SerialExecutor(), seed = UInt32(11), show_progress = false)
+        poly_cnt = Ref(0)
+        foreach_path_view(Returns(nothing), ri_poly) do _, _, pv
+            is_success(pv) && (poly_cnt[] += 1)
+            return nothing
+        end
+        @test poly_cnt[] == 9
+
+        ri_rest = restrict(ri_ser, mask)
+        ks_seen = Int[]
+        foreach_path_view(Returns(nothing), ri_rest, 2:4) do _, k, _
+            push!(ks_seen, k)
+            return nothing
+        end
+        @test ks_seen == [2, 3, 4]
+
+        # Regression: verify_collisions! with endgame_start = 0.0
+        ri_no_eg = init(
+            F, TotalDegree(; endgame_options = EndgameOptions(; endgame_start = 0.0));
+            executor = SerialExecutor(), seed = UInt32(11), show_progress = false,
+        )
+        ver0 = verify_collisions!(ri_no_eg, [(1, 1)])
+        @test ver0.confirmed == [(1, 1)]
+        @test isempty(ver0.failed)
+
+        # Regression: ProductStart validates start dimensions
+        bad_starts = CartesianProductStarts([[1]], [ComplexF64[1.0 -1.0]])
+        @test_throws DimensionMismatch solve(
+            F, ProductStart(F, bad_starts); executor = SerialExecutor(), show_progress = false,
+        )
     end
 end

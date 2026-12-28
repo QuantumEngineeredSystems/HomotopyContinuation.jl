@@ -154,6 +154,8 @@ function fill_start!(
     1 <= idx <= s.npaths || throw(BoundsError(s, idx))
     degs = s.degrees
     roots = s.roots
+    length(buf) == length(degs) ||
+        throw(DimensionMismatch("expected buffer of length $(length(degs)), got $(length(buf))"))
     q = idx - 1
     @inbounds for v in eachindex(degs, roots)
         d = degs[v]
@@ -185,7 +187,7 @@ function start_points(s::CartesianProductStarts)::Vector{Vector{ComplexF64}}
 end
 
 """
-    ProductStart(start_system, starts; early_stop_callback, excess_residual_tol, options...)
+    ProductStart(start_system, starts; early_stop_callback, tracker_options, endgame_options)
 
 Algorithm that tracks from a custom start system `start_system` and start-solution
 collection `starts` (such as a lazy [`CartesianProductStarts`](@ref)) to a target
@@ -201,14 +203,12 @@ struct ProductStart{G <: CloneableSystem, S <: AbstractVector{Vector{ComplexF64}
     starts::S
     common::CommonOptions
     early_stop::EarlyStop
-    excess_residual_tol::Float64
 end
 
 ProductStart(
     start_system::G,
     starts::S;
     early_stop_callback::F = EarlyStop(),
-    excess_residual_tol::Real = 0.0,
     tracker_options::TrackerOptions = TrackerOptions(),
     endgame_options::EndgameOptions = EndgameOptions(),
 ) where {G <: CloneableSystem, S <: AbstractVector{Vector{ComplexF64}}, F} = ProductStart{G, S}(
@@ -216,7 +216,6 @@ ProductStart(
     starts,
     CommonOptions(tracker_options, endgame_options),
     EarlyStop(early_stop_callback),
-    checked_excess_residual_tol(excess_residual_tol),
 )
 
 algorithm_tracker_options(alg::ProductStart)::TrackerOptions = alg.common.tracker_options
@@ -236,6 +235,20 @@ function solve_cache(
             "`ProductStart` requires square systems of matching size, got target ($mf × $nf) and start ($mg × $ng).",
         ),
     )
+    if alg.starts isa CartesianProductStarts
+        alg.starts.nvars == nf || throw(
+            DimensionMismatch(
+                "`ProductStart` start solutions have $(alg.starts.nvars) variables, expected $nf.",
+            ),
+        )
+    elseif !isempty(alg.starts)
+        n0 = length(alg.starts[1])
+        n0 == nf || throw(
+            DimensionMismatch(
+                "`ProductStart` start solutions have length $n0, expected $nf.",
+            ),
+        )
+    end
     rng = Random.MersenneTwister(run.seed)
     γ = random_gamma(rng)
     route = StartTargetRoute(alg.start_system, F, AffineChart(), γ)

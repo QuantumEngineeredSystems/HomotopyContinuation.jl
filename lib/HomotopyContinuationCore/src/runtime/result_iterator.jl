@@ -373,6 +373,7 @@ struct ReplayViewIndexedWork{F, G, P <: TrackingPlan} <: PathWork{Nothing}
     make_state::G
     plan::P
     idxs::Vector{Int}
+    offset::Int
     nvars::Int
 end
 
@@ -391,13 +392,13 @@ builds_independent_workers(w::ReplayViewIndexedWork)::Bool =
 function (w::ReplayViewIndexedWork)(state::ReplayViewState, k::Int)::Nothing
     i = w.idxs[k]
     pv = track_plan_view!(w.plan, state.worker, state.x0_buf, state.sol_buf, i)
-    w.f(state.user, k, pv)
+    w.f(state.user, w.offset + k, pv)
     return nothing
 end
 
 function plan_start_nvars(plan::TrackingPlan)::Int
     isempty(plan.starts) && return 0
-    return length(plan.starts[1])
+    return length(gpu_start_point(plan.starts[1]))
 end
 
 """
@@ -426,6 +427,12 @@ function foreach_path_view(
     return nothing
 end
 
+"""
+    replay_paths_view(f, make_state, ri::ResultIterator, range::UnitRange{Int}, exec::AbstractExecutor)
+
+Internal executor dispatch hook backing [`foreach_path_view`](@ref). Specialized by
+`KernelAbstractionsExt` for `GPUExecutor`.
+"""
 function replay_paths_view(
         f::F, make_state::G, ri::ResultIterator, range::UnitRange{Int},
         exec::Union{SerialExecutor, ThreadedExecutor},
@@ -450,6 +457,7 @@ function replay_paths_view(
         )
     else
         idxs = findall(ri.mask)[range]
+        offset = first(range) - 1
         nt = pool_ntasks(local_ntasks(exec), plan, length(idxs))
         grow!(workers, plan, nt)
         pool = WorkerPool(
@@ -461,8 +469,8 @@ function replay_paths_view(
             ]
         )
         map_paths(
-            nt, pool, ReplayViewIndexedWork(f, make_state, plan, idxs, nvars), 1:length(idxs),
-            NoReport(), NoStop(),
+            nt, pool, ReplayViewIndexedWork(f, make_state, plan, idxs, offset, nvars),
+            1:length(idxs), NoReport(), NoStop(),
         )
     end
     return nothing

@@ -377,13 +377,14 @@ end
                            residuals, conds, accs, rejs, statuses[, windings, subspace]) -> Nothing
 
 Stream a batch of device path outcomes directly into `f(user_state, item, path_view)`
-without allocating a `Vector{PathResult}`. Paths that need CPU handoff are finished on
-`fallback` via `pool` and delivered through the same `PathView` callback.
+without allocating a `Vector{PathResult}`. Paths that need CPU handoff are finished
+serially via `pool` and delivered through the same `PathView` callback. When
+`item_offset != 0` (e.g. restricted `ResultIterator` slices), the callback receives
+`item + item_offset`.
 """
 function finish_gpu_batch_view!(
         f::F,
         user_state,
-        fallback::AbstractExecutor,
         pool::WorkerPool,
         work::W,
         items::UnitRange{Int},
@@ -397,6 +398,7 @@ function finish_gpu_batch_view!(
         rejs::Vector{Int32},
         statuses::Vector{Int32},
         windings::Vector{Int32} = EMPTY_INT32_VEC,
+        item_offset::Int = 0,
         subspace::GPUSubspaceData = EMPTY_GPU_SUBSPACE,
     )::Nothing where {F, W <: PathWork{PathResult}}
     N = length(items)
@@ -412,6 +414,7 @@ function finish_gpu_batch_view!(
 
     @inbounds for k in 1:N
         item = first_item + k - 1
+        out_k = item + item_offset
         st = statuses[k]
         pnum = work_path_number(work, item)
         if st == st_inf
@@ -423,7 +426,7 @@ function finish_gpu_batch_view!(
                 PathCode.AT_INFINITY, xa, ts[k], μs[k], NaN, conds[k],
                 0, false, Int(accs[k]), Int(rejs[k]), pnum,
             )
-            f(user_state, item, pv)
+            f(user_state, out_k, pv)
         elseif st == st_conv || st == st_sing
             ok_fin = true
             for i in 1:n
@@ -439,7 +442,7 @@ function finish_gpu_batch_view!(
                     PathCode.SUCCESS, xa, 0.0, μs[k], residuals[k], conds[k],
                     w, is_sing, Int(accs[k]), Int(rejs[k]), pnum,
                 )
-                f(user_state, item, pv)
+                f(user_state, out_k, pv)
             else
                 push!(handoff_k, k)
             end
@@ -454,6 +457,7 @@ function finish_gpu_batch_view!(
     x_tmp = Vector{ComplexF64}(undef, n)
     @inbounds for k in handoff_k
         item = first_item + k - 1
+        out_k = item + item_offset
         for i in 1:n
             x_tmp[i] = xs[k, i]
         end
@@ -465,7 +469,7 @@ function finish_gpu_batch_view!(
             Int(accs[k]), Int(rejs[k]), st, w, subspace,
         )
         pv = path_view_from_result!(sol_buf, pr)
-        f(user_state, item, pv)
+        f(user_state, out_k, pv)
     end
     return nothing
 end

@@ -101,7 +101,7 @@ public map_queue!, with_queue_workers, path_worker, work_modules
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public AbstractStartSystemAlgorithm, PathRoute, HomotopyRoute, route_homotopy
-public TrackingPlan, plan_route, tracker_options, endgame_options, SolveCache, track_route!
+public TrackingPlan, SelectedPaths, plan_route, tracker_options, endgame_options, SolveCache, track_route!
 public worker_pool, solve_cache, start_points, early_stop_callback
 public CommonOptions, EarlyStop, checked_excess_residual_tol
 public ExcessCheckers, square_up, chart_polynomial_system

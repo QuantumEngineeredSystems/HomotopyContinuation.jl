@@ -213,7 +213,8 @@ end
             rej += Int32(1)
             consec_rej += Int32(1)
             dt = rejected_dt(params, lane, step_dt, niters, singular_lu, used_order4)
-            if should_handoff_reject(singular_lu, dt, min_dt, consec_rej, t, eg_start)
+            eff_min_dt = effective_min_dt(min_dt, t, eg_start, buf.val_streak[p], Float64)
+            if should_handoff_reject(singular_lu, dt, eff_min_dt, consec_rej, t, eg_start)
                 st = ST_HANDOFF
                 break
             end

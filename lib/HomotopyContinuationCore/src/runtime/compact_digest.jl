@@ -104,14 +104,36 @@ end
 @inline function digests_close(
         a::CompactDigest32, b::CompactDigest32, tol::Float64,
     )::Bool
-    return abs(Float64(a.p1_im) - Float64(b.p1_im)) <= tol
+    ulp_im = Float64(max(eps(a.p1_im), eps(b.p1_im)))
+    return abs(Float64(a.p1_im) - Float64(b.p1_im)) <= tol + ulp_im
 end
 
 @inline function digests_close(
         a::CompactDigest64, b::CompactDigest64, tol::Float64,
     )::Bool
-    return abs(Float64(a.p1_im) - Float64(b.p1_im)) <= tol &&
-        abs(Float64(a.p2_re) - Float64(b.p2_re)) <= tol
+    ulp_im = Float64(max(eps(a.p1_im), eps(b.p1_im)))
+    ulp_p2 = Float64(max(eps(a.p2_re), eps(b.p2_re)))
+    return abs(Float64(a.p1_im) - Float64(b.p1_im)) <= tol + ulp_im &&
+        abs(Float64(a.p2_re) - Float64(b.p2_re)) <= tol + ulp_p2
+end
+
+@inline function _digest_max_future_dx(
+        tol_w::Float64, p1_im::Float32, rtol::Float64,
+    )::Float64
+    # Any future digest C with C.p1_re >= w.p1_re that satisfies both
+    # C.p1_re - w.p1_re <= tol(w, C) and |C.p1_im - w.p1_im| <= tol(w, C) + ulp_im
+    # obeys |C| <= |w| + sqrt(2)*tol(w, C) + 2*ulp_im, hence
+    # tol(w, C) <= (tol_w + 2*rtol*ulp_im) / (1 - sqrt(2)*rtol).
+    denom = 1.0 - sqrt(2.0) * rtol
+    return nextfloat((tol_w + 2.0 * rtol * Float64(eps(p1_im))) / denom)
+end
+
+function _check_digest_tols(rtol::Float64, atol::Float64)::Nothing
+    (0.0 <= rtol && rtol < 0.5) ||
+        throw(ArgumentError("`rtol` must satisfy 0 <= rtol < 0.5, got $rtol"))
+    atol >= 0.0 ||
+        throw(ArgumentError("`atol` must be nonnegative, got $atol"))
+    return nothing
 end
 
 function _find_digest_collisions_impl!(
@@ -119,6 +141,7 @@ function _find_digest_collisions_impl!(
         rtol::Float64,
         atol::Float64,
     )::Vector{Tuple{Int, Int}} where {D}
+    _check_digest_tols(rtol, atol)
     pairs = Tuple{Int, Int}[]
     n = length(digests)
     n <= 1 && return pairs
@@ -127,11 +150,12 @@ function _find_digest_collisions_impl!(
         di = digests[i]
         scale_i = max(1.0, hypot(di.p1_re, Float64(di.p1_im)))
         tol_i = max(atol, rtol * scale_i)
+        max_dx_i = _digest_max_future_dx(tol_i, di.p1_im, rtol)
         j = i + 1
         while j <= n
             dj = digests[j]
             diff_re = dj.p1_re - di.p1_re
-            diff_re > (1.0 + 2.0 * rtol) * tol_i && break
+            diff_re > max_dx_i && break
             scale_j = max(1.0, hypot(dj.p1_re, Float64(dj.p1_im)))
             tol = max(tol_i, rtol * scale_j)
             if diff_re <= tol && digests_close(di, dj, tol)
@@ -205,10 +229,10 @@ function _heap_sift_down!(
         l = 2 * i
         r = l + 1
         smallest = i
-        if l <= n && heap_key[l] < heap_key[smallest]
+        if l <= n && isless(heap_key[l], heap_key[smallest])
             smallest = l
         end
-        if r <= n && heap_key[r] < heap_key[smallest]
+        if r <= n && isless(heap_key[r], heap_key[smallest])
             smallest = r
         end
         smallest == i && break
@@ -225,6 +249,7 @@ function _merge_shards_impl(
         rtol::Float64,
         atol::Float64,
     )::Vector{Tuple{Int, Int}} where {D}
+    _check_digest_tols(rtol, atol)
     pairs = Tuple{Int, Int}[]
     heap_sid = Int[]
     heap_pos = Int[]
@@ -244,6 +269,7 @@ function _merge_shards_impl(
     # Sliding window of recent digests whose p1_re could still collide with future entries
     win = D[]
     win_tol = Float64[]
+    win_max_dx = Float64[]
     win_head = 1
     @inbounds while hsize > 0
         sid = heap_sid[1]
@@ -264,8 +290,9 @@ function _merge_shards_impl(
 
         scale = max(1.0, hypot(cur.p1_re, Float64(cur.p1_im)))
         tol_cur = max(atol, rtol * scale)
+        max_dx_cur = _digest_max_future_dx(tol_cur, cur.p1_im, rtol)
         # Drop window entries strictly too far left to collide with cur or any later entry
-        while win_head <= length(win) && (cur.p1_re - win[win_head].p1_re) > max(tol_cur, win_tol[win_head])
+        while win_head <= length(win) && (cur.p1_re - win[win_head].p1_re) > win_max_dx[win_head]
             win_head += 1
         end
         # Check cur against all remaining entries in window
@@ -280,9 +307,11 @@ function _merge_shards_impl(
         end
         push!(win, cur)
         push!(win_tol, tol_cur)
+        push!(win_max_dx, max_dx_cur)
         if win_head > 1024 && 2 * win_head > length(win)
             deleteat!(win, 1:(win_head - 1))
             deleteat!(win_tol, 1:(win_head - 1))
+            deleteat!(win_max_dx, 1:(win_head - 1))
             win_head = 1
         end
     end
@@ -322,34 +351,41 @@ function path_result_at_extended(cache::SolveCache, i::Int)::PathResult
         x₀ = plan.starts[i]
         t₁ = ComplexF64(1.0)
         t₀ = ComplexF64(0.0)
-        if iszero(eg.options.endgame_start)
-            reset!(eg.tracker, x₀, t₁, t₀, true, false)
-            eg.tracker.state.keep_extended_prec = true
-            if eg.tracker.options.extended_precision &&
-                    extended_supported(eg.tracker.homotopy, length(x₀))
-                eg.tracker.corrector.full_extended_precision = true
-            end
-            while eg.tracker.state.code == TrackerCode.TRACKING
-                step!(eg.tracker)
-            end
-            finish_regular_endpoint!(eg, t₀)
-        else
-            code = init!(eg, x₀, t₁, t₀, NaN, NaN, true, Inf, false)
-            if code == EndgameCode.TRACKING
-                eg.tracker.state.keep_extended_prec = true
-                if eg.tracker.options.extended_precision &&
-                        extended_supported(eg.tracker.homotopy, length(x₀))
-                    eg.tracker.corrector.full_extended_precision = true
+        use_ext = eg.tracker.options.extended_precision &&
+            extended_supported(eg.tracker.homotopy, length(x₀))
+        try
+            if iszero(eg.options.endgame_start)
+                code = init!(eg.tracker, x₀, t₁, t₀, NaN, NaN, true, Inf, false)
+                if code == TrackerCode.TRACKING
+                    eg.tracker.state.keep_extended_prec = true
+                    if use_ext
+                        eg.tracker.corrector.full_extended_precision = true
+                    end
+                    while eg.tracker.state.code == TrackerCode.TRACKING
+                        step!(eg.tracker)
+                    end
                 end
-                while eg.state.code == EndgameCode.TRACKING
-                    step!(eg)
+                finish_regular_endpoint!(eg, t₀)
+            else
+                code = init!(eg, x₀, t₁, t₀, NaN, NaN, true, Inf, false)
+                if code == EndgameCode.TRACKING
+                    eg.tracker.state.keep_extended_prec = true
+                    if use_ext
+                        eg.tracker.corrector.full_extended_precision = true
+                    end
+                    while eg.state.code == EndgameCode.TRACKING
+                        step!(eg)
+                    end
                 end
             end
+            with_projective_groups(
+                PathResult(eg; path_number = i, start_solution = copy(x₀)),
+                plan.projective_groups,
+            )
+        finally
+            eg.tracker.state.keep_extended_prec = false
+            eg.tracker.corrector.full_extended_precision = false
         end
-        with_projective_groups(
-            PathResult(eg; path_number = i, start_solution = copy(x₀)),
-            plan.projective_groups,
-        )
     end
 end
 
@@ -405,6 +441,8 @@ function verify_collisions!(
             else
                 push!(false_positives, (a, b))
             end
+        elseif is_at_infinity(pa) || is_at_infinity(pb)
+            push!(false_positives, (a, b))
         end
     end
     return (; confirmed, false_positives, failed, retracked)

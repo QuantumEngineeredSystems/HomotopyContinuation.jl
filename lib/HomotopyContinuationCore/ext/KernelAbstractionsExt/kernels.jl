@@ -80,7 +80,7 @@ end
         first_item::Int64,
     ) where {T <: AbstractFloat}
     p = Int32(@index(Global))
-    q = first_item + Int64(p) - Int64(2)
+    q = (first_item - Int64(1)) + Int64(p - Int32(1))
     nb = starts.nblocks
     @inbounds for b in Int32(1):nb
         d = Int64(starts.block_nroots[b])

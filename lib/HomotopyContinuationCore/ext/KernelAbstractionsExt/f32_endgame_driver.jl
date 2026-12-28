@@ -405,6 +405,19 @@ function finish_f32_batch(
     return (xs_f64, t_host, ω_host, μ_host, res_host, cond_host, acc_host, rej_host, st_out, wind_out)
 end
 
+function prepare_device_product_starts(
+        backend::Backend,
+        ::Type{T},
+        spec::HCN.GPUHomotopySpec,
+        work::HCN.PathWork,
+    ) where {T <: AbstractFloat}
+    if work isa HCN.TrackingPlan{<:HCN.PathRoute, Vector{ComplexF64}, HCN.CartesianProductStarts} &&
+            !(spec isa HCN.GPUIntrinsicSubspaceSpec)
+        return adapt(backend, make_host_product_starts(T, work.starts))
+    end
+    return nothing
+end
+
 function load_batch_starts!(
         backend::Backend,
         ws::ReusableBatchWorkspace{T},
@@ -412,13 +425,12 @@ function load_batch_starts!(
         work::HCN.PathWork,
         items::UnitRange{Int},
         wg::Int,
+        dev_starts = nothing,
     )::Nothing where {T <: AbstractFloat}
     N = length(items)
     pack_item_ids!(ws.item_ids_host, spec, items)
     copyto!(ws.item_ids_dev, 1, ws.item_ids_host, 1, N)
-    if work isa HCN.TrackingPlan{<:HCN.PathRoute, Vector{ComplexF64}, HCN.CartesianProductStarts} &&
-            !(spec isa HCN.GPUIntrinsicSubspaceSpec)
-        dev_starts = adapt(backend, make_host_product_starts(T, work.starts))
+    if dev_starts !== nothing
         launch_kernel!(
             gpu_product_init_kernel!(backend), ws.buf.x, dev_starts, Int64(first(items));
             ndrange = N, workgroupsize = wg,
@@ -440,9 +452,10 @@ function run_gpu_batch!(
         ::Tuple{},
         items::UnitRange{Int},
         wg::Int,
+        dev_starts = nothing,
     ) where {BUF <: PathBatchBuffers}
     N = length(items)
-    load_batch_starts!(backend, ws, spec, work, items, wg)
+    load_batch_starts!(backend, ws, spec, work, items, wg, dev_starts)
 
     run_phase_bulk!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
@@ -480,9 +493,10 @@ function run_gpu_batch!(
         polish::PF,
         items::UnitRange{Int},
         wg::Int,
+        dev_starts = nothing,
     ) where {BUF <: PathBatchBuffers, PF}
     N = length(items)
-    load_batch_starts!(backend, ws, spec, work, items, wg)
+    load_batch_starts!(backend, ws, spec, work, items, wg, dev_starts)
 
     run_phase_bulk!(
         backend, ws.buf, ws.item_ids_dev, ws.st_host, ws.active_host, ws.active_dev,
@@ -501,9 +515,10 @@ function run_gpu_batch!(
         dev_H32::AbstractDeviceHomotopy{Float32},
         items::UnitRange{Int},
         wg::Int,
+        dev_starts = nothing,
     ) where {BUF <: MixedBatchBuffers}
     N = length(items)
-    load_batch_starts!(backend, ws, spec, work, items, wg)
+    load_batch_starts!(backend, ws, spec, work, items, wg, dev_starts)
 
     launch_kernel!(
         gpu_mixed_init_kernel!(backend),

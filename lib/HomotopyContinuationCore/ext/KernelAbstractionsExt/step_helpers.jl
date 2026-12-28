@@ -317,7 +317,8 @@ end
         x_inf::T, ω::T, μ_next::T, extended_precision::Bool, a5_ha::T, ::Type{Tc},
     )::Bool where {T, Tc}
     !isfinite(x_inf) && return true
-    if Tc === Float32 && (x_inf > T(1.0e4) || ω * μ_next > T(0.02) || ω > T(500.0))
+    if Tc === Float32 &&
+            ((T === Float32 && x_inf > T(1.0e4)) || ω * μ_next > T(0.02) || ω > T(500.0))
         return true
     end
     if T === Float64 && extended_precision && ω * μ_next > a5_ha
