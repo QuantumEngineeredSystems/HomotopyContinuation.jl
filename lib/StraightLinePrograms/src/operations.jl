@@ -173,19 +173,19 @@ end
 
 @inline function op_pow_int_pos(x, p::Integer)
     p == 1 && return x
-    p == 2 && return op_sqr(x)
-    p == 3 && return op_cb(x)
+    p == 2 && return x * x
+    p == 3 && return x * x * x
     t = trailing_zeros(p) + 1
     p >>= t
     while (t -= 1) > 0
-        x = op_sqr(x)
+        x = x * x
     end
     y = x
     while p > 0
         t = trailing_zeros(p) + 1
         p >>= t
         while (t -= 1) >= 0
-            x = op_sqr(x)
+            x = x * x
         end
         y *= x
     end
@@ -195,8 +195,8 @@ end
 """
     op_pow_int(x, p::Integer)
 
-Integer power `x^p` evaluated by binary exponentiation using [`op_sqr`](@ref) and
-[`op_cb`](@ref). Overloaded by interval backends for tight power enclosures.
+Integer power `x^p` evaluated by binary exponentiation. Overloaded by interval backends
+for tight power enclosures.
 """
 @inline function op_pow_int(x, p::Integer)
     p == 0 && return one(x)

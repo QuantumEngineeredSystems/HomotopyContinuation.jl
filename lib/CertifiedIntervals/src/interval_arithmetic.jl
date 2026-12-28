@@ -698,6 +698,36 @@ Base.:^(z::IComplex{Float64}, w::IComplex{Float64})::IComplex{Float64} = exp(w *
 @inline op_cb(a::Interval) = a^3
 @inline op_pow_int(a::Interval, p::Integer) = a^p
 @inline op_sqr(z::IComplex) = IComplex(sqr(real(z)) - sqr(imag(z)), 2.0 * (real(z) * imag(z)))
+@inline op_cb(z::IComplex) = op_sqr(z) * z
+@inline function op_pow_int(z::IComplex, p::Integer)
+    p == 0 && return one(z)
+    n = p > 0 ? p : -p
+    res = if n == 1
+        z
+    elseif n == 2
+        op_sqr(z)
+    elseif n == 3
+        op_cb(z)
+    else
+        t = trailing_zeros(n) + 1
+        n >>= t
+        x = z
+        while (t -= 1) > 0
+            x = op_sqr(x)
+        end
+        y = x
+        while n > 0
+            t = trailing_zeros(n) + 1
+            n >>= t
+            while (t -= 1) >= 0
+                x = op_sqr(x)
+            end
+            y *= x
+        end
+        y
+    end
+    return p > 0 ? res : inv(res)
+end
 
 function tape_constant(
         ::Type{IntervalF64}, ::ComplexF64, exact::Complex{Rational{BigInt}},
