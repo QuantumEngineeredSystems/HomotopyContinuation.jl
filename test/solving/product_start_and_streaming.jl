@@ -103,7 +103,7 @@ using HomotopyContinuation:
         @polyvar x y
         F = System([x^3 - 1 + 0.1 * y, y^3 - 1 - 0.1 * x]; variables = [x, y])
         ri_ser = init(F, TotalDegree(); executor = SerialExecutor(), seed = UInt32(11), show_progress = false)
-        ri_thr = init(F, TotalDegree(); executor = ThreadedExecutor(), seed = UInt32(11), show_progress = false)
+        ri_threaded = init(F, TotalDegree(); executor = ThreadedExecutor(), seed = UInt32(11), show_progress = false)
 
         proj = DigestProjection(2, UInt32(42))
         function collect_digests(ri, range = nothing)
@@ -129,11 +129,11 @@ using HomotopyContinuation:
         end
 
         d_ser = collect_digests(ri_ser)
-        d_thr = collect_digests(ri_thr)
+        d_threaded = collect_digests(ri_threaded)
         @test length(d_ser) == 9
-        @test length(d_thr) == 9
+        @test length(d_threaded) == 9
         @test isempty(find_digest_collisions!(copy(d_ser)))
-        @test isempty(find_digest_collisions!(copy(d_thr)))
+        @test isempty(find_digest_collisions!(copy(d_threaded)))
 
         # Range sharding equals full run
         d_s1 = collect_digests(ri_ser, 1:4)
