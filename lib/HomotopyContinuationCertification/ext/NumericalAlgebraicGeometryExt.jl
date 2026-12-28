@@ -11,6 +11,7 @@ using HomotopyContinuationCore: System, SlicedSystem, AffineChart,
 using NumericalAlgebraicGeometry: Witness, WitnessSet
 using StraightLinePrograms: CompileMode, Expression, InstructionSequence, Interpreter,
     SystemSpec, execute!, lower, variable
+using CertifiedIntervals: IComplexF64, Interval, mag, mid, mig, rad, sqr
 using HomotopyContinuationCertification:
     HomotopyContinuationCertification as Cert,
     CertifiedMembershipCode, CertifiedMembershipResult, certify
@@ -55,17 +56,17 @@ mutable struct SystemEvaluator
     const degrees::Vector{Int}
     const seq_eval::InstructionSequence
     const seq_jac::InstructionSequence
-    const interval::Interpreter{Vector{Cert.IComplexF64}}
-    const interval_jacobian::Interpreter{Vector{Cert.IComplexF64}}
-    const p_ic64::Vector{Cert.IComplexF64}
-    const x_ic64::Vector{Cert.IComplexF64}
-    const u_ic64::Vector{Cert.IComplexF64}
-    const U_ic64::Matrix{Cert.IComplexF64}
-    const g_ic64::Vector{Cert.IComplexF64}
-    const H_ic64::Matrix{Cert.IComplexF64}
+    const interval::Interpreter{Vector{IComplexF64}}
+    const interval_jacobian::Interpreter{Vector{IComplexF64}}
+    const p_ic64::Vector{IComplexF64}
+    const x_ic64::Vector{IComplexF64}
+    const u_ic64::Vector{IComplexF64}
+    const U_ic64::Matrix{IComplexF64}
+    const g_ic64::Vector{IComplexF64}
+    const H_ic64::Matrix{IComplexF64}
     # Lazily constructed Hessian and Arb evaluators + scratch buffers.
     seq_hessian::InstructionSequence
-    interval_hessian::Interpreter{Vector{Cert.IComplexF64}}
+    interval_hessian::Interpreter{Vector{IComplexF64}}
     arb::Cert.AcbInterpreter
     arb_jacobian::Cert.AcbInterpreter
     arb_hessian::Cert.AcbInterpreter
@@ -77,7 +78,7 @@ mutable struct SystemEvaluator
     arf_a::Arblib.Arf
     arf_b::Arblib.Arf
     unit_roots_arb::Vector{Arblib.Acb}
-    unit_roots_ic64::Vector{Cert.IComplexF64}
+    unit_roots_ic64::Vector{IComplexF64}
 
     function SystemEvaluator(
             system, degrees, seq_eval, seq_jac, interval, interval_jacobian,
@@ -97,14 +98,14 @@ function SystemEvaluator(F::System)
     n = nvariables(F)
     return SystemEvaluator(
         F, degs, seqs.evaluate, seqs.jacobian,
-        Interpreter(Vector{Cert.IComplexF64}, seqs.evaluate),
-        Interpreter(Vector{Cert.IComplexF64}, seqs.jacobian),
-        Cert.IComplexF64[],
-        Vector{Cert.IComplexF64}(undef, n),
-        Vector{Cert.IComplexF64}(undef, m),
-        Matrix{Cert.IComplexF64}(undef, m, n),
-        Vector{Cert.IComplexF64}(undef, m * n),
-        Matrix{Cert.IComplexF64}(undef, m * n, n),
+        Interpreter(Vector{IComplexF64}, seqs.evaluate),
+        Interpreter(Vector{IComplexF64}, seqs.jacobian),
+        IComplexF64[],
+        Vector{IComplexF64}(undef, n),
+        Vector{IComplexF64}(undef, m),
+        Matrix{IComplexF64}(undef, m, n),
+        Vector{IComplexF64}(undef, m * n),
+        Matrix{IComplexF64}(undef, m * n, n),
     )
 end
 
@@ -117,7 +118,7 @@ function ensure_hessian!(ev::SystemEvaluator)::Nothing
     grad_kernels = lower(SystemSpec(grad_exprs, z, Expression[]), CompileMode.INTERPRETED)
     hessian = instruction_sequences(grad_kernels).jacobian
     ev.seq_hessian = hessian
-    ev.interval_hessian = Interpreter(Vector{Cert.IComplexF64}, hessian)
+    ev.interval_hessian = Interpreter(Vector{IComplexF64}, hessian)
     return nothing
 end
 
@@ -136,12 +137,12 @@ function ensure_arb_scratch!(ev::SystemEvaluator)::Nothing
     return nothing
 end
 
-function cached_unit_roots(ev::SystemEvaluator)::Tuple{Vector{Arblib.Acb}, Vector{Cert.IComplexF64}}
+function cached_unit_roots(ev::SystemEvaluator)::Tuple{Vector{Arblib.Acb}, Vector{IComplexF64}}
     if !isdefined(ev, :unit_roots_arb)
         N = only(ev.degrees) + 1
         ωs = unit_roots(N)
         ev.unit_roots_arb = ωs
-        ev.unit_roots_ic64 = Cert.IComplexF64[Cert.IComplexF64(w) for w in ωs]
+        ev.unit_roots_ic64 = IComplexF64[Cert.acb_to_icomplex(w) for w in ωs]
     end
     return ev.unit_roots_arb, ev.unit_roots_ic64
 end
@@ -185,20 +186,20 @@ end
 # even using lower bounds on `|Re ∇fᵢⱼ| + |Im ∇fᵢⱼ|`, infinite-precision `second_order` is
 # guaranteed to contain zero, so escalating to 256-bit Arb cannot exclude zero.
 function linear_box_contains_zero(
-        u::Vector{Cert.IComplexF64}, U::Matrix{Cert.IComplexF64}, rad::Float64,
+        u::Vector{IComplexF64}, U::Matrix{IComplexF64}, rad::Float64,
     )::Bool
     rad > 0.0 || return false
     m, n = size(U)
-    irad = Cert.Interval(rad)
+    irad = Interval(rad)
     @inbounds for i in 1:m
         ui = u[i]
-        re_mag = Cert.mag(real(ui))
-        im_mag = Cert.mag(imag(ui))
+        re_mag = mag(real(ui))
+        im_mag = mag(imag(ui))
         (isfinite(re_mag) && isfinite(im_mag)) || return false
-        lin_lo = Cert.Interval(0.0)
+        lin_lo = Interval(0.0)
         for j in 1:n
             g = U[i, j]
-            lin_lo += Cert.Interval(Cert.mig(real(g))) + Cert.Interval(Cert.mig(imag(g)))
+            lin_lo += Interval(mig(real(g))) + Interval(mig(imag(g)))
         end
         width_lo = (irad * lin_lo).lo
         (isfinite(width_lo) && re_mag < width_lo && im_mag < width_lo) || return false
@@ -207,20 +208,20 @@ function linear_box_contains_zero(
 end
 
 function excludes_zeros(ev::SystemEvaluator, x::Vector{ComplexF64}, rad::Float64)::Bool
-    Δ = Cert.IComplexF64(Cert.Interval(-rad, rad), Cert.Interval(-rad, rad))
+    Δ = IComplexF64(Interval(-rad, rad), Interval(-rad, rad))
     xI = ev.x_ic64
     @inbounds for j in eachindex(xI, x)
-        xI[j] = Cert.IComplexF64(x[j]) + Δ
+        xI[j] = IComplexF64(x[j]) + Δ
     end
     # Cheap 0th-order Float64 box check excludes off-variety points without building the Hessian.
     execute!(ev.u_ic64, ev.interval, xI, ev.p_ic64)
     excludes_zero(ev.u_ic64) && return true
-    excludes_zero(enclosures(Cert.IComplexF64, ev, x, rad)) && return true
+    excludes_zero(enclosures(IComplexF64, ev, x, rad)) && return true
     linear_box_contains_zero(ev.u_ic64, ev.U_ic64, rad) && return false
     return excludes_zero(enclosures(Arblib.Acb, ev, x, rad))
 end
 
-function excludes_zero(E::Vector{Cert.IComplexF64})::Bool
+function excludes_zero(E::Vector{IComplexF64})::Bool
     return any(E) do e
         all(isfinite, (real(e).lo, real(e).hi, imag(e).lo, imag(e).hi)) || return false
         return real(e).lo > 0 || real(e).hi < 0 || imag(e).lo > 0 || imag(e).hi < 0
@@ -228,21 +229,21 @@ function excludes_zero(E::Vector{Cert.IComplexF64})::Bool
 end
 
 function enclosures(
-        ::Type{Cert.IComplexF64}, ev::SystemEvaluator, x::Vector{ComplexF64}, rad::Float64,
-    )::Vector{Cert.IComplexF64}
+        ::Type{IComplexF64}, ev::SystemEvaluator, x::Vector{ComplexF64}, rad::Float64,
+    )::Vector{IComplexF64}
     ensure_hessian!(ev)
     m = length(ev.degrees)
     n = length(x)
-    Δ = Cert.IComplexF64(Cert.Interval(-rad, rad), Cert.Interval(-rad, rad))
+    Δ = IComplexF64(Interval(-rad, rad), Interval(-rad, rad))
     xI = ev.x_ic64
     @inbounds for j in 1:n
-        xI[j] = Cert.IComplexF64(x[j])
+        xI[j] = IComplexF64(x[j])
     end
     u = ev.u_ic64
     U = ev.U_ic64
     execute!(u, U, ev.interval_jacobian, xI, ev.p_ic64)
     @inbounds for j in 1:n
-        xI[j] = Cert.IComplexF64(x[j]) + Δ
+        xI[j] = IComplexF64(x[j]) + Δ
     end
     g = ev.g_ic64
     H = ev.H_ic64
@@ -255,12 +256,12 @@ end
 
 function enclosures(
         ::Type{Arblib.Acb}, ev::SystemEvaluator, x::Vector{ComplexF64}, rad::Float64,
-    )::Vector{Cert.IComplexF64}
+    )::Vector{IComplexF64}
     ensure_hessian!(ev)
     ensure_arb_scratch!(ev)
     m = length(ev.degrees)
     n = length(x)
-    Δ = Cert.IComplexF64(Cert.Interval(-rad, rad), Cert.Interval(-rad, rad))
+    Δ = IComplexF64(Interval(-rad, rad), Interval(-rad, rad))
     z = ev.arb_z
     p = ev.arb_p
     u = ev.arb_u
@@ -274,24 +275,23 @@ function enclosures(
     Cert.acb_execute!(u, arb_eval(ev), z, p)
     Cert.acb_execute_jacobian!(U, arb_jac(ev), z, p)
     for j in 1:n
-        zj = z[j]
-        zj[] = Cert.IComplexF64(x[j]) + Δ
+        Cert.set_acb!(z[j], IComplexF64(x[j]) + Δ)
     end
     Cert.acb_execute_jacobian!(H, arb_hess(ev), z, p)
     return map(1:m) do i
-        ∇f = [Cert.IComplexF64(U[i, j], a, b) for j in 1:n]
+        ∇f = [Cert.acb_to_icomplex(U[i, j], a, b) for j in 1:n]
         rows = ((i - 1) * n + 1):(i * n)
-        Hi = [Cert.IComplexF64(H[k, l], a, b) for k in rows, l in 1:n]
-        return second_order(Cert.IComplexF64(u[i, 1], a, b), ∇f, Hi, Δ)
+        Hi = [Cert.acb_to_icomplex(H[k, l], a, b) for k in rows, l in 1:n]
+        return second_order(Cert.acb_to_icomplex(u[i, 1], a, b), ∇f, Hi, Δ)
     end
 end
 
 function second_order(
-        f::Cert.IComplexF64, ∇f::AbstractVector{Cert.IComplexF64}, H::AbstractMatrix{Cert.IComplexF64},
-        Δ::Cert.IComplexF64,
-    )::Cert.IComplexF64
+        f::IComplexF64, ∇f::AbstractVector{IComplexF64}, H::AbstractMatrix{IComplexF64},
+        Δ::IComplexF64,
+    )::IComplexF64
     Δ² = Δ * Δ
-    q = zero(Cert.IComplexF64)
+    q = zero(IComplexF64)
     for l in axes(H, 2), j in axes(H, 1)
         q = muladd(H[j, l], Δ², q)
     end
@@ -332,10 +332,10 @@ function reaches_zero(
     random = LinearAlgebra.normalize!(randn(rng, ComplexF64, length(x)))
     for v in (gradient_direction(ev, x), random)
         all(isfinite, v) || continue
-        ρ = (Cert.Interval(rad) / Cert.Interval(maximum(modulus_bound, v))).lo
+        ρ = (Interval(rad) / Interval(maximum(modulus_bound, v))).lo
         (isfinite(ρ) && ρ > 0) || continue
         holds(A) = any(k -> pellet_holds(A, k, ρ), 1:(length(A) - 1))
-        holds(line_moduli(Cert.IComplexF64, ev, x, v)) && return true
+        holds(line_moduli(IComplexF64, ev, x, v)) && return true
         holds(line_moduli(Arblib.Acb, ev, x, v)) && return true
     end
     return false
@@ -347,7 +347,7 @@ function gradient_direction(ev::SystemEvaluator, x::Vector{ComplexF64})::Vector{
     n = length(x)
     xI = ev.x_ic64
     @inbounds for j in 1:n
-        xI[j] = Cert.IComplexF64(x[j])
+        xI[j] = IComplexF64(x[j])
     end
     execute!(ev.u_ic64, ev.U_ic64, ev.interval_jacobian, xI, ev.p_ic64)
     v = Vector{ComplexF64}(undef, n)
@@ -355,10 +355,10 @@ function gradient_direction(ev::SystemEvaluator, x::Vector{ComplexF64})::Vector{
     max_r = 0.0
     @inbounds for j in 1:n
         g = ev.U_ic64[1, j]
-        mj = Cert.mid(g)
+        mj = mid(g)
         v[j] = conj(mj)
         norm_sq += abs2(mj)
-        rj = Cert.rad(g)
+        rj = rad(g)
         if isnan(rj) || rj > max_r
             max_r = rj
         end
@@ -378,22 +378,22 @@ function gradient_direction(ev::SystemEvaluator, x::Vector{ComplexF64})::Vector{
 end
 
 modulus_bound(z::ComplexF64)::Float64 =
-    sqrt(Cert.sqr(Cert.Interval(real(z))) + Cert.sqr(Cert.Interval(imag(z)))).hi
+    sqrt(sqr(Interval(real(z))) + sqr(Interval(imag(z)))).hi
 
 # Rouché: if `|aₖ| rᵏ > Σ_{j≠k} |aⱼ| rʲ`, the polynomial `Σ aⱼ sʲ` has exactly `k`
 # zeros in `|s| < r` and none on `|s| = r`; both sides are divided by `rᵏ`.
-function pellet_holds(A::Vector{Cert.Interval{Float64}}, k::Int, r::Float64)::Bool
+function pellet_holds(A::Vector{Interval{Float64}}, k::Int, r::Float64)::Bool
     all(a -> isfinite(a.lo) && isfinite(a.hi), A) || return false
-    S = Cert.Interval(0.0)
+    S = Interval(0.0)
     for j in 0:(length(A) - 1)
         j == k && continue
-        S = muladd(Cert.Interval(A[j + 1].hi), Cert.Interval(r)^(j - k), S)
+        S = muladd(Interval(A[j + 1].hi), Interval(r)^(j - k), S)
     end
-    return (Cert.Interval(A[k + 1].lo) - S).lo > 0
+    return (Interval(A[k + 1].lo) - S).lo > 0
 end
 
-modulus(z::Cert.IComplexF64)::Cert.Interval{Float64} =
-    sqrt(Cert.sqr(real(z)) + Cert.sqr(imag(z)))
+modulus(z::IComplexF64)::Interval{Float64} =
+    sqrt(sqr(real(z)) + sqr(imag(z)))
 
 # Enclosures of `|aₖ|` for the Taylor coefficients `aₖ` of `s ↦ f(x + s v)`.
 line_moduli(::Type{T}, ev::SystemEvaluator, x::Vector{ComplexF64}, v::Vector{ComplexF64}) where {T} =
@@ -404,18 +404,18 @@ line_moduli(::Type{T}, ev::SystemEvaluator, x::Vector{ComplexF64}, v::Vector{Com
 # `a₀` is evaluated directly, which encloses it tighter.
 function taylor_coefficients(
         ::Type{T}, ev::SystemEvaluator, x::Vector{ComplexF64}, v::Vector{ComplexF64}, r::Float64,
-    )::Vector{Cert.IComplexF64} where {T}
+    )::Vector{IComplexF64} where {T}
     D = only(ev.degrees)
     N = D + 1
     ωs, ω = cached_unit_roots(ev)
     samples = line_samples(T, ev, x, v, r, ωs, ω)
     return map(0:D) do k
         k == 0 && return samples[1]
-        a = zero(Cert.IComplexF64)
+        a = zero(IComplexF64)
         for j in 0:(N - 1)
             a = muladd(samples[j + 2], ω[mod(-j * k, N) + 1], a)
         end
-        return a / (Cert.Interval(Float64(N)) * Cert.Interval(r)^k)
+        return a / (Interval(Float64(N)) * Interval(r)^k)
     end
 end
 
@@ -428,23 +428,23 @@ end
 
 # Entry 1 holds the value at `x`, entry `j + 2` at `x + r ωʲ v`.
 function line_samples(
-        ::Type{Cert.IComplexF64}, ev::SystemEvaluator, x::Vector{ComplexF64},
-        v::Vector{ComplexF64}, r::Float64, ::Vector{Arblib.Acb}, ω::Vector{Cert.IComplexF64},
-    )::Vector{Cert.IComplexF64}
+        ::Type{IComplexF64}, ev::SystemEvaluator, x::Vector{ComplexF64},
+        v::Vector{ComplexF64}, r::Float64, ::Vector{Arblib.Acb}, ω::Vector{IComplexF64},
+    )::Vector{IComplexF64}
     n = length(x)
     xI = ev.x_ic64
     u = ev.u_ic64
     p = ev.p_ic64
-    samples = Vector{Cert.IComplexF64}(undef, length(ω) + 1)
+    samples = Vector{IComplexF64}(undef, length(ω) + 1)
     @inbounds for i in 1:n
-        xI[i] = Cert.IComplexF64(x[i])
+        xI[i] = IComplexF64(x[i])
     end
     execute!(u, ev.interval, xI, p)
     samples[1] = u[1]
     @inbounds for j in eachindex(ω)
         s = r * ω[j]
         for i in 1:n
-            xI[i] = muladd(s, Cert.IComplexF64(v[i]), Cert.IComplexF64(x[i]))
+            xI[i] = muladd(s, IComplexF64(v[i]), IComplexF64(x[i]))
         end
         execute!(u, ev.interval, xI, p)
         samples[j + 1] = u[1]
@@ -454,8 +454,8 @@ end
 
 function line_samples(
         ::Type{Arblib.Acb}, ev::SystemEvaluator, x::Vector{ComplexF64},
-        v::Vector{ComplexF64}, r::Float64, ωs::Vector{Arblib.Acb}, ::Vector{Cert.IComplexF64},
-    )::Vector{Cert.IComplexF64}
+        v::Vector{ComplexF64}, r::Float64, ωs::Vector{Arblib.Acb}, ::Vector{IComplexF64},
+    )::Vector{IComplexF64}
     ensure_arb_scratch!(ev)
     n = length(x)
     prec = ARB_PRECISION
@@ -472,7 +472,7 @@ function line_samples(
             z[i] = xA[i] + s * vA[i]
         end
         Cert.acb_execute!(u, arb_eval(ev), z, p)
-        return Cert.IComplexF64(u[1, 1], a, b)
+        return Cert.acb_to_icomplex(u[1, 1], a, b)
     end
 end
 

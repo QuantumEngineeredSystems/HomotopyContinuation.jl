@@ -1,7 +1,7 @@
 using Test
 using Random: MersenneTwister
-using HomotopyContinuationCertification:
-    Interval, IComplex, IComplexF64, mid, diam, rad, mig, mag, hull,
+using CertifiedIntervals:
+    Interval, IntervalF64, IComplex, IComplexF64, mid, diam, rad, mig, mag, hull,
     isinterior, sqr, inf_norm_bound
 
 # `f(t)` lies inside the enclosure `itv` for every sampled `t` in the box.

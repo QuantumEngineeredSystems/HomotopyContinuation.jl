@@ -1,8 +1,9 @@
 using Test
 using DynamicPolynomials: @polyvar
 using HomotopyContinuationCore: @var, System, Expression, instruction_sequences
-using HomotopyContinuationCertification: AcbInterpreter, acb_execute!, acb_execute_jacobian!, setprecision!,
-    Interval, IComplex, IComplexF64, mid, rad
+using HomotopyContinuationCertification: AcbInterpreter, acb_execute!, acb_execute_jacobian!,
+    acb_ref_vector, setprecision!
+using CertifiedIntervals: Interval, IComplex, IComplexF64, mid, rad
 using StraightLinePrograms: Interpreter, execute!
 
 import DynamicPolynomials as DP
@@ -226,8 +227,8 @@ end
         u = Vector{IComplexF64}(undef, 3)
         execute!(u, interval, X, IComplexF64[])
         v = Arblib.AcbRefMatrix(3, 1; prec = 256)
-        acb_execute!(v, arb, convert(Arblib.AcbRefVector, X), ComplexF64[])
-        enclosures = convert(Arblib.AcbRefVector, u)
+        acb_execute!(v, arb, acb_ref_vector(X), ComplexF64[])
+        enclosures = acb_ref_vector(u)
         for i in 1:3
             @test all(isfinite, (mid(u[i]), rad(u[i])))
             @test Arblib.overlaps(enclosures[i], v[i])

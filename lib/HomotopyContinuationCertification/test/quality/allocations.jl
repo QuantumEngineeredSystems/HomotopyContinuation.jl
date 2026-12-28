@@ -1,9 +1,10 @@
 using Test
 using AllocCheck: check_allocs
 import HomotopyContinuationCertification as Cert
-using HomotopyContinuationCertification: Interval, IComplexF64,
-    mid, diam, rad, mag, mig, hull, isinterior, sqr, inf_norm_bound,
-    CertificationCache
+using CertifiedIntervals:
+    Interval, IComplexF64,
+    mid, diam, rad, mag, mig, hull, isinterior, sqr, inf_norm_bound
+using HomotopyContinuationCertification: CertificationCache
 
 @testset "AllocCheck: certification pure kernels" begin
     @testset "Interval{Float64} arithmetic" begin

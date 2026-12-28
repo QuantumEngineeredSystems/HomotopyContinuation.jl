@@ -66,6 +66,11 @@ jobs:
             dir: lib/StraightLinePrograms/test/quality
             develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms")])'
             contracts: 'aqua explicit_imports instruction_count'
+          - package: CertifiedIntervals
+            project: lib/CertifiedIntervals/test
+            dir: lib/CertifiedIntervals/test/quality
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/CertifiedIntervals")])'
+            contracts: 'aqua explicit_imports'
           - package: HomotopyContinuationCore
             project: lib/HomotopyContinuationCore/test
             dir: lib/HomotopyContinuationCore/test/quality
@@ -84,7 +89,7 @@ jobs:
           - package: HomotopyContinuationCertification
             project: lib/HomotopyContinuationCertification/test
             dir: lib/HomotopyContinuationCertification/test/quality
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/CertifiedIntervals"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
             contracts: 'aqua allocations concrete_types explicit_imports inference jet'
           - package: NumericalAlgebraicGeometry
             project: lib/NumericalAlgebraicGeometry/test
@@ -158,7 +163,7 @@ jobs:
           - package: HomotopyContinuationCertification
             project: lib/HomotopyContinuationCertification/test/quality/strict_mode
             script: lib/HomotopyContinuationCertification/test/quality/strict_mode/strict_mode.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/CertifiedIntervals"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
           - package: NumericalAlgebraicGeometry
             project: lib/NumericalAlgebraicGeometry/test/quality/strict_mode
             script: lib/NumericalAlgebraicGeometry/test/quality/strict_mode/strict_mode.jl

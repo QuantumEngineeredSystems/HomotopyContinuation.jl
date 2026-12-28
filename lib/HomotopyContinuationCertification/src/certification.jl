@@ -397,7 +397,7 @@ function squared_distance_interval(
     n = length(reference_point)
     d = zero(Interval{Float64})
     @inbounds for i in 1:n
-        yᵢ = IComplexF64(Arblib.ref(I, i, 1), a, b)
+        yᵢ = acb_to_icomplex(Arblib.ref(I, i, 1), a, b)
         d +=
             sqr(real(yᵢ) - real(reference_point[i])) +
             sqr(imag(yᵢ) - imag(reference_point[i]))
@@ -501,43 +501,6 @@ function add_certificate!(
     return (AddSolutionCode.NEW, cert)
 end
 
-@enumx SolutionRelation::Int8 SAME DISTINCT UNRESOLVED
-
-@inline function ic_contains(
-        U::Vector{IComplexF64}, I::Vector{IComplexF64},
-    )::Bool
-    @inbounds for i in eachindex(U, I)
-        ur, ui = real(U[i]), imag(U[i])
-        ir, ii = real(I[i]), imag(I[i])
-        (ur.lo <= ir.lo && ir.hi <= ur.hi && ui.lo <= ii.lo && ii.hi <= ui.hi) ||
-            return false
-    end
-    return true
-end
-
-@inline function ic_overlaps(
-        Ia::Vector{IComplexF64}, Ib::Vector{IComplexF64},
-    )::Bool
-    @inbounds for i in eachindex(Ia, Ib)
-        ar, ai = real(Ia[i]), imag(Ia[i])
-        br, bi = real(Ib[i]), imag(Ib[i])
-        (ar.hi < br.lo || br.hi < ar.lo || ai.hi < bi.lo || bi.hi < ai.lo) &&
-            return false
-    end
-    return true
-end
-
-@inline function ic_contains_point(
-        U::Vector{IComplexF64}, s::AbstractVector{ComplexF64},
-    )::Bool
-    @inbounds for i in eachindex(U, s)
-        ur, ui = real(U[i]), imag(U[i])
-        sr, si = real(s[i]), imag(s[i])
-        (ur.lo <= sr && sr <= ur.hi && ui.lo <= si && si <= ui.hi) || return false
-    end
-    return true
-end
-
 # A zero lies in both enclosures, so the zero of `b` lies in the uniqueness box of `a`
 # when that box contains `b`'s enclosure, and then it is `a`'s. Disjoint enclosures
 # hold different zeros. Overlap alone proves neither: two zeros can each lie in the
@@ -546,10 +509,7 @@ function solution_relation(
         a::SolutionCertificate, b::SolutionCertificate,
     )::SolutionRelation.T
     if !isempty(a.I_f64) && !isempty(b.I_f64)
-        ic_contains(a.U_f64, b.I_f64) && return SolutionRelation.SAME
-        ic_contains(b.U_f64, a.I_f64) && return SolutionRelation.SAME
-        ic_overlaps(a.I_f64, b.I_f64) || return SolutionRelation.DISTINCT
-        return SolutionRelation.UNRESOLVED
+        return box_relation(a.I_f64, a.U_f64, b.I_f64, b.U_f64)
     end
     Ia = solution_enclosure(a)
     Ib = solution_enclosure(b)
@@ -580,7 +540,7 @@ function guaranteed_duplicate_certificate(
     for match in intersect(distinct_sols.distinct_tree, d)
         for certᵢ in IntervalTrees.value(match)
             contained = if certᵢ isa SolutionCertificate && !isempty(certᵢ.U_f64)
-                ic_contains_point(certᵢ.U_f64, s)
+                box_contains_point(certᵢ.U_f64, s)
             else
                 if !assigned
                     for (i, xᵢ) in enumerate(s)
@@ -691,7 +651,6 @@ function AcbCertCache(F::System; prec::Int = 128)
 end
 
 const BLAS_INT = eltype(LinearAlgebra.lu!(Matrix{ComplexF64}(undef, 0, 0); check = false).ipiv)
-const RUMP_MUL_MIN = 8
 const LAPACK_INV_MIN = 24
 
 """
@@ -723,14 +682,7 @@ mutable struct CertificationCache
     const x₀::Vector{IComplexF64}
     const x₁::Vector{IComplexF64}
     # Preallocated Float64 buffers for Rump midpoint-radius BLAS-3 interval matmul (m >= RUMP_MUL_MIN).
-    const rump_Cr::Matrix{Float64}
-    const rump_Ci::Matrix{Float64}
-    const rump_Mr::Matrix{Float64}
-    const rump_Mi::Matrix{Float64}
-    const rump_Rr::Matrix{Float64}
-    const rump_Ri::Matrix{Float64}
-    const rump_Pr::Matrix{Float64}
-    const rump_Pi::Matrix{Float64}
+    const rump_ws::RumpComplexWorkspace
     # Instruction sequences + size, kept so `arb` can be built lazily.
     const seq_eval::InstructionSequence
     const seq_jac::InstructionSequence
@@ -743,7 +695,6 @@ function CertificationCache(F::System)
     m, n = size(F)
     m == n || throw(ArgumentError("We can only certify solutions to square systems."))
     seq_eval, seq_jac = instruction_sequences(F)
-    rm = m >= RUMP_MUL_MIN ? m : 0
     return CertificationCache(
         F,
         Interpreter(Vector{IComplexF64}, seq_eval),
@@ -764,14 +715,7 @@ function CertificationCache(F::System)
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
         zeros(IComplexF64, m),
-        Matrix{Float64}(undef, rm, rm),
-        Matrix{Float64}(undef, rm, rm),
-        Matrix{Float64}(undef, rm, rm),
-        Matrix{Float64}(undef, rm, rm),
-        Matrix{Float64}(undef, rm, rm),
-        Matrix{Float64}(undef, rm, rm),
-        Matrix{Float64}(undef, rm, rm),
-        Matrix{Float64}(undef, rm, rm),
+        RumpComplexWorkspace(m),
         seq_eval,
         seq_jac,
         m,
@@ -828,109 +772,11 @@ function cache_pool(caches::Vector{CertificationCache})::Channel{CertificationCa
     return pool
 end
 
-# Matrix multiply via muladd; faster than generic `*` for interval elements.
-function sqr_mul!(C::AbstractVecOrMat{<:Number}, A::AbstractMatrix{<:Number}, B::AbstractVecOrMat{<:Number})
-    n = size(A, 1)
-    C .= zero(eltype(C))
-    @inbounds for j in 1:size(B, 2)
-        for k in 1:n
-            bkj = B[k, j]
-            for i in 1:n
-                C[i, j] = muladd(A[i, k], bkj, C[i, j])
-            end
-        end
-    end
-    return C
-end
-
 function all2(f::F, a::AbstractVector, b::AbstractVector) where {F}
     @inbounds for i in eachindex(a, b)
         f(a[i], b[i]) || return false
     end
     return true
-end
-
-# Rigorous Rump midpoint-radius BLAS-3 interval matrix multiply for `M = C * B`
-# without rounding-mode switches (thread-safe, zero allocations). Falls back to
-# scalar `sqr_mul!` if any input or intermediate is non-finite.
-function sqr_mul_rump!(
-        M::Matrix{IComplexF64},
-        C::Matrix{ComplexF64},
-        B::Matrix{IComplexF64},
-        cache::CertificationCache,
-    )::Matrix{IComplexF64}
-    n = size(C, 1)
-    n < RUMP_MUL_MIN && return sqr_mul!(M, C, B)
-
-    Cr = cache.rump_Cr
-    Ci = cache.rump_Ci
-    Mr = cache.rump_Mr
-    Mi = cache.rump_Mi
-    Rr = cache.rump_Rr
-    Ri = cache.rump_Ri
-    Pr = cache.rump_Pr
-    Pi = cache.rump_Pi
-
-    @inbounds for j in 1:n, i in 1:n
-        cij = C[i, j]
-        cr, ci = real(cij), imag(cij)
-        bij = B[i, j]
-        bre, bim = real(bij), imag(bij)
-        mr, rr = mid(bre), rad(bre)
-        mi, ri = mid(bim), rad(bim)
-        if !(isfinite(cr) && isfinite(ci) && isfinite(mr) && isfinite(mi) && isfinite(rr) && isfinite(ri))
-            return sqr_mul!(M, C, B)
-        end
-        Cr[i, j] = cr
-        Ci[i, j] = ci
-        Mr[i, j] = mr
-        Mi[i, j] = mi
-        Rr[i, j] = rr
-        Ri[i, j] = ri
-    end
-
-    # Midpoint products: Pr ≈ Cr*Mr - Ci*Mi, Pi ≈ Cr*Mi + Ci*Mr
-    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Mr, 0.0, Pr)
-    LinearAlgebra.BLAS.gemm!('N', 'N', -1.0, Ci, Mi, 1.0, Pr)
-    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Mi, 0.0, Pi)
-    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Ci, Mr, 1.0, Pi)
-
-    # Fold midpoint roundoff γ_{2n+2} * |M| into radii (2n+2 covers any BLAS K-panel
-    # or sequential beta=1.0 accumulation across both gemm! calls) and reuse Mr/Mi.
-    u = 0.5 * eps(Float64)
-    twonp2u = Float64(2 * n + 2) * u
-    γ = nextfloat(twonp2u / (1.0 - twonp2u))
-    @inbounds for j in 1:n, i in 1:n
-        Cr[i, j] = abs(Cr[i, j])
-        Ci[i, j] = abs(Ci[i, j])
-        Rr[i, j] = nextfloat(Rr[i, j] + nextfloat(γ * abs(Mr[i, j])))
-        Ri[i, j] = nextfloat(Ri[i, j] + nextfloat(γ * abs(Mi[i, j])))
-    end
-
-    # Radius products: Er = |Cr|*Sr + |Ci|*Si (into Mr), Ei = |Cr|*Si + |Ci|*Sr (into Mi)
-    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Rr, 0.0, Mr)
-    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Ci, Ri, 1.0, Mr)
-    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Cr, Ri, 0.0, Mi)
-    LinearAlgebra.BLAS.gemm!('N', 'N', 1.0, Ci, Rr, 1.0, Mi)
-
-    # Inflate by (1 - γ_{2n+2})^{-1} and gradual-underflow slack so round-to-nearest Er/Ei is an upper bound.
-    ϕ = nextfloat(1.0 + 2.0 * twonp2u)
-    uf = Float64(4 * n + 8) * floatmin(Float64)
-    @inbounds for j in 1:n, i in 1:n
-        pr = Pr[i, j]
-        pi = Pi[i, j]
-        er = nextfloat(ϕ * Mr[i, j] + uf)
-        ei = nextfloat(ϕ * Mi[i, j] + uf)
-        lo_r = prevfloat(pr - er)
-        hi_r = nextfloat(pr + er)
-        lo_i = prevfloat(pi - ei)
-        hi_i = nextfloat(pi + ei)
-        if !(isfinite(lo_r) && isfinite(hi_r) && isfinite(lo_i) && isfinite(hi_i))
-            return sqr_mul!(M, C, B)
-        end
-        M[i, j] = IComplexF64(Interval(lo_r, hi_r), Interval(lo_i, hi_i))
-    end
-    return M
 end
 
 # The Float64 Krawczyk test of the ε-inflated box `x₀` around `x̃₀` with preconditioner
@@ -1001,7 +847,7 @@ function ε_inflation_krawczyk(
     end
     enclose_jacobian! =
         (J_x₀, x₀) -> execute!(cert_cache.u_scratch, J_x₀, cert_cache.jac_interpreter_F64, x₀, ip)
-    precondition! = (M, C, J_x₀) -> sqr_mul_rump!(M, C, J_x₀, cert_cache)
+    precondition! = (M, C, J_x₀) -> sqr_mul_rump!(M, C, J_x₀, cert_cache.rump_ws)
     x₁ = cert_cache.x₁
     x₀ = cert_cache.x₀
     certified, is_real = krawczyk_test!(

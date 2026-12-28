@@ -3,6 +3,7 @@ using JET: JET
 using HomotopyContinuationCore: HomotopyContinuationCore
 using MonodromyHomotopy: MonodromyHomotopy
 using StraightLinePrograms: StraightLinePrograms
+using CertifiedIntervals: CertifiedIntervals
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry
 using StrictMode: StrictMode
@@ -19,7 +20,7 @@ const TARGETS = (
     Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
     Base.get_extension(Cert, :MonodromyHomotopyExt),
 )
-const INHERITED_OWNERS = (HomotopyContinuationCore, MonodromyHomotopy, StraightLinePrograms)
+const INHERITED_OWNERS = (HomotopyContinuationCore, MonodromyHomotopy, StraightLinePrograms, CertifiedIntervals)
 
 # `IteratorCertification(; extended_certificate::Bool = false, ...)` intentionally
 # lifts a runtime `Bool` into the certificate type parameter `C` at the public

@@ -434,7 +434,7 @@ function project(
         return Arblib.get_d(a, RoundDown), Arblib.get_d(b, RoundUp)
     end
     I = enclosure(cert)::AcbMatrix
-    re = real(IComplexF64(Arblib.ref(I, coordinate, 1), a, b))
+    re = real(acb_to_icomplex(Arblib.ref(I, coordinate, 1), a, b))
     return re.lo, re.hi
 end
 

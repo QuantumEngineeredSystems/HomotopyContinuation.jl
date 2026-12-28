@@ -80,6 +80,12 @@ end
 
 @inline op_stop() = nothing
 
+"""
+    op_cb(x)
+
+Cube of `x`. Overloaded by interval backends to preserve monotonicity on zero-straddling
+boxes.
+"""
 @inline op_cb(x) = x * x * x
 @inline function op_cb(z::Complex)
     x, y = reim(z)
@@ -186,6 +192,12 @@ end
     return y
 end
 
+"""
+    op_pow_int(x, p::Integer)
+
+Integer power `x^p` evaluated by binary exponentiation. Overloaded by interval backends
+for tight power enclosures.
+"""
 @inline function op_pow_int(x, p::Integer)
     p == 0 && return one(x)
     return p > 0 ? op_pow_int_pos(x, p) : op_inv(op_pow_int_pos(x, -p))
