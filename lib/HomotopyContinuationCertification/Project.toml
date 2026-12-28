@@ -5,6 +5,7 @@ authors = ["Orjan Ameye"]
 
 [deps]
 Arblib = "fb37089c-8514-4489-9461-98f9c8763369"
+CertifiedIntervals = "f8213ed7-b305-4e58-8430-c7b68c461fd3"
 EnumX = "4e289a0a-7415-4d19-859d-a7e5c4648b56"
 HomotopyContinuationCore = "1bdbf0d9-067e-413a-8259-3dacbdd7a4d1"
 IntervalTrees = "524e6230-43b7-53ae-be76-1e9e4d08d11b"
@@ -27,6 +28,7 @@ MonodromyHomotopyExt = "MonodromyHomotopy"
 NumericalAlgebraicGeometryExt = "NumericalAlgebraicGeometry"
 
 [sources]
+CertifiedIntervals = {path = "../CertifiedIntervals"}
 StraightLinePrograms = {path = "../StraightLinePrograms"}
 HomotopyContinuationCore = {path = "../HomotopyContinuationCore"}
 
@@ -35,6 +37,7 @@ Adapt = "4"
 HomotopyContinuationCore = "0.1"
 MonodromyHomotopy = "0.1"
 Arblib = "1"
+CertifiedIntervals = "0.1"
 EnumX = "1"
 IntervalTrees = "1"
 KernelAbstractions = "0.10"

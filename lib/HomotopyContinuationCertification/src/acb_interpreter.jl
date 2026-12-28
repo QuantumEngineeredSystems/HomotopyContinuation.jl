@@ -121,8 +121,6 @@ function Base.show(io::IO, I::AcbInterpreter)
 end
 
 # An interval tape encloses the exact constant, so that it evaluates the system as given.
-tape_constant(::Type{IComplexF64}, ::ComplexF64, exact::Complex{Rational{BigInt}}) =
-    IComplexF64(exact)
 
 function AcbInterpreter(seq::InstructionSequence; prec::Int = 128)
     return AcbInterpreter(InPlaceInterpreter(AcbBackend(prec), seq))

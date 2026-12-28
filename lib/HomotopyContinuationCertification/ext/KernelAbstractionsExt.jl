@@ -8,6 +8,7 @@ using HomotopyContinuationCore:
     next_progress!
 import HomotopyContinuationCore: path_worker
 using StraightLinePrograms: compile_device_program, execute_runs_alg_soa!
+using CertifiedIntervals: IComplexF64, sqr_mul!
 using HomotopyContinuationCertification:
     HomotopyContinuationCertification as HCC,
     ExtendedSolutionCertificate, Certification, CertificationCache
@@ -186,7 +187,7 @@ end
         end
         x₁ = view(x1_buf, p, :)
         certified, is_real = HCC.krawczyk_test!(
-            enclose_residual!, enclose_jacobian!, HCC.sqr_mul!,
+            enclose_residual!, enclose_jacobian!, sqr_mul!,
             x₁, view(x0_buf, p, :), view(dx0_ic, p, :), view(r0_ic, p, :), view(δx_ic, p, :),
             view(J_ic, p, :, :), view(M_ic, p, :, :), x̃, C,
         )
@@ -256,30 +257,30 @@ function run_cert_gpu_batches!(
 
     x_d = KA.allocate(backend, ComplexF64, (bsize, n))
     C_d = KA.allocate(backend, ComplexF64, (bsize, n, n))
-    x0_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
-    x1_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
+    x0_d = KA.allocate(backend, IComplexF64, (bsize, n))
+    x1_d = KA.allocate(backend, IComplexF64, (bsize, n))
     flags_d = KA.allocate(backend, UInt8, bsize)
     tape_c64_d = KA.allocate(backend, ComplexF64, (bsize, tape_c64_len))
-    tape_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, tape_ic_len))
+    tape_ic_d = KA.allocate(backend, IComplexF64, (bsize, tape_ic_len))
     u_c64_d = KA.allocate(backend, ComplexF64, (bsize, n))
     J_c64_d = KA.allocate(backend, ComplexF64, (bsize, n, n))
     ipiv_d = KA.allocate(backend, Int, (bsize, n))
-    r0_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
-    dx0_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
-    δx_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n))
-    J_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n, n))
-    M_ic_d = KA.allocate(backend, HCC.IComplexF64, (bsize, n, n))
+    r0_ic_d = KA.allocate(backend, IComplexF64, (bsize, n))
+    dx0_ic_d = KA.allocate(backend, IComplexF64, (bsize, n))
+    δx_ic_d = KA.allocate(backend, IComplexF64, (bsize, n))
+    J_ic_d = KA.allocate(backend, IComplexF64, (bsize, n, n))
+    M_ic_d = KA.allocate(backend, IComplexF64, (bsize, n, n))
 
     x_h = zeros(ComplexF64, bsize, n)
     flags_h = Vector{UInt8}(undef, bsize)
-    x0_h = Matrix{HCC.IComplexF64}(undef, bsize, n)
-    x1_h = Matrix{HCC.IComplexF64}(undef, bsize, n)
+    x0_h = Matrix{IComplexF64}(undef, bsize, n)
+    x1_h = Matrix{IComplexF64}(undef, bsize, n)
     need_ext = CertT === ExtendedSolutionCertificate
     xtilde_h = need_ext ? Matrix{ComplexF64}(undef, bsize, n) : Matrix{ComplexF64}(undef, 0, 0)
     C_h = need_ext ? Array{ComplexF64, 3}(undef, bsize, n, n) : Array{ComplexF64, 3}(undef, 0, 0, 0)
 
-    x0_tmp = Vector{HCC.IComplexF64}(undef, n)
-    x1_tmp = Vector{HCC.IComplexF64}(undef, n)
+    x0_tmp = Vector{IComplexF64}(undef, n)
+    x1_tmp = Vector{IComplexF64}(undef, n)
     xtilde_tmp = Vector{ComplexF64}(undef, n)
     C_tmp = Matrix{ComplexF64}(undef, n, n)
     fallback_idxs = Int[]
@@ -393,8 +394,8 @@ function HCC.certify_all!(
         )
     end
     np = length(HCC.complexF64_params(p))
-    eval_ic_consts = Vector{HCC.IComplexF64}(cache.eval_interpreter_F64.tape[seq_eval.constants_range])
-    jac_ic_consts = Vector{HCC.IComplexF64}(cache.jac_interpreter_F64.tape[seq_jac.constants_range])
+    eval_ic_consts = Vector{IComplexF64}(cache.eval_interpreter_F64.tape[seq_eval.constants_range])
+    jac_ic_consts = Vector{IComplexF64}(cache.jac_interpreter_F64.tape[seq_jac.constants_range])
     jac_c64_h = build_cert_slp(seq_jac, prog_jac, copy(seq_jac.constants), n, np)
     eval_ic_h = build_cert_slp(seq_eval, prog_eval, eval_ic_consts, n, np)
     jac_ic_h = build_cert_slp(seq_jac, prog_jac, jac_ic_consts, n, np)

@@ -1,13 +1,26 @@
-# Interval arithmetic for solution certification following Mayer, "Interval Analysis".
-# The arithmetic follows IntervalArithmetic.jl
-# (https://github.com/JuliaIntervals/IntervalArithmetic.jl), MIT "Expat" licensed.
+# Outward-rounded IEEE-754 interval arithmetic following Mayer, "Interval Analysis"
+# and IntervalArithmetic.jl (MIT "Expat" licensed).
 
+"""
+    Interval{T<:Real}
+
+Closed outward-rounded real interval `[lo, hi]` with endpoints of type `T`.
+Does not subtype `Real` or `Number` to avoid method invalidations and ambiguities.
+"""
 struct Interval{T <: Real}
     lo::T
     hi::T
 end
 
+"""
+    IntervalF64
+
+Alias for `Interval{Float64}`.
+"""
+const IntervalF64 = Interval{Float64}
+
 Interval{T}(a::T) where {T <: Real} = Interval(a, a)
+
 # Comparisons of a float with a `Rational`, `BigFloat`, `Integer` or `Irrational` are
 # exact, so stepping outward from `T(a)` until they hold encloses `a` however
 # `T(a)` rounded; a conversion that rounds twice is off by more than one ulp.
@@ -62,46 +75,113 @@ Base.convert(::Type{Interval{T}}, a::Real) where {T} = Interval{T}(a)
 
 # `power_by_squaring` copies its argument for the exponent one.
 Base.copy(a::Interval) = a
+Base.broadcastable(a::Interval) = Ref(a)
 Base.hash(x::Interval, h::UInt) = hash(x.hi, hash(x.lo, h))
 Base.:(==)(a::Interval, b::Interval) = a.lo == b.lo && a.hi == b.hi
 Base.eltype(::Interval{T}) where {T} = T
+Base.eltype(::Type{Interval{T}}) where {T} = T
+@inline Base.iszero(a::Interval) = iszero(a.lo) && iszero(a.hi)
 
 Base.promote_rule(::Type{Interval{T}}, ::Type{Interval{S}}) where {T <: Real, S <: Real} =
     Interval{promote_type(T, S)}
 Base.promote_rule(::Type{Interval{T}}, ::Type{S}) where {T <: Real, S <: Real} =
     Interval{promote_type(T, S)}
 
-round_up(a::AbstractFloat) = nextfloat(a)
-round_down(a::AbstractFloat) = prevfloat(a)
+"""
+    round_up(a::AbstractFloat)
+
+Step one ulp upward (`nextfloat(a)`), enclosing any single rounded floating-point result
+from above.
+"""
+@inline round_up(a::AbstractFloat) = nextfloat(a)
+
+"""
+    round_down(a::AbstractFloat)
+
+Step one ulp downward (`prevfloat(a)`), enclosing any single rounded floating-point result
+from below.
+"""
+@inline round_down(a::AbstractFloat) = prevfloat(a)
+
 macro round(a, b)
     return :(Interval(round_down($(esc(a))), round_up($(esc(b)))))
 end
 
-mid(a::Interval) = (a.lo + a.hi) / 2
-diam(a::Interval) = round_up(a.hi - a.lo)
+"""
+    mid(a)
 
-function rad(a::Interval)
+Midpoint of an [`Interval`](@ref) or [`IComplex`](@ref).
+"""
+@inline mid(a::Interval) = (a.lo + a.hi) / 2
+
+"""
+    diam(a)
+
+Upper bound on the diameter of an [`Interval`](@ref) or [`IComplex`](@ref).
+"""
+@inline diam(a::Interval) = round_up(a.hi - a.lo)
+
+"""
+    rad(a)
+
+Upper bound on the radius `max(mid(a) - a.lo, a.hi - mid(a))` of an [`Interval`](@ref) or
+[`IComplex`](@ref).
+"""
+@inline function rad(a::Interval)
     m = mid(a)
     return round_up(max(m - a.lo, a.hi - m))
 end
-mag(a::Interval) = max(abs(a.lo), abs(a.hi))
 
-function mig(a::Interval{T}) where {T}
+"""
+    mag(a)
+
+Magnitude `max(|a.lo|, |a.hi|)` of an [`Interval`](@ref), or componentwise max magnitude
+of an [`IComplex`](@ref).
+"""
+@inline mag(a::Interval) = max(abs(a.lo), abs(a.hi))
+
+"""
+    mig(a::Interval)
+
+Mignitude `min_{x in a} |x|` of an [`Interval`](@ref) (`0` if `0 in a`).
+"""
+@inline function mig(a::Interval{T}) where {T}
     zero(T) ∈ a && return zero(T)
     return min(abs(a.lo), abs(a.hi))
 end
-hull(a::Interval, b::Interval) = Interval(min(a.lo, b.lo), max(a.hi, b.hi))
 
-Base.issubset(a::Interval, b::Interval) = (a.lo ≥ b.lo) && (a.hi ≤ b.hi)
-isinterior(a::Interval, b::Interval) = (a.lo > b.lo) && (a.hi < b.hi)
-Base.isdisjoint(a::Interval, b::Interval) = (b.hi < a.lo) || (a.hi < b.lo)
-function Base.intersect(a::Interval, b::Interval)
+"""
+    hull(a::Interval, b::Interval)
+
+Smallest [`Interval`](@ref) enclosing both `a` and `b`.
+"""
+@inline hull(a::Interval, b::Interval) = Interval(min(a.lo, b.lo), max(a.hi, b.hi))
+
+@inline Base.issubset(a::Interval, b::Interval) = (a.lo ≥ b.lo) && (a.hi ≤ b.hi)
+
+"""
+    isinterior(a, b) -> Bool
+
+Return `true` when `a` lies strictly inside `b` (`a.lo > b.lo && a.hi < b.hi` on every
+real and imaginary component).
+"""
+@inline isinterior(a::Interval, b::Interval) = (a.lo > b.lo) && (a.hi < b.hi)
+
+@inline Base.isdisjoint(a::Interval, b::Interval) = (b.hi < a.lo) || (a.hi < b.lo)
+@inline function Base.intersect(a::Interval, b::Interval)
     c = Interval(max(a.lo, b.lo), min(a.hi, b.hi))
     c.lo ≤ c.hi || return Interval(convert(eltype(c), NaN))
     return c
 end
-Base.isempty(a::Interval) = isnan(a.lo) || isnan(a.hi)
-Base.in(x::Number, a::Interval) = a.lo ≤ x ≤ a.hi
+@inline Base.isempty(a::Interval) = isnan(a.lo) || isnan(a.hi)
+@inline Base.in(x::Number, a::Interval) = a.lo ≤ x ≤ a.hi
+
+"""
+    isbounded(a) -> Bool
+
+Return `true` when all endpoints of `a` are finite (non-`NaN`, non-`Inf`).
+"""
+@inline isbounded(a::Interval) = isfinite(a.lo) && isfinite(a.hi)
 
 function Base.show(io::IO, a::Interval)
     print(io, mid(a), " ± ")
@@ -109,26 +189,26 @@ function Base.show(io::IO, a::Interval)
 end
 Base.print(io::IO, a::Interval) = print(io, mid(a), " ± ", rad(a))
 
-Base.zero(::Interval{T}) where {T} = Interval(zero(T))
-Base.zero(::Type{Interval{T}}) where {T} = Interval(zero(T))
-Base.one(::Interval{T}) where {T} = Interval(one(T))
-Base.one(::Type{Interval{T}}) where {T} = Interval(one(T))
+@inline Base.zero(::Interval{T}) where {T} = Interval(zero(T))
+@inline Base.zero(::Type{Interval{T}}) where {T} = Interval(zero(T))
+@inline Base.one(::Interval{T}) where {T} = Interval(one(T))
+@inline Base.one(::Type{Interval{T}}) where {T} = Interval(one(T))
 
-Base.:+(a::Interval) = a
-Base.:+(a::Interval, b::Real) = @round(a.lo + b, a.hi + b)
-Base.:+(b::Real, a::Interval) = a + b
-Base.:+(a::Interval, b::Interval) = @round(a.lo + b.lo, a.hi + b.hi)
+@inline Base.:+(a::Interval) = a
+@inline Base.:+(a::Interval, b::Real) = @round(a.lo + b, a.hi + b)
+@inline Base.:+(b::Real, a::Interval) = a + b
+@inline Base.:+(a::Interval, b::Interval) = @round(a.lo + b.lo, a.hi + b.hi)
 
-Base.:-(a::Interval) = Interval(-a.hi, -a.lo)
-Base.:-(a::Interval, b::Real) = @round(a.lo - b, a.hi - b)
-Base.:-(b::Real, a::Interval) = @round(b - a.hi, b - a.lo)
-Base.:-(a::Interval, b::Interval) = @round(a.lo - b.hi, a.hi - b.lo)
+@inline Base.:-(a::Interval) = Interval(-a.hi, -a.lo)
+@inline Base.:-(a::Interval, b::Real) = @round(a.lo - b, a.hi - b)
+@inline Base.:-(b::Real, a::Interval) = @round(b - a.hi, b - a.lo)
+@inline Base.:-(a::Interval, b::Interval) = @round(a.lo - b.hi, a.hi - b.lo)
 
-function Base.:*(x::Real, a::Interval)
+@inline function Base.:*(x::Real, a::Interval)
     # 0 * [NaN] and 0 * ∞ are indeterminate, so the zero product needs both factors
     # finite; the general path below then yields NaN.
     isempty(a) && return Interval(a.lo * x, a.hi * x)
-    if (iszero(x) && isfinite(a.lo) && isfinite(a.hi)) || (iszero(a) && isfinite(x))
+    if (iszero(x) && isbounded(a)) || (iszero(a) && isfinite(x))
         return Interval(zero(a.lo * x))
     end
     if x ≥ 0.0
@@ -137,8 +217,11 @@ function Base.:*(x::Real, a::Interval)
         return @round(a.hi * x, a.lo * x)
     end
 end
-Base.:*(a::Interval, x::Real) = x * a
-function Base.:*(a::Interval, b::Interval)
+@inline Base.:*(a::Interval, x::Real) = x * a
+@inline function Base.:*(a::Interval, b::Interval)
+    if (iszero(a) && isbounded(b)) || (iszero(b) && isbounded(a))
+        return Interval(zero(a.lo * b.lo))
+    end
     if b.lo >= zero(b.lo)
         a.lo >= zero(a.lo) && return @round(a.lo * b.lo, a.hi * b.hi)
         a.hi <= zero(a.hi) && return @round(a.lo * b.hi, a.hi * b.lo)
@@ -156,7 +239,7 @@ end
 
 # Each endpoint is one `fma`, rounded once, so one ulp of widening encloses it; `muladd`
 # may round twice, which under cancellation is many ulps of the result.
-function Base.muladd(a::Interval, b::Interval, c::Interval)
+@inline function Base.muladd(a::Interval, b::Interval, c::Interval)
     lo = let
         lo1 = fma(a.lo, b.lo, c.lo)
         lo2 = fma(a.lo, b.hi, c.lo)
@@ -173,7 +256,7 @@ function Base.muladd(a::Interval, b::Interval, c::Interval)
     end
     return Interval(lo, hi)
 end
-function Base.muladd(a::Interval{T}, b::T, c::Interval) where {T}
+@inline function Base.muladd(a::Interval{T}, b::T, c::Interval) where {T}
     lo = let
         lo1 = fma(a.lo, b, c.lo)
         lo2 = fma(a.hi, b, c.lo)
@@ -186,7 +269,7 @@ function Base.muladd(a::Interval{T}, b::T, c::Interval) where {T}
     end
     return Interval(lo, hi)
 end
-function Base.muladd(a::T, b::Interval{T}, c::Interval) where {T}
+@inline function Base.muladd(a::T, b::Interval{T}, c::Interval) where {T}
     lo = let
         lo1 = fma(a, b.lo, c.lo)
         lo2 = fma(a, b.hi, c.lo)
@@ -199,13 +282,16 @@ function Base.muladd(a::T, b::Interval{T}, c::Interval) where {T}
     end
     return Interval(lo, hi)
 end
+@inline function Base.muladd(a::T, b::T, c::Interval{T}) where {T <: AbstractFloat}
+    return Interval(round_down(fma(a, b, c.lo)), round_up(fma(a, b, c.hi)))
+end
 
-function Base.inv(a::Interval{T}) where {T <: Real}
-    zero(T) ∈ a && return Interval(convert(T, NaN))
+@inline function Base.inv(a::Interval{T}) where {T <: Real}
+    (isempty(a) || zero(T) ∈ a) && return Interval(convert(T, NaN))
     return @round(inv(a.hi), inv(a.lo))
 end
 
-function Base.:/(a::Interval{T}, x::T) where {T <: Real}
+@inline function Base.:/(a::Interval{T}, x::T) where {T <: Real}
     (iszero(x) || !isfinite(x) || isempty(a)) && return Interval(convert(T, NaN))
     iszero(a) && return zero(Interval{T})
     if x ≥ 0.0
@@ -214,7 +300,7 @@ function Base.:/(a::Interval{T}, x::T) where {T <: Real}
         return @round(a.hi / x, a.lo / x)
     end
 end
-function Base.:/(a::Interval{T}, b::Interval{T}) where {T <: Real}
+@inline function Base.:/(a::Interval{T}, b::Interval{T}) where {T <: Real}
     S = typeof(a.lo / b.lo)
     # `0 ∈ b` (including `b == [0,0]`) makes `a / b` indeterminate, so the
     # zero-numerator fast path applies only when `b` is bounded away from zero.
@@ -228,25 +314,35 @@ function Base.:/(a::Interval{T}, b::Interval{T}) where {T <: Real}
         a.lo >= zero(T) && return @round(a.hi / b.hi, a.lo / b.lo)
         a.hi <= zero(T) && return @round(a.hi / b.lo, a.lo / b.hi)
         return @round(a.hi / b.hi, a.lo / b.hi)  # zero(T) ∈ a
-    else   # b contains zero → indeterminate (this covers b == [0,0])
+    else   # b contains zero -> indeterminate (this covers b == [0,0])
         return Interval(convert(S, NaN))
     end
 end
 
-function sqr(a::Interval{T}) where {T <: Real}
+"""
+    sqr(a::Interval)
+
+Tight outward-rounded square `a^2`, preserving exact non-negativity (`lo >= 0`) on
+zero-straddling intervals.
+"""
+@inline function sqr(a::Interval{T}) where {T <: Real}
+    isempty(a) && return a
+    iszero(a) && return zero(a)
     if a.lo ≥ zero(T)
-        return @round(a.lo^2, a.hi^2)
+        return Interval(max(zero(T), round_down(a.lo^2)), round_up(a.hi^2))
     elseif a.hi ≤ zero(T)
-        return @round(a.hi^2, a.lo^2)
+        return Interval(max(zero(T), round_down(a.hi^2)), round_up(a.lo^2))
     end
-    return @round(mig(a)^2, mag(a)^2)
+    return Interval(zero(T), round_up(mag(a)^2))
 end
 Base.literal_pow(::typeof(^), a::Interval, ::Val{2}) = sqr(a)
 
 function Base.:^(x::Interval, n::Integer)
-    n == 0 && return one(x)   # x^0 ≡ 1 for every x (including 0 ∈ x)
+    n == 0 && return one(x)   # x^0 == 1 for every x (including 0 ∈ x)
     n < 0 && return inv(x^(-n))
     isempty(x) && return x
+    n == 1 && return x
+    n == 2 && return sqr(x)
     if iseven(n) && 0 ∈ x
         return hull(
             zero(x),
@@ -263,6 +359,12 @@ function Base.:^(x::Interval, n::Integer)
     end
 end
 
+"""
+    IComplex{T} <: Number
+
+Rectangular complex interval `re + im * i` with outward-rounded [`Interval{T}`](@ref)
+components.
+"""
 struct IComplex{T} <: Number
     re::Interval{T}
     im::Interval{T}
@@ -283,7 +385,13 @@ Base.complex(x::Real, y::Interval) = IComplex(x, y)
 Base.complex(x::Interval, y::Interval) = IComplex(x, y)
 Base.complex(x::IComplex) = x
 
+"""
+    IComplexF64
+
+Alias for `IComplex{Float64}`.
+"""
 const IComplexF64 = IComplex{Float64}
+
 IComplex{T}(x::Complex{S}) where {T <: Real, S <: Real} =
     IComplex(Interval{T}(real(x)), Interval{T}(imag(x)))
 IComplex{T}(x::IComplex{S}) where {T <: Real, S <: Real} =
@@ -401,6 +509,7 @@ function Base.log(a::Interval{Float64})::Interval{Float64}
 end
 
 function Base.cosh(a::Interval{Float64})::Interval{Float64}
+    isempty(a) && return a
     a.lo ≥ 0.0 && return Interval(enclose(cosh(a.lo)).lo, enclose(cosh(a.hi)).hi)
     a.hi ≤ 0.0 && return Interval(enclose(cosh(a.hi)).lo, enclose(cosh(a.lo)).hi)
     # `cosh ≥ 1` everywhere, with equality at 0 ∈ a.
@@ -440,6 +549,34 @@ function Base.cos(a::Interval{Float64})::Interval{Float64}
         1.0 : min(ends.hi, 1.0)
     return Interval(lo, hi)
 end
+
+function Base.tan(a::Interval{Float64})::Interval{Float64}
+    isempty(a) && return a
+    (!isfinite(a.lo) || !isfinite(a.hi)) && return Interval(NaN)
+    diam(a) ≥ PI.lo && return Interval(NaN)
+    meets_lattice(a.lo, a.hi, HALF_PI, PI) && return Interval(NaN)
+    lo = enclose(tan(a.lo)).lo
+    hi = enclose(tan(a.hi)).hi
+    lo <= hi || return Interval(NaN)
+    return Interval(lo, hi)
+end
+
+function Base.tanh(a::Interval{Float64})::Interval{Float64}
+    isempty(a) && return a
+    return Interval(max(enclose(tanh(a.lo)).lo, -1.0), min(enclose(tanh(a.hi)).hi, 1.0))
+end
+
+function Base.asin(a::Interval{Float64})::Interval{Float64}
+    (isempty(a) || a.lo < -1.0 || a.hi > 1.0) && return Interval(NaN)
+    return Interval(enclose(asin(a.lo)).lo, enclose(asin(a.hi)).hi)
+end
+
+function Base.acos(a::Interval{Float64})::Interval{Float64}
+    (isempty(a) || a.lo < -1.0 || a.hi > 1.0) && return Interval(NaN)
+    return Interval(enclose(acos(a.hi)).lo, enclose(acos(a.lo)).hi)
+end
+
+Base.:^(a::Interval{Float64}, b::Interval{Float64})::Interval{Float64} = exp(b * log(a))
 
 # √z = u + i·sign(Im z)·v; only the well-conditioned difference is evaluated and the
 # other root comes from 2uv = Im z. A box meeting the negative real axis is empty.
@@ -542,48 +679,33 @@ end
 # An integer exponent goes through `power_by_squaring` instead, with no branch cut.
 Base.:^(z::IComplex{Float64}, w::IComplex{Float64})::IComplex{Float64} = exp(w * log(z))
 
-mid(z::IComplex) = Complex(mid(real(z)), mid(imag(z)))
-diam(z::IComplex) = max(diam(real(z)), diam(imag(z)))
-rad(z::IComplex) = max(rad(real(z)), rad(imag(z)))
-mag(z::IComplex) = max(mag(real(z)), mag(imag(z)))
-isinterior(a::IComplex, b::IComplex) =
+@inline mid(z::IComplex) = Complex(mid(real(z)), mid(imag(z)))
+@inline diam(z::IComplex) = max(diam(real(z)), diam(imag(z)))
+@inline rad(z::IComplex) = max(rad(real(z)), rad(imag(z)))
+@inline mag(z::IComplex) = max(mag(real(z)), mag(imag(z)))
+@inline isinterior(a::IComplex, b::IComplex) =
     isinterior(real(a), real(b)) && isinterior(imag(a), imag(b))
-Base.issubset(a::IComplex, b::IComplex) = real(a) ⊆ real(b) && imag(a) ⊆ imag(b)
-Base.isdisjoint(a::IComplex, b::IComplex) =
+@inline Base.issubset(a::IComplex, b::IComplex) = real(a) ⊆ real(b) && imag(a) ⊆ imag(b)
+@inline Base.isdisjoint(a::IComplex, b::IComplex) =
     isdisjoint(real(a), real(b)) || isdisjoint(imag(a), imag(b))
-Base.intersect(a::IComplex, b::IComplex) =
+@inline Base.intersect(a::IComplex, b::IComplex) =
     IComplex(intersect(real(a), real(b)), intersect(imag(a), imag(b)))
-Base.in(x::Number, a::IComplex) = in(real(x), real(a)) && in(imag(x), imag(a))
-isbounded(a::Interval) = isfinite(a.lo) && isfinite(a.hi)
-isbounded(z::IComplex) = isbounded(real(z)) && isbounded(imag(z))
+@inline Base.in(x::Number, a::IComplex) = in(real(x), real(a)) && in(imag(x), imag(a))
+@inline isbounded(z::IComplex) = isbounded(real(z)) && isbounded(imag(z))
 
-function inf_norm_bound(A::AbstractMatrix{IComplex{T}}) where {T}
-    m, n = size(A)
-    m == 0 && return zero(T)
-    if T <: AbstractFloat
-        bound = zero(T)
-        @inbounds for i in 1:m
-            s = zero(T)
-            for j in 1:n
-                s = s + mag(A[i, j])
-                s = isfinite(s) ? nextfloat(s) : s
-            end
-            if isnan(s)
-                return s
-            elseif s > bound
-                bound = s
-            end
-        end
-        prod = T(1.41422) * bound
-        return isfinite(prod) ? nextfloat(prod) : prod
-    end
-    bound = zero(T)
-    for i in 1:m
-        bᵢ = Interval(zero(T))
-        for j in 1:n
-            bᵢ += mag(A[i, j])
-        end
-        bound = max(bound, mag(bᵢ))
-    end
-    return 1.41422 * bound
+# StraightLinePrograms interpreter hooks for tight outward-rounded evaluation.
+@inline op_sqr(a::Interval) = sqr(a)
+@inline op_cb(a::Interval) = a^3
+@inline op_pow_int(a::Interval, p::Integer) = a^p
+@inline op_sqr(z::IComplex) = IComplex(sqr(real(z)) - sqr(imag(z)), 2.0 * (real(z) * imag(z)))
+
+function tape_constant(
+        ::Type{IntervalF64}, ::ComplexF64, exact::Complex{Rational{BigInt}},
+    )::IntervalF64
+    iszero(imag(exact)) || throw(
+        ArgumentError("Cannot load non-real constant $exact into a real IntervalF64 tape."),
+    )
+    return IntervalF64(real(exact))
 end
+tape_constant(::Type{IComplexF64}, ::ComplexF64, exact::Complex{Rational{BigInt}})::IComplexF64 =
+    IComplexF64(exact)

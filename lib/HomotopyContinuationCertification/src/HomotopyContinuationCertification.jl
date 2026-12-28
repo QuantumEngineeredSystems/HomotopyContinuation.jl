@@ -17,6 +17,11 @@ using ProgressMeter: ProgressMeter
 using LinearAlgebra: LinearAlgebra
 
 using Arblib: Arblib, AcbMatrix, AcbRef, AcbRefVector, AcbRefMatrix, ArbRef, Mag
+using CertifiedIntervals:
+    Interval, IComplexF64,
+    mid, rad, mag, isinterior, isbounded, sqr, inf_norm_bound,
+    RumpComplexWorkspace, sqr_mul!, sqr_mul_rump!,
+    SolutionRelation, box_contains_point, box_relation
 using EnumX: @enumx
 using IntervalTrees: IntervalTrees
 using PrecompileTools: @compile_workload
@@ -38,13 +43,12 @@ using StraightLinePrograms: InstructionSequence, Interpreter,
     AbstractTapeBackend, InPlaceInterpreter,
     execute!, execute_jacobian!, reset_tape!,
     check_tape_backend, op_sqr, has_real_coefficients, variable
-import StraightLinePrograms: allocate_tape, allocate_element, tape_constant,
+import StraightLinePrograms: allocate_tape, allocate_element,
     tape_set!, tape_constant!, tape_apply!
 
 import HomotopyContinuationCore: is_real, solution, solutions, real_solutions, nsolutions, clusters,
     statistics, return_code, path_worker
 
-include("interval_arithmetic.jl")
 include("interval_arblib.jl")
 include("acb_interpreter.jl")
 include("certification.jl")

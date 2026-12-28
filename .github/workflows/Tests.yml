@@ -63,6 +63,12 @@ jobs:
             project: lib/StraightLinePrograms/test
             script: lib/StraightLinePrograms/test/runtests.jl
             develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms")])'
+          - package: CertifiedIntervals
+            is_root: false
+            timeout: 30
+            project: lib/CertifiedIntervals/test
+            script: lib/CertifiedIntervals/test/runtests.jl
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/CertifiedIntervals")])'
           - package: HomotopyContinuationCore
             is_root: false
             timeout: 60
@@ -86,7 +92,7 @@ jobs:
             timeout: 120
             project: lib/HomotopyContinuationCertification/test
             script: lib/HomotopyContinuationCertification/test/runtests.jl
-            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
+            develop: 'Pkg.develop([PackageSpec(path="lib/DoubleDoubles"), PackageSpec(path="lib/StraightLinePrograms"), PackageSpec(path="lib/CertifiedIntervals"), PackageSpec(path="lib/HomotopyContinuationCore"), PackageSpec(path="lib/PolyhedralHomotopy"), PackageSpec(path="lib/MonodromyHomotopy"), PackageSpec(path="lib/NumericalAlgebraicGeometry"), PackageSpec(path="lib/HomotopyContinuationCertification")])'
           - package: NumericalAlgebraicGeometry
             is_root: false
             timeout: 120

@@ -5,6 +5,7 @@ using HomotopyContinuationCore: HomotopyContinuationCore
 using PolyhedralHomotopy: PolyhedralHomotopy
 using MonodromyHomotopy: MonodromyHomotopy
 using StraightLinePrograms: StraightLinePrograms
+using CertifiedIntervals: CertifiedIntervals
 using NumericalAlgebraicGeometry: NumericalAlgebraicGeometry as NAG
 using HomotopyContinuationCertification: HomotopyContinuationCertification as Cert
 using ExplicitImports: ExplicitImports
@@ -17,10 +18,10 @@ include(joinpath(@__DIR__, "..", "..", "..", "..", "test", "helpers", "explicit_
 test_explicit_imports(
     Cert;
     allow_unanalyzable = (
-        Cert.IteratorCertificationPhase, Cert.SolutionRelation, Cert.CertifiedMembershipCode,
+        Cert.IteratorCertificationPhase, Cert.CertifiedMembershipCode,
         Cert.AddSolutionCode,
     ),
-    qualified_owners = (HomotopyContinuationCore,),
+    qualified_owners = (HomotopyContinuationCore, CertifiedIntervals),
     extensions = (
         Base.get_extension(Cert, :NumericalAlgebraicGeometryExt),
         Base.get_extension(Cert, :MonodromyHomotopyExt),
@@ -30,6 +31,6 @@ test_explicit_imports(
     test_dir = dirname(@__DIR__),
     public_api_modules = (
         Cert, HomotopyContinuationCore, PolyhedralHomotopy, MonodromyHomotopy,
-        StraightLinePrograms, NAG,
+        StraightLinePrograms, CertifiedIntervals, NAG,
     ),
 )
