@@ -142,7 +142,7 @@ function cached_unit_roots(ev::SystemEvaluator)::Tuple{Vector{Arblib.Acb}, Vecto
         N = only(ev.degrees) + 1
         ωs = unit_roots(N)
         ev.unit_roots_arb = ωs
-        ev.unit_roots_ic64 = IComplexF64[IComplexF64(w) for w in ωs]
+        ev.unit_roots_ic64 = IComplexF64[Cert.acb_to_icomplex(w) for w in ωs]
     end
     return ev.unit_roots_arb, ev.unit_roots_ic64
 end
@@ -275,15 +275,14 @@ function enclosures(
     Cert.acb_execute!(u, arb_eval(ev), z, p)
     Cert.acb_execute_jacobian!(U, arb_jac(ev), z, p)
     for j in 1:n
-        zj = z[j]
-        zj[] = IComplexF64(x[j]) + Δ
+        Cert.set_acb!(z[j], IComplexF64(x[j]) + Δ)
     end
     Cert.acb_execute_jacobian!(H, arb_hess(ev), z, p)
     return map(1:m) do i
-        ∇f = [IComplexF64(U[i, j], a, b) for j in 1:n]
+        ∇f = [Cert.acb_to_icomplex(U[i, j], a, b) for j in 1:n]
         rows = ((i - 1) * n + 1):(i * n)
-        Hi = [IComplexF64(H[k, l], a, b) for k in rows, l in 1:n]
-        return second_order(IComplexF64(u[i, 1], a, b), ∇f, Hi, Δ)
+        Hi = [Cert.acb_to_icomplex(H[k, l], a, b) for k in rows, l in 1:n]
+        return second_order(Cert.acb_to_icomplex(u[i, 1], a, b), ∇f, Hi, Δ)
     end
 end
 
@@ -473,7 +472,7 @@ function line_samples(
             z[i] = xA[i] + s * vA[i]
         end
         Cert.acb_execute!(u, arb_eval(ev), z, p)
-        return IComplexF64(u[1, 1], a, b)
+        return Cert.acb_to_icomplex(u[1, 1], a, b)
     end
 end
 

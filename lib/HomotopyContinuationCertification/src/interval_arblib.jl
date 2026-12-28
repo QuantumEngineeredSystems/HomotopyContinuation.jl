@@ -30,3 +30,12 @@ function acb_matrix(x::AbstractVector{IComplexF64})::AcbMatrix
     end
     return y
 end
+
+function acb_ref_vector(x::AbstractVector{IComplexF64})::AcbRefVector
+    n = length(x)
+    y = AcbRefVector(n; prec = 53)
+    @inbounds for i in 1:n
+        set_acb!(y[i], x[i])
+    end
+    return y
+end
