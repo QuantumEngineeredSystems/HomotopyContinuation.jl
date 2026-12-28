@@ -57,10 +57,11 @@ function pack_starts_soa!(
         items::UnitRange{Int},
     )::Nothing where {T}
     n = spec.tracking.n
+    x0_buf = Vector{ComplexF64}(undef, n)
     @inbounds for (p, item) in enumerate(items)
-        x0 = HCN.work_start_solution(work, item)
+        HCN.fill_work_start!(x0_buf, work, item)
         for i in 1:n
-            starts_soa[p, i] = Complex{T}(x0[i])
+            starts_soa[p, i] = Complex{T}(x0_buf[i])
         end
     end
     return nothing
@@ -76,12 +77,13 @@ function pack_starts_soa!(
     γ1 = spec.subspace.γ1
     a0 = spec.subspace.a0
     n_amb = size(γ1, 1)
+    x0_buf = Vector{ComplexF64}(undef, n_amb)
     @inbounds for (p, item) in enumerate(items)
-        x0 = HCN.work_start_solution(work, item)
+        HCN.fill_work_start!(x0_buf, work, item)
         for j in 1:n
             acc = zero(ComplexF64)
             for i in 1:n_amb
-                acc += conj(γ1[i, j]) * (x0[i] - a0[i])
+                acc += conj(γ1[i, j]) * (x0_buf[i] - a0[i])
             end
             starts_soa[p, j] = Complex{T}(acc)
         end
@@ -90,7 +92,18 @@ function pack_starts_soa!(
 end
 
 function pack_item_ids!(
-        ids::Vector{Int32}, spec::HCN.GPUHomotopySpec, items::UnitRange{Int},
+        ids::Vector{Int32}, ::HCN.GPUHomotopySpec, items::UnitRange{Int},
+    )::Nothing
+    @inbounds for p in 1:length(items)
+        ids[p] = Int32(p)
+    end
+    return nothing
+end
+
+function pack_item_ids!(
+        ids::Vector{Int32},
+        spec::Union{HCN.GPUPolyhedralSpec, HCN.GPUParameterSweepSpec},
+        items::UnitRange{Int},
     )::Nothing
     @inbounds for (p, item) in enumerate(items)
         ids[p] = Int32(item_id(spec, item))
@@ -489,6 +502,7 @@ function run_gpu_batch_loop(
 
     out = HCN.PathResult[]
     sizehint!(out, length(idxs))
+    dev_starts = prepare_device_product_starts(backend, T, spec, work)
     lo = first(idxs)
     last_idx = last(idxs)
 
@@ -498,7 +512,7 @@ function run_gpu_batch_loop(
             hi = min(lo + bsize - 1, last_idx)
             batch_items = lo:hi
             xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = run_gpu_batch!(
-                ws, backend, spec, work, dev_H, params, aux, batch_items, wg,
+                ws, backend, spec, work, dev_H, params, aux, batch_items, wg, dev_starts,
             )
             batch_prs = HCN.finish_gpu_batch!(
                 fallback, pool, work, batch_items,
@@ -520,7 +534,7 @@ function run_gpu_batch_loop(
             hi = min(lo + bsize - 1, last_idx)
             batch_items = lo:hi
             xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = run_gpu_batch!(
-                ws, backend, spec, work, dev_H, params, aux, batch_items, wg,
+                ws, backend, spec, work, dev_H, params, aux, batch_items, wg, dev_starts,
             )
             if has_pending
                 wait(pending_task)
@@ -738,4 +752,223 @@ function HCN.map_paths(
         stop::S,
     ) where {B <: Backend, R, W <: HCN.PathWork{R}, P, S}
     return HCN.map_paths(HCN.fallback_executor(exec), pool, work, idxs, report, stop)
+end
+
+function run_gpu_batch_loop_view!(
+        f::F,
+        make_state::G,
+        ws::ReusableBatchWorkspace{T},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        dev_H::DH,
+        params::DeviceTrackerParams{T},
+        aux::AUX,
+        idxs::UnitRange{Int},
+        bsize::Int,
+        item_offset::Int = 0,
+    )::Nothing where {
+        F, G, T <: AbstractFloat, B <: Backend, DH <: AbstractDeviceHomotopy{T},
+        AUX, W <: HCN.PathWork{HCN.PathResult},
+    }
+    backend = HCN.gpu_backend(exec)
+    wg = HCN.workgroup_size(exec)
+    user_state = make_state()
+    dev_starts = prepare_device_product_starts(backend, T, spec, work)
+    lo = first(idxs)
+    last_idx = last(idxs)
+    while lo <= last_idx
+        hi = min(lo + bsize - 1, last_idx)
+        batch_items = lo:hi
+        xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses, windings = run_gpu_batch!(
+            ws, backend, spec, work, dev_H, params, aux, batch_items, wg, dev_starts,
+        )
+        HCN.finish_gpu_batch_view!(
+            f, user_state, pool, work, batch_items,
+            xs, ts, ωs, μs, residuals, conds, accs, rejs, statuses,
+            windings, item_offset, endpoint_subspace_args(spec)...,
+        )
+        lo = hi + 1
+    end
+    return nothing
+end
+
+function run_gpu_standard_view!(
+        f::F,
+        make_state::G,
+        ::Type{T},
+        ::Type{Ops},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        idxs::UnitRange{Int},
+        item_offset::Int = 0,
+    )::Nothing where {F, G, T <: AbstractFloat, Ops, B <: Backend, W <: HCN.PathWork{HCN.PathResult}}
+    backend = HCN.gpu_backend(exec)
+    tr = spec.tracking
+    dev_H = adapt(backend, device_homotopy(T, Ops, spec))
+    params = make_device_params(T, tr.tracker_options, tr.endgame_options)
+    n, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+    mem_cap = default_batch_cap(
+        T, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    bsize = min(HCN.batch_size(exec), mem_cap, length(idxs))
+    ws = allocate_reusable_workspace(
+        backend, T, bsize, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    if T === Float64
+        run_gpu_batch_loop_view!(
+            f, make_state, ws, exec, pool, work, spec, dev_H, params, (), idxs, bsize,
+            item_offset,
+        )
+    elseif backend_supports_float64(backend)
+        dev_H_f64 = adapt(backend, device_homotopy(Float64, Ops, spec))
+        params_f64 = make_device_params(Float64, tr.tracker_options, tr.endgame_options)
+        run_gpu_batch_loop_view!(
+            f, make_state, ws, exec, pool, work, spec, dev_H, params,
+            (dev_H_f64, params_f64), idxs, bsize, item_offset,
+        )
+    else
+        run_gpu_batch_loop_view!(
+            f, make_state, ws, exec, pool, work, spec, dev_H, params, (), idxs, bsize,
+            item_offset,
+        )
+    end
+    return nothing
+end
+
+function run_gpu_mixed_view!(
+        f::F,
+        make_state::G,
+        ::Type{Ops},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        idxs::UnitRange{Int},
+        item_offset::Int = 0,
+    )::Nothing where {F, G, Ops, B <: Backend, W <: HCN.PathWork{HCN.PathResult}}
+    backend = HCN.gpu_backend(exec)
+    tr = spec.tracking
+    dev_H64 = adapt(backend, device_homotopy(Float64, Ops, spec))
+    dev_H32 = adapt(backend, device_homotopy(Float32, Ops, spec))
+    params = make_device_params(Float64, tr.tracker_options, tr.endgame_options)
+    n, m_work, tape_jac_len, tape_res_len, need_work, need_dual = batch_buffer_dims(spec)
+    mem_cap = default_batch_cap(
+        Float64, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    bsize = min(HCN.batch_size(exec), mem_cap, length(idxs))
+    ws = allocate_mixed_workspace(
+        backend, bsize, n, m_work, tape_jac_len, tape_res_len, need_work, need_dual,
+    )
+    run_gpu_batch_loop_view!(
+        f, make_state, ws, exec, pool, work, spec, dev_H64, params, dev_H32, idxs, bsize,
+        item_offset,
+    )
+    return nothing
+end
+
+function run_gpu_mixed_view!(
+        f::F,
+        make_state::G,
+        ::Type{Ops},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUPolyhedralSpec,
+        idxs::UnitRange{Int},
+        item_offset::Int = 0,
+    )::Nothing where {F, G, Ops, B <: Backend, W <: HCN.PathWork{HCN.PathResult}}
+    run_gpu_standard_view!(
+        f, make_state, Float64, Ops, exec, pool, work, spec, idxs, item_offset,
+    )
+    return nothing
+end
+
+function run_gpu_ops_view!(
+        f::F,
+        make_state::G,
+        ::Type{Ops},
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        idxs::UnitRange{Int},
+        item_offset::Int = 0,
+    )::Nothing where {F, G, Ops, B <: Backend, W <: HCN.PathWork{HCN.PathResult}}
+    prec = HCN.gpu_precision(exec)
+    if prec == HCN.GPUPrecision.FLOAT64
+        run_gpu_standard_view!(
+            f, make_state, Float64, Ops, exec, pool, work, spec, idxs, item_offset,
+        )
+    elseif prec == HCN.GPUPrecision.MIXED
+        run_gpu_mixed_view!(f, make_state, Ops, exec, pool, work, spec, idxs, item_offset)
+    else
+        run_gpu_standard_view!(
+            f, make_state, Float32, Ops, exec, pool, work, spec, idxs, item_offset,
+        )
+    end
+    return nothing
+end
+
+function run_gpu_spec_view!(
+        f::F,
+        make_state::G,
+        exec::HCN.GPUExecutor{B},
+        pool::HCN.WorkerPool,
+        work::W,
+        spec::HCN.GPUHomotopySpec,
+        idxs::UnitRange{Int},
+        item_offset::Int = 0,
+    )::Nothing where {F, G, B <: Backend, W <: HCN.PathWork{HCN.PathResult}}
+    check_gpu_precision_supported(exec)
+    if all_algebraic_spec(spec)
+        run_gpu_ops_view!(
+            f, make_state, AlgebraicOps, exec, pool, work, spec, idxs, item_offset,
+        )
+    else
+        run_gpu_ops_view!(
+            f, make_state, AllOps, exec, pool, work, spec, idxs, item_offset,
+        )
+    end
+    return nothing
+end
+
+function HCN.replay_paths_view(
+        f::F,
+        make_state::G,
+        ri::HCN.ResultIterator,
+        range::UnitRange{Int},
+        exec::HCN.GPUExecutor{B},
+    )::Nothing where {F, G, B <: Backend}
+    fallback = HCN.fallback_executor(exec)
+    length(range) < HCN.min_gpu_paths(exec) &&
+        return HCN.replay_paths_view(f, make_state, ri, range, fallback)
+    plan, workers = ri.cache.plan, ri.cache.workers
+    all_selected = count(ri.mask) == length(ri.mask)
+    if all_selected
+        HCN.gpu_homotopy_spec(plan) do spec
+            if spec isa HCN.GPUUnsupportedSpec
+                HCN.replay_paths_view(f, make_state, ri, range, fallback)
+            else
+                run_gpu_spec_view!(f, make_state, exec, workers, plan, spec, range, 0)
+            end
+        end
+    else
+        idxs = findall(ri.mask)[range]
+        offset = first(range) - 1
+        work = HCN.SelectedPaths(plan, idxs)
+        HCN.gpu_homotopy_spec(work) do spec
+            if spec isa HCN.GPUUnsupportedSpec
+                HCN.replay_paths_view(f, make_state, ri, range, fallback)
+            else
+                run_gpu_spec_view!(
+                    f, make_state, exec, workers, work, spec, 1:length(idxs), offset,
+                )
+            end
+        end
+    end
+    return nothing
 end

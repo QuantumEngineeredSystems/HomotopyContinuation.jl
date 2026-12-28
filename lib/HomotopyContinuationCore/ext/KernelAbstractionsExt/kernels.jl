@@ -74,6 +74,30 @@ end
     return nothing
 end
 
+@kernel function gpu_product_init_kernel!(
+        x_dev,
+        @Const(starts::DeviceProductStarts{T}),
+        first_item::Int64,
+    ) where {T <: AbstractFloat}
+    p = Int32(@index(Global))
+    q = (first_item - Int64(1)) + Int64(p - Int32(1))
+    nb = starts.nblocks
+    @inbounds for b in Int32(1):nb
+        d = Int64(starts.block_nroots[b])
+        q_next = div(q, d)
+        col = q - q_next * d
+        q = q_next
+        v_lo = starts.var_offsets[b]
+        v_hi = starts.var_offsets[b + Int32(1)] - Int32(1)
+        k = v_hi - v_lo + Int32(1)
+        r_base = starts.root_offsets[b] + Int32(col) * k
+        for off in Int32(0):(k - Int32(1))
+            var_idx = starts.vars[v_lo + off]
+            x_dev[p, var_idx] = starts.roots[r_base + off]
+        end
+    end
+end
+
 @kernel function gpu_init_kernel!(
         @Const(item_ids),
         buf::PathBatchBuffers,

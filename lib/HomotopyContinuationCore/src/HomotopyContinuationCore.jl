@@ -32,7 +32,7 @@ export solutions, real_solutions, nsolutions
 export results, multiplicity, Singularity
 export is_success, is_singular, is_at_infinity, is_real
 export return_code, PathCode
-export TotalDegree, Result, PathResult
+export TotalDegree, ProductStart, CartesianProductStarts, Result, PathResult
 export Continuation, ParameterSweep
 export path_results
 export recluster, clusters
@@ -73,7 +73,9 @@ public SlicedSystem, chart, AffineChart
 public satisfies_triangle_inequality
 public NoProgress, next_progress!, make_progress, update_progress!
 public instruction_sequences
-public init, solve!, foreach_path, replay_ntasks
+public init, solve!, foreach_path, foreach_path_view, replay_ntasks, PathView, fill_start!
+public DigestProjection, CompactDigest32, CompactDigest64
+public digest_point, find_digest_collisions!, merge_digests, merge_shards, verify_collisions!
 public TrackerCode, EndgameCode
 public TrackSeed, track_seed, current_point, endgame_steps, used_extended_precision
 public update_path_result, residual_in_double_double, clone_homotopy
@@ -86,8 +88,9 @@ public GPUPathStatus, GPUSLPData, GPULinearRows, GPUSubspaceData, GPUHomotopySpe
     GPUParameterSpec, GPUParameterSweepSpec, GPUPolyhedralSpec, GPUMonodromyLoopSpec,
     GPUExtrinsicSubspaceSpec, GPUIntrinsicSubspaceSpec
 public gpu_homotopy_spec, lower_tracking_plan, gpu_polyhedral_spec, gpu_monodromy_spec
-public gpu_start_point, work_start_solution, is_gpu_backend, extract_endgame_tracker
-public finish_gpu_batch!
+public gpu_start_point, work_start_solution, fill_work_start!, is_gpu_backend,
+    extract_endgame_tracker
+public finish_gpu_batch!, finish_gpu_batch_view!, replay_paths_view
 public pack_monodromy_wave, finish_gpu_monodromy_wave!
 public has_early_stop
 public newton_convergence_h, NewtonIterate, classify_newton_iterate, verify_newton, use_chord
@@ -98,7 +101,7 @@ public map_queue!, with_queue_workers, path_worker, work_modules
 public random_gamma, on_chart!, is_homogeneous, AbstractAlgorithm
 public algorithm_tracker_options, algorithm_endgame_options
 public AbstractStartSystemAlgorithm, PathRoute, HomotopyRoute, route_homotopy
-public TrackingPlan, plan_route, tracker_options, endgame_options, SolveCache, track_route!
+public TrackingPlan, SelectedPaths, plan_route, tracker_options, endgame_options, SolveCache, track_route!
 public worker_pool, solve_cache, start_points, early_stop_callback
 public CommonOptions, EarlyStop, checked_excess_residual_tol
 public ExcessCheckers, square_up, chart_polynomial_system
@@ -194,9 +197,11 @@ include("runtime/solution_files.jl")
 include("runtime/starts.jl")
 include("runtime/track_paths.jl")
 include("runtime/result_iterator.jl")
+include("runtime/compact_digest.jl")
 include("runtime/run_keywords.jl")
 
 include("solvers/total_degree.jl")
+include("solvers/product_start.jl")
 include("solvers/solve.jl")
 include("solvers/homotopy_solve.jl")
 include("solvers/slice.jl")

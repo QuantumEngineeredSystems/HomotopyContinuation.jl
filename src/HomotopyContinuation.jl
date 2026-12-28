@@ -29,7 +29,10 @@ using HomotopyContinuationCore:
     results, multiplicity, Singularity,
     is_success, is_singular, is_at_infinity, is_real, is_excess_solution,
     return_code, PathCode, is_failed,
-    TotalDegree, Result, PathResult,
+    TotalDegree, ProductStart, CartesianProductStarts, Result, PathResult,
+    PathView, foreach_path_view, fill_start!,
+    DigestProjection, CompactDigest32, CompactDigest64,
+    digest_point, find_digest_collisions!, merge_digests, merge_shards, verify_collisions!,
     Continuation, ParameterSweep,
     path_results, npaths, recluster, clusters, statistics,
     solution, accuracy, residual, accepted_steps, rejected_steps,
@@ -117,7 +120,8 @@ export solutions, real_solutions, nsolutions
 export results, multiplicity, Singularity
 export is_success, is_singular, is_at_infinity, is_real
 export return_code, PathCode
-export TotalDegree, Polyhedral, Result, PathResult, mixed_volume
+export TotalDegree, ProductStart, CartesianProductStarts, Polyhedral, Result, PathResult,
+    mixed_volume
 export Continuation, ParameterSweep, Monodromy
 export path_results
 export recluster, clusters
@@ -158,6 +162,9 @@ public CompositionSystem, FixedParameterSystem, FixedParameterHomotopy
 public equation_scales, VariableGroup
 public dense_poly, rand_poly, coeffs_as_dense_poly
 public ResultIterator, selection, select_paths, restrict, start_solutions
+public PathView, foreach_path_view, fill_start!
+public DigestProjection, CompactDigest32, CompactDigest64
+public digest_point, find_digest_collisions!, merge_digests, merge_shards, verify_collisions!
 public total_degree_start_solutions
 public winding_number, accepted_steps, rejected_steps, last_path_point, valuation
 public track!, path_iterator, PathInfo, PathStep

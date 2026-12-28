@@ -210,6 +210,285 @@ function restrict(ri::ResultIterator, mask::BitVector)::ResultIterator
 end
 
 """
+    PathView
+
+Zero-allocation view of a tracked path outcome delivered by [`foreach_path_view`](@ref).
+The `solution` vector borrows a task-local scratch buffer that is overwritten on the
+next path, so callers that retain a solution must copy it.
+"""
+struct PathView
+    return_code::PathCode.T
+    solution::Vector{ComplexF64}
+    t::Float64
+    accuracy::Float64
+    residual::Float64
+    condition_jacobian::Float64
+    winding_number::Int
+    singular::Bool
+    accepted_steps::Int
+    rejected_steps::Int
+    path_number::Int
+end
+
+return_code(v::PathView)::PathCode.T = v.return_code
+solution(v::PathView)::Vector{ComplexF64} = v.solution
+accuracy(v::PathView)::Float64 = v.accuracy
+residual(v::PathView)::Float64 = v.residual
+LA.cond(v::PathView)::Float64 = v.condition_jacobian
+winding_number(v::PathView)::Int = v.winding_number
+accepted_steps(v::PathView)::Int = v.accepted_steps
+rejected_steps(v::PathView)::Int = v.rejected_steps
+path_number(v::PathView)::Int = v.path_number
+
+is_success(v::PathView)::Bool = v.return_code == PathCode.SUCCESS
+is_singular(v::PathView)::Bool = is_success(v) && v.singular
+is_at_infinity(v::PathView)::Bool =
+    v.return_code == PathCode.AT_INFINITY || v.return_code == PathCode.AT_ZERO
+is_excess_solution(v::PathView)::Bool = v.return_code == PathCode.EXCESS_SOLUTION
+is_failed(v::PathView)::Bool =
+    !(is_success(v) || is_at_infinity(v) || is_excess_solution(v))
+
+function is_real(v::PathView; atol::Real = DEFAULT_REAL_TOL)::Bool
+    is_success(v) || return false
+    tol = Float64(atol)
+    @inbounds for xi in v.solution
+        abs(imag(xi)) <= tol || return false
+    end
+    return true
+end
+
+function path_view_from_endgame!(
+        sol_buf::Vector{ComplexF64}, eg::EndgameTracker, k::Int,
+    )::PathView
+    state = eg.state
+    ts = eg.tracker.state
+    success = state.code == EndgameCode.SUCCESS
+    src = success ? state.solution : ts.x
+    length(sol_buf) == length(src) || resize!(sol_buf, length(src))
+    copyto!(sol_buf, src)
+    t = success ? 0.0 : real(ts.segment.t)
+    acc = isnan(state.accuracy) ? ts.accuracy : state.accuracy
+    res = if success
+        homotopy_residual!(
+            eg.tracker.corrector.r, eg.tracker.homotopy, state.solution, complex(0.0),
+        )
+    else
+        homotopy_residual!(
+            eg.tracker.corrector.r, eg.tracker.homotopy, ts.x, ts.segment.t,
+        )
+    end
+    return PathView(
+        endgame_code_to_path_code(state.code),
+        sol_buf,
+        t,
+        acc,
+        res,
+        state.cond,
+        state.winding_number,
+        state.singular,
+        ts.accepted_steps,
+        ts.rejected_steps,
+        k,
+    )
+end
+
+function path_view_from_result!(
+        sol_buf::Vector{ComplexF64}, pr::PathResult,
+    )::PathView
+    src = solution(pr)
+    length(sol_buf) == length(src) || resize!(sol_buf, length(src))
+    copyto!(sol_buf, src)
+    return PathView(
+        return_code(pr),
+        sol_buf,
+        pr.t,
+        accuracy(pr),
+        residual(pr),
+        LA.cond(pr),
+        winding_number(pr),
+        is_singular(pr),
+        accepted_steps(pr),
+        rejected_steps(pr),
+        path_number(pr),
+    )
+end
+
+function track_plan_view!(
+        plan::TrackingPlan{<:HomotopyRoute},
+        eg::EndgameTracker,
+        x0_buf::Vector{ComplexF64},
+        sol_buf::Vector{ComplexF64},
+        i::Int,
+    )::PathView
+    fill_start!(x0_buf, plan.starts, i)
+    track!(eg, x0_buf)
+    return path_view_from_endgame!(sol_buf, eg, i)
+end
+
+function track_plan_view!(
+        plan::TrackingPlan,
+        worker,
+        ::Vector{ComplexF64},
+        sol_buf::Vector{ComplexF64},
+        i::Int,
+    )::PathView
+    pr = plan(worker, i)
+    return path_view_from_result!(sol_buf, pr)
+end
+
+struct ReplayViewState{W, U}
+    worker::W
+    user::U
+    x0_buf::Vector{ComplexF64}
+    sol_buf::Vector{ComplexF64}
+end
+
+struct ReplayViewDirectWork{F, G, P <: TrackingPlan} <: PathWork{Nothing}
+    f::F
+    make_state::G
+    plan::P
+    nvars::Int
+end
+
+function path_worker(w::ReplayViewDirectWork)
+    return ReplayViewState(
+        path_worker(w.plan),
+        w.make_state(),
+        Vector{ComplexF64}(undef, w.nvars),
+        Vector{ComplexF64}(undef, w.nvars),
+    )
+end
+
+builds_independent_workers(w::ReplayViewDirectWork)::Bool =
+    builds_independent_workers(w.plan)
+
+function (w::ReplayViewDirectWork)(state::ReplayViewState, i::Int)::Nothing
+    pv = track_plan_view!(w.plan, state.worker, state.x0_buf, state.sol_buf, i)
+    w.f(state.user, i, pv)
+    return nothing
+end
+
+struct ReplayViewIndexedWork{F, G, P <: TrackingPlan} <: PathWork{Nothing}
+    f::F
+    make_state::G
+    plan::P
+    idxs::Vector{Int}
+    offset::Int
+    nvars::Int
+end
+
+function path_worker(w::ReplayViewIndexedWork)
+    return ReplayViewState(
+        path_worker(w.plan),
+        w.make_state(),
+        Vector{ComplexF64}(undef, w.nvars),
+        Vector{ComplexF64}(undef, w.nvars),
+    )
+end
+
+builds_independent_workers(w::ReplayViewIndexedWork)::Bool =
+    builds_independent_workers(w.plan)
+
+function (w::ReplayViewIndexedWork)(state::ReplayViewState, k::Int)::Nothing
+    i = w.idxs[k]
+    pv = track_plan_view!(w.plan, state.worker, state.x0_buf, state.sol_buf, i)
+    w.f(state.user, w.offset + k, pv)
+    return nothing
+end
+
+function plan_start_nvars(plan::TrackingPlan)::Int
+    isempty(plan.starts) && return 0
+    return length(gpu_start_point(plan.starts[1]))
+end
+
+"""
+    foreach_path_view(f, make_state, ri::ResultIterator)
+    foreach_path_view(f, make_state, ri::ResultIterator, range::UnitRange{Int})
+
+Stream every selected path of `ri` (or the slice `range` of selected paths) on the
+executor `ri` was built with (`SerialExecutor`, `ThreadedExecutor`, or `GPUExecutor`),
+invoking `f(state, k, path_view)` with a reused [`PathView`](@ref).
+
+When every start solution of `ri` is selected, no index vector is allocated. On
+`GPUExecutor`, paths are streamed chunk by chunk without materializing a full
+`Vector{PathResult}`.
+"""
+function foreach_path_view(f::F, make_state::G, ri::ResultIterator)::Nothing where {F, G}
+    return foreach_path_view(f, make_state, ri, 1:length(ri))
+end
+
+function foreach_path_view(
+        f::F, make_state::G, ri::ResultIterator, range::UnitRange{Int},
+    )::Nothing where {F, G}
+    isempty(range) && return nothing
+    len = length(ri)
+    (1 <= first(range) && last(range) <= len) || throw(BoundsError(ri, range))
+    @lock ri.cache.workers.lock replay_paths_view(f, make_state, ri, range, ri.cache.executor)
+    return nothing
+end
+
+"""
+    replay_paths_view(f, make_state, ri::ResultIterator, range::UnitRange{Int}, exec::AbstractExecutor)
+
+Internal executor dispatch hook backing [`foreach_path_view`](@ref). Specialized by
+`KernelAbstractionsExt` for `GPUExecutor`.
+"""
+function replay_paths_view(
+        f::F, make_state::G, ri::ResultIterator, range::UnitRange{Int},
+        exec::Union{SerialExecutor, ThreadedExecutor},
+    )::Nothing where {F, G}
+    plan, workers = ri.cache.plan, ri.cache.workers
+    nvars = plan_start_nvars(plan)
+    all_selected = count(ri.mask) == length(ri.mask)
+    if all_selected
+        nt = pool_ntasks(local_ntasks(exec), plan, length(range))
+        grow!(workers, plan, nt)
+        pool = WorkerPool(
+            [
+                ReplayViewState(
+                    workers.states[t], make_state(),
+                    Vector{ComplexF64}(undef, nvars), Vector{ComplexF64}(undef, nvars),
+                ) for t in 1:nt
+            ]
+        )
+        map_paths(
+            nt, pool, ReplayViewDirectWork(f, make_state, plan, nvars), range,
+            NoReport(), NoStop(),
+        )
+    else
+        idxs = findall(ri.mask)[range]
+        offset = first(range) - 1
+        nt = pool_ntasks(local_ntasks(exec), plan, length(idxs))
+        grow!(workers, plan, nt)
+        pool = WorkerPool(
+            [
+                ReplayViewState(
+                    workers.states[t], make_state(),
+                    Vector{ComplexF64}(undef, nvars), Vector{ComplexF64}(undef, nvars),
+                ) for t in 1:nt
+            ]
+        )
+        map_paths(
+            nt, pool, ReplayViewIndexedWork(f, make_state, plan, idxs, offset, nvars),
+            1:length(idxs), NoReport(), NoStop(),
+        )
+    end
+    return nothing
+end
+
+function replay_paths_view(
+        f::F, make_state::G, ri::ResultIterator, range::UnitRange{Int},
+        exec::AbstractExecutor,
+    )::Nothing where {F, G}
+    throw(
+        ArgumentError(
+            "`foreach_path_view` supports `SerialExecutor`, `ThreadedExecutor`, and " *
+                "`GPUExecutor`; got $(nameof(typeof(exec))).",
+        ),
+    )
+end
+
+"""
     filter(f, ri::ResultIterator)
 
 Track every path `ri` selects and keep the results with `f(path_result)`. Use

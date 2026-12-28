@@ -1,4 +1,9 @@
-# The paths of a plan at `idxs`, each still numbered by its start solution.
+"""
+    SelectedPaths(plan::TrackingPlan, idxs::Vector{Int})
+
+Internal [`PathWork`](@ref) wrapper that tracks only the start indices `idxs` of `plan`
+while preserving each path's original start-solution number.
+"""
 struct SelectedPaths{P <: TrackingPlan} <: PathWork{PathResult}
     plan::P
     idxs::Vector{Int}

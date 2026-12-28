@@ -23,6 +23,7 @@ const SOLVE = (
     :large_symbolic_compiled_all_build,
     :composition_solve,
     :fixed_parameters_solve,
+    :product_start_streaming,
 )
 
 run(::Val{:total_degree_interpreted_serial}) =
@@ -135,4 +136,29 @@ function run(::Val{:multi_homogeneous})
     @polyvar x y
     F = System([x * y - 2, x^2 * y + y - 3]; variable_groups = [[x], [y]])
     return solve(F, TotalDegree(); executor = SerialExecutor(), seed = SEED, show_progress = false)
+end
+
+function run(::Val{:product_start_streaming})
+    @polyvar x y
+    G = System([x^2 - 1, y^2 - 1]; variables = [x, y])
+    F = System([x^2 - 1 + 0.1 * y, y^2 - 1 - 0.1 * x]; variables = [x, y])
+    r = ComplexF64[1.0 -1.0]
+    starts = HomotopyContinuation.CartesianProductStarts([[1], [2]], [r, r])
+    ri = HomotopyContinuation.init(
+        F, HomotopyContinuation.ProductStart(G, starts);
+        executor = SerialExecutor(), seed = SEED, show_progress = false,
+    )
+    proj = HomotopyContinuation.DigestProjection(2, UInt32(1))
+    digests = HomotopyContinuation.CompactDigest32[]
+    HomotopyContinuation.foreach_path_view(Returns(nothing), ri) do _, _, pv
+        is_success(pv) && push!(
+            digests,
+            HomotopyContinuation.digest_point(
+                HomotopyContinuation.CompactDigest32, proj, solution(pv), path_number(pv),
+            ),
+        )
+        return nothing
+    end
+    pairs = HomotopyContinuation.find_digest_collisions!(digests)
+    return HomotopyContinuation.verify_collisions!(ri, pairs)
 end

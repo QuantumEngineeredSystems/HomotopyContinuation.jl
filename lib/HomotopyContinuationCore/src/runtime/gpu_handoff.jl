@@ -5,6 +5,13 @@ Extract the coordinate vector from a start-solution entry of a [`TrackingPlan`](
 """
 @inline gpu_start_point(x::Vector{ComplexF64})::Vector{ComplexF64} = x
 
+function fill_start!(
+        buf::AbstractVector{ComplexF64}, starts::AbstractVector, idx::Int,
+    )::Nothing
+    copyto!(buf, gpu_start_point(starts[idx]))
+    return nothing
+end
+
 """
     work_start_solution(work, item::Int) -> Vector{ComplexF64}
 
@@ -17,6 +24,32 @@ item is tracked.
     gpu_start_point(w.plan.starts[w.idxs[k]])
 @inline work_start_solution(w::SweepWork, f::Int)::Vector{ComplexF64} =
     gpu_start_point(w.plan.starts[fldmod1(f, w.npaths)[2]])
+
+"""
+    fill_work_start!(buf::AbstractVector{ComplexF64}, work, item::Int) -> Nothing
+
+Write the start coordinates for `item` of `work` into `buf` without allocating.
+"""
+@inline function fill_work_start!(
+        buf::AbstractVector{ComplexF64}, plan::TrackingPlan, i::Int,
+    )::Nothing
+    fill_start!(buf, plan.starts, i)
+    return nothing
+end
+
+@inline function fill_work_start!(
+        buf::AbstractVector{ComplexF64}, w::SelectedPaths, k::Int,
+    )::Nothing
+    fill_start!(buf, w.plan.starts, w.idxs[k])
+    return nothing
+end
+
+@inline function fill_work_start!(
+        buf::AbstractVector{ComplexF64}, w::SweepWork, f::Int,
+    )::Nothing
+    fill_start!(buf, w.plan.starts, fldmod1(f, w.npaths)[2])
+    return nothing
+end
 
 @inline work_path_number(::TrackingPlan, i::Int)::Int = i
 @inline work_path_number(w::SelectedPaths, k::Int)::Int = w.idxs[k]
@@ -337,6 +370,108 @@ function finish_gpu_batch!(
         statuses, windings, subspace,
     )
     return map_paths(local_ntasks(fallback), pool, fw, items, report, stop)
+end
+
+"""
+    finish_gpu_batch_view!(f, user_state, fallback, pool, work, items, xs, ts, ωs, μs,
+                           residuals, conds, accs, rejs, statuses[, windings, subspace]) -> Nothing
+
+Stream a batch of device path outcomes directly into `f(user_state, item, path_view)`
+without allocating a `Vector{PathResult}`. Paths that need CPU handoff are finished
+serially via `pool` and delivered through the same `PathView` callback. When
+`item_offset != 0` (e.g. restricted `ResultIterator` slices), the callback receives
+`item + item_offset`.
+"""
+function finish_gpu_batch_view!(
+        f::F,
+        user_state,
+        pool::WorkerPool,
+        work::W,
+        items::UnitRange{Int},
+        xs::Matrix{ComplexF64},
+        ts::Vector{Float64},
+        ωs::Vector{Float64},
+        μs::Vector{Float64},
+        residuals::Vector{Float64},
+        conds::Vector{Float64},
+        accs::Vector{Int32},
+        rejs::Vector{Int32},
+        statuses::Vector{Int32},
+        windings::Vector{Int32} = EMPTY_INT32_VEC,
+        item_offset::Int = 0,
+        subspace::GPUSubspaceData = EMPTY_GPU_SUBSPACE,
+    )::Nothing where {F, W <: PathWork{PathResult}}
+    N = length(items)
+    n = size(xs, 2)
+    first_item = first(items)
+    has_w = !isempty(windings)
+    has_sub = !isempty(subspace.Θ)
+    sol_buf = Vector{ComplexF64}(undef, n)
+    handoff_k = Int[]
+    st_conv = Int32(GPUPathStatus.CONVERGED)
+    st_inf = Int32(GPUPathStatus.AT_INFINITY)
+    st_sing = Int32(GPUPathStatus.SINGULAR_CONVERGED)
+
+    @inbounds for k in 1:N
+        item = first_item + k - 1
+        out_k = item + item_offset
+        st = statuses[k]
+        pnum = work_path_number(work, item)
+        if st == st_inf
+            for i in 1:n
+                sol_buf[i] = xs[k, i]
+            end
+            xa = has_sub ? subspace_endpoint_to_ambient(subspace, sol_buf, ts[k]) : sol_buf
+            pv = PathView(
+                PathCode.AT_INFINITY, xa, ts[k], μs[k], NaN, conds[k],
+                0, false, Int(accs[k]), Int(rejs[k]), pnum,
+            )
+            f(user_state, out_k, pv)
+        elseif st == st_conv || st == st_sing
+            ok_fin = true
+            for i in 1:n
+                xi = xs[k, i]
+                sol_buf[i] = xi
+                isfinite(xi) || (ok_fin = false)
+            end
+            if ok_fin
+                xa = has_sub ? subspace_endpoint_to_ambient(subspace, sol_buf, 0.0) : sol_buf
+                is_sing = st == st_sing
+                w = is_sing ? max(has_w ? Int(windings[k]) : 2, 2) : 1
+                pv = PathView(
+                    PathCode.SUCCESS, xa, 0.0, μs[k], residuals[k], conds[k],
+                    w, is_sing, Int(accs[k]), Int(rejs[k]), pnum,
+                )
+                f(user_state, out_k, pv)
+            else
+                push!(handoff_k, k)
+            end
+        else
+            push!(handoff_k, k)
+        end
+    end
+
+    isempty(handoff_k) && return nothing
+    grow!(pool, work, 1)
+    worker = pool.states[1]
+    x_tmp = Vector{ComplexF64}(undef, n)
+    @inbounds for k in handoff_k
+        item = first_item + k - 1
+        out_k = item + item_offset
+        for i in 1:n
+            x_tmp[i] = xs[k, i]
+        end
+        st = GPUPathStatus.T(statuses[k])
+        w = has_w ? Int(windings[k]) : 1
+        pr = finish_one_gpu_path(
+            worker, work, item, x_tmp,
+            ts[k], ωs[k], μs[k], residuals[k], conds[k],
+            Int(accs[k]), Int(rejs[k]), st, w, subspace,
+        )
+        pv = path_view_from_result!(sol_buf, pr)
+        f(user_state, out_k, pv)
+    end
+    return nothing
 end
 
 """
