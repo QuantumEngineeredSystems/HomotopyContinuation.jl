@@ -380,6 +380,10 @@ function singular_endgame_step!(eg::EndgameTracker)::Nothing
     λ = opts.λ
     t_current = real(tracker.state.segment.t)
     t_new = λ * t_current
+    if !(t_new > 0.0 && t_new < t_current)
+        predict_and_finalize!(eg)
+        return nothing
+    end
 
     resume_from!(tracker, complex(t_current), complex(t_new))
 

@@ -51,7 +51,9 @@ end
 end
 
 @inline function valuation_term(x::ComplexF64, ẋ::ComplexF64, t::Float64)::Float64
-    return t * (real(x) * real(ẋ) + imag(x) * imag(ẋ)) / abs2(x)
+    r2 = abs2(x)
+    r2 == 0.0 && return 0.0
+    return t * (real(x) * real(ẋ) + imag(x) * imag(ẋ)) / r2
 end
 
 # ν = t l with l = Re(x̄ẋ)/|x|², dν/dt = l + t dl/dt, x̃2 = 2x₂ and
@@ -66,7 +68,7 @@ end
     ν = t * l
     xx̃2 = real(x) * real(x̃2) + imag(x) * imag(x̃2)
     ẋẋ = abs2(ẋ)
-    dl_dt = (ẋẋ + xx̃2) / r2 - 2.0 * xẋ^2 / (r2 * r2)
+    dl_dt = (ẋẋ + xx̃2) / r2 - 2.0 * (l * l)
     dν_dt = l + t * dl_dt
     return (ν, dν_dt)
 end
@@ -132,7 +134,7 @@ function update!(val::Valuation, pred::Predictor, t::Float64)::Nothing
         x2i = pred.tx3.data[3, i]
         x3i = pred.tx3.data[4, i]
 
-        logẋi = log(fast_abs(ẋi))
+        logẋi = log(abs(ẋi))
 
         if use_fd
             νi = valuation_term(xi, ẋi, t)

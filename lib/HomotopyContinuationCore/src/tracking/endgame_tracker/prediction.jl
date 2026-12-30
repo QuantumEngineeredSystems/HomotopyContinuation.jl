@@ -38,8 +38,11 @@ function check_finite!(eg::EndgameTracker, accepted::Bool = true)::Bool
         return true
     end
 
-    state.winding_number = m
     t = real(eg.tracker.state.segment.t)
+    t_next = opts.λ * t
+    (t_next > 0.0 && t_next < t) || return false
+
+    state.winding_number = m
     switch_to_singular!(eg, t)
     return true
 end
@@ -120,6 +123,10 @@ function add_sample!(eg::EndgameTracker, idx::Int)::Nothing
     return nothing
 end
 
+# Below `sqrt(floatmin(Float64))`, squared moduli enter subnormals and `val_dval` loses
+# precision or treats the coordinate as zero, so no finite cluster can be resolved there.
+const UNDERFLOW_ZERO_TOL = sqrt(floatmin(Float64))
+
 function predict_endpoint!(eg::EndgameTracker)::Float64
     state = eg.state
     state.singular_steps >= 2 || return Inf
@@ -140,18 +147,21 @@ function predict_endpoint!(eg::EndgameTracker)::Float64
     @inbounds for i in eachindex(state.prediction, state.limit_is_zero)
         c, e = extrapolated_power(state, i, 1)
         state.prediction[i] = c
-        U = fast_abs(state.samples[3].data[1, i] - c)
+        abs_c = abs(c)
+        U = abs(state.samples[3].data[1, i] - c)
         b = U^(1 - 1 / m) * e^(1 / m)
-        state.limit_is_zero[i] = (iszero(c) && iszero(e) && iszero(U)) || (
+        underflowed_zero = abs_c <= UNDERFLOW_ZERO_TOL &&
+            e <= UNDERFLOW_ZERO_TOL && U <= UNDERFLOW_ZERO_TOL
+        state.limit_is_zero[i] = underflowed_zero || (
             eg.val.val_x[i] >= zero_cond && all(1:m) do k
                 cᵏ, eᵏ = extrapolated_power(state, i, k)
-                fast_abs(cᵏ) <= SIGNIFICANCE * eᵏ
+                abs(cᵏ) <= SIGNIFICANCE * eᵏ
             end
         )
         if state.limit_is_zero[i]
-            zero_err = max(zero_err, fast_abs(c) + max(e, b))
-        elseif fast_abs(c) > b
-            acc = max(acc, e / fast_abs(c))
+            zero_err = max(zero_err, abs_c + max(e, b))
+        elseif abs_c > b
+            acc = max(acc, e / abs_c)
         else
             acc = Inf
         end
@@ -168,7 +178,7 @@ function extrapolated_power(state::EndgameState, i::Int, k::Int)::Tuple{ComplexF
     older = cubic_hermite(y₁[0], y₁[1], s[1], y₂[0], y₂[1], s[2], 0.0)
     newer = cubic_hermite(y₂[0], y₂[1], s[2], y₃[0], y₃[1], s[3], 0.0)
     p = s[3] / s[2]
-    return (newer, fast_abs(newer - older) / abs(p^4 - 1.0))
+    return (newer, abs(newer - older) / abs(p^4 - 1.0))
 end
 
 function adopt_prediction!(state::EndgameState, acc::Float64)::Nothing

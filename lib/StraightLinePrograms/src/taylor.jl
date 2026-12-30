@@ -358,8 +358,47 @@ end
     end
 end
 
-# The recurrence divides by `a[0]` and would give `Inf * 0 = NaN` for the finite
-# `a^r = O(t^r)` at `a[0] = 0`, `r > 0`; a negative `r` there is a genuine pole.
+# Positive integer exponents use division-free binomial formulas (orders <= 3) or
+# binary exponentiation, avoiding `inv(a[0])` overflow on subnormals and premature
+# underflow of `a[0]^r` corrupting higher coefficients. Negative exponents at `a[0] = 0`
+# are genuine poles.
+@inline pow_int_to_real(::Type{RT}, r::Integer) where {RT} = RT(r)
+@inline pow_int_to_real(
+    ::Type{RT}, r::Union{Bool, Int8, UInt8, Int16, UInt16, Int32, UInt32},
+) where {RT} = RT(Int64(r))
+
+@inline pow_binomial_c1(::Type{T}, r::Integer) where {T} = pow_int_to_real(float(real(T)), r)
+
+@inline function pow_binomial_c12(::Type{T}, r::Integer) where {T}
+    RT = float(real(T))
+    if r <= 2_000_000
+        r64 = Int64(r)
+        c2 = iseven(r64) ? (r64 >> 1) * (r64 - 1) : r64 * ((r64 - 1) >> 1)
+        return (RT(r64), RT(c2))
+    end
+    rf = pow_int_to_real(RT, r)
+    return (rf, rf * (rf - one(RT)) / 2)
+end
+
+@inline function pow_binomial_c123(::Type{T}, r::Integer) where {T}
+    RT = float(real(T))
+    if r <= 2_000_000
+        r64 = Int64(r)
+        c2 = iseven(r64) ? (r64 >> 1) * (r64 - 1) : r64 * ((r64 - 1) >> 1)
+        c3 = c2 % 3 == 0 ? div(c2, 3) * (r64 - 2) : c2 * div(r64 - 2, 3)
+        return (RT(r64), RT(c2), RT(c3))
+    end
+    rf = pow_int_to_real(RT, r)
+    c2 = rf * (rf - one(RT)) / 2
+    return (rf, c2, c2 * (rf - RT(2)) / 3)
+end
+
+@generated function taylor_op_pow_int_pos(
+        a::TTS{N, T}, r::I,
+    ) where {N, T, I <: Integer}
+    return taylor_pow_pos_body(N)
+end
+
 """
     taylor_op_pow_int(a::TruncatedTaylorSeries, r::Integer) -> TruncatedTaylorSeries
 
@@ -374,8 +413,11 @@ The truncated series of `a^r`.
                 Val(N),
             ),
         )
-    elseif N > 1 && iszero(a.val[1]) && r > 0
-        return taylor_pow_by_squaring(a, r)
+    elseif r > 0
+        r == 1 && return a
+        r == 2 && return taylor_op_sqr(a)
+        r == 3 && return taylor_op_cb(a)
+        return taylor_op_pow_int_pos(a, r)
     end
     return taylor_op_pow_int_recurrence(a, r)
 end
@@ -1054,6 +1096,12 @@ end
     return taylor_step_pow_body(K, L, :op_pow_int, is_f64)
 end
 
+@generated function taylor_step_op_pow_int_pos(
+        ::Val{K}, ::Val{L}, prev, a::TTS{4, T}, r::I,
+    ) where {K, L, T, I <: Integer}
+    return taylor_step_pow_pos_body(K, L)
+end
+
 @inline function taylor_step_op_pow_int(
         vK::Val{K}, vL::Val{L}, prev, a::TTS{4, T}, r::I,
     ) where {K, L, T, I <: Integer}
@@ -1066,9 +1114,11 @@ end
             ),
         )
         return splice_taylor4(vK, vL, prev, res)
-    elseif iszero(a.val[1]) && r > 0
-        res = taylor_pow_by_squaring(truncate_tts(Val(K + 1), a), r)
-        return splice_taylor4(vK, vL, prev, res)
+    elseif r > 0
+        r == 1 && return taylor_step_op_identity(vK, vL, prev, a)
+        r == 2 && return taylor_step_op_sqr(vK, vL, prev, a)
+        r == 3 && return taylor_step_op_cb(vK, vL, prev, a)
+        return taylor_step_op_pow_int_pos(vK, vL, prev, a, r)
     end
     return taylor_step_op_pow_int_recurrence(vK, vL, prev, a, r)
 end
