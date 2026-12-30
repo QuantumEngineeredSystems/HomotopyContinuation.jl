@@ -157,6 +157,110 @@ function taylor_pow_order_stmt(k::Int, is_f64::Bool)::Expr
     end
 end
 
+function taylor_pow_pos_body(N::Int)::Expr
+    if N == 1
+        return quote
+            Base.@_inline_meta
+            TTS((op_pow_int(a.val[1], r),))
+        end
+    end
+    stmts = Expr[:(a0 = a.val[1])]
+    if N == 2
+        push!(stmts, :(pm1 = op_pow_int(a0, r - 1)))
+        push!(stmts, :(w1 = pm1 * a0))
+        push!(stmts, :(w2 = (pow_binomial_c1(T, r) * pm1) * a.val[2]))
+    elseif N == 3
+        push!(stmts, :(pm2 = op_pow_int(a0, r - 2)))
+        push!(stmts, :(pm1 = pm2 * a0))
+        push!(stmts, :(w1 = pm1 * a0))
+        push!(stmts, :((c1, c2) = pow_binomial_c12(T, r)))
+        push!(stmts, :(p1 = c1 * pm1))
+        push!(stmts, :(a1 = a.val[2]))
+        push!(stmts, :(w2 = p1 * a1))
+        push!(stmts, :(w3 = p1 * a.val[3] + (c2 * pm2) * op_sqr(a1)))
+    elseif N == 4
+        push!(stmts, :(pm3 = op_pow_int(a0, r - 3)))
+        push!(stmts, :(pm2 = pm3 * a0))
+        push!(stmts, :(pm1 = pm2 * a0))
+        push!(stmts, :(w1 = pm1 * a0))
+        push!(stmts, :((c1, c2, c3) = pow_binomial_c123(T, r)))
+        push!(stmts, :(p1 = c1 * pm1))
+        push!(stmts, :(p2 = c2 * pm2))
+        push!(stmts, :(a1 = a.val[2]))
+        push!(stmts, :(a2 = a.val[3]))
+        push!(stmts, :(a1_2 = op_sqr(a1)))
+        push!(stmts, :(w2 = p1 * a1))
+        push!(stmts, :(w3 = p1 * a2 + p2 * a1_2))
+        push!(stmts, :(w4 = p1 * a.val[4] + (p2 + p2) * (a1 * a2) + (c3 * pm3) * (a1_2 * a1)))
+    else
+        return quote
+            Base.@_inline_meta
+            taylor_pow_by_squaring(a, r)
+        end
+    end
+    wvars = Symbol[Symbol(:w, k) for k in 1:N]
+    return quote
+        Base.@_inline_meta
+        $(stmts...)
+        TTS($(Expr(:tuple, wvars...)))
+    end
+end
+
+function taylor_step_pow_pos_body(K::Int, L::Int)::Expr
+    stmts = Expr[]
+    if L <= K
+        push!(stmts, :(a0 = a.val[1]))
+        if K == 0
+            push!(stmts, :(w1 = op_pow_int(a0, r)))
+        elseif K == 1
+            push!(stmts, :(pm1 = op_pow_int(a0, r - 1)))
+            if L == 0
+                push!(stmts, :(w1 = pm1 * a0))
+            end
+            push!(stmts, :(w2 = (pow_binomial_c1(T, r) * pm1) * a.val[2]))
+        elseif K == 2
+            push!(stmts, :(pm2 = op_pow_int(a0, r - 2)))
+            push!(stmts, :(pm1 = pm2 * a0))
+            push!(stmts, :((c1, c2) = pow_binomial_c12(T, r)))
+            push!(stmts, :(p1 = c1 * pm1))
+            if L == 0
+                push!(stmts, :(w1 = pm1 * a0))
+            end
+            if L <= 1
+                push!(stmts, :(w2 = p1 * a.val[2]))
+            end
+            push!(stmts, :(w3 = p1 * a.val[3] + (c2 * pm2) * op_sqr(a.val[2])))
+        else
+            push!(stmts, :(pm3 = op_pow_int(a0, r - 3)))
+            push!(stmts, :(pm2 = pm3 * a0))
+            push!(stmts, :(pm1 = pm2 * a0))
+            push!(stmts, :((c1, c2, c3) = pow_binomial_c123(T, r)))
+            push!(stmts, :(p1 = c1 * pm1))
+            push!(stmts, :(p2 = c2 * pm2))
+            push!(stmts, :(a1 = a.val[2]))
+            push!(stmts, :(a2 = a.val[3]))
+            push!(stmts, :(a1_2 = op_sqr(a1)))
+            if L == 0
+                push!(stmts, :(w1 = pm1 * a0))
+            end
+            if L <= 1
+                push!(stmts, :(w2 = p1 * a1))
+            end
+            if L <= 2
+                push!(stmts, :(w3 = p1 * a2 + p2 * a1_2))
+            end
+            push!(stmts, :(w4 = p1 * a.val[4] + (p2 + p2) * (a1 * a2) + (c3 * pm3) * (a1_2 * a1)))
+        end
+    end
+    computed = Any[Symbol(:w, k) for k in (L + 1):(K + 1)]
+    targs = taylor_step_tuple_args(K, L, computed)
+    return quote
+        Base.@_inline_meta
+        $(stmts...)
+        TTS($(Expr(:tuple, targs...)))
+    end
+end
+
 function taylor_pow_typed_body(N::Int, w0_call::Symbol, is_f64::Bool)::Expr
     stmts = Expr[:(w1 = $w0_call(a.val[1], r))]
     if N >= 2

@@ -183,10 +183,10 @@ end
         tol::Float64,
         tol2::Float64,
     )::ComplexF64
-    c0 = fast_abs(x0)
-    a1 = fast_abs(x1)
-    a2 = fast_abs(x2)
-    a3 = fast_abs(x3)
+    c0 = abs(x0)
+    a1 = abs(x1)
+    a2 = abs(x2)
+    a3 = abs(x3)
     isnan(c0 + a1 + a2 + a3) && return complex(NaN, NaN)
     c1 = a1 * λ
     c2 = (a2 * λ) * λ
@@ -319,11 +319,10 @@ end
 
 # Real positive t maps to the positive real root.
 @inline function t_to_s(t::ComplexF64, m::Int)::ComplexF64
-    r = fast_abs(t)
     if isreal(t) && real(t) > 0
-        return complex(nthroot(r, m))
+        return complex(nthroot(real(t), m))
     else
         θ = mod(angle(t), 2π)
-        return nthroot(r, m) * cis(θ / m)
+        return nthroot(abs(t), m) * cis(θ / m)
     end
 end

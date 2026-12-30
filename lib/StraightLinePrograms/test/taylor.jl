@@ -563,6 +563,86 @@ end
     p_nan0 = taylor_op_pow_int(tv_nan0[1], 0)
     @test isnan(p_nan0[0]) && isnan(p_nan0[1]) && isnan(p_nan0[2])
 
+    # Positive integer powers must stay finite and accurate on subnormal and small bases
+    # where `a[0]^r` underflows or `inv(a[0])` overflows.
+    tv_sub2 = TaylorVector{2, ComplexF64}(1)
+    tv_sub2[1] = (1.0e-310 + 1.0e-311im, zero(ComplexF64))
+    for r in (1, 2, 3, 4, 5, 7)
+        p_sub = taylor_op_pow_int(tv_sub2[1], r)
+        @test isfinite(p_sub[0]) && isfinite(p_sub[1])
+        @test iszero(p_sub[1])
+    end
+
+    tv_sub4 = TaylorVector{4, ComplexF64}(1)
+    tv_sub4[1] = (1.0e-310 + 1.0e-311im, one(ComplexF64), zero(ComplexF64), zero(ComplexF64))
+    p4_sub = taylor_op_pow_int(tv_sub4[1], 4)
+    @test iszero(p4_sub[0]) && iszero(p4_sub[1]) && iszero(p4_sub[2])
+    @test p4_sub[3] == 4 * (1.0e-310 + 1.0e-311im)
+
+    tv_tiny4 = TaylorVector{4, ComplexF64}(1)
+    tv_tiny4[1] = (1.0e-80 + 0.0im, one(ComplexF64), zero(ComplexF64), zero(ComplexF64))
+    p4_tiny = taylor_op_pow_int(tv_tiny4[1], 4)
+    @test p4_tiny[1] ≈ 4.0e-240 rtol = 1.0e-15
+    @test p4_tiny[2] ≈ 6.0e-160 rtol = 1.0e-15
+    @test p4_tiny[3] ≈ 4.0e-80 rtol = 1.0e-15
+    p5_tiny = taylor_op_pow_int(tv_tiny4[1], 5)
+    @test p5_tiny[2] ≈ 1.0e-239 rtol = 1.0e-15
+    @test p5_tiny[3] ≈ 1.0e-159 rtol = 1.0e-15
+
+    # Large exponent boundary (`r <= 2_000_000` vs float fallback), higher order `N = 5`
+    # squaring path, and `ComplexDF64` with `Int32` exponent.
+    tv_unit4 = TaylorVector{4, ComplexF64}(1)
+    tv_unit4[1] = (one(ComplexF64), 1.0e-9 + 0.0im, zero(ComplexF64), zero(ComplexF64))
+    for r_big in (2_000_000, 2_000_001)
+        p_big = taylor_op_pow_int(tv_unit4[1], r_big)
+        rf = Float64(r_big)
+        @test p_big[1] ≈ rf * 1.0e-9 rtol = 1.0e-14
+        @test p_big[2] ≈ (rf * (rf - 1) / 2) * 1.0e-18 rtol = 1.0e-14
+        @test p_big[3] ≈ (rf * (rf - 1) * (rf - 2) / 6) * 1.0e-27 rtol = 1.0e-14
+    end
+
+    tv_ord5 = TaylorVector{5, ComplexF64}(1)
+    tv_ord5[1] = (1.0e-310 + 0.0im, one(ComplexF64), zero(ComplexF64), zero(ComplexF64), zero(ComplexF64))
+    p4_ord5 = taylor_op_pow_int(tv_ord5[1], 4)
+    @test iszero(p4_ord5[0]) && iszero(p4_ord5[1]) && iszero(p4_ord5[2])
+    @test p4_ord5[3] == 4 * (1.0e-310 + 0.0im)
+    @test p4_ord5[4] == one(ComplexF64)
+
+    tv_df4 = TaylorVector{4, ComplexDF64}(1)
+    tv_df4[1] = (ComplexDF64(DoubleF64(1.0e-80), zero(DoubleF64)), one(ComplexDF64), zero(ComplexDF64), zero(ComplexDF64))
+    p4_df = taylor_op_pow_int(tv_df4[1], Int32(4))
+    @test abs(ComplexF64(p4_df[3] - ComplexDF64(DoubleF64(4.0e-80), zero(DoubleF64)))) < 1.0e-110
+
+    # Incremental `taylor!` across all modes on `x^4 + y^5 + p` with subnormal `x, y`
+    @var sx sy sp
+    spec_sub = SystemSpec(
+        Expression[sx^4 - sy^4 + sp * sx + sy^5 + sp],
+        Expression[sx, sy],
+        Expression[sp],
+    )
+    tx1_sub = TaylorVector{2, ComplexF64}(2)
+    tx2_sub = TaylorVector{3, ComplexF64}(2)
+    tx3_sub = TaylorVector{4, ComplexF64}(2)
+    tx1_sub[1] = (1.0e-310 + 1.0e-311im, zero(ComplexF64))
+    tx1_sub[2] = (-2.0e-312 + 3.0e-313im, zero(ComplexF64))
+    tx2_sub[1] = (1.0e-310 + 1.0e-311im, one(ComplexF64), zero(ComplexF64))
+    tx2_sub[2] = (-2.0e-312 + 3.0e-313im, one(ComplexF64), zero(ComplexF64))
+    tx3_sub[1] = (1.0e-310 + 1.0e-311im, one(ComplexF64), zero(ComplexF64), zero(ComplexF64))
+    tx3_sub[2] = (-2.0e-312 + 3.0e-313im, one(ComplexF64), zero(ComplexF64), zero(ComplexF64))
+    tp1_sub = TaylorVector{2, ComplexF64}(1)
+    tp1_sub[1] = (0.5 + 0.1im, 0.25 - 0.5im)
+    u_sub = FSVec{ComplexF64}(zeros(ComplexF64, 1))
+    for mode in (CompileMode.INTERPRETED, CompileMode.COMPILED, CompileMode.COMPILED_ALL)
+        ev_sub = Evaluator(lower(spec_sub, mode))
+        taylor!(u_sub, Val(1), ev_sub, tx1_sub, tp1_sub)
+        @test isfinite(u_sub[1]) && u_sub[1] ≈ 0.25 - 0.5im
+        taylor!(u_sub, Val(2), ev_sub, tx2_sub, tp1_sub)
+        @test isfinite(u_sub[1]) && u_sub[1] ≈ 0.25 - 0.5im
+        taylor!(u_sub, Val(3), ev_sub, tx3_sub, tp1_sub)
+        @test isfinite(u_sub[1])
+        @test u_sub[1] ≈ 4 * (1.0e-310 + 1.0e-311im) - 4 * (-2.0e-312 + 3.0e-313im)
+    end
+
     @test_throws DimensionMismatch TaylorVector{3, ComplexF64}(
         FSMat{ComplexF64}(zeros(ComplexF64, 2, 4)),
     )

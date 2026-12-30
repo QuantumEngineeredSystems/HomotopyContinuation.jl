@@ -215,3 +215,42 @@ end
     @test solution(reverse_path) ≈ s_p rtol = 1.0e-10
     @test maximum(abs.(evaluate(F, solution(reverse_path), p))) < 1.0e-8
 end
+
+@testset "Invariant zero-coordinate paths with quartic terms" begin
+    @var a_re a_im aa_re aa_im n_re Δ U G κ
+    eqs = [
+        -1 * (-Δ * a_im + 2 * U * n_re * a_im + U * a_im + aa_im * U * a_re + G * a_im - 0.5 * κ * a_re - 2 * U * a_im^3 - U * a_im * aa_re - 2 * U * a_re^2 * a_im),
+        -1 * (-aa_im * U * a_im + a_re * G + 2 * U * a_im^2 * a_re - U * a_re * aa_re - U * a_re - 2 * U * n_re * a_re + Δ * a_re + 2 * U * a_re^3 - 0.5 * κ * a_im),
+        -1 * (6 * aa_im * U * n_re - 8 * U * a_re * a_im^3 - 2 * aa_im * Δ - 8 * U * a_re^3 * a_im - κ * aa_re + 3 * aa_im * U),
+        -1 * (2 * Δ * aa_re + 4 * U * a_re^4 - 4 * U * a_im^4 - aa_im * κ + 2 * n_re * G - 3 * U * aa_re - 6 * U * n_re * aa_re + G),
+        -1 * (-κ * n_re + 2 * aa_im * G),
+    ]
+    F = System(eqs; variables = [a_re, a_im, aa_re, aa_im, n_re], parameters = [Δ, U, G, κ])
+    p_start = ComplexF64[
+        0.0344 - 0.0035im, 0.00112 + 4.8e-5im, 0.00849 + 0.00072im, 0.00202 - 0.00032im,
+    ]
+    start_res = solve(
+        HomotopyContinuation.fix_parameters(F, p_start), Polyhedral(; only_torus = false);
+        executor = SerialExecutor(), seed = 0x1234, show_progress = false,
+    )
+    starts = solutions(start_res)
+    zero_starts = filter(s -> abs(s[1]) < 1.0e-6 && abs(s[2]) < 1.0e-6, starts)
+    @test length(zero_starts) == 3
+
+    # Target 1: regular endpoint where subnormal `a_re, a_im` previously triggered NaN in `a^4`
+    # Target 2: near-bifurcation endpoint that enters the singular endgame with `|a_re| < 1e-170`
+    for target_Δ in (-0.03, 0.017035175879396985)
+        p_target = Float64[target_Δ, 0.001, 0.01, 0.002]
+        res = solve(
+            F, Continuation(zero_starts, p_start => p_target);
+            executor = SerialExecutor(), seed = 0x1234, show_progress = false,
+        )
+        @test statistics(res).failed == 0
+        for pr in path_results(res)
+            @test is_success(pr)
+            sol = solution(pr)
+            @test abs(sol[1]) < 1.0e-12 && abs(sol[2]) < 1.0e-12
+            @test maximum(abs.(evaluate(F, sol, p_target))) < 1.0e-10
+        end
+    end
+end

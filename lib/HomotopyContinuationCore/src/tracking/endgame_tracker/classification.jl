@@ -128,7 +128,7 @@ function check_at_infinity!(eg::EndgameTracker, relaxed::Bool = false)::Bool
 
         if !state.at_inf_active[i]
             if ε∞ < opts.val_at_infinity_tol
-                x_now = fast_abs(tracker.state.x[i])
+                x_now = abs(tracker.state.x[i])
                 if vx < 0.0 && x_now <= state.at_inf_finite_scale[i]
                     continue
                 end
@@ -155,7 +155,7 @@ function check_at_infinity!(eg::EndgameTracker, relaxed::Bool = false)::Bool
             end
 
             v = vx
-            x_now = fast_abs(tracker.state.x[i])
+            x_now = abs(tracker.state.x[i])
 
             coord_growth = if v < 0.0
                 x_now / state.at_inf_abs_coords[i]
