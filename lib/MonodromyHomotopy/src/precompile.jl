@@ -1,13 +1,13 @@
 @compile_workload begin
     let seed = UInt32(0x1234)
-        monodromy_serial = () -> begin
+        monodromy_default = () -> begin
             @var x a
             F = System([x^2 - a]; variables = [x], parameters = [a])
-            solve(
-                F, Monodromy([1.0 + 0.0im], [1.0 + 0.0im]; target_solutions_count = 2);
-                executor = SerialExecutor(), seed, show_progress = false,
-            )
+            alg = Monodromy([1.0 + 0.0im], [1.0 + 0.0im]; target_solutions_count = 2)
+            solve(F, alg)
+            solve(F, alg; seed, show_progress = false)
+            solve(F, alg; executor = SerialExecutor(), seed, show_progress = false)
         end
-        precompile(monodromy_serial, ()) || @warn "cannot precompile $monodromy_serial"
+        precompile(monodromy_default, ()) || @warn "cannot precompile $monodromy_default"
     end
 end
