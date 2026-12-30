@@ -6,6 +6,7 @@
             alg = Monodromy([1.0 + 0.0im], [1.0 + 0.0im]; target_solutions_count = 2)
             solve(F, alg)
             solve(F, alg; seed, show_progress = false)
+            solve(F, alg; executor = SerialExecutor(), seed, show_progress = false)
         end
         precompile(monodromy_default, ()) || @warn "cannot precompile $monodromy_default"
     end

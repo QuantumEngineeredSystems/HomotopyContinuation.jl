@@ -5,6 +5,7 @@
             F = System([u^2 + v - 1, u * v - 0.5]; variables = [u, v])
             solve(F, TotalDegree())
             solve(F, TotalDegree(); seed, show_progress = false)
+            solve(F, TotalDegree(); executor = SerialExecutor(), seed, show_progress = false)
         end
         parameter_homotopy_solve = () -> begin
             @var u v a b
@@ -15,6 +16,7 @@
             )
             solve(F, cont)
             solve(F, cont; seed, show_progress = false)
+            solve(F, cont; executor = SerialExecutor(), seed, show_progress = false)
         end
         for route in (total_degree_default, parameter_homotopy_solve)
             precompile(route, ()) || @warn "cannot precompile $route"
