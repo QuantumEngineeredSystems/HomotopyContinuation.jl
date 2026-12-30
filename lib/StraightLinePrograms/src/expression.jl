@@ -782,11 +782,12 @@ function build_var(var, unique::Bool)::Tuple{Symbol, Expr}
     varname isa Symbol ||
         throw(ArgumentError("expected $(varname) to be a variable name"))
     prefix = unique ? String(gensym(varname))[3:end] : string(varname)
+    idx_exprs = Any[esc(arg) for arg in var.args[2:end]]
     return varname,
-        :($(esc(varname)) = $(variable_array)($prefix, $(esc.(var.args[2:end])...)))
+        :($(esc(varname)) = $(variable_array)($prefix, $(idx_exprs...)))
 end
 
-function build_vars(args, unique::Bool)
+@noinline function build_vars(@nospecialize(args), unique::Bool)::Tuple{Vector{Symbol}, Vector{Any}}
     names = Symbol[]
     exprs = Any[]
     for arg in args
@@ -815,7 +816,8 @@ a*x₁ + x₂^2
 """
 macro var(args...)
     names, exprs = build_vars(args, false)
-    return Base.Expr(:block, exprs..., Base.Expr(:tuple, esc.(names)...))
+    escaped = Any[esc(name) for name in names]
+    return Base.Expr(:block, exprs..., Base.Expr(:tuple, escaped...))
 end
 
 """
@@ -826,7 +828,8 @@ collide with user variables. The Julia bindings still use the declared names.
 """
 macro unique_var(args...)
     names, exprs = build_vars(args, true)
-    return Base.Expr(:block, exprs..., Base.Expr(:tuple, esc.(names)...))
+    escaped = Any[esc(name) for name in names]
+    return Base.Expr(:block, exprs..., Base.Expr(:tuple, escaped...))
 end
 
 """
