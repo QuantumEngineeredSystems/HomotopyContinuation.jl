@@ -18,7 +18,7 @@ make budgets
 
 ## CI Regression Policy
 
-- **Performance (`.github/workflows/Performance.yml`)**: Runs same-runner A/B runtime benchmarks on PRs with `MilesCranmer/AirspeedVelocity.jl` (`benchmark/benchmarks.jl`, comparing `main` vs PR head on time, memory, and load time), and `julia-actions/julia-ttfx-check` on `benchmark/ttfx/ttfx_check.jl` (total degree, polyhedral, and parameter continuation).
+- **Performance (`.github/workflows/Performance.yml`)**: Runs same-runner A/B runtime benchmarks on PRs with `MilesCranmer/AirspeedVelocity.jl` (`benchmark/benchmarks.jl`, comparing `main` vs PR head on time, memory, and load time), and a strict same-runner A/B **Four-Timing Gate** (`benchmark/ttfx/four_timings.jl` and `benchmark/ttfx/compare_four_timings.jl`, comparing PR `base` vs `head` across `4. warm`, `3. cold (TTFX)`, `2. load`, and `1. precompile`, with reverse-order confirmation on flagged metrics that fails CI on confirmed regressions).
 - **Static, invalidation, and allocation gates (`.github/workflows/Quality.yml`)**: Runs parallel per-package `aqua`, `allocations`, `budgets`, `concrete_types`, `explicit_imports`, `inference`, `instruction_count` (in `StraightLinePrograms`), `invalidations`, `jet`, and `StrictMode`.
 
 ## Frozen Compiler, Invalidation, and Allocation Budgets

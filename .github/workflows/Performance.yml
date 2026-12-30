@@ -50,20 +50,82 @@ jobs:
           bench-on: ${{ github.event.pull_request.head.sha }}
           job-summary: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
 
-  ttfx:
-    name: TTFX
+  four-timings:
+    name: Four-Timing A/B Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 45
     if: ${{ !github.event.pull_request.draft }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
           show-versioninfo: true
           version: '1.13'
           arch: x64
-      - uses: julia-actions/julia-ttfx-check@main
+      - uses: actions/cache/restore@v6
+        id: depot
         with:
-          workload: 'benchmark/ttfx/ttfx_check.jl'
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: depot-four-timings-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/Project.toml', 'head/lib/*/Project.toml') }}-${{ github.run_id }}
+          restore-keys: |
+            depot-four-timings-1.13-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('head/Project.toml', 'head/lib/*/Project.toml') }}-
+            depot-four-timings-1.13-${{ runner.os }}-${{ runner.arch }}-
+      - name: Instantiate and warm external dependencies
+        run: |
+          for rev in base head; do
+            julia --startup-file=no --project="$rev" -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+          done
+      - name: Measure all 4 timings (base then head)
+        run: |
+          for rev in base head; do
+            echo "=== Measuring $rev ==="
+            julia --startup-file=no head/benchmark/ttfx/four_timings.jl \
+              --project="$rev" --output="$RUNNER_TEMP/${rev}.toml"
+          done
+      - name: Confirm any flagged regressions in reverse order (head then base)
+        run: |
+          julia --startup-file=no head/benchmark/ttfx/compare_four_timings.jl \
+            --write-flagged="$RUNNER_TEMP/flagged.txt" \
+            "$RUNNER_TEMP/base.toml" "$RUNNER_TEMP/head.toml"
+          if [ -s "$RUNNER_TEMP/flagged.txt" ]; then
+            echo "Confirming flagged metrics in reverse order (head then base):"
+            cat "$RUNNER_TEMP/flagged.txt"
+            for rev in head base; do
+              echo "=== Confirming $rev ==="
+              julia --startup-file=no head/benchmark/ttfx/four_timings.jl \
+                --project="$rev" --filter="$RUNNER_TEMP/flagged.txt" \
+                --output="$RUNNER_TEMP/confirm_${rev}.toml"
+            done
+          fi
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.depot.outputs.cache-matched-key == '' }}
+        with:
+          path: |
+            ~/.julia/artifacts
+            ~/.julia/packages
+            ~/.julia/compiled
+            ~/.julia/scratchspaces
+          key: ${{ steps.depot.outputs.cache-primary-key }}
+      - name: Compare and fail on confirmed regressions
+        run: |
+          set -euo pipefail
+          extra_args=()
+          if [ -s "$RUNNER_TEMP/flagged.txt" ]; then
+            extra_args+=(--confirm-base="$RUNNER_TEMP/confirm_base.toml" --confirm-head="$RUNNER_TEMP/confirm_head.toml")
+          fi
+          julia --startup-file=no head/benchmark/ttfx/compare_four_timings.jl \
+            --check "${extra_args[@]}" \
+            "$RUNNER_TEMP/base.toml" "$RUNNER_TEMP/head.toml" | tee -a "$GITHUB_STEP_SUMMARY"
