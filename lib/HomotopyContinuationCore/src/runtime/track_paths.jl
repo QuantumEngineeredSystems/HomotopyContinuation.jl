@@ -19,11 +19,7 @@ work_modules(w::SelectedPaths) = work_modules(w.plan)
 function track_paths(cache::SolveCache, idxs::Vector{Int}, progress)::Result
     work = SelectedPaths(cache.plan, idxs)
     rep = path_report(progress)
-    prs = if cache.early_stop === NEVER_STOP
-        map_paths(cache.executor, cache.workers, work, 1:length(idxs), rep, NoStop())
-    else
-        map_paths(cache.executor, cache.workers, work, 1:length(idxs), rep, cache.early_stop)
-    end
+    prs = map_paths(cache.executor, cache.workers, work, 1:length(idxs), rep, cache.early_stop)
     # `tracked_paths` is what ran, which is what `statistics(r).failed` is derived from.
     return finalize_result(
         prs, length(prs), cache.plan.seed, cache.plan.excess_checkers, cache.executor,

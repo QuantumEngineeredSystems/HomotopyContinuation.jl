@@ -93,4 +93,16 @@ public DeviceInstructionArgs, DeviceRun, DeviceProgram, compile_device_program
 public execute_runs_soa!, execute_runs_dual_soa!
 public execute_runs_alg_soa!, execute_runs_alg_dual_soa!
 
+precompile(build_var, (Symbol, Bool))
+precompile(build_var, (Expr, Bool))
+precompile(build_vars, (Any, Bool))
+precompile(Expression, (Int,))
+precompile(Expression, (Float64,))
+precompile(+, (Expression, Expression))
+precompile(-, (Expression, Expression))
+precompile(*, (Expression, Expression))
+precompile(Base.literal_pow, (typeof(^), Expression, Val{2}))
+precompile(Base.literal_pow, (typeof(^), Expression, Val{3}))
+precompile(Base.vect, (Expression, Vararg{Expression}))
+
 end # module

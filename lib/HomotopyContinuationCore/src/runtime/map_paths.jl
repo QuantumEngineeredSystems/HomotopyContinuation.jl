@@ -235,6 +235,7 @@ Return `true` when `stop` may terminate a [`map_paths`](@ref) call early before 
 items finish.
 """
 has_early_stop(::NoStop)::Bool = false
+has_early_stop(stop::EarlyStop)::Bool = stop !== NEVER_STOP
 has_early_stop(_)::Bool = true
 
 """
@@ -245,17 +246,21 @@ the results at the positions before and at `r` are returned and none after.
 """
 stops_after(::NoStop, _)::Bool = false
 stops_after(::NoStop, ::PathResult)::Bool = false
-stops_after(stop::EarlyStop, r::PathResult)::Bool = is_success(r) && stop.f(r)
+stops_after(stop::EarlyStop, r::PathResult)::Bool = stop !== NEVER_STOP && is_success(r) && stop.f(r)
 stops_after(stop::S, r::PathResult) where {S} = is_success(r) && stop(r)::Bool
 
-# Unordered atomic progress reporting is used only when `stop === NoStop()` (every
-# path is guaranteed to belong to the returned vector unless an error occurs) and
+# Unordered atomic progress reporting is used only when `stop` cannot terminate early
+# (every path is guaranteed to belong to the returned vector unless an error occurs) and
 # `report` is one of the internal display reporters. Custom callbacks or early-stop
 # runs keep the strict-order `PathLedger`.
 is_unordered_report(::NoReport, ::NoStop)::Bool = true
 is_unordered_report(::StepReport{NoProgress}, ::NoStop)::Bool = true
 is_unordered_report(::PathReport, ::NoStop)::Bool = true
 is_unordered_report(::StepReport{ProgressBar}, ::NoStop)::Bool = true
+is_unordered_report(::NoReport, stop::EarlyStop)::Bool = stop === NEVER_STOP
+is_unordered_report(::StepReport{NoProgress}, stop::EarlyStop)::Bool = stop === NEVER_STOP
+is_unordered_report(::PathReport, stop::EarlyStop)::Bool = stop === NEVER_STOP
+is_unordered_report(::StepReport{ProgressBar}, stop::EarlyStop)::Bool = stop === NEVER_STOP
 is_unordered_report(_, _)::Bool = false
 
 report_unordered!(::NoReport, ::Int, _)::Nothing = nothing

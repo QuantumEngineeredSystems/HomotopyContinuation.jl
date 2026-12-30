@@ -773,14 +773,14 @@ function build_var(var, unique::Bool)::Tuple{Symbol, Expr}
         return var, :($(esc(var)) = $(variable)($(QuoteNode(name))))
     end
     var isa Base.Expr ||
-        throw(ArgumentError("expected $(var) to be a variable name"))
+        throw(ArgumentError(lazy"expected $(var) to be a variable name"))
     Base.Meta.isexpr(var, :ref) ||
-        throw(ArgumentError("expected $(var) to be of the form varname[idxset]"))
+        throw(ArgumentError(lazy"expected $(var) to be of the form varname[idxset]"))
     length(var.args) >= 2 ||
-        throw(ArgumentError("expected $(var) to have at least one index set"))
+        throw(ArgumentError(lazy"expected $(var) to have at least one index set"))
     varname = var.args[1]
     varname isa Symbol ||
-        throw(ArgumentError("expected $(varname) to be a variable name"))
+        throw(ArgumentError(lazy"expected $(varname) to be a variable name"))
     prefix = unique ? String(gensym(varname))[3:end] : string(varname)
     idx_exprs = Any[esc(arg) for arg in var.args[2:end]]
     return varname,
